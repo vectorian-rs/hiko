@@ -28,6 +28,7 @@ operations! {
     Skip => "json_reader_skip", FinishObject => "json_reader_finish_object",
     FinishArray => "json_reader_finish_array", Finish => "json_reader_finish",
     Close => "json_reader_close",
+    ReadJsonText => "json_reader_read_json_text",
 }
 fn kind_name(kind: Kind) -> &'static str {
     match kind {
@@ -135,6 +136,7 @@ impl VM {
                 ReaderOp::ReadFloat => r.read_float().map(|x| Output::Scalar(Value::Float(x))),
                 ReaderOp::ReadString => r.read_string().map(Output::Text),
                 ReaderOp::ReadNumberText => r.read_number_text().map(Output::Text),
+                ReaderOp::ReadJsonText => r.read_json_text().map(Output::Text),
                 ReaderOp::Skip => unit(r.skip()),
                 ReaderOp::FinishObject => unit(r.finish_object()),
                 ReaderOp::FinishArray => unit(r.finish_array()),

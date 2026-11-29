@@ -121,9 +121,10 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "json_parse" => "string -> BuiltinJson.json",
         "json_to_string" => "BuiltinJson.json -> string",
         "json_reader_of_string" => "string -> BuiltinJsonReader.reader",
-        "json_reader_kind" | "json_reader_read_string" | "json_reader_read_number_text" => {
-            "BuiltinJsonReader.reader -> string"
-        }
+        "json_reader_kind"
+        | "json_reader_read_string"
+        | "json_reader_read_number_text"
+        | "json_reader_read_json_text" => "BuiltinJsonReader.reader -> string",
         "json_reader_begin_object"
         | "json_reader_begin_array"
         | "json_reader_read_null"

@@ -122,6 +122,7 @@ Features are unchanged; availability never implies runtime permission.
 | json_reader_finish_array | builtin-json-reader | capabilities.json_reader | Std.JsonReader.finish_array | capabilities.json_reader | primitive: bounded forward native cursor |
 | json_reader_finish | builtin-json-reader | capabilities.json_reader | Std.JsonReader.finish | capabilities.json_reader | primitive: bounded forward native cursor |
 | json_reader_close | builtin-json-reader | capabilities.json_reader | Std.JsonReader.close | capabilities.json_reader | primitive: bounded forward native cursor |
+| json_reader_read_json_text | builtin-json-reader | capabilities.json_reader | Std.JsonReader.read_json_text | capabilities.json_reader | primitive: source-preserving validated value copy |
 | list_dir | builtin-filesystem | capabilities.filesystem.list_entries | Std.Filesystem.list_entries | capabilities.filesystem.list_entries | primitive: host I/O; effect wrapper composes handling |
 | monotonic_ms | builtin-time | capabilities.time.monotonic_now | Std.Time.monotonic_now | capabilities.time.monotonic_now | primitive: host clock/scheduler boundary |
 | numeric_float32_add | builtin-convert | - | Std.Float32.add | - | primitive: checked/width-specific representation |

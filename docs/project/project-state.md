@@ -221,6 +221,36 @@ in focused, unstacked PRs rather than a blanket optimization batch.
 [Roadmap #213](https://github.com/vectorian-rs/hiko/issues/213) tracks current
 delivery and evidence. The inventory below retains its original snapshot.
 
+## JSON delivery closeout (2026-11-29)
+
+This JSON-only update supersedes the older JSON delivery status, not unrelated
+acceptance gaps or historical evidence.
+
+- [#264](https://github.com/vectorian-rs/hiko/issues/264): the owned-DOM spike
+  was NO-GO; the replacement forward reader merged in
+  [#267](https://github.com/vectorian-rs/hiko/pull/267) at `e416633`, final
+  source `b37e5ba`. Final hosted results were four successes and one cancelled
+  macOS all-feature job, not five passes.
+- [#265 rev 4](https://github.com/vectorian-rs/hiko/issues/265):
+  [#269](https://github.com/vectorian-rs/hiko/pull/269) merged at `0196416`,
+  verified source `86c280e`. The default-off, capability-gated
+  [forward reader](../rnd/json-reader.md) accounts native payloads, retains
+  roots across GC, admits actual output sizes and releases closed resources.
+  All 15 final local jobs and five hosted checks passed at that source;
+  final focused checks also passed. The original output-bound bug and withdrawn
+  Ready remain in the review history. Reviews were SELF, not independent
+  acceptance. The implementation claim is released.
+- [#266](https://github.com/vectorian-rs/hiko/issues/266): revise completion
+  around the delivered reader, not an unimplemented `JsonDoc`. Approved rev2
+  adds `read_json_text`, an independent selected-value source copy, with the
+  existing grant and actual-size output admission. Existing scalar/string outputs
+  already detach. The same focused PR carries untimed evaluation methodology and
+  this closeout; timing/calibration and rollout remain separately gated.
+- Parent [#256](https://github.com/vectorian-rs/hiko/issues/256) stays open.
+  Untimed counters and CI do not establish speed, calibrated work, full
+  conformance or a physical-memory/RSS bound. Comparative measurement and
+  rollout acceptance remain outstanding; timing needs fresh bounded approval.
+
 ## Focus
 
 Hiko is being refocused on three things:

@@ -229,6 +229,15 @@ impl<'r, 'i, 's> Value<'r, 'i, 's> {
         self.mark_complete();
         Ok(text)
     }
+    /// Consume/validate the selected value and borrow its original JSON text.
+    /// This does not validate the unread suffix; call Reader::finish for EOF.
+    pub fn json_text(&mut self) -> Result<&'i str> {
+        let c = self.cursor()?;
+        let range = c.call(|c| c.json_text())?;
+        let text = &c.input[range];
+        self.mark_complete();
+        Ok(text)
+    }
     fn integer<T: std::str::FromStr>(&mut self) -> Result<T> {
         let value = self.cursor()?.call(|c| c.integer())?;
         self.mark_complete();

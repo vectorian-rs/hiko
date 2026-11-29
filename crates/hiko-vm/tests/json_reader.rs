@@ -25,6 +25,7 @@ fn opaque_type_cannot_be_forged_or_shadowed_and_raw_alias_is_private() {
     for declaration in [
         "val bad : JsonReader.reader = 7",
         "val bad = JsonReader.kind 7",
+        "val bad = JsonReader.read_json_text 7",
         "structure BuiltinJsonReader = struct datatype reader = Fake end",
         "val bad = json_reader_of_string \"null\"",
     ] {
@@ -32,6 +33,99 @@ fn opaque_type_cannot_be_forged_or_shadowed_and_raw_alias_is_private() {
             compile(&format!("import Std.JsonReader\n{declaration}")).is_err(),
             "{declaration}"
         );
+    }
+}
+
+#[test]
+fn copied_subtree_is_exact_and_survives_source_close() {
+    let mut vm = configured(
+        r#"
+import Std.JsonReader
+val r = JsonReader.of_string "{\"pick\": { \"a\":1.00,\"a\":-0,\"n\":184467440737095516160 },\"bad\":[1,]}"
+val _ = JsonReader.begin_object r
+val found = JsonReader.find_next_field "pick" r
+val copy = JsonReader.read_json_text r
+val _ = JsonReader.close r
+val child = JsonReader.of_string copy
+val _ = JsonReader.finish child
+"#,
+    );
+    vm.run().unwrap();
+    let Some(Value::Heap(output)) = vm.get_global("copy") else {
+        panic!()
+    };
+    let hiko_vm::value::HeapObject::String(s) = vm.heap().get(*output).unwrap() else {
+        panic!()
+    };
+    assert_eq!(&**s, "{ \"a\":1.00,\"a\":-0,\"n\":184467440737095516160 }");
+    assert_eq!(vm.heap().host_resource_count(), 0);
+    let mut vm = configured(
+        "import Std.JsonReader\nval r = JsonReader.of_string \"1 false\"\nval earlier = JsonReader.read_json_text r\nval _ = JsonReader.finish r",
+    );
+    assert!(vm.run().unwrap_err().message.contains("byte 2"));
+    assert!(vm.get_global("earlier").is_some());
+    for text in ["[1,]", "{\\\"bad\\\":}"] {
+        let mut vm = configured(&format!(
+            "import Std.JsonReader\nval r = JsonReader.of_string \"{text}\"\nval alias = r\nval copy = JsonReader.read_json_text alias"
+        ));
+        assert!(vm.run().is_err());
+        assert_eq!(vm.heap().host_resource_count(), 0);
+        assert!(vm.get_global("copy").is_none());
+    }
+}
+
+#[test]
+#[cfg(feature = "builtin-process")]
+fn copied_json_text_can_cross_both_runtime_boundaries() {
+    use hiko_vm::{runtime::Runtime, threaded::ThreadedRuntime};
+    // More independent output allocations than the hard object cap: successful
+    // completion requires GC during the copy loop, while `text` remains rooted.
+    let input = format!(
+        "[{{\"age\":37}},{}]",
+        vec!["{\"trash\":null}"; 512].join(",")
+    );
+    let source = r#"
+import Std.JsonReader
+import Std.Fiber
+val r = JsonReader.of_string INPUT
+val _ = JsonReader.begin_array r
+val _ = JsonReader.next_item r
+val text = JsonReader.read_json_text r
+fun drain () = if JsonReader.next_item r then let val _ = JsonReader.read_json_text r in drain () end else ()
+val _ = drain ()
+val _ = JsonReader.finish r
+val p = Fiber.spawn (fn () => let
+    val child = JsonReader.of_string text
+    val _ = JsonReader.begin_object child
+    val found = JsonReader.find_next_field "age" child
+    val age = JsonReader.read_int child
+    val _ = JsonReader.finish child
+in if found then age else 0 end)
+val age = Fiber.join_or_fail p
+val _ = if age = 37 then () else JsonReader.read_null r
+"#.replace("INPUT", &serde_json::to_string(&input).unwrap());
+    let program = compile(&source).unwrap();
+    let pressure_vm = || {
+        let mut vm = VM::new(program.clone());
+        vm.set_max_heap(192);
+        vm.set_fuel(1_000_000_000);
+        vm.set_max_host_work(1_000_000_000);
+        vm
+    };
+    let mut single = Runtime::new();
+    let pid = single.spawn_root_vm(pressure_vm());
+    assert!(single.run_to_completion().unwrap().is_empty());
+    assert!(format!("{:?}", single.get_status(pid)).contains("Done"));
+    for workers in [1, 4] {
+        let threaded = ThreadedRuntime::new(workers);
+        let pid = threaded.spawn_root_vm(pressure_vm());
+        let failures = threaded.run_to_completion();
+        assert!(
+            threaded.failure(pid).is_none(),
+            "{:?}",
+            threaded.failure(pid)
+        );
+        assert!(failures.unwrap().is_empty());
     }
 }
 

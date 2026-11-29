@@ -186,7 +186,7 @@ fabricating raw heap references/IDs. Reader ID exhaustion is refused.
 
 Operations are `of_string`, `kind`, `begin_object`, `begin_array`, `next_field`,
 `find_next_field`, `next_item`, `read_null`, `read_bool`, `read_string`,
-`read_number_text`, `read_int`, `read_word`, `read_float`, `skip`, `finish_object`,
+`read_number_text`, `read_json_text`, `read_int`, `read_word`, `read_float`, `skip`, `finish_object`,
 `finish_array`, `finish`, `close`. `find_next_field name reader` is name-first and
 searches only remaining literal keys, retaining source-order duplicates.
 `next_field` returns `string Option.option`; end markers leave the frame open.
@@ -196,6 +196,20 @@ Repeated finish fails; close is idempotent discard without suffix validation.
 A valid-owner operation failure closes every alias before reporting the error;
 policy/invalid-handle denial touches no owner. Earlier values are not rolled back.
 No process-resumption guarantee is added.
+
+`read_json_text : reader -> string` validates/consumes exactly one pending value
+and copies its original JSON token/subtree text. Outer whitespace is excluded;
+interior whitespace, escaped spellings, field order/duplicates and number tokens
+are preserved, including numbers outside i64/f64 range. It is not decoded
+`read_string`, canonical serialization or full-input validation: `finish` still
+checks the unread suffix. No DOM or general writer is introduced.
+The Hiko result is an independent ordinary string, with no parent/input edge;
+it survives reader close/GC and can cross process boundaries. Use `of_string`
+on that copy for an independent cursor, paying normal construction/overlap costs.
+Rust `Value::json_text` and `OwnedReader::read_json_text` instead lend the source
+slice; the VM uses the same actual-size output reservation to make its copy.
+[Evaluation methodology](json-reader-evaluation.md) separates untimed evidence
+from the still-unapproved timing/calibration gate.
 
 ```toml
 [capabilities]

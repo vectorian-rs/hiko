@@ -115,4 +115,10 @@ pub const BUILTINS: &[BuiltinMeta] = &[
         &["__Builtin.JsonReader"],
         "Std.JsonReader.close",
     ),
+    BuiltinMeta::module_only_opt_in(
+        "json_reader_read_json_text",
+        "capabilities.json_reader",
+        &["__Builtin.JsonReader"],
+        "Std.JsonReader.read_json_text",
+    ),
 ];

@@ -155,6 +155,12 @@ including duplicates. `next_field` returns `string Option.option`; import
 advancing: use `read_null`, `read_bool`, `read_string`, `read_number_text`,
 `read_int`, `read_word`, `read_float`, or `skip`. Int/word require checked integer
 tokens; raw number text retains spelling; floats reject nonfinite/underflow results.
+`read_json_text` consumes/validates one pending value and copies its exact JSON
+source, excluding outer whitespace. Unlike `read_string`, it keeps quotes/escapes,
+interior whitespace, duplicates and raw numbers. It does not validate the unread
+suffix. The independent result survives reader close/GC, can be sent to a child,
+and can be passed to `of_string` for an independent cursor. No general writer or
+DOM is added; output admission uses actual copy size before allocation.
 
 Matching `finish_object`/`finish_array` drains and pops a container, including after
 an end marker. `finish` drains all frames/root and validates EOF, then closes;

@@ -294,6 +294,14 @@ impl Context<'_> {
         self.state.complete();
         Ok(range)
     }
+    /// Validate/consume one pending value; exclude surrounding whitespace.
+    /// The range borrows original input, never a decoded/re-serialized copy.
+    pub(crate) fn json_text(&mut self) -> Result<Range<usize>> {
+        self.kind()?; // Classify once, positioning at the first token byte.
+        let start = self.state.offset;
+        self.skip()?;
+        Ok(start..self.state.offset)
+    }
     pub(crate) fn integer<T: std::str::FromStr>(&mut self) -> Result<T> {
         let range = self.number()?;
         let text = &self.input[range.clone()];
