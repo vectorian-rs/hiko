@@ -860,6 +860,18 @@ impl Heap {
         }
     }
 
+    /// Count one inserted resource of `kind` and update the peaks.
+    fn register_host_resource(&mut self, kind: HostHandleKind) {
+        let count = self.host_resources_by_kind.entry(kind).or_insert(0);
+        *count += 1;
+        let count = *count;
+        self.peak_host_resources = self.peak_host_resources.max(self.host_resources.len());
+        self.peak_host_resources_by_kind
+            .entry(kind)
+            .and_modify(|peak| *peak = (*peak).max(count))
+            .or_insert(count);
+    }
+
     /// Release one removed resource's budgets and per-kind count.
     /// Peak counters are monotonic.
     fn unregister_host_resource(&mut self, kind: HostHandleKind) {
@@ -948,24 +960,14 @@ impl Heap {
         self.next_host_handle_id = self.next_host_handle_id.saturating_add(1);
         self.host_resources.insert(id, resource);
 
-        let current_by_kind = {
-            let count = self.host_resources_by_kind.entry(kind).or_insert(0);
-            *count += 1;
-            *count
-        };
-
         match self.alloc(HeapObject::HostHandle { kind, id }) {
             Ok(r) => {
-                self.peak_host_resources = self.peak_host_resources.max(self.host_resources.len());
-                self.peak_host_resources_by_kind
-                    .entry(kind)
-                    .and_modify(|peak| *peak = (*peak).max(current_by_kind))
-                    .or_insert(current_by_kind);
+                self.register_host_resource(kind);
                 Ok(Value::Heap(r))
             }
             Err(err) => {
                 self.host_resources.remove(&id);
-                self.unregister_host_resource(kind);
+                self.release_host_resource_budgets(kind);
                 Err(err)
             }
         }
