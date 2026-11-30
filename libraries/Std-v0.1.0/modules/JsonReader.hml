@@ -27,4 +27,9 @@ structure JsonReader = struct
   fun finish_array value = BuiltinJsonReader.finish_array value
   fun finish value = BuiltinJsonReader.finish value
   fun close value = BuiltinJsonReader.close value
+  (* Consume/validate one value and copy its exact JSON source, excluding outer
+   * whitespace. Preserves escapes, duplicates and numbers; not decoded text.
+   * The independent string survives close/GC and can cross process boundaries.
+   * Use of_string on it for an independent cursor. finish still validates EOF. *)
+  fun read_json_text value = BuiltinJsonReader.read_json_text value
 end

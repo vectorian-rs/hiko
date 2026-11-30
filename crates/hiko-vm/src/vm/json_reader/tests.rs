@@ -258,6 +258,7 @@ fn parsed_text_survives_gc_while_owner_is_leased() {
     for (text, field, op, expected) in [
         (r#"["\u0061\u0062"]"#, false, ReaderOp::ReadString, "ab"),
         (r#"[1.00]"#, false, ReaderOp::ReadNumberText, "1.00"),
+        (r#"[[1, 2]]"#, false, ReaderOp::ReadJsonText, "[1, 2]"),
         (r#"{"\u0061\u0062":null}"#, true, ReaderOp::NextField, "ab"),
     ] {
         let mut vm = machine("val unused = 0");
@@ -379,6 +380,12 @@ fn tiny_outputs_admit_actual_size_not_unread_input() {
             2,
         ),
         (
+            format!("[\"ok\",\"{padding}\"]"),
+            false,
+            ReaderOp::ReadJsonText,
+            4,
+        ),
+        (
             format!("{{\"k\":0,\"padding\":\"{padding}\"}}"),
             true,
             ReaderOp::NextField,
@@ -422,8 +429,116 @@ fn tiny_outputs_admit_actual_size_not_unread_input() {
 }
 
 #[test]
+fn json_text_copy_does_not_retain_original_owner_and_can_open_independently() {
+    let mut vm = machine("val unused = 0");
+    vm.heap.set_max_bytes(2_000_000);
+    let input: Arc<str> = format!("[{{\"n\":1.00}},\"{}\"]", "x".repeat(65_536)).into();
+    let source = Value::Heap(vm.heap.alloc(HeapObject::String(input.clone())).unwrap());
+    let r = invoke(&mut vm, ReaderOp::OfString, source).unwrap();
+    invoke(&mut vm, ReaderOp::BeginArray, r).unwrap();
+    invoke(&mut vm, ReaderOp::NextItem, r).unwrap();
+    let copy = invoke(&mut vm, ReaderOp::ReadJsonText, r).unwrap();
+    let Value::Heap(output) = copy else { panic!() };
+    let HeapObject::String(text) = vm.heap.get(output).unwrap() else {
+        panic!()
+    };
+    assert_eq!(&**text, "{\"n\":1.00}");
+    assert!(!Arc::ptr_eq(&input, text));
+    invoke(&mut vm, ReaderOp::Close, r).unwrap();
+    vm.heap.collect(std::iter::once(output));
+    assert_eq!(Arc::strong_count(&input), 1);
+    assert_eq!(vm.heap.host_resource_count(), 0);
+    assert_eq!(
+        vm.heap.live_bytes(),
+        std::mem::size_of::<HeapObject>() + "{\"n\":1.00}".len()
+    );
+    let detached = invoke(&mut vm, ReaderOp::OfString, copy).unwrap();
+    assert!(vm.heap.json_reader(detached).unwrap().input_bytes() < input.len());
+    invoke(&mut vm, ReaderOp::Finish, detached).unwrap();
+}
+
+#[test]
+fn json_text_copy_refusals_close_aliases_and_preserve_original_error() {
+    for mode in ["bytes", "objects", "work", "gc"] {
+        let mut vm = machine("val unused = 0");
+        vm.heap.set_max_bytes(1_000_000);
+        let source = Value::Heap(vm.heap.alloc(HeapObject::String("[1,2]".into())).unwrap());
+        vm.stack.push(source);
+        let r = invoke(&mut vm, ReaderOp::OfString, source).unwrap();
+        match mode {
+            "bytes" => vm
+                .heap
+                .set_max_bytes(vm.heap.live_bytes() + std::mem::size_of::<HeapObject>() + 4),
+            "objects" => vm.heap.set_max_objects(vm.heap.live_count()),
+            "work" => vm.heap.set_max_host_work(vm.heap.host_work_used() + 44),
+            "gc" => {
+                vm.heap.set_max_objects(0);
+                vm.gc_test_fault = Some(crate::heap::GcStage::Stack);
+            }
+            _ => unreachable!(),
+        }
+        let error = invoke(&mut vm, ReaderOp::ReadJsonText, r).unwrap_err();
+        let needle = match mode {
+            "bytes" => "memory limit exceeded",
+            "objects" => "heap limit exceeded",
+            "work" => "host work budget exceeded",
+            _ => "GC scratch allocation failed",
+        };
+        assert!(error.message.contains(needle), "{mode}: {error:?}");
+        assert_eq!(vm.heap.host_resource_count(), 0);
+        assert!(vm.heap.json_reader(r).is_err());
+        let used = vm.heap.memory_budget().unwrap().used();
+        let _ = invoke(&mut vm, ReaderOp::Close, r);
+        assert_eq!(vm.heap.memory_budget().unwrap().used(), used);
+    }
+}
+
+#[test]
+fn copied_json_text_survives_pressure_in_translated_callers_and_stack_fallback() {
+    let text = format!("[{}]", vec!["[1,2]"; 256].join(","));
+    let program = crate::test_support::compile_source_hermetic(&format!(
+        r#"
+import Std.JsonReader
+fun allocating r = let
+    fun loop () = if JsonReader.next_item r then let val _ = JsonReader.read_json_text r in loop () end else ()
+in loop () end
+fun caller r = let val _ = allocating r in r end
+val r = JsonReader.of_string "{text}"
+val _ = JsonReader.begin_array r
+val owner = caller r
+val _ = JsonReader.finish owner
+"#
+    ));
+    for _stack in [true, false] {
+        let mut vm = VM::new(program.clone());
+        #[cfg(feature = "register-vm")]
+        if _stack {
+            vm.register_code = Arc::new(RegisterCode::default());
+        } else {
+            let caller = vm
+                .protos
+                .iter()
+                .position(|p| p.name.as_deref() == Some("caller"))
+                .unwrap();
+            assert!(vm.register_code.is_register(caller));
+        }
+        vm.heap.set_max_objects(100);
+        vm.set_fuel(1_000_000_000);
+        vm.set_max_host_work(1_000_000_000);
+        vm.gc_test_trace = Some(Vec::new());
+        vm.run().unwrap();
+        assert!(!vm.gc_test_trace.as_ref().unwrap().is_empty());
+        assert_eq!(vm.heap.host_resource_count(), 0);
+    }
+}
+
+#[test]
 fn native_entries_are_appended_and_dispatch_only_through_the_vm() {
     let vm = machine("val unused = 0");
+    assert_eq!(
+        vm.builtins.by_name["json_reader_read_json_text"],
+        vm.builtins.by_name["json_reader_close"] + 1
+    );
     for (name, _) in entries() {
         let id = vm.builtins.by_name[*name];
         assert!(matches!(

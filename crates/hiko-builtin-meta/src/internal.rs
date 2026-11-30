@@ -95,6 +95,7 @@ const JSON_READER_SOURCE: &str = r#"structure BuiltinJsonReader = struct
   fun finish_array value = json_reader_finish_array value
   fun finish value = json_reader_finish value
   fun close value = json_reader_close value
+  fun read_json_text value = json_reader_read_json_text value
 end
 "#;
 

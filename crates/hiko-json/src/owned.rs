@@ -107,6 +107,12 @@ impl OwnedReader {
         let range = self.call(|c| c.number())?;
         Ok(&self.input[range])
     }
+    /// Consume/validate one value and lend its exact source JSON (not decoded).
+    /// Surrounding whitespace is excluded; EOF validation still requires finish.
+    pub fn read_json_text(&mut self) -> Result<&str> {
+        let range = self.call(|c| c.json_text())?;
+        Ok(&self.input[range])
+    }
     pub fn read_int(&mut self) -> Result<i64> {
         self.call(|c| c.integer())
     }
