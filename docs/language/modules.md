@@ -23,6 +23,16 @@ Not implemented:
 
 This is deliberate. Hiko currently treats modules as a **single top-level namespace layer**, not as a full recursive module language.
 
+## Imported nominal identity
+
+The approved [#258](https://github.com/vectorian-rs/hiko/issues/258) contract
+requires nominal type and effect identity to include the declaring source's
+owner, not just the structure/member spelling. Two packages' private `Box.t`
+types must coexist without becoming interchangeable. Repeated imports and
+owner-relative aliases of the same source must retain their original identity.
+This isolation work is in progress; matching source spellings are not proof of
+a shared native ABI or an established isolation guarantee.
+
 ## What The Current Model Is For
 
 A constructor can be re-exported with an explicit alias, for example

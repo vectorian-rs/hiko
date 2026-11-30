@@ -31,6 +31,20 @@ Properties:
   fetched over HTTP at install time, verified before use, cached for reuse
 - project (`Proj`) modules read mutable project source without package pins
 
+### Imported-source isolation contract
+
+The approved contract in [#258](https://github.com/vectorian-rs/hiko/issues/258)
+requires each named source, including `Proj` and extension modules, to see only
+its primitive/protected basis and explicit imports. Caller imports must not
+authorize a dependency; transitive imports must not become public exports.
+Cached imports must install the same public interface in each caller, and
+conflicting public import identities must be rejected rather than silently rebound.
+
+Implementation is in progress: the baseline regressions still demonstrate the
+ambient visibility and nominal-identity gaps. This is not yet a sandbox guarantee.
+Expression typing metadata is source-local: identical spans from different
+imported lexers must not choose one another's numeric bytecode instructions.
+
 ## HTTP-Backed Library Loading
 
 The library system should load named modules over HTTP.

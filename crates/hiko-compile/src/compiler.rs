@@ -1084,6 +1084,9 @@ struct CachedImportedProgram {
     base_dir: PathBuf,
     decls: Vec<Decl>,
     builtin_module: Option<&'static InternalBuiltinModule>,
+    /// Imported lexers currently reuse file_id 0, so spans alone are not
+    /// compilation-wide expression identities.
+    expr_types: HashMap<Span, Type>,
 }
 
 pub struct Compiler {
@@ -2617,11 +2620,18 @@ impl Compiler {
 
         // Use the same interner for import parsing so symbols are shared
         let import_interner = std::mem::take(&mut self.interner);
-        let program = Parser::with_interner(tokens, import_interner)
-            .parse_program()
-            .map_err(|e| {
-                CompileError::codegen(format!("parse error in '{display_name}': {}", e.message))
-            })?;
+        let mut parser = Parser::with_interner(tokens, import_interner);
+        let program = match parser.parse_program() {
+            Ok(program) => program,
+            Err(error) => {
+                self.interner = parser.into_interner();
+                self.infer_ctx.interner = self.interner.clone();
+                return Err(CompileError::codegen(format!(
+                    "parse error in '{display_name}': {}",
+                    error.message
+                )));
+            }
+        };
 
         // Compiler-owned modules alias raw builtins under their own member
         // names; those names must resolve to the builtins, not the members.
@@ -2658,6 +2668,7 @@ impl Compiler {
         // The module's declarations are top-level ones of their own, even
         // when a `use` inside `local` brings it in.
         let importer = self.infer_ctx.suspend_declaration();
+        let importer_expr_types = std::mem::take(&mut self.infer_ctx.expr_types);
         let result = if let Some(module) = builtin_module {
             // Only this embedded source may fill runtime type reservations.
             // User declarations and imports still use ordinary inference.
@@ -2667,6 +2678,7 @@ impl Compiler {
         } else {
             desugared.iter().try_for_each(|d| self.infer_decl_pass(d))
         };
+        let expr_types = std::mem::replace(&mut self.infer_ctx.expr_types, importer_expr_types);
         self.infer_ctx.resume_declaration(importer);
 
         self.importing_extension = old_extension;
@@ -2682,6 +2694,7 @@ impl Compiler {
                 base_dir: imported_base_dir,
                 decls: desugared,
                 builtin_module,
+                expr_types,
             },
         );
         Ok(())
@@ -2767,6 +2780,7 @@ impl Compiler {
             base_dir,
             decls,
             builtin_module,
+            expr_types,
         } = self.imported_programs.remove(&key).ok_or_else(|| {
             CompileError::codegen(format!("import not found during compilation: {key:?}"))
         })?;
@@ -2779,7 +2793,9 @@ impl Compiler {
         self.importing_extension = self.extension_of(&key);
         let old_builtin = self.compiling_builtin;
         self.compiling_builtin = builtin_module;
+        let importer_expr_types = std::mem::replace(&mut self.infer_ctx.expr_types, expr_types);
         let result = decls.iter().try_for_each(|decl| self.compile_decl(decl));
+        self.infer_ctx.expr_types = importer_expr_types;
         self.compiling_builtin = old_builtin;
         self.importing_extension = old_extension;
         self.source_owner = old_owner;
@@ -4137,6 +4153,83 @@ mod tests {
                 samples[samples.len() / 2]
             );
         }
+    }
+
+    #[test]
+    #[cfg(feature = "loader-embedded")]
+    fn imported_numeric_types_are_scoped_to_their_source() {
+        let sources = [
+            (
+                "Acme.I",
+                "structure I = struct fun twice (x : int  ) = x + x end",
+            ),
+            (
+                "Acme.F",
+                "structure F = struct fun twice (x : float) = x + x end",
+            ),
+            (
+                "Acme.W",
+                "structure W = struct fun twice (x : word ) = x + x end",
+            ),
+        ];
+        let operator_offset = sources[0].1.find("x + x").unwrap();
+        assert!(
+            sources
+                .iter()
+                .all(|(_, source)| source.find("x + x") == Some(operator_offset))
+        );
+        let modules = Box::leak(Box::new(sources.map(|(name, source)| EmbeddedModule {
+            import_name: name,
+            version: "0.1.0",
+            base_url: "https://example.com/Acme-v0.1.0",
+            dependencies: &[],
+            blake3: leak(blake3_hex(source.as_bytes())),
+            source,
+        })));
+        let embedded = Box::leak(Box::new(EmbeddedSources { modules }));
+        for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
+            let source = order.map(|i| format!("import {}\n", sources[i].0)).concat();
+            let (program, _) = Compiler::compile_embedded(
+                parse_program(&source),
+                ModuleLoaderOptions {
+                    embedded: Some(embedded),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let ops: Vec<_> = program
+                .functions
+                .iter()
+                .flat_map(|f| f.chunk.ops())
+                .collect();
+            for expected in [Op::AddInt, Op::AddFloat, Op::AddWord] {
+                assert_eq!(
+                    ops.iter().filter(|&&op| op == expected).count(),
+                    1,
+                    "{order:?}: {ops:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "loader-embedded")]
+    fn failed_import_parse_retains_the_shared_interner() {
+        let mut interner = StringInterner::new();
+        let marker = interner.intern("callerMarker");
+        let options = embedded("structure Greet = struct val importedMarker =", None);
+        let mut compiler = Compiler::new(PathBuf::new(), None, options, interner);
+        let import = compiler.resolve_named_import("Pkg.Greet").unwrap();
+        let error = compiler.infer_import_source(import).unwrap_err();
+        assert!(format!("{error:?}").contains("parse error"));
+        assert_eq!(compiler.interner.resolve(marker), "callerMarker");
+        assert_eq!(compiler.infer_ctx.interner.resolve(marker), "callerMarker");
+        let imported = compiler.interner.intern("importedMarker");
+        assert_eq!(
+            compiler.infer_ctx.interner.resolve(imported),
+            "importedMarker"
+        );
+        assert!(compiler.loading_imports.is_empty());
     }
 
     #[cfg(feature = "loader-embedded")]
