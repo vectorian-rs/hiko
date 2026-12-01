@@ -31,6 +31,20 @@ core builtin signatures, and a function:
   suspends, like `http_get`; otherwise it runs inline. The job gets no heap
   and returns a `SendableValue`, which is charged as I/O.
 
+### Compiler-visible native ownership
+
+`Extension::compile_surface` retains each native builtin and opaque type's
+extension owner in `ExtensionSurface::provenance`. A synthetic extension module
+gets only that proven owner's raw basis, plus its explicit imports. Ordinary
+library and project modules do not inherit the entry's linked native surface,
+and an imported extension module does not re-export its raw basis.
+
+Rust embedders constructing `ExtensionSurface` directly must supply
+`ExtensionProvenance` for native members used by their synthetic modules;
+incomplete or ambiguous ownership fails closed. The entry still has its
+configured host basis. Ownership never grants a runtime capability: the
+existing extension policy and current-process limits still apply.
+
 ## Turning one on
 
 A host links the extensions it supports. The CLI links them with cargo

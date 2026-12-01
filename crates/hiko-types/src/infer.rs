@@ -8,6 +8,9 @@ use hiko_syntax::span::Span;
 use crate::exhaustive::{self, TypeInfo};
 use crate::ty::{Scheme, Type};
 
+mod interface;
+pub use interface::SourceInterface;
+
 // ── Errors ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -56,6 +59,16 @@ pub struct SourceNames {
     constructor_tags: HashMap<String, u16>,
     constructor_aliases: HashMap<String, String>,
     effect_sigs: HashMap<String, (Type, Type)>,
+    /// Source-local declaration identity: a later private effect with the
+    /// same spelling must not replace the public declaration's interface.
+    effect_declarations: HashMap<Span, (Type, Type)>,
+    source_id: Option<u64>,
+    canonical_option: bool,
+    type_identities: HashMap<String, String>,
+    value_origins: HashMap<String, u64>,
+    type_origins: HashMap<String, u64>,
+    effect_origins: HashMap<String, u64>,
+    basis_values: HashSet<String>,
 }
 
 impl Default for SourceNames {
@@ -74,6 +87,14 @@ impl Default for SourceNames {
             constructor_tags: HashMap::new(),
             constructor_aliases: HashMap::new(),
             effect_sigs: HashMap::new(),
+            effect_declarations: HashMap::new(),
+            source_id: None,
+            canonical_option: false,
+            type_identities: HashMap::new(),
+            value_origins: HashMap::new(),
+            type_origins: HashMap::new(),
+            effect_origins: HashMap::new(),
+            basis_values: HashSet::new(),
         }
     }
 }
@@ -114,6 +135,7 @@ pub struct InferCtx {
 
 /// Default cumulative work limit for one compilation: inference/type-copy
 /// nodes, pattern/matrix visits and slots, and copied names/labels' bytes.
+/// Source-interface copies in inference and codegen use this same budget.
 /// Refused reservations do not increment the counter; exhaustion is sticky.
 /// Type sizes can grow exponentially in program size
 /// (`val x1 = (x0, x0) val x2 = (x1, x1) ...`), so without a bound a small
@@ -285,8 +307,8 @@ impl<'a> BuiltinTypeParser<'a> {
                 ty = Type::pid(ty);
             } else if self.consume_word("BuiltinFiber.await_result") {
                 ty = Type::App("BuiltinFiber.await_result".into(), vec![ty]);
-            } else if self.consume_word("Option.option") {
-                ty = Type::App("Option.option".into(), vec![ty]);
+            } else if self.consume_word(hiko_builtin_meta::OPTION_ABI.type_name) {
+                ty = Type::App(hiko_builtin_meta::OPTION_ABI.type_key.into(), vec![ty]);
             } else {
                 break;
             }
@@ -437,6 +459,7 @@ impl InferCtx {
             .parse_builtin_scheme(sig)
             .map_err(|err| format!("invalid type for extension builtin '{name}': {err}"))?;
         self.bind(name.to_string(), scheme);
+        self.names.basis_values.insert(name.to_string());
         Ok(())
     }
 
@@ -941,6 +964,10 @@ impl InferCtx {
     }
 
     fn bind(&mut self, name: String, scheme: Scheme) {
+        if self.names.scopes.len() == 1 {
+            self.names.value_origins.remove(&name);
+            self.names.basis_values.remove(&name);
+        }
         self.names.scopes.last_mut().unwrap().insert(name, scheme);
     }
 
@@ -1223,6 +1250,15 @@ impl InferCtx {
                 self.lower_levels(&arg_type, NEVER_GENERALIZED);
                 let result_id = self.fresh_id();
                 self.levels[result_id as usize] = NEVER_GENERALIZED;
+                let context = WorkContext {
+                    construct: WorkConstruct::Inference,
+                    span: decl.span,
+                };
+                let declared_arg = self.copy_type(&arg_type, context)?;
+                self.names
+                    .effect_declarations
+                    .insert(decl.span, (declared_arg, Type::Var(result_id)));
+                self.names.effect_origins.remove(&name);
                 self.names
                     .effect_sigs
                     .insert(name, (arg_type, Type::Var(result_id)));
@@ -1374,6 +1410,16 @@ impl InferCtx {
         let dt_name = self.interner.resolve(dt.name).to_string();
         self.check_new_type_name(&dt_name, dt.span)?;
         let arity = dt.tyvars.len();
+        let identity =
+            if self.names.canonical_option && dt_name == hiko_builtin_meta::OPTION_ABI.type_name {
+                self.validate_option_layout(dt)?;
+                hiko_builtin_meta::OPTION_ABI.type_key.to_string()
+            } else {
+                self.names.identity(&dt_name)
+            };
+        self.names
+            .type_identities
+            .insert(dt_name.clone(), identity.clone());
         self.names.type_arities.insert(dt_name.clone(), arity);
 
         // Create type variables for the parameters
@@ -1385,10 +1431,10 @@ impl InferCtx {
 
         // The result type: T 'a 'b ...
         let result_ty = if arity == 0 {
-            Type::Con(dt_name.clone())
+            Type::Con(identity.clone())
         } else {
             Type::App(
-                dt_name.clone(),
+                identity.clone(),
                 param_vars.iter().map(|(_, v)| Type::Var(*v)).collect(),
             )
         };
@@ -1431,12 +1477,19 @@ impl InferCtx {
             .enumerate()
             .map(|(i, c)| {
                 let c_name = self.interner.resolve(c.name).to_string();
+                let canonical = self.names.identity(&c_name);
                 self.names.constructor_tags.insert(c_name.clone(), i as u16);
+                self.names
+                    .constructor_tags
+                    .insert(canonical.clone(), i as u16);
+                self.names
+                    .constructor_aliases
+                    .insert(c_name, canonical.clone());
                 let arity = if c.payload.is_some() { 1 } else { 0 };
-                (c_name, arity)
+                (canonical, arity)
             })
             .collect();
-        self.datatype_constructors.insert(dt_name, con_info);
+        self.datatype_constructors.insert(identity, con_info);
         Ok(())
     }
 
@@ -1461,6 +1514,10 @@ impl InferCtx {
     fn register_abstract_type(&mut self, dt: &AbstractTypeDecl) -> Result<(), TypeError> {
         let name = self.interner.resolve(dt.name).to_string();
         self.check_new_type_name(&name, dt.span)?;
+        let identity = self.names.identity(&name);
+        self.names
+            .type_identities
+            .insert(name.clone(), identity.clone());
 
         if let Some(implementation) = dt.implementation {
             let impl_name = self.interner.resolve(implementation).to_string();
@@ -1479,7 +1536,7 @@ impl InferCtx {
                     dt.span,
                 ));
             }
-            self.names.abstract_impls.insert(name.clone(), impl_name);
+            self.names.abstract_impls.insert(identity, impl_name);
         }
 
         self.names.type_arities.insert(name, dt.tyvars.len());
@@ -1615,10 +1672,17 @@ impl InferCtx {
     ) -> Type {
         if let Some((params, row, body)) = self.alias_definition(name, span) {
             self.instantiate_alias(&body, &params, row, &args, ann, span)
-        } else if args.is_empty() {
-            Type::Con(name.to_string())
         } else {
-            Type::App(name.to_string(), args)
+            let canonical = self
+                .names
+                .type_identities
+                .get(name)
+                .map_or(name, String::as_str);
+            if args.is_empty() {
+                Type::Con(canonical.to_string())
+            } else {
+                Type::App(canonical.to_string(), args)
+            }
         }
     }
 
@@ -2154,7 +2218,13 @@ impl InferCtx {
                 // Check type constructors (0-arg)
                 if let Some(&arity) = self.names.type_arities.get(name) {
                     if arity == 0 {
-                        return Ok(Type::Con(name.to_string()));
+                        return Ok(Type::Con(
+                            self.names
+                                .type_identities
+                                .get(name)
+                                .map_or(name, String::as_str)
+                                .to_string(),
+                        ));
                     }
                     if name == "pid" {
                         return Err(self.err(
@@ -2220,7 +2290,13 @@ impl InferCtx {
                             ty_expr.span,
                         ));
                     }
-                    return Ok(Type::App(name, resolved_args));
+                    let canonical = self
+                        .names
+                        .type_identities
+                        .get(&name)
+                        .cloned()
+                        .unwrap_or(name);
+                    return Ok(Type::App(canonical, resolved_args));
                 }
                 Err(self.err(&format!("unknown type constructor: {name}"), ty_expr.span))
             }

@@ -25,13 +25,20 @@ This is deliberate. Hiko currently treats modules as a **single top-level namesp
 
 ## Imported nominal identity
 
-The approved [#258](https://github.com/vectorian-rs/hiko/issues/258) contract
-requires nominal type and effect identity to include the declaring source's
-owner, not just the structure/member spelling. Two packages' private `Box.t`
-types must coexist without becoming interchangeable. Repeated imports and
-owner-relative aliases of the same source must retain their original identity.
-This isolation work is in progress; matching source spellings are not proof of
-a shared native ABI or an established isolation guarantee.
+Imported nominal types, effect tags and binding storage belong to their
+resolved owner/source/declaration, not just their structure/member spelling.
+Two packages' private `Box.t` types coexist without becoming interchangeable.
+Repeated imports, diamonds and `Proj`/published-name aliases of the same source
+reuse its identity and initialization. Diagnostics retain source spellings;
+private compiler IDs are not source-level names.
+
+Native signatures returning `Option.option` use a compiler-owned ABI identity.
+Only the catalog-resolved `Std.Option`, after validation of its one parameter
+and `None` tag 0 / `Some` tag 1 with that parameter as payload, gets this identity.
+An unrelated source defining `Option.option` does not. Import `Std.Option`
+explicitly to name or pattern-match its constructors; native signatures do not
+implicitly import it. Its existing source, public API and representation stay
+unchanged, and it receives no raw-builtin privilege.
 
 ## What The Current Model Is For
 

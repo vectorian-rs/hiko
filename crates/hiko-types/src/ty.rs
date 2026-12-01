@@ -139,7 +139,12 @@ impl Type {
     }
 
     fn display_name(name: &str) -> &str {
-        Type::primitive_surface_name(name).unwrap_or(name)
+        let surface = if name.starts_with('$') {
+            name.split_once(':').map_or(name, |(_, surface)| surface)
+        } else {
+            name
+        };
+        Type::primitive_surface_name(surface).unwrap_or(surface)
     }
 
     fn collect_free_vars(&self, vars: &mut Vec<u32>, seen: &mut HashSet<u32>) {

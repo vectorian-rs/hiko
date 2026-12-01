@@ -15,7 +15,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use hiko_builtin_meta::BuiltinTypeSignature;
-use hiko_compile::compiler::{ExtensionRequires, ExtensionSurface};
+use hiko_compile::compiler::{ExtensionProvenance, ExtensionRequires, ExtensionSurface};
 
 use crate::heap::Heap;
 use crate::sendable::SendableValue;
@@ -126,6 +126,15 @@ impl Extension {
                     .map(|builtin| (builtin.name, builtin.signature)),
             );
             surface.modules.extend_from_slice(extension.modules);
+            surface.provenance.push(ExtensionProvenance {
+                extension: extension.name,
+                types: extension.types.to_vec(),
+                builtins: extension
+                    .builtins
+                    .iter()
+                    .map(|builtin| builtin.name)
+                    .collect(),
+            });
             surface.requires.push(ExtensionRequires {
                 extension: extension.name,
                 modules: extension.modules,

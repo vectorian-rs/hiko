@@ -382,7 +382,7 @@ impl Heap {
             Output::Text(s) => Value::Heap(self.alloc_charged(HeapObject::String(s.into()), bytes)),
             Output::Field(None) => Value::Heap(self.alloc_charged(
                 HeapObject::Data {
-                    tag: 0,
+                    tag: hiko_builtin_meta::OPTION_ABI.none_tag,
                     fields: Fields::new(),
                 },
                 base,
@@ -392,7 +392,7 @@ impl Heap {
                     Value::Heap(self.alloc_charged(HeapObject::String(s.into()), base + s.len()));
                 Value::Heap(self.alloc_charged(
                     HeapObject::Data {
-                        tag: 1,
+                        tag: hiko_builtin_meta::OPTION_ABI.some_tag,
                         fields: smallvec::smallvec![string],
                     },
                     base,

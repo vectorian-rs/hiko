@@ -1,5 +1,6 @@
 (* Tests for Std-v0.1.0/modules/Fiber.hml *)
 import Std.Fiber
+import Std.Result (Ok, Err)
 import Std.Stdio
 import Std.System
 import Std.Testing

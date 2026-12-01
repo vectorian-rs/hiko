@@ -15,7 +15,7 @@ use hiko_syntax::lexer::Lexer;
 use hiko_syntax::parser::Parser;
 use hiko_syntax::span::Span;
 use hiko_syntax::token::{Token, TokenKind};
-use hiko_types::infer::{InferCtx, TypeError};
+use hiko_types::infer::{InferCtx, SourceInterface, SourceNames, TypeError};
 use hiko_types::ty::Type;
 use serde::Deserialize;
 
@@ -58,6 +58,16 @@ pub struct ExtensionSurface {
     pub modules: Vec<(&'static str, &'static str)>,
     /// Library modules that extension modules import, per extension.
     pub requires: Vec<ExtensionRequires>,
+    /// Explicit native member ownership, supplied by the registering host.
+    /// Missing ownership never grants a synthetic module the ambient basis.
+    pub provenance: Vec<ExtensionProvenance>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExtensionProvenance {
+    pub extension: &'static str,
+    pub types: Vec<&'static str>,
+    pub builtins: Vec<&'static str>,
 }
 
 /// The library modules, such as `Std.Result`, that one extension's modules
@@ -853,7 +863,7 @@ impl FuncCtx {
 /// A top-level function whose tuple parameter is passed as separate
 /// arguments: `flat` has one parameter per component, `wrapper` takes the
 /// tuple and calls `flat`.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct FlatEntry {
     wrapper: u16,
     flat: u16,
@@ -1087,6 +1097,33 @@ struct CachedImportedProgram {
     /// Imported lexers currently reuse file_id 0, so spans alone are not
     /// compilation-wide expression identities.
     expr_types: HashMap<Span, Type>,
+    source_id: u64,
+    interface: Arc<SourceInterface>,
+    codegen_interface: Option<Arc<CodegenInterface>>,
+}
+
+/// Lookup aliases only. Slot/proto/tag arenas and pinned roots stay shared.
+#[derive(Default)]
+struct CodegenNames {
+    source_id: Option<u64>,
+    bindings: HashMap<String, String>,
+    versions: HashMap<String, usize>,
+    protos: HashMap<String, u16>,
+    flat_protos: HashMap<String, FlatEntry>,
+    constructors: HashMap<String, u16>,
+    arities: HashMap<String, u8>,
+    effects: HashMap<String, u16>,
+    effect_declarations: HashMap<Span, u16>,
+}
+
+#[derive(Debug, Default)]
+struct CodegenInterface {
+    bindings: HashMap<String, String>,
+    protos: HashMap<String, u16>,
+    flat_protos: HashMap<String, FlatEntry>,
+    constructors: HashMap<String, u16>,
+    arities: HashMap<String, u8>,
+    effects: HashMap<String, u16>,
 }
 
 pub struct Compiler {
@@ -1096,7 +1133,11 @@ pub struct Compiler {
     constructor_arities: HashMap<String, u8>,
     /// Effect name -> tag for effect handler dispatch.
     effect_tags: HashMap<String, u16>,
-    next_effect_tag: u16,
+    effect_declarations: HashMap<Span, u16>,
+    next_effect_tag: usize,
+    effect_metadata: Vec<crate::chunk::EffectMeta>,
+    next_source_id: u64,
+    codegen_source_id: Option<u64>,
     /// Base directory for resolving relative local file includes via `use`.
     base_dir: PathBuf,
     /// Provenance of the source being inferred or compiled, including cached ASTs.
@@ -1114,11 +1155,8 @@ pub struct Compiler {
     importing_extension: Option<(ExtensionRequires, &'static str)>,
     /// Trusted source currently being compiled; its private names bypass user bindings.
     compiling_builtin: Option<&'static InternalBuiltinModule>,
-    /// Imports whose type inference is complete.
-    inferred_imports: HashSet<ImportKey>,
-    /// Imports whose codegen is complete.
-    compiled_imports: HashSet<ImportKey>,
-    /// Cached desugared programs for imported modules (used between passes).
+    /// Successful inference records, retained through codegen. A codegen
+    /// interface is installed only after that source compiled successfully.
     imported_programs: HashMap<ImportKey, CachedImportedProgram>,
     /// Named module lockfile loaded lazily from the entry program's project root.
     #[cfg_attr(not(feature = "loader-integrity-blake3"), allow(dead_code))]
@@ -1291,15 +1329,17 @@ impl Compiler {
             constructor_tags: HashMap::new(),
             constructor_arities: HashMap::new(),
             effect_tags: HashMap::new(),
+            effect_declarations: HashMap::new(),
             next_effect_tag: 0,
+            effect_metadata: Vec::new(),
+            next_source_id: 1,
+            codegen_source_id: None,
             base_dir,
             source_owner,
             entry_file,
             loading_imports: HashSet::new(),
             importing_extension: None,
             compiling_builtin: None,
-            inferred_imports: HashSet::new(),
-            compiled_imports: HashSet::new(),
             imported_programs: HashMap::new(),
             import_lockfile: None,
             import_lockfile_path: None,
@@ -1318,6 +1358,8 @@ impl Compiler {
             interner,
         };
         c.infer_ctx.interner = c.interner.clone();
+        c.infer_ctx
+            .swap_source_names(&mut SourceNames::for_source(Some(0), false));
         c
     }
 
@@ -1368,17 +1410,23 @@ impl Compiler {
         c.emit(Op::Halt);
         let main = c.func_stack.pop().unwrap();
         let warnings = c.infer_ctx.warnings;
+        let visible_effect_tags: HashSet<_> = c.effect_tags.values().copied().collect();
+        let effects = c
+            .effect_tags
+            .into_iter()
+            .map(|(name, tag)| crate::chunk::EffectMeta { name, tag })
+            .chain(
+                c.effect_metadata
+                    .into_iter()
+                    .filter(|meta| !visible_effect_tags.contains(&meta.tag)),
+            )
+            .collect::<Vec<_>>();
         Ok((
             CompiledProgram {
                 main: Arc::new(main.chunk),
                 main_n_locals: checked_u16(main.max_locals, "local slots")?,
                 functions: Arc::<[FunctionProto]>::from(c.functions),
-                effects: Arc::<[crate::chunk::EffectMeta]>::from(
-                    c.effect_tags
-                        .into_iter()
-                        .map(|(name, tag)| crate::chunk::EffectMeta { name, tag })
-                        .collect::<Vec<_>>(),
-                ),
+                effects: Arc::from(effects),
                 globals: Arc::from(c.global_names),
             },
             warnings,
@@ -1667,10 +1715,14 @@ impl Compiler {
             });
         let version = *next;
         *next += 1;
+        let storage = match self.codegen_source_id {
+            Some(id) => format!("$source{id}:{name}"),
+            None => name.to_string(),
+        };
         let global = if version > 0 {
-            format!("{name}${version}")
+            format!("{storage}${version}")
         } else {
-            name.to_string()
+            storage
         };
         if let Some(previous) = self
             .global_bindings
@@ -1703,6 +1755,11 @@ impl Compiler {
 
     /// Slot of the global that `name` refers to here, assigned on first use.
     fn global_slot(&mut self, name: &str) -> Result<u16, CompileError> {
+        if !self.global_bindings.contains_key(name) && !self.is_authorized_raw_builtin(name) {
+            return Err(CompileError::codegen(format!(
+                "unbound codegen binding '{name}'"
+            )));
+        }
         let global = self.global_name(name);
         if let Some(&slot) = self.global_slots.get(global) {
             return Ok(slot);
@@ -1861,20 +1918,23 @@ impl Compiler {
         match &decl.kind {
             DeclKind::Val(pat, expr) => {
                 self.compile_expr(expr)?;
-                if let (PatKind::Constructor(alias, None), ExprKind::Constructor(_)) =
+                if let (PatKind::Constructor(alias, None), ExprKind::Constructor(target)) =
                     (&pat.kind, &expr.kind)
                 {
                     let name = self.interner.resolve(*alias).to_string();
-                    let tag = self.infer_ctx.constructor_tag(&name).ok_or_else(|| {
+                    let target = self.interner.resolve(*target);
+                    let tag = self.constructor_tags.get(target).copied().ok_or_else(|| {
                         CompileError::codegen(format!("missing constructor alias: {name}"))
                     })?;
-                    self.constructor_tags.insert(name.clone(), tag);
                     let arity = self
-                        .infer_ctx
-                        .constructor_scheme(&name)
-                        .is_some_and(|scheme| matches!(scheme.ty, Type::Arrow(..)));
-                    self.constructor_arities
-                        .insert(name.clone(), u8::from(arity));
+                        .constructor_arities
+                        .get(target)
+                        .copied()
+                        .ok_or_else(|| {
+                            CompileError::codegen(format!("missing constructor arity: {target}"))
+                        })?;
+                    self.constructor_tags.insert(name.clone(), tag);
+                    self.constructor_arities.insert(name.clone(), arity);
                     return self.bind_name(&name);
                 }
                 self.compile_binding_pattern(pat)
@@ -2007,15 +2067,22 @@ impl Compiler {
             }
             DeclKind::Effect(sym, _) => {
                 let name = self.interner.resolve(*sym).to_string();
-                let tag = self.next_effect_tag;
+                let tag = checked_u16(self.next_effect_tag, "effects")?;
                 self.next_effect_tag += 1;
+                self.effect_metadata.push(crate::chunk::EffectMeta {
+                    name: name.clone(),
+                    tag,
+                });
+                self.effect_declarations.insert(decl.span, tag);
                 self.effect_tags.insert(name, tag);
                 Ok(())
             }
-            DeclKind::Import(name) => self.compile_named_import(*name),
-            DeclKind::ImportWithNames(name, names) => {
-                self.compile_named_import_with_names(*name, names)
-            }
+            DeclKind::Import(name) => self
+                .compile_named_import(*name)
+                .map_err(|error| Self::import_error_at(error, decl.span)),
+            DeclKind::ImportWithNames(name, names) => self
+                .compile_named_import_with_names(*name, names)
+                .map_err(|error| Self::import_error_at(error, decl.span)),
             DeclKind::Signature(_) => {
                 unreachable!("signatures must be removed before codegen")
             }
@@ -2538,10 +2605,12 @@ impl Compiler {
     /// Pass 1: type-check a single declaration (handles `use` recursively)
     fn infer_decl_pass(&mut self, decl: &Decl) -> Result<(), CompileError> {
         match &decl.kind {
-            DeclKind::Import(name) => self.infer_named_import(*name),
-            DeclKind::ImportWithNames(name, names) => {
-                self.infer_named_import_with_names(*name, names)
-            }
+            DeclKind::Import(name) => self
+                .infer_named_import(*name)
+                .map_err(|error| Self::import_error_at(error, decl.span)),
+            DeclKind::ImportWithNames(name, names) => self
+                .infer_named_import_with_names(*name, names)
+                .map_err(|error| Self::import_error_at(error, decl.span)),
             DeclKind::Signature(_) => {
                 unreachable!("signatures must be removed before inference pass")
             }
@@ -2573,6 +2642,16 @@ impl Compiler {
         }
     }
 
+    fn import_error_at(error: CompileError, span: Span) -> CompileError {
+        match error {
+            CompileError::Type(mut error) if error.span == Span::dummy() => {
+                error.span = span;
+                CompileError::Type(error)
+            }
+            error => error,
+        }
+    }
+
     /// The extension whose module `key` is, with that module's name.
     fn extension_of(&self, key: &ImportKey) -> Option<(ExtensionRequires, &'static str)> {
         match &key.source {
@@ -2583,6 +2662,192 @@ impl Compiler {
                 .map(|requires| (requires, *name)),
             _ => None,
         }
+    }
+
+    fn install_inferred_import(&mut self, key: &ImportKey) -> Result<(), CompileError> {
+        let interface = self
+            .imported_programs
+            .get(key)
+            .ok_or_else(|| CompileError::codegen("missing inferred import interface"))?
+            .interface
+            .clone();
+        self.infer_ctx
+            .install_source_interface(&interface, Span::dummy())?;
+        Ok(())
+    }
+
+    fn install_extension_basis(&mut self) -> Result<(), CompileError> {
+        let Some((requires, _)) = self.importing_extension else {
+            return Ok(());
+        };
+        for provenance in &self.loader_options.extensions.provenance {
+            if provenance.extension != requires.extension {
+                continue;
+            }
+            for name in &provenance.types {
+                if self
+                    .loader_options
+                    .extensions
+                    .provenance
+                    .iter()
+                    .filter(|owner| owner.types.contains(name))
+                    .count()
+                    != 1
+                {
+                    return Err(CompileError::codegen(format!(
+                        "ambiguous extension-owned type '{name}'"
+                    )));
+                }
+                if !self.loader_options.extensions.types.contains(name) {
+                    return Err(CompileError::codegen(format!(
+                        "unknown extension-owned type '{name}'"
+                    )));
+                }
+                self.infer_ctx
+                    .add_opaque_type(name)
+                    .map_err(CompileError::codegen)?;
+            }
+            for name in &provenance.builtins {
+                if self
+                    .loader_options
+                    .extensions
+                    .provenance
+                    .iter()
+                    .filter(|owner| owner.builtins.contains(name))
+                    .count()
+                    != 1
+                {
+                    return Err(CompileError::codegen(format!(
+                        "ambiguous extension-owned builtin '{name}'"
+                    )));
+                }
+                let (_, signature) = self
+                    .loader_options
+                    .extensions
+                    .builtins
+                    .iter()
+                    .find(|(member, _)| member == name)
+                    .ok_or_else(|| {
+                        CompileError::codegen(format!("unknown extension-owned builtin '{name}'"))
+                    })?;
+                self.infer_ctx
+                    .bind_extension_builtin(name, *signature)
+                    .map_err(CompileError::codegen)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn is_authorized_raw_builtin(&self, name: &str) -> bool {
+        if self.is_private_builtin(name) {
+            return true;
+        }
+        if self.codegen_source_id.is_none() {
+            return self.loader_options.extensions.has_builtin(name);
+        }
+        self.importing_extension.is_some_and(|(requires, _)| {
+            self.loader_options
+                .extensions
+                .provenance
+                .iter()
+                .any(|owner| {
+                    owner.extension == requires.extension && owner.builtins.contains(&name)
+                })
+        })
+    }
+
+    fn swap_codegen_names(&mut self, names: &mut CodegenNames) {
+        std::mem::swap(&mut self.codegen_source_id, &mut names.source_id);
+        std::mem::swap(&mut self.global_bindings, &mut names.bindings);
+        std::mem::swap(&mut self.global_versions, &mut names.versions);
+        std::mem::swap(&mut self.global_protos, &mut names.protos);
+        std::mem::swap(&mut self.global_flat_protos, &mut names.flat_protos);
+        std::mem::swap(&mut self.constructor_tags, &mut names.constructors);
+        std::mem::swap(&mut self.constructor_arities, &mut names.arities);
+        std::mem::swap(&mut self.effect_tags, &mut names.effects);
+        std::mem::swap(
+            &mut self.effect_declarations,
+            &mut names.effect_declarations,
+        );
+    }
+
+    fn export_codegen_interface(
+        &mut self,
+        interface: &SourceInterface,
+    ) -> Result<CodegenInterface, CompileError> {
+        let mut exported = CodegenInterface::default();
+        for name in interface.value_names() {
+            let storage = self
+                .global_bindings
+                .get(name)
+                .ok_or_else(|| CompileError::codegen(format!("missing codegen export '{name}'")))?;
+            self.infer_ctx
+                .charge_interface_work(8 * (1 + name.len() + storage.len()), Span::dummy())?;
+            // A cached interface may be installed in a later source. Its
+            // storage cannot be recycled by a caller shadowing this alias.
+            if let Some(&slot) = self.global_slots.get(storage) {
+                self.pinned_global_slots.insert(slot);
+            }
+            exported.bindings.insert(name.to_string(), storage.clone());
+            if let Some(&proto) = self.global_protos.get(name) {
+                exported.protos.insert(name.to_string(), proto);
+            }
+            if let Some(&flat) = self.global_flat_protos.get(name) {
+                exported.flat_protos.insert(name.to_string(), flat);
+            }
+            if let Some(&tag) = self.constructor_tags.get(name) {
+                exported.constructors.insert(name.to_string(), tag);
+            }
+            if let Some(&arity) = self.constructor_arities.get(name) {
+                exported.arities.insert(name.to_string(), arity);
+            }
+        }
+        for (name, declaration_span) in interface.effect_declarations() {
+            let tag = self
+                .effect_declarations
+                .get(&declaration_span)
+                .ok_or_else(|| CompileError::codegen(format!("missing codegen effect '{name}'")))?;
+            self.infer_ctx
+                .charge_interface_work(1 + name.len(), Span::dummy())?;
+            exported.effects.insert(name.to_string(), *tag);
+        }
+        Ok(exported)
+    }
+
+    fn install_codegen_interface(
+        &mut self,
+        interface: &CodegenInterface,
+    ) -> Result<(), CompileError> {
+        // Reserve the complete installation before publishing any aliases.
+        for (name, storage) in &interface.bindings {
+            self.infer_ctx
+                .charge_interface_work(8 * (1 + name.len() + storage.len()), Span::dummy())?;
+        }
+        for name in interface.effects.keys() {
+            self.infer_ctx
+                .charge_interface_work(1 + name.len(), Span::dummy())?;
+        }
+        for (name, storage) in &interface.bindings {
+            self.global_bindings.insert(name.clone(), storage.clone());
+            self.global_protos.remove(name);
+            self.global_flat_protos.remove(name);
+            if let Some(&proto) = interface.protos.get(name) {
+                self.global_protos.insert(name.clone(), proto);
+            }
+            if let Some(&flat) = interface.flat_protos.get(name) {
+                self.global_flat_protos.insert(name.clone(), flat);
+            }
+            if let Some(&tag) = interface.constructors.get(name) {
+                self.constructor_tags.insert(name.clone(), tag);
+            }
+            if let Some(&arity) = interface.arities.get(name) {
+                self.constructor_arities.insert(name.clone(), arity);
+            }
+        }
+        for (name, &tag) in &interface.effects {
+            self.effect_tags.insert(name.clone(), tag);
+        }
+        Ok(())
     }
 
     /// Pass 1 for imported source: load, parse, desugar, infer, and cache.
@@ -2600,9 +2865,9 @@ impl Compiler {
             )));
         }
 
-        let already_inferred = self.inferred_imports.contains(&key);
+        let already_inferred = self.imported_programs.contains_key(&key);
         if already_inferred && !is_remote {
-            return Ok(());
+            return self.install_inferred_import(&key);
         }
 
         let (source, imported_base_dir) = import.load_source()?;
@@ -2615,7 +2880,7 @@ impl Compiler {
             return Err(remote_use_refused(path));
         }
         if already_inferred {
-            return Ok(());
+            return self.install_inferred_import(&key);
         }
 
         // Use the same interner for import parsing so symbols are shared
@@ -2667,27 +2932,55 @@ impl Compiler {
 
         // The module's declarations are top-level ones of their own, even
         // when a `use` inside `local` brings it in.
+        let source_id = self.next_source_id;
+        self.next_source_id += 1;
+        let canonical_option = is_remote
+            && display_name == hiko_builtin_meta::OPTION_ABI.module
+            && key
+                .owner
+                .as_ref()
+                .and_then(PackageOwner::locked_identity)
+                .is_some_and(|(name, _, _)| name == "Std");
+        let mut importer_names = SourceNames::for_source(
+            if builtin_module.is_some() {
+                None
+            } else {
+                Some(source_id)
+            },
+            canonical_option,
+        );
+        self.infer_ctx.swap_source_names(&mut importer_names);
         let importer = self.infer_ctx.suspend_declaration();
         let importer_expr_types = std::mem::take(&mut self.infer_ctx.expr_types);
-        let result = if let Some(module) = builtin_module {
-            // Only this embedded source may fill runtime type reservations.
-            // User declarations and imports still use ordinary inference.
-            self.infer_ctx
-                .infer_builtin_module(module, &desugared)
-                .map_err(CompileError::from)
-        } else {
-            desugared.iter().try_for_each(|d| self.infer_decl_pass(d))
-        };
+        let result = self
+            .install_extension_basis()
+            .and_then(|()| {
+                if let Some(module) = builtin_module {
+                    // Only this embedded source may fill runtime type reservations.
+                    // User declarations and imports still use ordinary inference.
+                    self.infer_ctx
+                        .infer_builtin_module(module, &desugared)
+                        .map_err(CompileError::from)
+                } else {
+                    desugared.iter().try_for_each(|d| self.infer_decl_pass(d))
+                }
+            })
+            .and_then(|()| {
+                self.infer_ctx
+                    .export_source_interface(source_id, &desugared)
+                    .map(Arc::new)
+                    .map_err(CompileError::from)
+            });
         let expr_types = std::mem::replace(&mut self.infer_ctx.expr_types, importer_expr_types);
         self.infer_ctx.resume_declaration(importer);
+        self.infer_ctx.swap_source_names(&mut importer_names);
 
         self.importing_extension = old_extension;
         self.source_owner = old_owner;
         self.base_dir = old_base;
         self.loading_imports.remove(&key);
 
-        result?;
-        self.inferred_imports.insert(key.clone());
+        let interface = result?;
         self.imported_programs.insert(
             key,
             CachedImportedProgram {
@@ -2695,9 +2988,12 @@ impl Compiler {
                 decls: desugared,
                 builtin_module,
                 expr_types,
+                source_id,
+                interface,
+                codegen_interface: None,
             },
         );
-        Ok(())
+        self.install_inferred_import(&import.key())
     }
 
     fn infer_named_import(&mut self, module_name: Symbol) -> Result<(), CompileError> {
@@ -2745,17 +3041,6 @@ impl Compiler {
                 self.infer_ctx
                     .bind_constructor_alias(&name, &qualified)
                     .map_err(CompileError::codegen)?;
-                // Also register in the compiler's constructor tag/arity maps
-                // so codegen can resolve the aliased name.
-                // Use infer_ctx's tags since compile_datatype hasn't run yet.
-                if let Some(tag) = self.infer_ctx.constructor_tag(&qualified) {
-                    self.constructor_tags.insert(name.clone(), tag);
-                }
-                // Arity: 1 if the constructor has a payload, 0 otherwise
-                if let Some(scheme) = self.infer_ctx.constructor_scheme(&qualified) {
-                    let arity = matches!(&scheme.ty, Type::Arrow(..)) as u8;
-                    self.constructor_arities.insert(name.clone(), arity);
-                }
             } else if self.infer_ctx.has_value(&qualified) {
                 self.infer_ctx
                     .bind_value_alias(&name, &qualified)
@@ -2766,43 +3051,63 @@ impl Compiler {
                     module_name_str, name
                 )));
             }
+            self.infer_ctx.mark_import_alias(&name, &qualified);
         }
         Ok(())
     }
 
-    /// Pass 2 for imported source: compile from cached desugared AST.
+    /// Pass 2: initialize each source once, then install its public storage
+    /// aliases in every caller, including dependency/diamond cache hits.
     fn compile_import_source(&mut self, key: ImportKey) -> Result<(), CompileError> {
-        if self.compiled_imports.contains(&key) {
-            return Ok(());
+        if let Some(interface) = self
+            .imported_programs
+            .get(&key)
+            .and_then(|cached| cached.codegen_interface.clone())
+        {
+            return self.install_codegen_interface(&interface);
         }
-
-        let CachedImportedProgram {
-            base_dir,
-            decls,
-            builtin_module,
-            expr_types,
-        } = self.imported_programs.remove(&key).ok_or_else(|| {
+        let mut cached = self.imported_programs.remove(&key).ok_or_else(|| {
             CompileError::codegen(format!("import not found during compilation: {key:?}"))
         })?;
-
-        let old_base = self.base_dir.clone();
-        self.base_dir = base_dir;
+        let old_base = std::mem::replace(&mut self.base_dir, cached.base_dir.clone());
         let old_extension = self.importing_extension;
-        let old_owner = self.source_owner.clone();
-        self.source_owner = key.owner.clone();
+        let old_owner = std::mem::replace(&mut self.source_owner, key.owner.clone());
         self.importing_extension = self.extension_of(&key);
-        let old_builtin = self.compiling_builtin;
-        self.compiling_builtin = builtin_module;
-        let importer_expr_types = std::mem::replace(&mut self.infer_ctx.expr_types, expr_types);
-        let result = decls.iter().try_for_each(|decl| self.compile_decl(decl));
-        self.infer_ctx.expr_types = importer_expr_types;
+        let old_builtin = std::mem::replace(&mut self.compiling_builtin, cached.builtin_module);
+        let mut caller_names = CodegenNames {
+            source_id: Some(cached.source_id),
+            ..Default::default()
+        };
+        self.swap_codegen_names(&mut caller_names);
+        std::mem::swap(&mut self.infer_ctx.expr_types, &mut cached.expr_types);
+        let frame_count = self.func_stack.len();
+        let local_count = self.ctx().locals.len();
+        let old_depth = self.ctx().scope_depth;
+        let result = cached
+            .decls
+            .iter()
+            .try_for_each(|decl| self.compile_decl(decl))
+            .and_then(|()| {
+                self.export_codegen_interface(&cached.interface)
+                    .map(Arc::new)
+            });
+        // Visibility is restored even when a failed function left a frame or
+        // scope open. Arena allocations/work are intentionally not refunded.
+        self.func_stack.truncate(frame_count);
+        self.ctx_mut().locals.truncate(local_count);
+        self.ctx_mut().scope_depth = old_depth;
+        std::mem::swap(&mut self.infer_ctx.expr_types, &mut cached.expr_types);
+        self.swap_codegen_names(&mut caller_names);
         self.compiling_builtin = old_builtin;
         self.importing_extension = old_extension;
         self.source_owner = old_owner;
         self.base_dir = old_base;
-        result?;
-        self.compiled_imports.insert(key);
-        Ok(())
+        if let Ok(interface) = &result {
+            cached.codegen_interface = Some(interface.clone());
+        }
+        self.imported_programs.insert(key.clone(), cached);
+        let interface = result?;
+        self.install_codegen_interface(&interface)
     }
 
     fn compile_named_import(&mut self, module_name: Symbol) -> Result<(), CompileError> {
@@ -2833,9 +3138,18 @@ impl Compiler {
             // Type inference already verified that the qualified export exists.
             self.emit_get_var(&qualified)?;
             self.emit_set_global(&name)?;
-            // Preserve direct-call optimization for aliased functions.
+            // Inference checked aliases; codegen installs matching metadata.
+            if let Some(&tag) = self.constructor_tags.get(&qualified) {
+                self.constructor_tags.insert(name.clone(), tag);
+            }
+            if let Some(&arity) = self.constructor_arities.get(&qualified) {
+                self.constructor_arities.insert(name.clone(), arity);
+            }
             if let Some(&proto_idx) = self.global_protos.get(&qualified) {
-                self.global_protos.insert(name, proto_idx);
+                self.global_protos.insert(name.clone(), proto_idx);
+            }
+            if let Some(&flat) = self.global_flat_protos.get(&qualified) {
+                self.global_flat_protos.insert(name, flat);
             }
         }
         Ok(())
@@ -4232,6 +4546,72 @@ mod tests {
         assert!(compiler.loading_imports.is_empty());
     }
 
+    #[test]
+    #[cfg(feature = "loader-embedded")]
+    fn failed_source_phases_restore_visibility_without_publishing_partial_interfaces() {
+        for (source, codegen_error) in [
+            (
+                "structure Greet = struct val private_marker = 42 val bad = missing end",
+                false,
+            ),
+            (
+                "structure Greet = struct fun bad (x : int) = let val [a, b] = [x, x] in a end end",
+                true,
+            ),
+        ] {
+            let mut compiler = Compiler::new(
+                PathBuf::new(),
+                None,
+                embedded(source, None),
+                StringInterner::new(),
+            );
+            compiler
+                .infer_ctx
+                .bind_extension_builtin(
+                    "host_marker",
+                    hiko_builtin_meta::BuiltinTypeSignature {
+                        vars: &[],
+                        ty: "unit -> int",
+                    },
+                )
+                .unwrap();
+            compiler.declare_global("caller_marker");
+            let marker = compiler.global_slot("caller_marker").unwrap();
+            compiler
+                .constructor_tags
+                .insert("CallerConstructor".into(), 7);
+            compiler.effect_tags.insert("CallerEffect".into(), 9);
+            compiler.global_protos.insert("caller_function".into(), 11);
+            let owner = compiler.source_owner.clone();
+            let import = compiler.resolve_named_import("Pkg.Greet").unwrap();
+            let key = import.key();
+            let inferred = compiler.infer_import_source(import);
+            if codegen_error {
+                inferred.unwrap();
+                let error = compiler.compile_import_source(key.clone()).unwrap_err();
+                assert!(format!("{error:?}").contains("unsupported pattern"));
+                assert!(compiler.imported_programs[&key].codegen_interface.is_none());
+                assert!(!compiler.global_bindings.contains_key("Greet.bad"));
+            } else {
+                assert!(inferred.is_err());
+                assert!(!compiler.imported_programs.contains_key(&key));
+            }
+            assert!(compiler.infer_ctx.has_value("host_marker"));
+            assert!(!compiler.infer_ctx.has_value("Greet.private_marker"));
+            assert_eq!(compiler.global_slot("caller_marker").unwrap(), marker);
+            assert_eq!(compiler.constructor_tags.get("CallerConstructor"), Some(&7));
+            assert_eq!(compiler.effect_tags.get("CallerEffect"), Some(&9));
+            assert_eq!(compiler.global_protos.get("caller_function"), Some(&11));
+            assert_eq!(compiler.source_owner, owner);
+            assert!(compiler.codegen_source_id.is_none());
+            assert!(compiler.compiling_builtin.is_none());
+            assert!(compiler.importing_extension.is_none());
+            assert!(compiler.loading_imports.is_empty());
+            assert_eq!(compiler.func_stack.len(), 1);
+            assert_eq!(compiler.ctx().scope_depth, 0);
+        }
+    }
+
     #[cfg(feature = "loader-embedded")]
     fn leak(s: String) -> &'static str {
         Box::leak(s.into_boxed_str())
@@ -4256,6 +4636,78 @@ mod tests {
         ModuleLoaderOptions {
             embedded: Some(Box::leak(Box::new(EmbeddedSources { modules }))),
             ..ModuleLoaderOptions::default()
+        }
+    }
+
+    #[cfg(feature = "loader-embedded")]
+    #[test]
+    fn source_interfaces_have_bounded_untimed_linear_fixture_growth() {
+        let mut previous = None;
+        for n in [8, 16, 32] {
+            let mut modules = Vec::new();
+            let mut bundle = String::new();
+            for i in 0..n {
+                let name = leak(format!("Acme.M{i:04}"));
+                let source = leak(format!("structure M{i:04} = struct val value = {i} end"));
+                modules.push(EmbeddedModule {
+                    import_name: name,
+                    version: "0.1.0",
+                    base_url: "https://example.com/Acme-v0.1.0",
+                    dependencies: &[],
+                    blake3: leak(blake3_hex(source.as_bytes())),
+                    source,
+                });
+                // Cache hits must install the same interface, not re-infer it.
+                bundle.push_str(&format!("import {name}\nimport {name}\n"));
+            }
+            bundle.push_str("structure Bundle = struct val answer = M0000.value end");
+            let bundle = leak(bundle);
+            modules.push(EmbeddedModule {
+                import_name: "Acme.Bundle",
+                version: "0.1.0",
+                base_url: "https://example.com/Acme-v0.1.0",
+                dependencies: &[],
+                blake3: leak(blake3_hex(bundle.as_bytes())),
+                source: bundle,
+            });
+            let mut compiler = Compiler::new(
+                PathBuf::new(),
+                None,
+                ModuleLoaderOptions {
+                    embedded: Some(Box::leak(Box::new(EmbeddedSources {
+                        modules: Box::leak(modules.into_boxed_slice()),
+                    }))),
+                    ..Default::default()
+                },
+                StringInterner::new(),
+            );
+            compiler.validate_package_metadata().unwrap();
+            let import = compiler.resolve_named_import("Acme.Bundle").unwrap();
+            let key = import.key();
+            compiler.infer_import_source(import).unwrap();
+            let inferred_work = compiler.infer_ctx.type_work();
+            compiler.compile_import_source(key).unwrap();
+            let work = compiler.infer_ctx.type_work();
+            assert!(work > inferred_work);
+            assert_eq!(compiler.imported_programs.len(), n + 1);
+            assert_eq!(
+                compiler
+                    .imported_programs
+                    .values()
+                    .filter(|cached| cached.codegen_interface.is_some())
+                    .count(),
+                n + 1
+            );
+            assert_eq!(compiler.global_names.len(), n + 1);
+            assert!(compiler.codegen_source_id.is_none());
+            if let Some(before) = previous {
+                assert!(work > before && work < before * 3);
+            }
+            eprintln!(
+                "untimed_interface_growth n={n} type_work={inferred_work} total_interface_work={work} globals={}",
+                compiler.global_names.len()
+            );
+            previous = Some(work);
         }
     }
 
@@ -6165,7 +6617,9 @@ Answer = "blake3:deadbeef"
         compiler.infer_import_source(verified).unwrap();
         assert!(compiler.infer_ctx.has_value("answer"));
         compiler.compile_import_source(verified_key).unwrap();
-        assert!(compiler.global_slots.contains_key("answer"));
+        let answer_storage = &compiler.global_bindings["answer"];
+        assert!(compiler.global_slots.contains_key(answer_storage));
+        assert_ne!(answer_storage, &compiler.global_bindings["unchecked"]);
         std::fs::remove_dir_all(project_dir).ok();
     }
 

@@ -33,17 +33,29 @@ Properties:
 
 ### Imported-source isolation contract
 
-The approved contract in [#258](https://github.com/vectorian-rs/hiko/issues/258)
-requires each named source, including `Proj` and extension modules, to see only
-its primitive/protected basis and explicit imports. Caller imports must not
-authorize a dependency; transitive imports must not become public exports.
-Cached imports must install the same public interface in each caller, and
-conflicting public import identities must be rejected rather than silently rebound.
+Each named source, including `Proj` and extension modules, sees its own
+primitive/protected basis and explicit imports, not its caller's namespace.
+Declaring a package dependency permits resolution; the source must still import
+the module it uses. Transitive imports are not public exports. For example,
+a caller matching `Result.Ok` after importing `Std.Fiber` must also import
+`Std.Result` (or `Std.Result (Ok, Err)` for unqualified constructors).
 
-Implementation is in progress: the baseline regressions still demonstrate the
-ambient visibility and nominal-identity gaps. This is not yet a sandbox guarantee.
+Every import installs the source's cached public interface in the current
+caller, including cache hits and diamonds. The interface contains the source's
+own public declarations and explicit re-exports, not its private `local`
+declarations or its dependencies' namespace. Distinct public import identities
+competing for the same name reject rather than silently rebind. Ordinary
+lexical declarations can still shadow imported bindings; already compiled
+closures retain their earlier bindings. Each source initializes once per
+compilation, in dependency/source order.
+
+Inference and codegen share source identity and public interfaces, but retain
+one compilation-wide type-variable/work arena and slot/proto/effect-tag arenas.
 Expression typing metadata is source-local: identical spans from different
-imported lexers must not choose one another's numeric bytecode instructions.
+imported lexers cannot choose one another's numeric bytecode instructions.
+Failed compilation publishes no program; restoring source visibility does not
+refund work or make an aborted compiler reusable. These compiler rules are not
+a proof of race-free filesystem confinement or a complete sandbox guarantee.
 
 ## HTTP-Backed Library Loading
 
