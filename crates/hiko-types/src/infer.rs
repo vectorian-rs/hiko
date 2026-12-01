@@ -102,6 +102,8 @@ impl Default for SourceNames {
 pub struct InferCtx {
     subst: HashMap<u32, Type>,
     next_var: u32,
+    /// Diagnostic origins are session metadata, not source-visible names.
+    source_labels: HashMap<u64, String>,
     names: SourceNames,
     /// The level of each type variable, indexed by its id: the let-nesting
     /// depth of the outermost binding whose type may mention it.
@@ -409,6 +411,7 @@ impl InferCtx {
         Self {
             subst: HashMap::new(),
             next_var: 0,
+            source_labels: HashMap::from([(0, "entry module".to_string())]),
             names: SourceNames::default(),
             levels: Vec::new(),
             level: TOP_LEVEL,
@@ -424,6 +427,10 @@ impl InferCtx {
             work_context: Cell::new(None),
             first_work_failure: Cell::new(None),
         }
+    }
+
+    pub fn set_source_label(&mut self, source_id: u64, label: String) {
+        self.source_labels.insert(source_id, label);
     }
 
     /// Switch only source-visible lookup state. The caller separately suspends
@@ -825,14 +832,27 @@ impl InferCtx {
                 }
                 Ok(())
             }
-            _ => Err(self.err(
-                &format!(
-                    "type mismatch: expected {}, found {}",
-                    self.display(&t1),
-                    self.display(&t2)
-                ),
-                span,
-            )),
+            _ => {
+                let (expected, found) = Type::display_mismatch(t1, t2, |name| {
+                    if let Some((id, _)) =
+                        name.strip_prefix("$source").and_then(|n| n.split_once(':'))
+                    {
+                        id.parse::<u64>()
+                            .ok()
+                            .and_then(|id| self.source_labels.get(&id))
+                            .cloned()
+                            .unwrap_or_else(|| format!("source {id}"))
+                    } else if name == hiko_builtin_meta::OPTION_ABI.type_key {
+                        hiko_builtin_meta::OPTION_ABI.module.to_string()
+                    } else {
+                        "initial basis".to_string()
+                    }
+                });
+                Err(self.err(
+                    &format!("type mismatch: expected {expected}, found {found}"),
+                    span,
+                ))
+            }
         }
     }
 

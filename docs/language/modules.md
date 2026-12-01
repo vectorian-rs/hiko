@@ -30,7 +30,9 @@ resolved owner/source/declaration, not just their structure/member spelling.
 Two packages' private `Box.t` types coexist without becoming interchangeable.
 Repeated imports, diamonds and `Proj`/published-name aliases of the same source
 reuse its identity and initialization. Diagnostics retain source spellings;
-private compiler IDs are not source-level names.
+when distinct types in one mismatch share a spelling, their resolved source
+origins disambiguate them (for example `Box.t (Acme.Box)` versus
+`Box.t (Other.Box)`). Private compiler IDs are not source-level names.
 
 Native signatures returning `Option.option` use a compiler-owned ABI identity.
 Only the catalog-resolved `Std.Option`, after validation of its one parameter

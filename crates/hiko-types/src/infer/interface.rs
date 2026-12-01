@@ -29,6 +29,28 @@ impl SourceInterface {
         self.values.keys().map(String::as_str)
     }
 
+    /// Resolve an exposure only within this source's signature. A source may
+    /// wrap its declarations in a differently named structure; never derive
+    /// that structure's name from the import path or the caller's namespace.
+    pub fn exposed_value_name(&self, name: &str) -> Result<&str, String> {
+        if let Some((key, _)) = self.values.get_key_value(name) {
+            return Ok(key);
+        }
+        let mut matches = self
+            .values
+            .keys()
+            .filter(|key| key.rsplit('.').next() == Some(name));
+        let Some(key) = matches.next() else {
+            return Err(format!("does not export '{name}'"));
+        };
+        if matches.next().is_some() {
+            return Err(format!(
+                "has ambiguous export '{name}'; use the qualified names instead"
+            ));
+        }
+        Ok(key)
+    }
+
     pub fn effect_declarations(&self) -> impl Iterator<Item = (&str, Span)> {
         self.effects
             .iter()
@@ -356,6 +378,46 @@ impl InferCtx {
         Ok(())
     }
 
+    /// Bind the selected signature entry, not a same-spelled caller binding.
+    pub fn bind_source_alias(
+        &mut self,
+        interface: &SourceInterface,
+        exported_name: &str,
+        alias: &str,
+    ) -> Result<(), TypeError> {
+        let context = Self::interface_context(Span::dummy());
+        let scheme = interface.values.get(exported_name).ok_or_else(|| {
+            self.err(
+                &format!("source interface does not export '{exported_name}'"),
+                context.span,
+            )
+        })?;
+        self.charge_at(context, 6 * (1 + alias.len()))?;
+        let scheme = self.copy_interface_scheme(scheme, context)?;
+        let constructor = interface
+            .constructors
+            .get(exported_name)
+            .map(|(canonical, tag)| {
+                self.copy_interface_name(canonical, context)
+                    .map(|canonical| (canonical, *tag))
+            })
+            .transpose()?;
+        if let Some((canonical, tag)) = constructor {
+            self.names
+                .constructors
+                .insert(alias.to_string(), scheme.clone());
+            self.names
+                .constructor_aliases
+                .insert(alias.to_string(), canonical);
+            self.names.constructor_tags.insert(alias.to_string(), tag);
+        }
+        self.bind(alias.to_string(), scheme);
+        self.names
+            .value_origins
+            .insert(alias.to_string(), interface.source_id);
+        Ok(())
+    }
+
     /// Explicit exposed import names are still imports, not declarations of
     /// the importing source. A source-level `val` re-export is a declaration.
     pub fn mark_import_alias(&mut self, alias: &str, target: &str) {
@@ -403,6 +465,29 @@ mod tests {
         let interface = ctx.export_source_interface(7, &program.decls).unwrap();
         ctx.swap_source_names(&mut names);
         (ctx, interface)
+    }
+
+    #[test]
+    fn source_aliases_use_signature_schemes_and_constructor_identity_not_caller_spelling() {
+        let (mut ctx, interface) = prepared();
+        ctx.install_source_interface(&interface, Span::dummy())
+            .unwrap();
+        ctx.bind("first".into(), Scheme::mono(Type::string()));
+        ctx.names.constructor_tags.insert("Box".into(), 99);
+        ctx.names
+            .constructors
+            .insert("Box".into(), Scheme::mono(Type::bool()));
+        ctx.bind_source_alias(&interface, "first", "answer")
+            .unwrap();
+        ctx.bind_source_alias(&interface, "Box", "Make").unwrap();
+        assert_eq!(ctx.lookup_type("answer").unwrap().ty, Type::int());
+        assert_eq!(ctx.names.constructor_tags["Make"], 1);
+        assert_eq!(
+            ctx.lookup_type("Make").unwrap().ty,
+            interface.values["Box"].ty
+        );
+        assert_eq!(ctx.names.value_origins["answer"], interface.source_id);
+        assert_eq!(interface.exposed_value_name("first").unwrap(), "first");
     }
 
     #[test]

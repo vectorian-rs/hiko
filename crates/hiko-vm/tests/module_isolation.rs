@@ -53,6 +53,92 @@ fn run(source: &str, modules: &[(&'static str, &'static str)]) -> VM {
 }
 
 #[test]
+fn renamed_structure_exposures_preserve_values_constructors_and_cached_identity() {
+    let modules = [
+        (
+            "Acme.C",
+            "structure Real = struct datatype t = Wrap of int val value = 40 fun get (Wrap n) = n fun pair (a : int, b : int) = a + b end",
+        ),
+        (
+            "Acme.Left",
+            "import Proj.C (Wrap, value)\nstructure Left = struct val value = Wrap (value + 2) end",
+        ),
+        (
+            "Acme.Right",
+            "import Proj.C (Wrap, get, pair)\nstructure Right = struct fun read (Wrap n) = get (Wrap n) fun sum (a : int, b : int) = pair (a, b) end",
+        ),
+    ];
+    let vm = run(
+        "import Acme.C (Wrap, value, get)\nval result = get (Wrap (value + 2))",
+        &modules,
+    );
+    assert!(matches!(vm.get_global("result"), Some(Value::Int(42))));
+    for imports in [
+        "import Acme.Left\nimport Acme.Right",
+        "import Acme.Right\nimport Acme.Left",
+    ] {
+        let vm = run(
+            &format!("{imports}\nval result = Right.read Left.value\nval sum = Right.sum (40, 2)"),
+            &modules,
+        );
+        assert!(matches!(vm.get_global("result"), Some(Value::Int(42))));
+        assert!(matches!(vm.get_global("sum"), Some(Value::Int(42))));
+    }
+}
+
+#[test]
+fn private_effect_names_are_not_exported_to_embedders() {
+    let modules = [
+        (
+            "Acme.Left",
+            "local effect Ask of unit in fun left () = handle perform Ask () with return x => x | Ask _ k => resume k 42 end",
+        ),
+        (
+            "Other.Right",
+            "local effect Ask of unit in fun right () = handle perform Ask () with return x => x | Ask _ k => resume k 99 end",
+        ),
+    ];
+    for imports in [
+        "import Acme.Left\nimport Other.Right",
+        "import Other.Right\nimport Acme.Left",
+    ] {
+        let vm = run(
+            &format!("{imports}\nval left = left ()\nval right = right ()"),
+            &modules,
+        );
+        assert!(matches!(vm.get_global("left"), Some(Value::Int(42))));
+        assert!(matches!(vm.get_global("right"), Some(Value::Int(99))));
+        assert_eq!(vm.effect_tag_by_name("Ask"), None);
+        assert_eq!(
+            vm.effect_metadata().len(),
+            2,
+            "translation still needs both private tags"
+        );
+        let vm = run(
+            &format!(
+                "{imports}\neffect Ask of unit\nval result = handle perform Ask () with return x => x | Ask _ k => resume k 7"
+            ),
+            &modules,
+        );
+        assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
+        assert_eq!(vm.effect_tag_by_name("Ask"), Some(2));
+        assert_eq!(
+            vm.effect_metadata()
+                .iter()
+                .filter(|meta| meta.name == "Ask")
+                .count(),
+            1
+        );
+    }
+    let vm = run(
+        "effect Ask of unit\nlocal effect Ask of string in val ignored = () end\nlocal effect Hidden of unit in val value = 42 end",
+        &[],
+    );
+    assert_eq!(vm.effect_tag_by_name("Ask"), Some(0));
+    assert_eq!(vm.effect_tag_by_name("Hidden"), None);
+}
+
+#[test]
 fn an_explicit_declared_dependency_executes_42() {
     let modules = [
         (
@@ -180,6 +266,11 @@ fn unrelated_nominals_reject_mixing_even_with_identical_public_spelling() {
     )
     .unwrap_err();
     assert!(error.contains("type mismatch"), "{error}");
+    assert!(
+        error.contains("Acme.Box") && error.contains("Other.Box"),
+        "ambiguous nominal origins: {error}"
+    );
+    assert!(!error.contains("expected Box.t, found Box.t"), "{error}");
     assert!(
         !error.contains("$source"),
         "hidden identities leaked into the diagnostic: {error}"

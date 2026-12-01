@@ -58,6 +58,47 @@ fn compile_with_surface(
 }
 
 #[test]
+fn exposure_lists_cannot_select_another_modules_same_spelled_structure() {
+    let modules = [
+        (
+            "Acme.Util",
+            "structure Json = struct fun parse s = s end",
+            &[][..],
+        ),
+        (
+            "Other.Json",
+            "structure Json = struct fun render x = x end",
+            &[][..],
+        ),
+    ];
+    let error = compile(
+        "import Acme.Util\nimport Other.Json (parse)\nval r = parse \"x\"",
+        &modules,
+    )
+    .expect_err("exposure selected Json.parse from Acme.Util instead of Other.Json's interface");
+    assert!(
+        error.contains("import 'Other.Json' does not export 'parse'"),
+        "{error}"
+    );
+}
+
+#[test]
+fn ambiguous_structure_member_exposures_reject_instead_of_picking_hash_order() {
+    let modules = [(
+        "Acme.Util",
+        "structure First = struct val value = 42 end\nstructure Second = struct val value = 99 end",
+        &[][..],
+    )];
+    let error = compile("import Acme.Util (value)", &modules).unwrap_err();
+    assert!(error.contains("ambiguous export 'value'"), "{error}");
+    compile(
+        "import Acme.Util\nval result = First.value + Second.value",
+        &modules,
+    )
+    .unwrap();
+}
+
+#[test]
 fn caller_import_cannot_authorize_a_library_reference_without_its_own_import() {
     let modules = [
         (

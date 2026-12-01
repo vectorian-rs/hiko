@@ -1136,6 +1136,8 @@ pub struct Compiler {
     effect_declarations: HashMap<Span, u16>,
     next_effect_tag: usize,
     effect_metadata: Vec<crate::chunk::EffectMeta>,
+    /// Public host lookup is distinct from the complete translation tag arena.
+    entry_effect_tags: HashMap<String, u16>,
     next_source_id: u64,
     codegen_source_id: Option<u64>,
     /// Base directory for resolving relative local file includes via `use`.
@@ -1332,6 +1334,7 @@ impl Compiler {
             effect_declarations: HashMap::new(),
             next_effect_tag: 0,
             effect_metadata: Vec::new(),
+            entry_effect_tags: HashMap::new(),
             next_source_id: 1,
             codegen_source_id: None,
             base_dir,
@@ -1410,15 +1413,19 @@ impl Compiler {
         c.emit(Op::Halt);
         let main = c.func_stack.pop().unwrap();
         let warnings = c.infer_ctx.warnings;
-        let visible_effect_tags: HashSet<_> = c.effect_tags.values().copied().collect();
+        let visible_effect_tags: HashSet<_> = c.entry_effect_tags.values().copied().collect();
         let effects = c
-            .effect_tags
+            .entry_effect_tags
             .into_iter()
             .map(|(name, tag)| crate::chunk::EffectMeta { name, tag })
             .chain(
                 c.effect_metadata
                     .into_iter()
-                    .filter(|meta| !visible_effect_tags.contains(&meta.tag)),
+                    .filter(|meta| !visible_effect_tags.contains(&meta.tag))
+                    .map(|meta| crate::chunk::EffectMeta {
+                        name: format!("$effect{}:{}", meta.tag, meta.name),
+                        tag: meta.tag,
+                    }),
             )
             .collect::<Vec<_>>();
         Ok((
@@ -2074,6 +2081,9 @@ impl Compiler {
                     tag,
                 });
                 self.effect_declarations.insert(decl.span, tag);
+                if self.in_entry_scope() {
+                    self.entry_effect_tags.insert(name.clone(), tag);
+                }
                 self.effect_tags.insert(name, tag);
                 Ok(())
             }
@@ -2842,9 +2852,18 @@ impl Compiler {
             }
         }
         for (name, &tag) in &interface.effects {
+            if self.in_entry_scope() {
+                self.entry_effect_tags.insert(name.clone(), tag);
+            }
             self.effect_tags.insert(name.clone(), tag);
         }
         Ok(())
+    }
+
+    fn in_entry_scope(&self) -> bool {
+        self.codegen_source_id.is_none()
+            && self.func_stack.len() == 1
+            && self.ctx().scope_depth == 0
     }
 
     /// Pass 1 for imported source: load, parse, desugar, infer, and cache.
@@ -2931,6 +2950,14 @@ impl Compiler {
         // when a `use` inside `local` brings it in.
         let source_id = self.next_source_id;
         self.next_source_id += 1;
+        let source_label = match (
+            display_name.strip_prefix("Proj."),
+            key.owner.as_ref().and_then(PackageOwner::locked_identity),
+        ) {
+            (Some(suffix), Some((owner, _, _))) => format!("{owner}.{suffix}"),
+            _ => display_name.clone(),
+        };
+        self.infer_ctx.set_source_label(source_id, source_label);
         let canonical_option = is_remote
             && display_name == hiko_builtin_meta::OPTION_ABI.module
             && key
@@ -3008,14 +3035,12 @@ impl Compiler {
 
         // First, import and infer the module normally
         let resolved = self.resolve_named_import(&module_name_str)?;
+        let key = resolved.key();
         self.infer_import_source(resolved)?;
+        let interface = self.imported_programs[&key].interface.clone();
 
-        // Now bind aliases for each exposed name. Exposed names are explicit
-        // imports, so collisions are compile errors rather than silent shadowing.
-        let module_short = module_name_str
-            .rsplit('.')
-            .next()
-            .unwrap_or(&module_name_str);
+        // Exposures select entries from this imported signature, even when
+        // another source uses the same structure spelling in the caller.
         let mut seen_exposed = HashSet::new();
         for sym in names {
             let name = self.interner.resolve(*sym).to_string();
@@ -3025,30 +3050,15 @@ impl Compiler {
                     name, module_name_str
                 )));
             }
+            let exported = self.exposed_import_name(&interface, &module_name_str, &name)?;
             if self.infer_ctx.has_constructor(&name) || self.infer_ctx.has_value(&name) {
                 return Err(CompileError::codegen(format!(
                     "exposed import name '{}' from '{}' conflicts with an existing binding; use the qualified name instead",
                     name, module_name_str
                 )));
             }
-            let qualified = format!("{}.{}", module_short, name);
-
-            // Try constructor first, then value
-            if self.infer_ctx.has_constructor(&qualified) {
-                self.infer_ctx
-                    .bind_constructor_alias(&name, &qualified)
-                    .map_err(CompileError::codegen)?;
-            } else if self.infer_ctx.has_value(&qualified) {
-                self.infer_ctx
-                    .bind_value_alias(&name, &qualified)
-                    .map_err(CompileError::codegen)?;
-            } else {
-                return Err(CompileError::codegen(format!(
-                    "import '{}' does not export '{}'",
-                    module_name_str, name
-                )));
-            }
-            self.infer_ctx.mark_import_alias(&name, &qualified);
+            self.infer_ctx
+                .bind_source_alias(&interface, exported, &name)?;
         }
         Ok(())
     }
@@ -3121,35 +3131,58 @@ impl Compiler {
         // First compile the module normally
         let module_name_str = self.interner.resolve(module_name).to_string();
         let resolved = self.resolve_named_import(&module_name_str)?;
-        self.compile_import_source(resolved.key())?;
-
-        // Now create global aliases for each exposed name
-        let module_short = module_name_str
-            .rsplit('.')
-            .next()
-            .unwrap_or(&module_name_str);
+        let key = resolved.key();
+        self.compile_import_source(key.clone())?;
+        let cached = &self.imported_programs[&key];
+        let interface = cached.interface.clone();
+        let codegen = cached
+            .codegen_interface
+            .clone()
+            .ok_or_else(|| CompileError::codegen("missing codegen interface for exposed import"))?;
         for sym in names {
             let name = self.interner.resolve(*sym).to_string();
-            let qualified = format!("{}.{}", module_short, name);
-            // Emit a runtime global alias: Ok = Result.Ok, map = Result.map, etc.
-            // Type inference already verified that the qualified export exists.
-            self.emit_get_var(&qualified)?;
+            let exported = self.exposed_import_name(&interface, &module_name_str, &name)?;
+            let storage = codegen.bindings.get(exported).ok_or_else(|| {
+                CompileError::codegen(format!("missing storage for exported binding '{exported}'"))
+            })?;
+            // Use this signature entry's storage/metadata, never caller lookup.
+            let slot = self.global_slots.get(storage).copied().ok_or_else(|| {
+                CompileError::codegen(format!("missing slot for exported binding '{exported}'"))
+            })?;
+            self.emit(Op::GetGlobal);
+            self.emit_u16(slot);
             self.emit_set_global(&name)?;
-            // Inference checked aliases; codegen installs matching metadata.
-            if let Some(&tag) = self.constructor_tags.get(&qualified) {
+            if let Some(&tag) = codegen.constructors.get(exported) {
                 self.constructor_tags.insert(name.clone(), tag);
             }
-            if let Some(&arity) = self.constructor_arities.get(&qualified) {
+            if let Some(&arity) = codegen.arities.get(exported) {
                 self.constructor_arities.insert(name.clone(), arity);
             }
-            if let Some(&proto_idx) = self.global_protos.get(&qualified) {
+            if let Some(&proto_idx) = codegen.protos.get(exported) {
                 self.global_protos.insert(name.clone(), proto_idx);
             }
-            if let Some(&flat) = self.global_flat_protos.get(&qualified) {
+            if let Some(&flat) = codegen.flat_protos.get(exported) {
                 self.global_flat_protos.insert(name, flat);
             }
         }
         Ok(())
+    }
+
+    fn exposed_import_name<'a>(
+        &self,
+        interface: &'a SourceInterface,
+        module: &str,
+        name: &str,
+    ) -> Result<&'a str, CompileError> {
+        // A fallback search of this signature is bounded by the same sticky
+        // budget as interface installation; no uncharged caller-wide search.
+        self.infer_ctx.charge_interface_work(
+            1 + name.len() + interface.value_names().count(),
+            Span::dummy(),
+        )?;
+        interface
+            .exposed_value_name(name)
+            .map_err(|error| CompileError::codegen(format!("import '{module}' {error}")))
     }
 
     fn compile_binding_pattern(&mut self, pat: &Pat) -> Result<(), CompileError> {

@@ -18,6 +18,12 @@ import Std.Option (Some, None)
 ```
 
 The parenthesized form also brings the listed names into scope unqualified.
+Each name is selected from that imported source's public interface, not from
+a same-spelled structure already visible in the caller. A direct public value
+is selected first; otherwise a unique public structure member with that final
+name can be exposed, even when its structure name differs from the import's last
+path segment. Missing or ambiguous members reject. Values and constructors keep
+the selected entry's identity and storage on cache hits and diamonds too.
 
 Properties:
 
@@ -437,11 +443,6 @@ operational hardening:
 - make `local_package_root` (used by `build-vm` and tests) exclusive: today a
   module missing from it falls through to the installed cache
 - embed only the modules a `--script` program imports, not the whole lockfile
-- isolate library inference/value environments from the importer: dependency
-  lists now authorize import declarations, but a library can still see a binding
-  imported earlier by its caller without declaring its own import. This is an
-  open #186 package-isolation blocker, not a capability-policy grant or an
-  accepted relaxation of the package contract below
 
 ## Package Contract
 
