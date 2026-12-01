@@ -280,7 +280,7 @@ impl InferCtx {
                     Ok((
                         self.copy_interface_name(canonical, context)?,
                         *tag,
-                        self.copy_interface_scheme(scheme, context)?,
+                        copied.clone(),
                     ))
                 })
                 .transpose()?;

@@ -2685,19 +2685,7 @@ impl Compiler {
                 continue;
             }
             for name in &provenance.types {
-                if self
-                    .loader_options
-                    .extensions
-                    .provenance
-                    .iter()
-                    .filter(|owner| owner.types.contains(name))
-                    .count()
-                    != 1
-                {
-                    return Err(CompileError::codegen(format!(
-                        "ambiguous extension-owned type '{name}'"
-                    )));
-                }
+                self.require_unique_extension_owner("type", name, |p| &p.types)?;
                 if !self.loader_options.extensions.types.contains(name) {
                     return Err(CompileError::codegen(format!(
                         "unknown extension-owned type '{name}'"
@@ -2708,19 +2696,7 @@ impl Compiler {
                     .map_err(CompileError::codegen)?;
             }
             for name in &provenance.builtins {
-                if self
-                    .loader_options
-                    .extensions
-                    .provenance
-                    .iter()
-                    .filter(|owner| owner.builtins.contains(name))
-                    .count()
-                    != 1
-                {
-                    return Err(CompileError::codegen(format!(
-                        "ambiguous extension-owned builtin '{name}'"
-                    )));
-                }
+                self.require_unique_extension_owner("builtin", name, |p| &p.builtins)?;
                 let (_, signature) = self
                     .loader_options
                     .extensions
@@ -2734,6 +2710,27 @@ impl Compiler {
                     .bind_extension_builtin(name, *signature)
                     .map_err(CompileError::codegen)?;
             }
+        }
+        Ok(())
+    }
+
+    fn require_unique_extension_owner(
+        &self,
+        kind: &str,
+        name: &str,
+        members: fn(&ExtensionProvenance) -> &Vec<&'static str>,
+    ) -> Result<(), CompileError> {
+        let owners = self
+            .loader_options
+            .extensions
+            .provenance
+            .iter()
+            .filter(|owner| members(owner).contains(&name))
+            .count();
+        if owners != 1 {
+            return Err(CompileError::codegen(format!(
+                "ambiguous extension-owned {kind} '{name}'"
+            )));
         }
         Ok(())
     }
