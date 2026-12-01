@@ -78,6 +78,10 @@ fn caller_import_cannot_authorize_a_library_reference_without_its_own_import() {
         );
         let error = result.expect_err("ambient caller import leaked into Acme.Entry");
         assert!(error.contains("Hidden.value"), "{error}");
+        assert!(
+            error.starts_with("Type("),
+            "inference must reject before codegen: {error}"
+        );
     }
 }
 

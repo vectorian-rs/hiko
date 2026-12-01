@@ -53,6 +53,51 @@ fn run(source: &str, modules: &[(&'static str, &'static str)]) -> VM {
 }
 
 #[test]
+fn an_explicit_declared_dependency_executes_42() {
+    let modules = [
+        (
+            "Other.Hidden",
+            "structure Hidden = struct val value = 42 end",
+            &[][..],
+        ),
+        (
+            "Acme.Entry",
+            "import Other.Hidden\nstructure Entry = struct val value = Hidden.value end",
+            &["Other"][..],
+        ),
+    ]
+    .map(|(name, source, dependencies)| EmbeddedModule {
+        import_name: name,
+        version: "0.1.0",
+        base_url: leak(format!(
+            "https://example.com/{}-v0.1.0",
+            name.split('.').next().unwrap()
+        )),
+        dependencies,
+        blake3: leak(hiko_common::blake3_hex(source.as_bytes())),
+        source,
+    });
+    let source = "import Acme.Entry\nval result = Entry.value";
+    let program = Parser::new(Lexer::new(source, 0).tokenize().unwrap())
+        .parse_program()
+        .unwrap();
+    let (program, _) = Compiler::compile_embedded(
+        program,
+        ModuleLoaderOptions {
+            embedded: Some(Box::leak(Box::new(EmbeddedSources {
+                modules: Box::leak(Box::new(modules)),
+            }))),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut vm = VM::new(program);
+    vm.set_fuel(1_000_000_000);
+    vm.run().unwrap();
+    assert!(matches!(vm.get_global("result"), Some(Value::Int(42))));
+}
+
+#[test]
 fn private_colliding_constructors_and_flat_functions_keep_their_owners() {
     let modules = [
         (
