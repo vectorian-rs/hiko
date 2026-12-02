@@ -45,8 +45,9 @@ this proposal does not claim those represent only genuine clock readings.
 ## lookup
 
 find returns first Some, or None; never calls its predicate again after a match. last [] is None.
-nth retains list-then-index arguments: negative indices (including i64::MIN) return None **before
-traversal or subtraction**; an index beyond the end is None. None is not Err and no panic alias remains.
+nth becomes index-then-list (data-last), an explicit breaking change from today's list-then-index
+order, following #272 rev1's recommendation. Negative indices (including i64::MIN) return None
+**before traversal or subtraction**; an index beyond the end is None. None is not Err and no panic alias remains.
 
 ## count
 

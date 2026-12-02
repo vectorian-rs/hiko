@@ -95,8 +95,8 @@ bucket-name model is introduced. S3 date/ARN fields remain optional strings unti
 
 ## Decisions for review
 
-Recommend the matrix as one canonical breaking migration: checked Result operations, no panic-based
-legacy aliases; keep explicit fail-fast/test functions and deliberately eager combinators.
+Recommend the matrix as one canonical breaking migration: checked Result operations, data-last
+List.nth (index before list), no panic-based legacy aliases; keep explicit fail-fast/test functions and deliberately eager combinators.
 Specific choices needing maintainer acceptance include removing redundant numeric `checked_*`
 aliases, strict byte slicing/UTF-8, checked float-to-int rounding, sealed Date/duration construction,
 parsed-value JSON lookup, a structured Github update request, private implementation helpers, and

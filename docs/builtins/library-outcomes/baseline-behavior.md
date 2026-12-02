@@ -12,7 +12,7 @@ neither behavior nor a native error classification.
 
 | Exports / family | Current behavior relevant to migration | Deliberate proposal |
 |---|---|---|
-| List.find/last/nth | No match/empty/out-of-range panics. nth recurses on negative indices and may overflow at min int. | Option, explicit negative guard; preserve nth's list-then-index argument order |
+| List.find/last/nth | No match/empty/out-of-range panics. nth recurses on negative indices and may overflow at min int. | Option, explicit negative guard; nth becomes index-then-list as recommended in #272 rev1 |
 | List.take/drop | Negative count consumes all finite input (take copies it, drop returns []), subject to decrement overflow/resource failure. | InvalidCount before traversal; explicit breaking change, not accidental compatibility |
 | Option helpers | Existing defaults are eager values; no lazy fallback pair is exported. | Retain explicit eager helpers and add separately named lazy callbacks |
 | Result.tee/tee_err | Callback may return anything and its return value is discarded. | Require unit callbacks so ignoring a nested Result is explicit |

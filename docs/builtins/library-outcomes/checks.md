@@ -97,7 +97,7 @@ specs, nested structures and source `abstype` syntax are **not** supported escap
 ## L
 
 find p [1,2,3] with p matching 2 -> Some 2 and trace [1,2]; no-match/empty -> None. last [] -> None;
-last [1,2] -> Some 2. nth [7] 0 -> Some 7; nth [7] 1, nth [7] -1, nth [7] i64::MIN -> None.
+last [1,2] -> Some 2. nth 0 [7] -> Some 7; nth 1 [7], nth -1 [7], nth i64::MIN [7] -> None.
 Use an untimed work counter/control to show negative nth does not traverse or subtract.
 Negative take/drop, including i64::MIN, -> InvalidCount before traversal. Zero and oversize inputs
 exercise deliberate prefix/suffix semantics. No old panic aliases remain.

@@ -15,7 +15,7 @@ Baseline: `91fe6b13b94f0788b33da4308f72b55d357ae7a1`.
 | [`List.foldr`](../../../libraries/Std-v0.1.0/modules/List.hml#L37) (function) | `('a * 'b -> 'b) -> 'b -> 'a list -> 'b` | `same` | [keep](rules.md#keep) / [T](checks.md#t) | — |
 | [`List.length`](../../../libraries/Std-v0.1.0/modules/List.hml#L39) (function) | `'a list -> int` | `same` | [keep](rules.md#keep) / [T](checks.md#t) | — |
 | [`List.append`](../../../libraries/Std-v0.1.0/modules/List.hml#L49) (function) | `'a list -> 'a list -> 'a list` | `same` | [keep](rules.md#keep) / [T](checks.md#t) | — |
-| [`List.nth`](../../../libraries/Std-v0.1.0/modules/List.hml#L51) (function) | `'a list -> int -> 'a` | `'a list -> int -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
+| [`List.nth`](../../../libraries/Std-v0.1.0/modules/List.hml#L51) (function) | `'a list -> int -> 'a` | `int -> 'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
 | [`List.last`](../../../libraries/Std-v0.1.0/modules/List.hml#L56) (function) | `'a list -> 'a` | `'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
 | [`List.take`](../../../libraries/Std-v0.1.0/modules/List.hml#L63) (function) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
 | [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L74) (function) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
