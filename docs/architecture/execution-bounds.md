@@ -247,8 +247,9 @@ cannot multiply a script's budget.
   size, not the unread input size. A local owner lease keeps that text stable and
   charged across rooted output GC; it is restored on success or dropped before
   error/finish refunds. Other native resources remain outside byte accounting.
-  These estimates are not allocator/RSS measurements. Each process collects only its own heap, so a process can fail with a
-  memory error because of data that another live process in the tree holds.
+  These estimates are not allocator/RSS measurements. Each process collects
+  only its own heap, so a process can fail with a memory error because of data
+  that another live process in the tree holds.
 - `max_heap` (an object count) and the per-operation limits stay per process;
   children inherit the parent's values.
 
