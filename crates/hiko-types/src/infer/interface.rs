@@ -418,14 +418,6 @@ impl InferCtx {
         Ok(())
     }
 
-    /// Explicit exposed import names are still imports, not declarations of
-    /// the importing source. A source-level `val` re-export is a declaration.
-    pub fn mark_import_alias(&mut self, alias: &str, target: &str) {
-        if let Some(&id) = self.names.value_origins.get(target) {
-            self.names.value_origins.insert(alias.to_string(), id);
-        }
-    }
-
     pub(super) fn validate_option_layout(&self, dt: &DatatypeDecl) -> Result<(), TypeError> {
         let abi = hiko_builtin_meta::OPTION_ABI;
         let valid = dt.tyvars.len() == abi.parameters && dt.constructors.len() == 2
