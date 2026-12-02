@@ -1,43 +1,7 @@
-# Contract checks and evidence limits
+# Contract checks
 
-**Proposal.** Each matrix row names a case family below, in addition to its baseline declaration or
-compiler type probe. These are executable-test specifications for #272, **not claims that the new
-API exists or its behavioral tests have passed**. Run them against implementation only after Gate 1.
-
-## Baseline audit method
-
-1. Parse all 39 files with the repository's generated tree-sitter grammar. Walk top-level source
-   structures, including FiberInternal; filter opaque structures by their signature specifications.
-   Enumerate functions/values, type aliases, datatypes and their constructors, and effect declarations.
-   Reject parse errors and duplicate `(module,namespace,name,kind)` entries.
-2. Build the baseline CLI with Rust 1.99.1 and all features in an isolated Cargo target:
-   `cargo +1.99.1 build --locked -p hiko-cli --all-features`.
-3. For each of 369 value/constructor entries, run a fresh compile-only project probe:
-
-   ```sml
-   import Std.List
-   val contract_probe : unit = List.find
-   ```
-
-   `hiko check --config <audit-project>/hiko.toml <audit-project>/probe.hml` must report the named
-   expression's concrete type mismatch against unit, not an unknown import/name/feature error.
-   Normalize only fresh type-variable names. Do not run the expression to discover its type.
-4. The project uses the baseline lock and exact matching cached sources; extension policy tables
-   have empty profile/repository allowlists. Enable service availability for typechecking, not access.
-   No AWS/gh/file operation is executed. Confirm each cached source matches its repository source.
-5. Record the other 46 type/datatype/effect declarations directly from syntax/signatures. Opaque
-   implementations are not public representations. This does not independently prove every type
-   alias's expansion or effect return signature; reconcile resolved interfaces after #258 merges.
-
-Audit result for this proposal: **39 parsed files, 415 entries, 369/369 expected type mismatches,
-zero unresolved value probes**. The source manifest is in [coverage](coverage.md). This is a checked
-source-owned declaration inventory, not conformance, timing, RSS, or a universal resolved-export
-completeness proof. Recheck against merged #258 and every applicable minimal/extension profile
-before claiming #272 A1/Gate 1 complete.
-
-To reproduce parsing, from `crates/tree-sitter-hiko`, run tree-sitter-cli 0.27.2 `parse -x` on the
-listed files. No parser or audit tool is added to runtime/CI in this documentation PR. Type-probe
-scripts/logs are session evidence; the reviewable signatures and source links are in the matrix.
+Part of the [#272 proposal](index.md). Each matrix row names a case family below. These specify
+tests for the #272 implementation; none has run against the proposed API.
 
 ## T
 
@@ -58,18 +22,19 @@ constructor pattern round trips and opaque type mixing rejection, not equality o
   Char.to_int round-trips valid scalars; integer formatting round-trips validated parsing.
 - Float/Float32 IEEE cases include NaN, infinities, signed zero and f32 rounding. Explicit wrapping/
   saturation use extrema. Path.join covers empty/relative/absolute components without host access.
-- Hash.hash covers empty/nonempty known BLAKE3 vectors. Random.seed covers empty/arbitrary bytes and
-  deterministic repeated state. No improved uniformity/cryptographic generator claim.
+- Blake3.hash covers empty/nonempty known BLAKE3 vectors. Random.seed covers empty/arbitrary bytes
+  and deterministic repeated state. No improved uniformity/cryptographic generator claim.
 - System.exit runs only in a subprocess with expected exit status. System.panic/Testing failure and
   Fiber.join_or_fail are explicit-failure tests, not Result success tests. Testing.equal exercises
   the existing supported values; this proposal adds no equality rule.
 
 ## P
 
-From an importer, every private/removed row rejects name lookup; the documented replacement compiles.
-Remaining own-source helper calls still work. Reject Date.Dt/Tz, Time.Dur and hidden primitive representation
-coercions; validate boundary/round-trip constructors and distinct same-spelling imported types.
-Opaque ascriptions must retain public schemes without leaking hidden constructors/native ownership.
+From an importer, every private/removed row rejects name lookup; the documented replacement
+compiles. Remaining own-source helper calls still work. Reject Date.Dt/Tz, Time.Dur and hidden
+primitive representation coercions; validate boundary/round-trip constructors and distinct
+same-spelling imported types. Opaque ascriptions must retain public schemes without leaking hidden
+constructors/native ownership.
 
 The baseline compiler accepts this companion-error pattern and rejects assigning an int directly
 as Number.t (compile-only proof, not a #272 runtime test):
@@ -97,9 +62,9 @@ specs, nested structures and source `abstype` syntax are **not** supported escap
 ## L
 
 find p [1,2,3] with p matching 2 -> Some 2 and trace [1,2]; no-match/empty -> None. last [] -> None;
-last [1,2] -> Some 2. nth 0 [7] -> Some 7; nth 1 [7], nth -1 [7], nth i64::MIN [7] -> None.
-Use an untimed work counter/control to show negative nth does not traverse or subtract.
-Negative take/drop, including i64::MIN, -> InvalidCount before traversal. Zero and oversize inputs
+last [1,2] -> Some 2. nth 0 [7] -> Some 7; nth 1 [7], nth ~1 [7] and nth of the minimum int -> None.
+Use an untimed work counter/control to show negative nth does not traverse or subtract. Negative
+take/drop, including the minimum int, -> InvalidCount before traversal. Zero and oversize inputs
 exercise deliberate prefix/suffix semantics. No old panic aliases remain.
 
 ## B
@@ -125,9 +90,9 @@ no saturating success or NaN -> 0. Core operators and IEEE f32 operations remain
 
 Subprocess-controlled environment: absent -> Ok None; empty -> Ok(Some ""); ordinary text preserved.
 With an admitted lookup, empty/NUL/'=' names -> InvalidName, not None; valid Unicode/punctuation
-names still work. On Unix, inject a non-Unicode value -> InvalidUnicode; use platform-appropriate classification on
-other targets. Disallowed variable/leaf -> terminal denial, never Err InvalidUnicode or None.
-Do not use the developer's real environment as fixture data.
+names still work. On Unix, inject a non-Unicode value -> InvalidUnicode; use platform-appropriate
+classification on other targets. Disallowed variable/leaf -> terminal denial, never Err
+InvalidUnicode or None. Do not use the developer's real environment as fixture data.
 
 ## S
 
@@ -139,25 +104,26 @@ All variants retain byte charging and terminal quota failure; compare stack/regi
 ## F
 
 Temporary filesystem/backend fixtures cover every operation/effect and Filesystem.run: successful
-read/write/list/remove/create/glob/walk, missing required file -> NotFound, absent predicates -> false,
-proven OS access failure -> typed IO error, ambiguous sandbox PermissionDenied -> terminal,
-invalid UTF-8 -> offset, invalid glob -> InvalidPattern.
-Unix non-UTF-8 filenames (platform-equivalent elsewhere) -> InvalidPathEncoding, not lossy output;
-raw-path root/symlink authorization stays intact, including cycles. Enumeration fails as a whole.
-Predicates follow links: dangling link -> false; proven OS metadata failure -> Err, not false.
-Multiple-candidate positive/negative/operational-error fixtures freeze order and error precedence.
-Root-policy denial/symlink escape remains terminal. A custom provider resumes with the correct Result
-without an implicit unwrap. No race-proof confinement claim. Native work/roots/quotas remain intact.
+read/write/list/remove/create/glob/walk, missing required file -> NotFound, absent predicates ->
+false, proven OS access failure -> typed IO error, ambiguous sandbox PermissionDenied -> terminal,
+invalid UTF-8 -> offset, invalid glob -> InvalidPattern. Unix non-UTF-8 filenames
+(platform-equivalent elsewhere) -> InvalidPathEncoding, not lossy output; raw-path root/symlink
+authorization stays intact, including cycles. Enumeration fails as a whole. Predicates follow links:
+dangling link -> false; proven OS metadata failure -> Err, not false. Multiple-candidate
+positive/negative/operational-error fixtures freeze order and error precedence. Root-policy
+denial/symlink escape remains terminal. A custom provider resumes with the correct Result without an
+implicit unwrap. No race-proof confinement claim. Native work/roots/quotas remain intact.
 
 ## X
 
-Mock child exit 0 and exit 7 are both Ok(Exited code, exact stdout, exact stderr); signal termination
-uses Signalled. Injected OS spawn failure after authorization -> Spawn; unresolved/changed executable
-stays terminal. Empty command or NUL in command/arguments -> InvalidArguments after availability
-check; empty ordinary argument remains valid. Invalid UTF-8
+Mock child exit 0 and exit 7 are both Ok(Exited code, exact stdout, exact stderr); signal
+termination uses Signalled. Injected OS spawn failure after authorization -> Spawn;
+unresolved/changed executable stays terminal. Empty command or NUL in command/arguments ->
+InvalidArguments after availability check; empty ordinary argument remains valid. Invalid UTF-8
 identifies stream/offset. Inject pipe/wait IO errors independently of terminal deadlines. Retain
 executable identity policy, per-stream and aggregate I/O bounds, cleanup and failure order. Never
-put test secrets in arguments or use arbitrary developer commands; do not test System.exit in-process.
+put test secrets in arguments or use arbitrary developer commands; do not test System.exit
+in-process.
 
 ## D
 
@@ -183,9 +149,9 @@ work/size guard refusals remain terminal and are not mislabeled invalid patterns
 Format.format covers every specifier, %%, final lone %, unknown specifier, mismatched item type,
 missing and excess items. UnknownSpecifier uses the percent's scalar offset (including trailing %);
 `"é%x"` reports 1, and unknown specifier wins over missing item. ExtraItems gives the unused count.
-No `<format-mismatch>`/`<missing-format-item>` fallback. Each width helper
-checks nonpositive, narrow, equal and wide inputs, including Unicode. row_with_widths rejects unequal
-counts; valid rows preserve order/clipping. Rendering itself does not write or invent recovery.
+No `<format-mismatch>`/`<missing-format-item>` fallback. Each width helper checks nonpositive,
+narrow, equal and wide inputs, including Unicode. row_with_widths rejects unequal counts; valid rows
+preserve order/clipping. Rendering itself does not write or invent recovery.
 
 ## H
 
@@ -200,20 +166,22 @@ current-process terminal failures separately; no Date permission is silently add
 ## C
 
 Existing deterministic runtime handshake/backend tests, not sleeps: join succeeds/child runtime
-failure/cancel/fuel/heap/already-joined variants retain their identity inside Child. join_all preserves
-ordering and cancels/reaps on failure; both/first/any preserve ownership and cleanup semantics.
-all 10001 -> InvalidCount with zero spawns; all [] -> Ok []; any [] -> EmptyInput. Keep 10000 cap,
-no new cap on any/first. Current-process budget failure remains terminal. Child error encodings and
-canonical Option/native handles remain unchanged; test minimal/default/register feature profiles.
+failure/cancel/fuel/heap/already-joined variants retain their identity inside Child. join_all
+preserves ordering and cancels/reaps on failure; both/first/any preserve ownership and cleanup
+semantics. all 10001 -> InvalidCount with zero spawns; all [] -> Ok []; any [] -> EmptyInput. Keep
+10000 cap, no new cap on any/first. Current-process budget failure remains terminal. Child error
+encodings and canonical Option/native handles remain unchanged; test minimal/default/register
+feature profiles.
 
 ## J
 
 - parse malformed/full valid JSON; get [] JNull -> Some JNull; missing key -> None; present empty,
-  null, array and object remain distinct. Key `"a.b"`, `"0"`, `""` are literal; Index 0 is array-only.
-  Negative Index/wrong container -> Err; out-of-range -> None. Manual duplicate JObject uses last
-  matching value. Empty parsed object/array versus scalar keys/length cover WrongKind rather than
-  []/0. `"é"` has Json.length 2 UTF-8 bytes. No repeated text parsing for parsed-value access.
-  Denied json_get/json_keys/json_length leaves stay terminal even for a manually built value.
+  null, array and object remain distinct. Key `"a.b"`, `"0"`, `""` are literal; Index 0 is
+  array-only. Negative Index/wrong container -> Err; out-of-range -> None. Manual duplicate JObject
+  uses last matching value. Empty parsed object/array versus scalar keys/length cover WrongKind
+  rather than []/0. `"é"` has Json.length 2 UTF-8 bytes. No repeated text parsing for parsed-value
+  access. Denied json_get/json_keys/json_length leaves stay terminal even for a manually built
+  value.
 - Each JSON constructor and serializer handles its legitimate payload; nonfinite JFloat rejects.
   Preserve DOM duplicate/numeric policies; selected source copying is not DOM serialization.
 - Each reader operation uses a fixture of the required kind plus wrong-kind/consumed/unconsumed/
@@ -231,7 +199,8 @@ Every Health helper and Sre adapter covers all statuses, [] overall Healthy, unk
 and optional timestamp Some "" versus None. Report escaping/count/order results match existing
 fixtures. Only table display renders absent since as empty; source data retains Option. For each
 report/output function inject failure at summary and later table line: stop with Output cause,
-retain visible prefix, no implicit error line or retry. Service failure stays Err, not Health.Unknown.
+retain visible prefix, no implicit error line or retry. Service failure stays Err, not
+Health.Unknown.
 
 ## A
 
@@ -239,28 +208,26 @@ Mock SDK/SSO/gh runners only; never load real credentials or mutate remote state
 covers typed configuration/transport/service/response failures; each metadata getter covers required
 and optional data. Missing versus empty optional date/ARN/reason remain distinct; missing/empty
 required name/state/queue URL rejects. CloudWatch retains page order, transition/updated preference
-and whole-second time formatting; S3/SQS remain one-response operations. Profiles/services/repos denied at native boundaries remain terminal.
-Github uses Std.Result, rejects old result constructors, preserves process code/signal, and never
-classifies auth from stderr. Structured update fixtures include quotes, backslashes, controls,
-Unicode, duplicate actions, close/reopen order, leading flags, empty actions, NUL preflight rejection,
-empty literal strings, partial failure and
-final-view failure; assert completed action count, exact argument arrays and no automatic retry.
+and whole-second time formatting; S3/SQS remain one-response operations. Profiles/services/repos
+denied at native boundaries remain terminal. Github uses Std.Result, rejects old result
+constructors, preserves process code/signal, and never classifies auth from stderr. Structured
+update fixtures include quotes, backslashes, controls, Unicode, duplicate actions, close/reopen
+order, leading flags, empty actions, NUL preflight rejection, empty literal strings, partial failure
+and final-view failure; assert completed action count, exact argument arrays and no automatic retry.
 list_open keeps 100 and S3's existing one-response behavior; neither test proves exhaustive listing.
 
 ## U
 
 Mock every HTTP variant with 200/404/500 responses (all successful transport statuses remain Ok),
-URL/transport/header/UTF-8/JSON/MessagePack errors. Typed decoder output is Json.json; assigning it
-arbitrarily as int/function rejects. No JSON parse/serialize permission is granted by decoding a
+URL/transport/header/UTF-8/JSON/MessagePack errors. Typed decoder output is Client.json; assigning
+it arbitrarily as int/function rejects. No JSON parse/serialize permission is granted by decoding a
 response under HTTP's own operation. Freeze redirects/timeouts and supported MessagePack subset;
-terminal network-policy/body/I/O/work/heap limits and VM-configured deadlines/cancellation must
-not become recoverable transport errors. Inject provider/OS timeout separately as Transport Timeout.
+terminal network-policy/body/I/O/work/heap limits and VM-configured deadlines/cancellation must not
+become recoverable transport errors. Client has no recoverable timeout; inject an AWS SDK timeout
+separately as Transport Timeout.
 
-## Verification required during implementation
+## Implementation verification
 
-Use Rust 1.99.1, affected-crate checks first, then locked workspace default/all-feature tests with
-no-fail-fast, CLI/embedded/sealed/minimal/extension profiles and `bun scripts/lint.ts`. Exercise both
-VMs and threaded native delivery. Mutate absence/error conflation, message matching, silent defaults,
-permission bypass and cleanup order; run restored controls. Check n/2n/4n work/allocations untimed.
-Run simplify -> verification -> code-review at the resulting head. No timing/RSS/calibration or live
-service authorization is granted by this proposal. Missing independent acceptance remains unmet.
+Follow the [development standard](../../project/dev-standard.md): both VMs, threaded delivery,
+minimal and extension profiles, untimed n/2n/4n work checks, and mutants for absence/error
+conflation, message matching, silent defaults, permission bypass and cleanup order.

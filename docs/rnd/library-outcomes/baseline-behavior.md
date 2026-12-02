@@ -1,9 +1,7 @@
 # Baseline behavior and deliberate deltas
 
-Snapshot: `91fe6b13b94f0788b33da4308f72b55d357ae7a1`. The matrix supplies **each export's current
-scheme/declaration**, source location and proposed disposition. This page summarizes the baseline
-failure/absence patterns shared by changed rows; [rules](rules.md) and
-[operational rules](rules-effects.md) specify the proposed replacements.
+Part of the [#272 proposal](index.md). Today's failure/absence patterns for the changed rows;
+[rules](rules.md) specifies the replacements.
 
 Unless already exposed as a library result/option below, a current native validation/IO failure
 travels as a VM failure, not a structured returned error. Its observation through Fiber's existing
@@ -27,10 +25,10 @@ neither behavior nor a native error classification.
 | Filesystem effects/run | Resume bare values; predicates can collapse OS failure to false, and enumeration replacement-decodes OS names. | Result resume values, false only for absence, strict representable path names; no transaction guarantee |
 | Exec.run | Exit code/stdout/stderr tuple; abnormal termination uses -1; validation/IO failures stop. | Typed status and operational errors, but identity/authorization/deadline failures remain terminal |
 | Time | Duration constructor public; from_ms already rejects negatives, but forging is possible. Differences subtract before deciding None; arithmetic can fail. | Seal construction, checked arithmetic and Option for genuinely absent nonnegative difference |
-| Date | Dt/Tz are public string wrappers; parsers expose Option; native false/empty can erase reasons. Local discovery uses UTC fallback. | Seal validated construction; typed error, checked local discovery without fallback |
+| Date | Dt/Tz are public string wrappers; parsers expose Option; native false/empty can erase reasons. Unknown local zone returns None, losing the reason. | Seal validated construction; typed error, typed TimezoneUnavailable |
 | Random | Opaque generator state; invalid counts/bounds/entropy acquisition can fail rather than return a typed cause. | Preserve state ABI and deterministic sequence; companion RandomError and checked operations |
 | Regex | Invalid compilation stops; replacement follows regex crate substitution syntax. | Typed invalid-pattern data, preserve replacement syntax and resource guard failures |
-| Format | Mismatch/missing items render placeholder strings; final % is literal and extra items are ignored; width-count mismatch is permissive. | Typed error with deterministic position/precedence; retain explicitly defined width rendering |
+| Format | Mismatch/missing items render placeholder strings; final % is literal and extra items are ignored; width-count mismatch is permissive. | Typed error with deterministic position/precedence, including trailing %; retain explicitly defined width rendering |
 | Log | Level/environment helpers can default; formatting/emission/provider results do not expose the new error family. | Absence/error separation, explicit defaults and Result-returning log sink/effect paths |
 | Json text queries | Reparse text on access; missing versus null and sentinel empty/zero results obscure outcomes. DOM parse/serialize failures stop. | Typed paths over parsed values, checked kind/absence, same native policy leaves; no DOM numeric-policy rewrite |
 | JsonReader | Syntax/range/state/closed failures stop and invalidate owner; cursor end is already None/false; selected copy ignores unread suffix. | Recoverable data errors still invalidate; retain cleanup, terminal limits and suffix semantics |
@@ -38,18 +36,6 @@ neither behavior nor a native error classification.
 | Sre/Report | Health since is string; report writes return overall status, while sink failure stops. | Carry optional since, Result on explicit output; existing ordering/escaping unchanged |
 | AWS service exports | Std.Result with string errors; SDK optional metadata collapses to empty text, required missing fields may be fabricated empty. | Typed service/config causes, required response validation and optional metadata; existing pagination/precision retained |
 | Github exports | Own result family/string errors. run_gh trims/lossy-decodes output and reduces status to success bool. | Std.Result and typed process causes; preserve response content, no stderr classification |
-| Issue.update_spec/update | Handwritten JSON does not escape action values. Update struct rejects duplicate fields; edit flags are batched in fixed order, then Close/Reopen. Input action order is not faithfully executed. | Opaque ordered action list, exact literal arguments and completed-action counts; explicitly non-atomic and no automatic retry |
+| Issue.update_spec/update | Handwritten JSON does not escape action values. Update struct rejects duplicate fields; edit flags are batched in fixed order, then Close/Reopen. Input action order is not faithfully executed. | Deliberate change: opaque ordered action list, one gh call per action, duplicates allowed, exact literal arguments and completed-action counts; explicitly non-atomic and no automatic retry |
 | Client.request_json/msgpack | Decoded runtime JSON has an unsound unconstrained result type variable; transport/decoding failures stop. | Canonical typed Client.json plus structured failure; non-2xx responses remain caller policy |
 | Exposed helpers/type aliases | Some undocumented helpers are callable; CloudWatch tuple getters infer more general schemes than model aliases. | Private/obsolete helpers and explicit narrowed model getter schemes, not silently ignored exports |
-
-## Existing semantics deliberately retained
-
-- Pure predicates/maps/folds, constructor payloads and caller-chosen eager fallback/discard operations
-  remain ordinary source operations, subject to the explicit changed-row rules.
-- Explicit wrapping/saturation, f32/IEEE operations, panic/test/exit/join_or_fail choices remain explicit.
-- Model aliases are still tuples/strings, not records/refined domains; Date/duration sealing is the
-  specifically proposed invariant boundary, not approval for #273's larger model migration.
-- All capability and current-process resource boundaries remain enforced. Making an ordinary error
-  recoverable does not authorize retries, partial success, rollback, error printing or more authority.
-- S3/SQS one-response behavior, CloudWatch's existing all-pages ordering/whole-second presentation,
-  and Github list_open's limit 100 are detailed in the [extension map](native-extensions.md).

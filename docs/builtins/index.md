@@ -9,7 +9,6 @@ Builtin surface, builtin-domain architecture, run-config policy, and proposed ca
 | [`accounting-matrix.md`](accounting-matrix.md) | Current audit | Resource-accounting coverage by builtin/domain: opcode fuel, host work, I/O bytes, heap/memory, host resources, and known follow-ups. |
 | [`builtin-domains.md`](builtin-domains.md) | Current architecture policy | Builtin domain categories, compile-time Cargo feature gates, runtime `VMBuilder` policy gates, Rust layout conventions, and naming stability. |
 | [`full-builtin-run-config.example.toml`](full-builtin-run-config.example.toml) | Example config | Example builtin-granular run config covering limits and capability policy. |
-| [`library-outcomes/index.md`](library-outcomes/index.md) | Proposal/design-only | Per-export Option/Result contracts for #272, including helpers, aliases, native boundaries and validation cases; not implemented APIs. |
 | [`parquet.md`](parquet.md) | Proposal/design-only | Proposed Parquet API, schema/value mapping, display surface, capability model, implementation shape, and open questions. |
 
 ## Recommended use
