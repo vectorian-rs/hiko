@@ -14,6 +14,8 @@ mod json;
 mod json_reader;
 pub use json_reader::BUILTINS as JSON_READER_BUILTINS;
 mod math;
+mod option;
+pub use option::{OPTION_ABI, OptionAbi};
 mod path;
 mod process;
 mod random;

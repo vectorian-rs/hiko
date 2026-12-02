@@ -76,6 +76,12 @@ impl Parser {
         }
     }
 
+    /// Recover the shared symbol table after a parse error. Successful
+    /// `parse_program` transfers it to the returned program instead.
+    pub fn into_interner(self) -> StringInterner {
+        self.interner
+    }
+
     // ── Utility ──────────────────────────────────────────────────────
 
     fn peek(&self) -> &TokenKind {

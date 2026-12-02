@@ -397,7 +397,10 @@ running the occurs check) against `max_type_work`, 10,000,000 per compilation
 by default (`hiko_types::infer::DEFAULT_MAX_TYPE_WORK`). Going over the limit
 fails the compilation with "type checking exceeded its work limit".
 Pattern simplification, usefulness matrices (including scans, copies and
-specialization), and expanded alias copies share this cumulative budget.
+specialization), expanded alias copies, and public source-interface copies in
+inference and codegen share this cumulative budget. Import/cache boundaries move
+lookup state without resetting substitutions, fresh IDs, or work. A failed
+interface installation publishes no prefix of its aliases.
 Work units include visited/copied type and pattern nodes, matrix slots/scans,
 and copied name/label bytes. Successfully reserved work is cumulative; refused
 reservations do not increment the counter. Charges precede the work or allocation;

@@ -18,6 +18,12 @@ import Std.Option (Some, None)
 ```
 
 The parenthesized form also brings the listed names into scope unqualified.
+Each name is selected from that imported source's public interface, not from
+a same-spelled structure already visible in the caller. A direct public value
+is selected first; otherwise a unique public structure member with that final
+name can be exposed, even when its structure name differs from the import's last
+path segment. Missing or ambiguous members reject. Values and constructors keep
+the selected entry's identity and storage on cache hits and diamonds too.
 
 Properties:
 
@@ -30,6 +36,32 @@ Properties:
 - library imports resolve through project metadata and lock data,
   fetched over HTTP at install time, verified before use, cached for reuse
 - project (`Proj`) modules read mutable project source without package pins
+
+### Imported-source isolation contract
+
+Each named source, including `Proj` and extension modules, sees its own
+primitive/protected basis and explicit imports, not its caller's namespace.
+Declaring a package dependency permits resolution; the source must still import
+the module it uses. Transitive imports are not public exports. For example,
+a caller matching `Result.Ok` after importing `Std.Fiber` must also import
+`Std.Result` (or `Std.Result (Ok, Err)` for unqualified constructors).
+
+Every import installs the source's cached public interface in the current
+caller, including cache hits and diamonds. The interface contains the source's
+own public declarations and explicit re-exports, not its private `local`
+declarations or its dependencies' namespace. Distinct public import identities
+competing for the same name reject rather than silently rebind. Ordinary
+lexical declarations can still shadow imported bindings; already compiled
+closures retain their earlier bindings. Each source initializes once per
+compilation, in dependency/source order.
+
+Inference and codegen share source identity and public interfaces, but retain
+one compilation-wide type-variable/work arena and slot/proto/effect-tag arenas.
+Expression typing metadata is source-local: identical spans from different
+imported lexers cannot choose one another's numeric bytecode instructions.
+Failed compilation publishes no program; restoring source visibility does not
+refund work or make an aborted compiler reusable. These compiler rules are not
+a proof of race-free filesystem confinement or a complete sandbox guarantee.
 
 ## HTTP-Backed Library Loading
 
@@ -411,11 +443,6 @@ operational hardening:
 - make `local_package_root` (used by `build-vm` and tests) exclusive: today a
   module missing from it falls through to the installed cache
 - embed only the modules a `--script` program imports, not the whole lockfile
-- isolate library inference/value environments from the importer: dependency
-  lists now authorize import declarations, but a library can still see a binding
-  imported earlier by its caller without declaring its own import. This is an
-  open #186 package-isolation blocker, not a capability-policy grant or an
-  accepted relaxation of the package contract below
 
 ## Package Contract
 

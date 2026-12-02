@@ -298,8 +298,17 @@ pub fn check_shape(value: &SendableValue, shape: &Shape) -> Result<(), String> {
             SendableValue::Data { tag, fields } => {
                 // Option None = tag 0, 0 fields; Option Some = tag 1, 1 field
                 match *tag {
-                    0 => Ok(()), // None
-                    1 => {
+                    tag if tag == hiko_builtin_meta::OPTION_ABI.none_tag => {
+                        if fields.is_empty() {
+                            Ok(())
+                        } else {
+                            Err(format!(
+                                "Option.None expected 0 fields, got {}",
+                                fields.len()
+                            ))
+                        }
+                    }
+                    tag if tag == hiko_builtin_meta::OPTION_ABI.some_tag => {
                         if fields.len() != 1 {
                             return Err(format!(
                                 "Option.Some expected 1 field, got {}",
@@ -435,8 +444,14 @@ pub fn check_value_shape(value: Value, heap: &Heap, shape: &Shape) -> Result<(),
         Shape::List(elem_shape) => check_value_list_shape(value, heap, elem_shape),
         Shape::Option(inner_shape) => match value {
             Value::Heap(r) => match heap.get(r).map_err(|e| e.to_string())? {
-                HeapObject::Data { tag: 0, fields } if fields.is_empty() => Ok(()),
-                HeapObject::Data { tag: 1, fields } if fields.len() == 1 => {
+                HeapObject::Data { tag, fields }
+                    if *tag == hiko_builtin_meta::OPTION_ABI.none_tag && fields.is_empty() =>
+                {
+                    Ok(())
+                }
+                HeapObject::Data { tag, fields }
+                    if *tag == hiko_builtin_meta::OPTION_ABI.some_tag && fields.len() == 1 =>
+                {
                     check_value_shape(fields[0], heap, inner_shape)
                         .map_err(|e| format!("Option.Some: {}", e))
                 }
@@ -733,6 +748,15 @@ mod tests {
         };
         let shape = Shape::Option(Box::new(Shape::String));
         assert!(check_shape(&value, &shape).is_ok());
+    }
+
+    #[test]
+    fn check_option_none_rejects_a_payload() {
+        let value = SendableValue::Data {
+            tag: hiko_builtin_meta::OPTION_ABI.none_tag,
+            fields: vec![SendableValue::Int(42)],
+        };
+        assert!(check_shape(&value, &Shape::Option(Box::new(Shape::Int))).is_err());
     }
 
     #[test]

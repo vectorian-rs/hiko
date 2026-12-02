@@ -62,6 +62,17 @@ the same name. This avoids retaining unread historical values and consuming a
 new global slot for every rebind. Identity suffixes can therefore have gaps in
 the program's global-name table; `VM::get_global` returns the latest defined one.
 
+## Effect metadata and host lookup
+
+`VM::effect_tag_by_name` resolves bare public effect names visible at the entry
+module, including directly imported public effects. It does not find a library's
+private `local effect` or a merely transitive dependency's effects by bare name.
+The compiled metadata retains every declaration's tag for translation and
+execution, but non-public entries use identity keys (`$effect<tag>:<name>`).
+These keys are not source-level names. Public entry effects keep their own tag
+even when a later private declaration has the same spelling. This changes host
+lookup visibility, not effect tags or within-source handler semantics.
+
 ## Execution Boundaries
 
 For the full embedder-facing contract around `VM::run`, `VM::run_slice`, GC,

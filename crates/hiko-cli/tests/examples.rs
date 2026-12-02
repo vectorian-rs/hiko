@@ -523,7 +523,7 @@ mod thin_modules {
     #[test]
     fn bulk_only_fiber_import_and_calls_do_not_grant_individual_leaves() {
         let policy = "[capabilities.fiber.spawn]\nenabled = true\n[capabilities.fiber.join_all]\nenabled = true\n";
-        let source = "import Std.Fiber\nval result = case Fiber.all [fn () => 10, fn () => 20] of Result.Ok [10, 20] => 42 | _ => 1 / 0\nval both : (int * string, Fiber.error) Result.result = Fiber.both (fn () => 3, fn () => \"different type\")\n";
+        let source = "import Std.Fiber\nimport Std.Result\nval result = case Fiber.all [fn () => 10, fn () => 20] of Result.Ok [10, 20] => 42 | _ => 1 / 0\nval both : (int * string, Fiber.error) Result.result = Fiber.both (fn () => 3, fn () => \"different type\")\n";
         let project = Project::new(
             "fiber-bulk-only",
             &["Fiber", "Either", "Result"],
@@ -593,7 +593,7 @@ mod thin_modules {
     fn bulk_ceiling_does_not_change_any_and_all_checks_before_first_spawn() {
         let limits = "[limits]\nmax_fuel = 1000000000\nmax_heap = 2000000\nmax_host_work = 100000000\nmax_live_processes = 20000\nmax_spawns = 10001\nmax_join_group_bytes = 0\n";
         let leaves = "[capabilities.fiber.spawn]\nenabled = true\n[capabilities.fiber.join_or_fail]\nenabled = true\n[capabilities.fiber.join]\nenabled = true\n[capabilities.fiber.cancel]\nenabled = true\n[capabilities.fiber.wait_any]\nenabled = true\n[capabilities.system.panic]\nenabled = true\n";
-        let build = "import Std.Fiber\nimport Std.System\nfun build n acc = if n = 0 then acc else build (n - 1) ((fn () => 1) :: acc)\n";
+        let build = "import Std.Fiber\nimport Std.Result\nimport Std.System\nfun build n acc = if n = 0 then acc else build (n - 1) ((fn () => 1) :: acc)\n";
         // No bulk grant, and zero group bytes: any retains its old policy.
         let project = Project::new(
             "fiber-any-10001",

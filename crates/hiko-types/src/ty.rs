@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -139,7 +139,70 @@ impl Type {
     }
 
     fn display_name(name: &str) -> &str {
-        Type::primitive_surface_name(name).unwrap_or(name)
+        let surface = if name.starts_with('$') {
+            name.split_once(':').map_or(name, |(_, surface)| surface)
+        } else {
+            name
+        };
+        Type::primitive_surface_name(surface).unwrap_or(surface)
+    }
+
+    /// Qualify only colliding display names in a mismatch. These owned,
+    /// already-applied types are diagnostic copies, never inference identities.
+    pub(crate) fn display_mismatch(
+        mut expected: Type,
+        mut found: Type,
+        origin: impl Fn(&str) -> String,
+    ) -> (String, String) {
+        let mut names = HashMap::new();
+        let mut ambiguous = HashSet::new();
+        let mut record = |name: &mut String| {
+            let surface = Self::display_name(name).to_string();
+            if names
+                .insert(surface.clone(), name.clone())
+                .is_some_and(|old| old != *name)
+            {
+                ambiguous.insert(surface);
+            }
+        };
+        expected.visit_display_names(&mut record);
+        found.visit_display_names(&mut record);
+        let qualify = &mut |name: &mut String| {
+            let surface = Self::display_name(name);
+            if ambiguous.contains(surface) {
+                *name = format!("{surface} ({})", origin(name));
+            }
+        };
+        expected.visit_display_names(qualify);
+        found.visit_display_names(qualify);
+        (expected.to_string(), found.to_string())
+    }
+
+    fn visit_display_names(&mut self, visit: &mut impl FnMut(&mut String)) {
+        match self {
+            Type::Con(name) => visit(name),
+            Type::App(name, args) => {
+                visit(name);
+                for arg in args {
+                    arg.visit_display_names(visit);
+                }
+            }
+            Type::Arrow(from, to, _) => {
+                from.visit_display_names(visit);
+                to.visit_display_names(visit);
+            }
+            Type::Tuple(types) => {
+                for ty in types {
+                    ty.visit_display_names(visit);
+                }
+            }
+            Type::Row(_, tail) => {
+                if let Some(tail) = tail {
+                    tail.visit_display_names(visit);
+                }
+            }
+            Type::Var(_) => {}
+        }
     }
 
     fn collect_free_vars(&self, vars: &mut Vec<u32>, seen: &mut HashSet<u32>) {
@@ -233,5 +296,47 @@ impl fmt::Display for Type {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn mismatch_qualifies_colliding_names_inside_products_applications_and_arrows() {
+        let left = Type::App("$source1:Box.t".into(), vec![Type::int()]);
+        let right = Type::App("$source2:Box.t".into(), vec![Type::bool()]);
+        let (expected, found) = Type::display_mismatch(
+            Type::Tuple(vec![
+                Type::list(left.clone()),
+                Type::arrow(left, Type::unit(), Type::row(vec![], None)),
+            ]),
+            Type::list(right),
+            |name| {
+                if name.starts_with("$source1:") {
+                    "Acme.Box"
+                } else {
+                    "Other.Box"
+                }
+                .to_string()
+            },
+        );
+        assert!(expected.contains("Box.t (Acme.Box)"), "{expected}");
+        assert!(found.contains("Box.t (Other.Box)"), "{found}");
+        assert!(!expected.contains("$source") && !found.contains("$source"));
+    }
+
+    #[test]
+    fn unambiguous_mismatch_spelling_is_unchanged() {
+        let (expected, found) = Type::display_mismatch(Type::int(), Type::string(), |_| {
+            panic!("unambiguous names need no origin")
+        });
+        assert_eq!((expected.as_str(), found.as_str()), ("int", "string"));
+        let same = Type::Con("$source1:Box.t".into());
+        let (expected, found) = Type::display_mismatch(same.clone(), Type::list(same), |_| {
+            panic!("the same nominal identity is not ambiguous")
+        });
+        assert_eq!((expected.as_str(), found.as_str()), ("Box.t", "Box.t list"));
     }
 }

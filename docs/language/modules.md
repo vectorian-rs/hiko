@@ -23,6 +23,25 @@ Not implemented:
 
 This is deliberate. Hiko currently treats modules as a **single top-level namespace layer**, not as a full recursive module language.
 
+## Imported nominal identity
+
+Imported nominal types, effect tags and binding storage belong to their
+resolved owner/source/declaration, not just their structure/member spelling.
+Two packages' private `Box.t` types coexist without becoming interchangeable.
+Repeated imports, diamonds and `Proj`/published-name aliases of the same source
+reuse its identity and initialization. Diagnostics retain source spellings;
+when distinct types in one mismatch share a spelling, their resolved source
+origins disambiguate them (for example `Box.t (Acme.Box)` versus
+`Box.t (Other.Box)`). Private compiler IDs are not source-level names.
+
+Native signatures returning `Option.option` use a compiler-owned ABI identity.
+Only the catalog-resolved `Std.Option`, after validation of its one parameter
+and `None` tag 0 / `Some` tag 1 with that parameter as payload, gets this identity.
+An unrelated source defining `Option.option` does not. Import `Std.Option`
+explicitly to name or pattern-match its constructors; native signatures do not
+implicitly import it. Its existing source, public API and representation stay
+unchanged, and it receives no raw-builtin privilege.
+
 ## What The Current Model Is For
 
 A constructor can be re-exported with an explicit alias, for example

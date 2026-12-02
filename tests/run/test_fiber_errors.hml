@@ -1,4 +1,5 @@
 import Std.Fiber
+import Std.Result (Ok, Err)
 import Std.Stdio
 import Std.String
 import Std.System
