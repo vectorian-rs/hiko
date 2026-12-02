@@ -23,6 +23,7 @@ source-owned API. Before Gate 1, compare it with #258's resolved source interfac
 | [Rules](rules.md) | Per-row behavior rules |
 | [Boundaries](boundaries.md) | Error declarations, native adaptation, extension ABI map |
 | [Checks](checks.md) | Proposed test case families |
+| [Runtime complexity](complexity.md), [implementation notes](complexity-notes.md) | Big-O costs for all functions, including unchanged exports; baseline versus proposal targets |
 
 Notation is documentation shorthand, **not Hiko syntax**:
 

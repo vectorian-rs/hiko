@@ -2,6 +2,8 @@
 
 Part of the [#272 proposal](index.md). Only changed exports are listed; every
 unlisted export keeps its baseline signature and behavior ([keep](rules.md#keep)).
+Runtime Big-O annotations for **all** functions, including unchanged ones, are in the
+[cost catalogs](complexity.md#catalogs).
 
 ## Std.List
 
