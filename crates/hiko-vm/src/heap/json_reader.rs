@@ -221,7 +221,7 @@ impl Heap {
             .try_reserve(1)
             .map_err(|_| "JSON reader resource table allocation failed")?;
         // Abstract Rust credits aren't VM host-work units. Any VM call consumes
-        // at least45 host credits, so this counter cannot precede a u64 VM grant.
+        // at least 45 host credits, so this counter cannot precede a u64 VM grant.
         let owner = OwnedReader::new(
             input,
             Limits {
@@ -244,6 +244,7 @@ impl Heap {
             .checked_add(payload)
             .ok_or("JSON reader payload size overflow")?;
         // All checked failure happens before publishing either resource or handle.
+        // commit() refunds on failure, so destroy the owner first.
         if total > admission.bytes {
             drop(owners);
             return Err("JSON reader allocation exceeds pre-admission".into());
@@ -260,16 +261,7 @@ impl Heap {
             },
             total,
         );
-        let count = self
-            .host_resources_by_kind
-            .entry(HostHandleKind::JsonReader)
-            .or_insert(0);
-        *count += 1;
-        self.peak_host_resources = self.peak_host_resources.max(self.host_resources.len());
-        self.peak_host_resources_by_kind
-            .entry(HostHandleKind::JsonReader)
-            .and_modify(|p| *p = (*p).max(*count))
-            .or_insert(*count);
+        self.register_host_resource(HostHandleKind::JsonReader);
         Ok(Value::Heap(r))
     }
     pub(crate) fn json_handle(&self, value: Value) -> Result<(GcRef, HostHandleId), String> {

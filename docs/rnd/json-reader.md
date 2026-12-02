@@ -172,7 +172,7 @@ code runs during the lease. Success restores the owner; failure/finish drops it
 before close/refund. One cleanup path preserves the original operation error.
 Resource pressure forces a checked collection before retrying
 admission. Other native kinds are not retrofitted. The VM starting tariff is
-json_parse's45+ceil(2180*n/1024) once, then45 per subsequent API call, not32*n.
+json_parse's 45 + ceil(2180*n/1024) once, then 45 per subsequent API call, not 32*n.
 It is an existing-rate proxy, not newly calibrated reader performance.
 
 ## Hiko surface and lifetime

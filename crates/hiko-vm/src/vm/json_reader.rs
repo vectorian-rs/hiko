@@ -53,16 +53,6 @@ impl VM {
         }
         Err("expected String".into())
     }
-    fn prepare_json_reader_call(
-        &mut self,
-        objects: usize,
-        bytes: usize,
-        creation: bool,
-    ) -> Result<(), String> {
-        let pressure = creation && self.heap.json_reader_resource_pressure();
-        self.allocation_safepoint_for(objects, bytes, pressure)
-            .map_err(|e| e.message)
-    }
     pub(super) fn call_json_reader(
         &mut self,
         op: ReaderOp,
@@ -82,7 +72,9 @@ impl VM {
                 input.len(),
             );
             let creation = Creation::new(input)?;
-            self.prepare_json_reader_call(1, creation.bytes, true)?;
+            let pressure = self.heap.json_reader_resource_pressure();
+            self.allocation_safepoint_for(1, creation.bytes, pressure)
+                .map_err(|e| e.message)?;
             return self.heap.create_json_reader(creation, work);
         }
         // Curried public name->reader maps to the private (name,reader) pair.
@@ -146,11 +138,15 @@ impl VM {
                 }
             }
             .map_err(|e| e.to_string())?;
+            if let Output::Scalar(value) = output {
+                return Ok(value); // Allocates nothing: no safepoint or admission.
+            }
             // Text already lives in accounted owner scratch/input (or static
             // kind names). Do not copy it or reserve the unread input. GC cannot
             // invalidate this local owner or the rooted handle's ledger slot.
             let (objects, bytes) = output.layout()?;
-            self.prepare_json_reader_call(objects, bytes, false)?;
+            self.allocation_safepoint_for(objects, bytes, false)
+                .map_err(|e| e.message)?;
             let admission = self.heap.reserve_json_output(objects, bytes)?;
             self.heap.alloc_json_output(output, admission)
         })();
