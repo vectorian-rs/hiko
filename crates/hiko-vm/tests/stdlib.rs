@@ -53,6 +53,18 @@ fn result_taps_reject_non_unit_callbacks() {
 }
 
 #[test]
+fn test_curried_calls() {
+    let compiled = common::compile_file_hermetic("../../tests/run/test_curried_calls.hml");
+    let mut vm = hiko_vm::vm::VM::new(compiled);
+    vm.enable_output_capture();
+    vm.run().expect("curried call assertions");
+    assert_eq!(
+        vm.get_output(),
+        ["1\n", "2\n", "curried call tests passed\n"]
+    );
+}
+
+#[test]
 fn test_stdlib_time() {
     run_hiko_file("../../tests/run/test_time.hml");
 }
