@@ -1,9 +1,9 @@
 # Library outcome contracts — proposal for #272
 
-**Proposal, not implemented or approved API.** This applies to every page in this folder.
-Merging it changes no signature, capability, pin, encoding or runtime behavior. Implementation
-waits for #258 and an approved #272 plan. Records (#273), sorting, Secrets Manager, live service
-calls and timing are out of scope.
+**Baseline proposal for #272.** The first migration ([#279](https://github.com/vectorian-rs/hiko/issues/279))
+implements the List, Option and Result changes. See [current error handling](../../language/error-handling.md#absence-and-invalid-arguments)
+for that slice. The remaining native and service changes are proposals, not deployed API.
+Records (#273), sorting, Secrets Manager, live service calls and timing are out of scope.
 
 ## Scope
 
@@ -73,10 +73,10 @@ No automatic propagation, record syntax or nominal bucket-name model is introduc
 
 ## Decisions for review
 
-One breaking migration, no panic-based legacy aliases. Choices needing maintainer acceptance:
+Each migration ships with its caller updates, without panic-based legacy aliases.
+#279 settled data-last `List.nth` (index before list) and `Option.get_or`
+(default before option). Remaining choices in this proposal include:
 
-- data-last `List.nth` (index before list); `Option.get_or` keeps option-first, so either change
-  it too or accept it as an exception;
 - removing redundant numeric `checked_*` aliases; checked float-to-int rounding;
 - strict byte slicing and UTF-8 decoding;
 - a trailing lone `%` in Format becomes `UnknownSpecifier` (today it prints literally);

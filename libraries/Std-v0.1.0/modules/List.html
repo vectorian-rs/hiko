@@ -74,15 +74,17 @@
         <li><code>length : 'a list -> int</code></li>
         <li><code>reverse : 'a list -> 'a list</code></li>
         <li><code>append : 'a list -> 'a list -> 'a list</code></li>
-        <li><code>nth : 'a list -> int -> 'a</code></li>
-        <li><code>last : 'a list -> 'a</code></li>
-        <li><code>take : int -> 'a list -> 'a list</code></li>
-        <li><code>drop : int -> 'a list -> 'a list</code></li>
+        <li><code>datatype error = InvalidCount of int</code></li>
+        <li><code>nth : int -> 'a list -> 'a Option.option</code> <span class="meta">zero-based; a negative or missing index returns None</span></li>
+        <li><code>last : 'a list -> 'a Option.option</code> <span class="meta">None for an empty list</span></li>
+        <li><code>take : int -> 'a list -> ('a list, List.error) Result.result</code></li>
+        <li><code>drop : int -> 'a list -> ('a list, List.error) Result.result</code></li>
         <li><code>zip : 'a list -> 'b list -> ('a * 'b) list</code></li>
         <li><code>all : ('a -> bool) -> 'a list -> bool</code></li>
         <li><code>any : ('a -> bool) -> 'a list -> bool</code></li>
-        <li><code>find : ('a -> bool) -> 'a list -> 'a</code></li>
+        <li><code>find : ('a -> bool) -> 'a list -> 'a Option.option</code> <span class="meta">first match, or None</span></li>
       </ul>
+      <p>Negative take/drop counts return <code>Err (List.InvalidCount count)</code>. Oversize nonnegative counts succeed with the available prefix or an empty suffix.</p>
     </section>
 
     <section class="panel">
@@ -93,20 +95,18 @@
 <span class="tok-keyword">val</span> <span class="tok-variable">doubled</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">map</span> (<span class="tok-keyword">fn</span> <span class="tok-variable">x</span> =&gt; <span class="tok-variable">x</span> * <span class="tok-number">2</span>) <span class="tok-variable">xs</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">evens</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">filter</span> (<span class="tok-keyword">fn</span> <span class="tok-variable">x</span> =&gt; <span class="tok-variable">x</span> mod <span class="tok-number">2</span> = <span class="tok-number">0</span>) <span class="tok-variable">xs</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">total</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">foldl</span> (<span class="tok-keyword">fn</span> (<span class="tok-variable">acc</span>, <span class="tok-variable">x</span>) =&gt; <span class="tok-variable">acc</span> + <span class="tok-variable">x</span>) <span class="tok-number">0</span> <span class="tok-variable">xs</span>
-<span class="tok-keyword">val</span> <span class="tok-variable">rendered</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">foldr</span> (<span class="tok-keyword">fn</span> (<span class="tok-variable">x</span>, <span class="tok-variable">acc</span>) =&gt; <span class="tok-variable">int_to_string</span> <span class="tok-variable">x</span> ^ <span class="tok-variable">acc</span>) <span class="tok-string">&quot;&quot;</span> <span class="tok-variable">xs</span>
+<span class="tok-keyword">val</span> <span class="tok-variable">folded_right</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">foldr</span> (<span class="tok-keyword">fn</span> (<span class="tok-variable">x</span>, <span class="tok-variable">acc</span>) =&gt; <span class="tok-variable">x</span> :: <span class="tok-variable">acc</span>) [] <span class="tok-variable">xs</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">count</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">length</span> <span class="tok-variable">xs</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">reversed</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">reverse</span> <span class="tok-variable">xs</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">combined</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">append</span> <span class="tok-variable">xs</span> [<span class="tok-number">5</span>, <span class="tok-number">6</span>]
-<span class="tok-keyword">val</span> <span class="tok-variable">second</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">nth</span> <span class="tok-variable">xs</span> <span class="tok-number">1</span>
+<span class="tok-keyword">val</span> <span class="tok-variable">second</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">nth</span> <span class="tok-number">1</span> <span class="tok-variable">xs</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">tail_last</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">last</span> [<span class="tok-number">2</span>, <span class="tok-number">3</span>, <span class="tok-number">4</span>]
 <span class="tok-keyword">val</span> <span class="tok-variable">first_two</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">take</span> <span class="tok-number">2</span> <span class="tok-variable">xs</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">rest</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">drop</span> <span class="tok-number">2</span> <span class="tok-variable">xs</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">pairs</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">zip</span> [<span class="tok-string">&quot;a&quot;</span>, <span class="tok-string">&quot;b&quot;</span>] [<span class="tok-number">1</span>, <span class="tok-number">2</span>]
 <span class="tok-keyword">val</span> <span class="tok-variable">all_even</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">all</span> (<span class="tok-keyword">fn</span> <span class="tok-variable">x</span> =&gt; <span class="tok-variable">x</span> mod <span class="tok-number">2</span> = <span class="tok-number">0</span>) <span class="tok-variable">evens</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">any_even</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">any</span> (<span class="tok-keyword">fn</span> <span class="tok-variable">x</span> =&gt; <span class="tok-variable">x</span> mod <span class="tok-number">2</span> = <span class="tok-number">0</span>) <span class="tok-variable">xs</span>
-<span class="tok-keyword">val</span> <span class="tok-variable">found</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">find</span> (<span class="tok-keyword">fn</span> <span class="tok-variable">x</span> =&gt; <span class="tok-variable">x</span> = <span class="tok-number">3</span>) <span class="tok-variable">xs</span>
-
-<span class="tok-keyword">val</span> _ = <span class="tok-variable">println</span> (<span class="tok-variable">int_to_string</span> <span class="tok-variable">total</span>)</code></pre>
+<span class="tok-keyword">val</span> <span class="tok-variable">found</span> = <span class="tok-namespace">List</span>.<span class="tok-variable-member">find</span> (<span class="tok-keyword">fn</span> <span class="tok-variable">x</span> =&gt; <span class="tok-variable">x</span> = <span class="tok-number">3</span>) <span class="tok-variable">xs</span></code></pre>
     </section>
   </main>
 </body>

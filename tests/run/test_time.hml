@@ -10,7 +10,7 @@ val shifted = Time.shift (now, Time.from_ms 1000)
 
 val diff_forward = Time.diff (shifted, now)
 
-val diff_forward_ms = Time.to_ms (Option.get_or diff_forward (Time.from_ms 0))
+val diff_forward_ms = Time.to_ms (Option.get_or (Time.from_ms 0) diff_forward)
 
 val _ = Testing.check (Option.is_some diff_forward) "diff forward returned Some"
 
@@ -23,7 +23,7 @@ val _ =
 
 val sub_forward = Time.sub_duration (Time.from_ms 500, Time.from_ms 200)
 
-val sub_forward_ms = Time.to_ms (Option.get_or sub_forward (Time.from_ms 0))
+val sub_forward_ms = Time.to_ms (Option.get_or (Time.from_ms 0) sub_forward)
 
 val _ = Testing.check (Option.is_some sub_forward) "duration subtraction returned Some"
 
@@ -42,7 +42,7 @@ val t1 = Time.monotonic_now ()
 
 val elapsed_forward = Time.elapsed (t0, t1)
 
-val elapsed_forward_ms = Time.to_ms (Option.get_or elapsed_forward (Time.from_ms 0))
+val elapsed_forward_ms = Time.to_ms (Option.get_or (Time.from_ms 0) elapsed_forward)
 
 val _ = Testing.check (Option.is_some elapsed_forward) "elapsed forward returned Some"
 

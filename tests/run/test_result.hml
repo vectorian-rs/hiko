@@ -1,7 +1,10 @@
 (* Tests for Std-v0.1.0/modules/Result.hml *)
+import Std.List
+import Std.Option
 import Std.Result
 import Std.Stdio
 import Std.String
+import Std.System
 import Std.Testing
 
 val _ = Testing.check (Result.is_ok (Result.Ok 1)) "is_ok Ok"
@@ -17,6 +20,13 @@ val _ = Testing.equal (Result.unwrap_or 7 (Result.Err "boom")) 7 "unwrap_or Err"
 val _ = Testing.equal (Result.unwrap_or 0 (Result.map (fn x => x + 1) (Result.Ok 41))) 42 "map Ok"
 
 val _ = Testing.check (Result.is_err (Result.map (fn x => x + 1) (Result.Err "boom"))) "map Err"
+
+val search = Result.map (List.find (fn x => x > 1))
+val _ = Testing.equal (search (Result.Ok [1])) (Result.Ok Option.None) "search absent"
+val _ = Testing.equal (search (Result.Ok [1, 2, 3])) (Result.Ok (Option.Some 2)) "search first match"
+fun unexpected_predicate _ = System.panic "unexpected search predicate"
+val _ = Testing.equal (Result.map (List.find unexpected_predicate) (Result.Err "boom"))
+  (Result.Err "boom") "Err skips search"
 
 val _ = Testing.equal (Result.unwrap_or_else (fn err => err) (Result.map_err (fn _ => "fail") (Result.Err "boom"))) "fail" "map_err Err"
 

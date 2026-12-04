@@ -9,11 +9,11 @@ val _ = Testing.check (Option.is_none Option.None) "is_none None"
 
 val _ = Testing.check (not (Option.is_some Option.None)) "not is_some None"
 
-val _ = Testing.equal (Option.get_or (Option.Some 42) 0) 42 "get_or Some"
+val _ = Testing.equal (Option.get_or 0 (Option.Some 42)) 42 "get_or Some"
 
-val _ = Testing.equal (Option.get_or Option.None 99) 99 "get_or None"
+val _ = Testing.equal (Option.get_or 99 Option.None) 99 "get_or None"
 
-val _ = Testing.equal (Option.get_or (Option.map_option (fn x => x + 1) (Option.Some 41)) 0) 42 "map_option Some"
+val _ = Testing.equal (Option.get_or 0 (Option.map_option (fn x => x + 1) (Option.Some 41))) 42 "map_option Some"
 
 val _ = Testing.check (Option.is_none (Option.map_option (fn x => x + 1) Option.None)) "map_option None"
 

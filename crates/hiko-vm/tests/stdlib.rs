@@ -33,6 +33,24 @@ fn test_stdlib_result() {
 }
 
 #[test]
+fn result_taps_reject_non_unit_callbacks() {
+    for (tap, input) in [("tee", "Ok"), ("tee_err", "Err")] {
+        let source = |returned| {
+            format!(
+                "import Std.Result\nval out = Result.{tap} (fn _ => {returned}) (Result.{input} 1)"
+            )
+        };
+        let control = source("()");
+        assert!(compile_thin_source(&control).is_ok(), "{control}");
+        let error = compile_thin_source(&source("true")).unwrap_err();
+        assert!(
+            error.contains("type mismatch") && error.contains("unit"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn test_stdlib_time() {
     run_hiko_file("../../tests/run/test_time.hml");
 }

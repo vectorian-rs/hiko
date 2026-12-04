@@ -25,7 +25,19 @@ structure Option = struct
         None => default
       | Some x => x
 
-  fun get_or opt default = with_default default opt
+  (* Eager default, like with_default. *)
+  fun get_or default opt = with_default default opt
+
+  (* Evaluate the fallback only on None. *)
+  fun or_else fallback opt =
+    case opt of
+        None => fallback ()
+      | Some _ => opt
+
+  fun unwrap_or_else fallback opt =
+    case opt of
+        None => fallback ()
+      | Some x => x
 
   fun flat_map_option f opt =
     case opt of

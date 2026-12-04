@@ -1,9 +1,12 @@
-import __Builtin.SystemPanic
+import Std.Option
+import Std.Result
 (* List traversals use bounded VM call stack. Output-producing helpers build
    a reversed accumulator and reverse it; foldr reverses its input first.
    These temporary lists consume GC objects/estimated heap bytes: constant
    stack does not mean constant heap or unchanged low-limit success. *)
 structure List = struct
+  datatype error = InvalidCount of int
+
   fun foldl f acc xs =
     case xs of
         [] => acc
@@ -48,32 +51,48 @@ structure List = struct
 
   fun append xs ys = foldl (fn (acc, x) => x :: acc) ys (reverse xs)
 
-  fun nth xs n =
-    case xs of
-        [] => BuiltinSystemPanic.panic "nth: index out of bounds"
-      | x :: rest => if n = 0 then x else nth rest (n - 1)
+  (* Zero-based lookup. Negative indices and missing elements return None. *)
+  fun nth index xs =
+    let
+      fun loop (n, rest) =
+        case rest of
+            [] => Option.None
+          | x :: tail => if n = 0 then Option.Some x else loop (n - 1, tail)
+    in
+      if index < 0 then Option.None else loop (index, xs)
+    end
 
   fun last xs =
     case xs of
-        x :: [] => x
+        x :: [] => Option.Some x
       | _ :: rest => last rest
-      | [] => BuiltinSystemPanic.panic "last: empty list"
+      | [] => Option.None
 
-  (* A negative count consumes the whole finite input, as before. *)
-  fun take n xs =
+  (* Take up to count elements; only a negative count is invalid. *)
+  fun take count xs =
     let
-      fun loop (count, rest, acc) =
-        if count = 0 then reverse acc else
+      fun loop (n, rest, acc) =
+        if n = 0 then reverse acc else
           case rest of
               [] => reverse acc
-            | x :: tail => loop (count - 1, tail, x :: acc)
+            | x :: tail => loop (n - 1, tail, x :: acc)
     in
-      loop (n, xs, [])
+      if count < 0 then Result.Err (InvalidCount count)
+      else Result.Ok (loop (count, xs, []))
     end
 
-  fun drop n xs = if n = 0 then xs else case xs of
-        [] => []
-      | _ :: rest => drop (n - 1) rest
+  (* Drop up to count elements, sharing the remaining suffix. *)
+  fun drop count xs =
+    let
+      fun loop (n, rest) =
+        if n = 0 then rest else
+          case rest of
+              [] => []
+            | _ :: tail => loop (n - 1, tail)
+    in
+      if count < 0 then Result.Err (InvalidCount count)
+      else Result.Ok (loop (count, xs))
+    end
 
   (* Stops at the shorter input. *)
   fun zip xs ys =
@@ -98,8 +117,9 @@ structure List = struct
         [] => false
       | x :: xs => p x orelse any p xs
 
+  (* Call p left-to-right and stop at the first match. *)
   fun find p xs =
     case xs of
-        [] => BuiltinSystemPanic.panic "find: not found"
-      | x :: xs => if p x then x else find p xs
+        [] => Option.None
+      | x :: rest => if p x then Option.Some x else find p rest
 end

@@ -56,7 +56,7 @@ structure Result = struct
   (* 5. Side-effect taps. These keep the original Result shape. *)
 
   (* Run a unit-returning function for Ok, then keep the original Ok value. *)
-  fun tee f result =
+  fun tee (f : 'a -> unit) result =
     case result of
         Ok value =>
         let
@@ -67,7 +67,7 @@ structure Result = struct
       | Err err => Err err
 
   (* Run a unit-returning function for Err, then keep the original Err value. *)
-  fun tee_err f result =
+  fun tee_err (f : 'e -> unit) result =
     case result of
         Ok value => Ok value
       | Err err =>
