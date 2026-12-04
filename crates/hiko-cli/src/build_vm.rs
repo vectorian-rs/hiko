@@ -674,7 +674,7 @@ mod tests {
         );
 
         let embedded = read(out.join("src/embedded.rs"));
-        let option_hash = "blake3:794800c562b8cd87154cd9ba620e66a4980d75ccd2774e34c052703b7f710b9f";
+        let option_hash = "blake3:65ec11d0c703293d369f7ac95adfdeaa0dab399ac1aadc7b8477ecc2943e2db3";
         assert!(embedded.contains(&format!("| `Std.Option` | `{option_hash}` |")));
         assert!(embedded.contains("version: \"0.1.0\""));
         assert!(embedded.contains("base_url: \"http://127.0.0.1:8000/Std-v0.1.0\""));

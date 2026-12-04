@@ -17,4 +17,9 @@ val _ = Testing.equal (Option.get_or 0 (Option.map_option (fn x => x + 1) (Optio
 
 val _ = Testing.check (Option.is_none (Option.map_option (fn x => x + 1) Option.None)) "map_option None"
 
+(* The val aliases stay polymorphic: use them at a second type. *)
+val _ = Testing.equal (Option.get_or "none" Option.None) "none" "get_or string"
+
+val _ = Testing.equal (Option.map_option (fn s => s ^ "!") (Option.Some "hi")) (Option.Some "hi!") "map_option string"
+
 val _ = Stdio.println "option tests passed"

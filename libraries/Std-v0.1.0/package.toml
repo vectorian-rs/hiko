@@ -4,7 +4,7 @@ dependencies = []
 
 [modules]
 List = "blake3:9a095ca27b1509d116aa881a3c98a0c593fbeba6edbd66cd6bf43b4db7e6a66a"
-Option = "blake3:794800c562b8cd87154cd9ba620e66a4980d75ccd2774e34c052703b7f710b9f"
+Option = "blake3:65ec11d0c703293d369f7ac95adfdeaa0dab399ac1aadc7b8477ecc2943e2db3"
 Either = "blake3:d090d150a08fe6737b89eb1665de58b487c734aa6a4d99c7cdd74c691fb88091"
 Result = "blake3:3a41cbedc8011a9d896da01444085c7d92c08c8a2fa30217c00f706f97ecc7aa"
 Format = "blake3:eeefc9345ae607d26900907cbeb04025590a0c5be911a3417d00f77bb54b3bbb"
