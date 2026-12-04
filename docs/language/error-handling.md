@@ -130,9 +130,31 @@ case Config.load "config.json" of
 A library may provide a pure helper like `to_string : error -> string`, but it
 should still avoid printing as a side effect.
 
+## Absence and invalid arguments
+
+Use `Std.Option` for normal absence. `List.nth index xs`, `List.last xs`,
+and `List.find predicate xs` return `Option.None` if there is no element to
+return. A negative `nth` index also returns `None`, without walking the list.
+By contrast, `List.take count xs` and `List.drop count xs` return
+`Result.Err (List.InvalidCount count)` for a negative count. A nonnegative
+count beyond the end is valid: `take` returns the available prefix and `drop`
+returns an empty list, both in `Result.Ok`.
+
+`Option.get_or default opt` has the same data-last order as
+`Option.with_default default opt`. Both take a value, evaluated even if `opt`
+is `Some`. Use `Option.unwrap_or_else (fn () => default) opt` for a lazy value,
+or `Option.or_else (fn () => fallback_option) opt` for a lazy alternative
+option. The fallback runs once on `None` and never on `Some`.
+
+Mapping a lookup over a `Result` preserves both distinctions: for example,
+`Result.map (List.find predicate) result` returns `Ok None` if a successful
+list contains no match, and does not search when `result` is already `Err`.
+
 ## Result Combinators
 
-`Std.Result` is designed to work naturally with `|>`.
+`Std.Result` is designed to work naturally with `|>`. `Result.tee` and
+`Result.tee_err` take callbacks that return `unit`; use `and_then` or `map_err`
+with explicit handling when the callback itself returns a `Result`.
 
 The most important helpers are:
 
