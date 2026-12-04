@@ -1,10 +1,10 @@
 # Cost of saturated curried calls (2026-12)
 
-**Measurement and proposal, not implemented.** A curried call that supplies every argument,
-`g d x`, costs about twice a tupled call, `g (d, x)`, because it allocates a closure per
-missing argument. Compiling such calls as one direct call would remove that cost.
+**Measured and implemented.** A curried call that supplies every argument, `g d x`, cost
+about twice a tupled call, `g (d, x)`, because it allocated a closure per missing argument.
+Such calls now compile to one direct call, about 5× cheaper.
 
-## How the calls run today
+## How the calls ran before the change
 
 - `fun g d x = body` compiles to nested one-argument functions
   ([`compile_curried_fn`](../../crates/hiko-compile/src/compiler.rs)). `g d x` calls `g` with
@@ -48,26 +48,41 @@ populated module cache.
    allocating one and costs the same as a direct one-argument call.
 3. Both VMs show the same pattern.
 
-## Proposed change
+## Change
 
-Give each capture-free top-level curried `fun` of k parameters a second, k-argument entry
-point with the same body, like the flat tuple entry. At a call site whose callee is that
-known global (the existing `direct_call_proto` guard) and which supplies exactly k arguments,
-emit one `CallDirect` to it. Partial applications keep the nested closures.
+A capture-free top-level `fun` of one clause and k ≥ 2 simple parameters gets a second,
+k-argument entry compiled from the same body (`compile_curried_flat_fun`). It is recorded in
+the flat-entry table used for tuple parameters, marked `curried`, so exports and imports carry
+it. A call whose callee is that known global (the `direct_call_proto` guard) and which
+supplies exactly k arguments becomes one `CallDirect` (`curried_call_target`). Partial and
+over-saturated calls keep the nested closures; `k 1 2 3` with `fun k a b = fn c => ...`
+calls the flat entry with `1 2`, then the result with `3`.
 
-Expected result: cur2 near tup2, cur3 near tup3. Preserve:
+- **Evaluation order.** Arguments still evaluate left to right; a test checks it with effects.
+  Skipping the outer stages is unobservable apart from allocation, because they only build
+  closures, so a heap-limit or fuel failure can occur at a slightly different point.
+- **Cost.** The body of each such function is compiled twice, including any lambdas in it.
 
-- **Evaluation order.** Arguments are still evaluated left to right. Skipping the outer stages
-  is unobservable apart from allocation, because a curried `fun`'s outer stages only build
-  closures. A heap-limit or fuel failure can therefore occur at a slightly different point.
-- **Fuel and growth tests.** Saturated calls execute fewer instructions, so exact fuel
-  thresholds in tests move.
-- **Both VMs and imports.** Register translation must handle the new entry, and
-  `CodegenInterface` must export it next to `flat_protos` so calls across modules use it.
+## Results
 
-## Open before a plan
+Same script and machine, release builds, median of 10, total seconds for 10M calls (the base
+program does not change; per-call figures subtract about 1.83 s on the stack VM and 1.95 s on
+the register VM):
 
-- Measure the existing `benchmarks/` suite to see how often real code makes saturated curried
-  calls in hot loops. Std's own inner loops are tupled; most per-element callbacks take one
-  argument, so the gain is mainly in user code calling curried helpers per element.
-- Decide whether curried closures that capture variables (not top level) are in scope.
+| Variant | Stack before | Stack after | Register before | Register after |
+|---|---|---|---|---|
+| tup2 | 2.305 | 2.257 | 2.449 | 2.451 |
+| cur2 | 2.906 | 2.015 | 3.184 | 2.173 |
+| tup3 | 2.467 | 2.390 | 2.741 | 2.588 |
+| cur3 | 3.436 | 2.104 | 3.676 | 2.276 |
+
+A saturated curried call now costs about 19–33 ns over base instead of about 100–170 ns,
+roughly 5× less, and less than a tupled call, whose flat entry still matches its tuple
+pattern. The `benchmarks/` interpreter programs (ack, tak, nqueens, primes, ec_ack, ec_fib,
+early_exit, global_builtin, list_length) are unchanged within ±3%: they use tupled functions.
+So the gain is in code that calls curried functions in hot paths.
+
+## Not covered
+
+- Curried closures that capture variables, and `fun`s inside `let`, keep the nested closures.
+- Multi-clause curried functions (`fun f 0 y = ... | f x y = ...`) keep the nested closures.
