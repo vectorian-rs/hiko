@@ -23,6 +23,9 @@ val _ = Testing.equal (List.nth min_int [10]) Option.None "nth minimum int"
 val _ = Testing.equal (List.last [1, 2, 3]) (Option.Some 3) "last"
 val _ = Testing.equal (List.last []) Option.None "last empty"
 
+val _ = Testing.equal (List.find (fn x => x > 1) [1, 2, 3]) (Option.Some 2) "find first match"
+val _ = Testing.equal (List.find (fn x => x > 0) []) Option.None "find empty"
+
 val _ = Testing.equal (List.length (List.map (fn x => x * 2) [1, 2, 3])) 3 "map length"
 
 val _ = Testing.equal (List.nth 0 (List.map (fn x => x * 2) [1, 2, 3])) (Option.Some 2) "map head"

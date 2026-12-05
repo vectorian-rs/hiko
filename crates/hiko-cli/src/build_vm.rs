@@ -674,7 +674,10 @@ mod tests {
         );
 
         let embedded = read(out.join("src/embedded.rs"));
-        let option_hash = "blake3:65ec11d0c703293d369f7ac95adfdeaa0dab399ac1aadc7b8477ecc2943e2db3";
+        let lock: toml::Table = read(repo().join("hiko.lock.toml")).parse().unwrap();
+        let option_hash = lock["packages"]["Std"]["modules"]["Option"]
+            .as_str()
+            .unwrap();
         assert!(embedded.contains(&format!("| `Std.Option` | `{option_hash}` |")));
         assert!(embedded.contains("version: \"0.1.0\""));
         assert!(embedded.contains("base_url: \"http://127.0.0.1:8000/Std-v0.1.0\""));
