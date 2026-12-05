@@ -1,7 +1,8 @@
 # Contract checks
 
 Part of the [#272 proposal](index.md). Each matrix row names a case family below. These specify
-tests for the #272 implementation; none has run against the proposed API.
+tests for the #272 implementation. #279 added tests for the List, Option and Result slice;
+the other checks have not run against the proposed API.
 
 ## T
 

@@ -674,7 +674,10 @@ mod tests {
         );
 
         let embedded = read(out.join("src/embedded.rs"));
-        let option_hash = "blake3:bfef3fd8c6aa36f674c79e39ce0948dfbfe7f15cf69adeb8231c51b79ee56a84";
+        let lock: toml::Table = read(repo().join("hiko.lock.toml")).parse().unwrap();
+        let option_hash = lock["packages"]["Std"]["modules"]["Option"]
+            .as_str()
+            .unwrap();
         assert!(embedded.contains(&format!("| `Std.Option` | `{option_hash}` |")));
         assert!(embedded.contains("version: \"0.1.0\""));
         assert!(embedded.contains("base_url: \"http://127.0.0.1:8000/Std-v0.1.0\""));
@@ -692,7 +695,10 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         assert!(
-            build.contains(&format!("(\"{file}\", \"bfef3fd8")),
+            build.contains(&format!(
+                "(\"{file}\", \"{}\"",
+                option_hash.strip_prefix("blake3:").unwrap()
+            )),
             "{build}"
         );
 

@@ -16,7 +16,7 @@ val budapest_opt = Date.timezone_of "Europe/Budapest"
 
 val _ = Testing.check (Option.is_some budapest_opt) "Europe/Budapest should exist"
 
-val budapest = Option.get_or budapest_opt Date.utc
+val budapest = Option.get_or Date.utc budapest_opt
 
 val _ =
   case Date.timezone_of "Mars/Olympus" of
@@ -37,7 +37,7 @@ val reparsed_opt = Date.parse_rfc9557 sample_text
 
 val _ = Testing.check (Option.is_some reparsed_opt) "parse_rfc9557 should succeed"
 
-val reparsed = Option.get_or reparsed_opt sample
+val reparsed = Option.get_or sample reparsed_opt
 
 val _ = Testing.check (Date.to_rfc9557 reparsed = sample_text) "RFC9557 round-trip"
 
@@ -53,7 +53,7 @@ val parsed3339_opt = Date.parse_rfc3339 "2024-07-03T11:46:40+02:00"
 
 val _ = Testing.check (Option.is_some parsed3339_opt) "parse_rfc3339 should succeed"
 
-val parsed3339 = Option.get_or parsed3339_opt now
+val parsed3339 = Option.get_or now parsed3339_opt
 
 val parsed3339_timezone_name = Date.timezone_name (Date.to_timezone parsed3339)
 

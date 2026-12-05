@@ -18,14 +18,26 @@ structure Option = struct
         None => None
       | Some x => Some (f x)
 
-  fun map_option f opt = map f opt
+  val map_option = map
 
   fun with_default default opt =
     case opt of
         None => default
       | Some x => x
 
-  fun get_or opt default = with_default default opt
+  (* Alias of with_default: the default is eager. *)
+  val get_or = with_default
+
+  (* Evaluate the fallback only on None. *)
+  fun or_else fallback opt =
+    case opt of
+        None => fallback ()
+      | Some _ => opt
+
+  fun unwrap_or_else fallback opt =
+    case opt of
+        None => fallback ()
+      | Some x => x
 
   fun flat_map_option f opt =
     case opt of

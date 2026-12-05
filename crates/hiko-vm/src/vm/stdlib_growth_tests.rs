@@ -4,8 +4,8 @@
 //! completes main, then collects with normal VM roots. Only that completed main's
 //! frames/stack are removed. Input remains rooted for the ENTIRE operation and
 //! output stays on the VM stack during iterative Rust validation. This deliberately
-//! retains more than a consuming caller might. Result profiles include constant
-//! elimination of the outer Result. Log keys/values have fixed one-byte width.
+//! retains more than a consuming caller might. Result-returning profiles include
+//! constant work to eliminate the outer Result. Log keys/values have fixed one-byte width.
 //!
 //! Each phase uses one completed, generously fueled slice. Snapshots precede Rust
 //! validation: weighted stack-opcode fuel and host-work units are separate, not
@@ -75,7 +75,7 @@ const PROFILES: &[Profile] = &[
     Profile {
         name: "take",
         element: "n",
-        expression: "List.take size input",
+        expression: "Result.unwrap_or_else (fn _ => BuiltinTesting.panic \"unexpected count error\") (List.take size input)",
         output: Output::List,
     },
     Profile {
@@ -463,6 +463,16 @@ fn stdlib_semantic_controls_and_effect_order() {
         "1",
         "2",
         "3",
+        "effect-find",
+        "1",
+        "2",
+        "effect-fallback",
+        "7",
+        "8",
+        "9",
+        "effect-taps",
+        "10",
+        "13",
     ];
     for engine in engines() {
         let mut vm = vm_for(&program, engine);
@@ -481,6 +491,7 @@ fn stdlib_callback_failure_order() {
             "List.filter (fn x => visit x = 1) [1, 2, 3]",
             vec!["1", "2"],
         ),
+        ("List.find (fn x => visit x > 1) [1, 2, 3]", vec!["1", "2"]),
         (
             "Result.traverse (fn x => Result.Ok (visit x)) [1, 2, 3]",
             vec!["1", "2"],

@@ -1,5 +1,7 @@
 (* Tests for Std-v0.1.0/modules/List.hml *)
 import Std.List
+import Std.Option
+import Std.Result
 import Std.Stdio
 import Std.Testing
 
@@ -7,15 +9,26 @@ val _ = Testing.equal (List.length []) 0 "length empty"
 
 val _ = Testing.equal (List.length [1, 2, 3]) 3 "length 3"
 
-val _ = Testing.equal (List.nth [10, 20, 30] 0) 10 "nth 0"
+val _ = Testing.equal (List.nth 0 [10, 20, 30]) (Option.Some 10) "nth 0"
 
-val _ = Testing.equal (List.nth [10, 20, 30] 2) 30 "nth 2"
+val _ = Testing.equal (List.nth 2 [10, 20, 30]) (Option.Some 30) "nth 2"
 
-val _ = Testing.equal (List.last [1, 2, 3]) 3 "last"
+val _ = Testing.equal (List.nth 3 [10, 20, 30]) Option.None "nth beyond end"
+val _ = Testing.equal (List.nth 0 []) Option.None "nth empty"
+val _ = Testing.equal (List.nth (~1) [10]) Option.None "nth negative"
+
+val min_int = ~9223372036854775807 - 1
+val _ = Testing.equal (List.nth min_int [10]) Option.None "nth minimum int"
+
+val _ = Testing.equal (List.last [1, 2, 3]) (Option.Some 3) "last"
+val _ = Testing.equal (List.last []) Option.None "last empty"
+
+val _ = Testing.equal (List.find (fn x => x > 1) [1, 2, 3]) (Option.Some 2) "find first match"
+val _ = Testing.equal (List.find (fn x => x > 0) []) Option.None "find empty"
 
 val _ = Testing.equal (List.length (List.map (fn x => x * 2) [1, 2, 3])) 3 "map length"
 
-val _ = Testing.equal (List.nth (List.map (fn x => x * 2) [1, 2, 3]) 0) 2 "map head"
+val _ = Testing.equal (List.nth 0 (List.map (fn x => x * 2) [1, 2, 3])) (Option.Some 2) "map head"
 
 val _ = Testing.equal (List.length (List.filter (fn x => x > 2) [1, 2, 3, 4, 5])) 3 "filter"
 
@@ -23,17 +36,21 @@ val _ = Testing.equal (List.foldl (fn (acc, x) => acc + x) 0 [1, 2, 3]) 6 "foldl
 
 val _ = Testing.equal (List.foldr (fn (x, acc) => x * acc) 1 [1, 2, 3, 4]) 24 "foldr product"
 
-val _ = Testing.equal (List.nth (List.reverse [1, 2, 3]) 0) 3 "reverse head"
+val _ = Testing.equal (List.nth 0 (List.reverse [1, 2, 3])) (Option.Some 3) "reverse head"
 
 val _ = Testing.equal (List.length (List.reverse [1, 2, 3])) 3 "reverse length"
 
 val _ = Testing.equal (List.length (List.append [1, 2] [3, 4, 5])) 5 "append length"
 
-val _ = Testing.equal (List.nth (List.append [1, 2] [3, 4, 5]) 2) 3 "append middle"
+val _ = Testing.equal (List.nth 2 (List.append [1, 2] [3, 4, 5])) (Option.Some 3) "append middle"
 
-val _ = Testing.equal (List.length (List.take 3 [1, 2, 3, 4, 5])) 3 "take 3"
+val _ = Testing.equal (List.take 3 [1, 2, 3, 4, 5]) (Result.Ok [1, 2, 3]) "take 3"
+val _ = Testing.equal (List.take min_int [10]) (Result.Err (List.InvalidCount min_int)) "take minimum int"
 
-val _ = Testing.equal (List.nth (List.drop 2 [1, 2, 3, 4, 5]) 0) 3 "drop 2"
+val _ = Testing.equal (List.drop 2 [1, 2, 3, 4, 5]) (Result.Ok [3, 4, 5]) "drop 2"
+val _ = Testing.equal (List.drop 0 [10]) (Result.Ok [10]) "drop zero"
+val _ = Testing.equal (List.drop 4 [10]) (Result.Ok []) "drop beyond end"
+val _ = Testing.equal (List.drop min_int [10]) (Result.Err (List.InvalidCount min_int)) "drop minimum int"
 
 val _ = Testing.check (List.all (fn x => x > 0) [1, 2, 3]) "all positive"
 

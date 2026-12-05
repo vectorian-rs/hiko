@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Composable Std List, Option and Result Outcomes (#279)
+
+- **Absence returns `Option`**: `List.nth index xs` (index first),
+  `List.last` and `List.find` return `Option` instead of panicking. A
+  negative index returns `None`.
+- **Invalid counts return `Result`**: `List.take` and `List.drop` return
+  `Result.Ok`, or `Result.Err (List.InvalidCount count)` for a negative count.
+- **Option fallbacks**: `Option.get_or default opt` takes the default first,
+  like `with_default`. New `Option.or_else` and `Option.unwrap_or_else` call
+  their fallback only on `None`.
+- **Unit taps**: `Result.tee` and `Result.tee_err` accept only
+  `unit`-returning callbacks.
+- Matching these values needs `import Std.Option` or `import Std.Result`
+  next to `import Std.List`.
+
 ### Public Import, Builtin and Policy-Key Cutover (#186)
 
 - **`use` removed**: local file inclusion is gone; `use` stays a reserved word

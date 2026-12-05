@@ -9,11 +9,11 @@ Runtime Big-O annotations for **all** functions, including unchanged ones, are i
 
 | Export | Baseline | Proposed | Rule / cases | Direct native references |
 |---|---|---|---|---|
-| [`List.nth`](../../../libraries/Std-v0.1.0/modules/List.hml#L51) | `'a list -> int -> 'a` | `int -> 'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
-| [`List.last`](../../../libraries/Std-v0.1.0/modules/List.hml#L56) | `'a list -> 'a` | `'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
-| [`List.take`](../../../libraries/Std-v0.1.0/modules/List.hml#L63) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
-| [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L74) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
-| [`List.find`](../../../libraries/Std-v0.1.0/modules/List.hml#L101) | `('a -> bool) -> 'a list -> 'a` | `('a -> bool) -> 'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
+| [`List.nth`](../../../libraries/Std-v0.1.0/modules/List.hml#L55) | `'a list -> int -> 'a` | `int -> 'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
+| [`List.last`](../../../libraries/Std-v0.1.0/modules/List.hml#L65) | `'a list -> 'a` | `'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
+| [`List.take`](../../../libraries/Std-v0.1.0/modules/List.hml#L72) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
+| [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L85) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
+| [`List.find`](../../../libraries/Std-v0.1.0/modules/List.hml#L121) | `('a -> bool) -> 'a list -> 'a` | `('a -> bool) -> 'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
 
 ## Std.Result
 

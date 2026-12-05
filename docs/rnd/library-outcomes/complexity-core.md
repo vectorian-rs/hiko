@@ -78,21 +78,21 @@ costs; proposal targets are not runtime verification. Includes unchanged source-
 
 | Export | Runtime cost (B baseline / P proposal) |
 |---|---|
-| [`List.foldl`](../../../libraries/Std-v0.1.0/modules/List.hml#L7) (function) | O(n) + C |
-| [`List.reverse`](../../../libraries/Std-v0.1.0/modules/List.hml#L12) (function) | O(n) |
-| [`List.map`](../../../libraries/Std-v0.1.0/modules/List.hml#L15) (function) | O(n) + C |
-| [`List.filter`](../../../libraries/Std-v0.1.0/modules/List.hml#L26) (function) | O(n) + C |
-| [`List.foldr`](../../../libraries/Std-v0.1.0/modules/List.hml#L37) (function) | O(n) + C |
-| [`List.length`](../../../libraries/Std-v0.1.0/modules/List.hml#L39) (function) | O(n) |
-| [`List.append`](../../../libraries/Std-v0.1.0/modules/List.hml#L49) (function) | O(n₁) |
-| [`List.nth`](../../../libraries/Std-v0.1.0/modules/List.hml#L51) (function) | B: O(k); P: target O(k), negative O(1) |
-| [`List.last`](../../../libraries/Std-v0.1.0/modules/List.hml#L56) (function) | O(n) |
-| [`List.take`](../../../libraries/Std-v0.1.0/modules/List.hml#L63) (function) | B: O(k); P: target O(k), negative O(1) |
-| [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L74) (function) | B: O(k); P: target O(k), negative O(1) |
-| [`List.zip`](../../../libraries/Std-v0.1.0/modules/List.hml#L79) (function) | O(min(n₁,n₂)) |
-| [`List.all`](../../../libraries/Std-v0.1.0/modules/List.hml#L91) (function) | O(k) + C |
-| [`List.any`](../../../libraries/Std-v0.1.0/modules/List.hml#L96) (function) | O(k) + C |
-| [`List.find`](../../../libraries/Std-v0.1.0/modules/List.hml#L101) (function) | O(k) + C |
+| [`List.foldl`](../../../libraries/Std-v0.1.0/modules/List.hml#L10) (function) | O(n) + C |
+| [`List.reverse`](../../../libraries/Std-v0.1.0/modules/List.hml#L15) (function) | O(n) |
+| [`List.map`](../../../libraries/Std-v0.1.0/modules/List.hml#L18) (function) | O(n) + C |
+| [`List.filter`](../../../libraries/Std-v0.1.0/modules/List.hml#L29) (function) | O(n) + C |
+| [`List.foldr`](../../../libraries/Std-v0.1.0/modules/List.hml#L40) (function) | O(n) + C |
+| [`List.length`](../../../libraries/Std-v0.1.0/modules/List.hml#L42) (function) | O(n) |
+| [`List.append`](../../../libraries/Std-v0.1.0/modules/List.hml#L52) (function) | O(n₁) |
+| [`List.nth`](../../../libraries/Std-v0.1.0/modules/List.hml#L55) (function) | B: O(k); P: target O(k), negative O(1) |
+| [`List.last`](../../../libraries/Std-v0.1.0/modules/List.hml#L65) (function) | O(n) |
+| [`List.take`](../../../libraries/Std-v0.1.0/modules/List.hml#L72) (function) | B: O(k); P: target O(k), negative O(1) |
+| [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L85) (function) | B: O(k); P: target O(k), negative O(1) |
+| [`List.zip`](../../../libraries/Std-v0.1.0/modules/List.hml#L98) (function) | O(min(n₁,n₂)) |
+| [`List.all`](../../../libraries/Std-v0.1.0/modules/List.hml#L110) (function) | O(k) + C |
+| [`List.any`](../../../libraries/Std-v0.1.0/modules/List.hml#L115) (function) | O(k) + C |
+| [`List.find`](../../../libraries/Std-v0.1.0/modules/List.hml#L121) (function) | O(k) + C |
 
 ## Std.Option
 
@@ -105,8 +105,8 @@ costs; proposal targets are not runtime verification. Includes unchanged source-
 | [`Option.map`](../../../libraries/Std-v0.1.0/modules/Option.hml#L16) (function) | O(1) + C |
 | [`Option.map_option`](../../../libraries/Std-v0.1.0/modules/Option.hml#L21) (function) | O(1) + C |
 | [`Option.with_default`](../../../libraries/Std-v0.1.0/modules/Option.hml#L23) (function) | O(1) |
-| [`Option.get_or`](../../../libraries/Std-v0.1.0/modules/Option.hml#L28) (function) | O(1) |
-| [`Option.flat_map_option`](../../../libraries/Std-v0.1.0/modules/Option.hml#L30) (function) | O(1) + C |
+| [`Option.get_or`](../../../libraries/Std-v0.1.0/modules/Option.hml#L29) (function) | O(1) |
+| [`Option.flat_map_option`](../../../libraries/Std-v0.1.0/modules/Option.hml#L42) (function) | O(1) + C |
 
 ## Std.Result
 

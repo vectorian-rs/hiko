@@ -3,10 +3,10 @@ version = "0.1.0"
 dependencies = []
 
 [modules]
-List = "blake3:dbfb909326b85b2961ce6ff76053bb6681bdb4baca6c9644a5db3922535ef1e4"
-Option = "blake3:bfef3fd8c6aa36f674c79e39ce0948dfbfe7f15cf69adeb8231c51b79ee56a84"
+List = "blake3:9a095ca27b1509d116aa881a3c98a0c593fbeba6edbd66cd6bf43b4db7e6a66a"
+Option = "blake3:65ec11d0c703293d369f7ac95adfdeaa0dab399ac1aadc7b8477ecc2943e2db3"
 Either = "blake3:d090d150a08fe6737b89eb1665de58b487c734aa6a4d99c7cdd74c691fb88091"
-Result = "blake3:c5e9d12bf7d4afbf8397f8c701e1b46590092c2cd75e32c699b94df85c40db3d"
+Result = "blake3:3a41cbedc8011a9d896da01444085c7d92c08c8a2fa30217c00f706f97ecc7aa"
 Format = "blake3:eeefc9345ae607d26900907cbeb04025590a0c5be911a3417d00f77bb54b3bbb"
 Json = "blake3:2f5438db59ec1008def12d13b5f176c47018463d3077ffef4c30c26a0e37303c"
 JsonReader = "blake3:3255acc244812702534e216daa25757be6cdc84e244a649017e708c170290744"

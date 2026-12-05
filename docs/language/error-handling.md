@@ -130,9 +130,29 @@ case Config.load "config.json" of
 A library may provide a pure helper like `to_string : error -> string`, but it
 should still avoid printing as a side effect.
 
+## Absence and invalid arguments
+
+Use `Std.Option` for normal absence: `List.nth index xs`, `List.last xs` and
+`List.find predicate xs` return `Option.None` when there is no element,
+including for a negative index. Use `Result` for invalid arguments:
+`List.take count xs` and `List.drop count xs` return
+`Result.Err (List.InvalidCount count)` for a negative count. A count beyond
+the end is valid and keeps the available prefix or an empty suffix. Import
+`Std.Option` and `Std.Result` to match these values; `import Std.List` does
+not expose their constructors.
+
+`Option.get_or default opt` and `Option.with_default default opt` evaluate
+`default` eagerly. `Option.unwrap_or_else (fn () => default) opt` and
+`Option.or_else (fn () => fallback_option) opt` call the fallback only on `None`.
+
+The two compose: `Result.map (List.find predicate) result` returns `Ok None`
+when a successful list has no match, and leaves an `Err` unchanged.
+
 ## Result Combinators
 
-`Std.Result` is designed to work naturally with `|>`.
+`Std.Result` is designed to work naturally with `|>`. `Result.tee` and
+`Result.tee_err` take `unit`-returning callbacks; use `and_then` or `map_err`
+when the callback returns a `Result`.
 
 The most important helpers are:
 
