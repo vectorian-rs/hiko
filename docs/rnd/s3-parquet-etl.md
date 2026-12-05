@@ -234,6 +234,50 @@ shipping a weaker cap under the same name.
    on the target workload. If we cannot enforce like-for-like limits, or the
    native path cannot remove a measured bottleneck, do not claim a win.
 
+## Offline result: A3 no-go for the stock parser
+
+The [test-only harness](../../crates/hiko-parquet/tests/admission.rs) used
+Arrow Rust Parquet 60.2.0 and an in-memory range adapter. It admitted ranges
+before copying and held the charge until the last `Bytes` slice was dropped.
+A 65-byte footer inside the file was refused on a 64-byte metadata budget:
+only the eight-byte trailer was fetched. The same range was read when the
+budget was raised to 65 bytes; that control does not parse the footer.
+
+For a 1,024-byte budget, these smaller footers passed range admission but
+were all rejected by the parser. The table shows the largest **individual
+allocation request** observed on the test thread before the error on the local
+64-bit macOS debug build. It is not peak live memory or RSS.
+
+| Declared collection (512 items) | Encoded footer | Largest request | Parser result |
+|---|---:|---:|---|
+| Row groups | 537 B | 49,152 B | Missing required columns |
+| Schema elements | 519 B | 49,152 B | Missing required name |
+| Key-value metadata | 539 B | 24,576 B | Missing required key |
+| Row-group columns, schema has one | 539 B | 424 B | Count mismatch |
+
+The [row-group decoder][thrift] and [shared Thrift vector decoder][vectors]
+check that each declared element could occupy at least one remaining wire
+byte. The unpadded tests fail that check before the large allocation. The
+padded controls satisfy it; then the parser reserves `Vec<T>` capacity before
+validating any elements. The range ledger still charges only the footer
+bytes during that call. The column-count mismatch has its own early check and
+does not show the same expansion in this fixture.
+
+The source audit also identified downstream gaps, not additional measured
+failures: [page decode][pages] reserves advertised uncompressed capacity
+before decompression; [dictionary decode][dict] reserves offsets by value
+count; [byte-array decode][strings] separately reserves offsets and grows the
+values buffer. [ArrowWriter][writer] exposes memory and progress estimates
+for in-progress columns, not a pre-allocation admission hook. A batch row
+limit, compressed-range limit or writer estimate does not cover these paths.
+
+**Stop before A1/A2.** The stock footer parser behind a range budget cannot
+satisfy the approved A3 contract. This is not a no-go for Parquet itself, nor
+for every restricted engine or separately approved bounded metadata design.
+No scan comparisons, native S3 work, RSS measurements or throughput results
+are claimed. A follow-up must establish a pre-admitted metadata parser before
+using it in a runtime reader; range counters alone are not sufficient.
+
 ## References
 
 - [OCaml Polars lazy frames][polars]: projection/filter plans over a native
@@ -247,3 +291,9 @@ shipping a weaker cap under the same name.
 [polars]: https://github.com/mt-caret/polars-ocaml/blob/main/lib/lazy_frame.mli
 [eio]: https://github.com/ocaml-multicore/eio/blob/main/lib_eio/flow.mli
 [async]: https://github.com/janestreet/async_kernel/blob/master/src/pipe.mli
+[thrift]: https://github.com/apache/arrow-rs/blob/60.2.0/parquet/src/file/metadata/thrift/mod.rs#L810-L831
+[vectors]: https://github.com/apache/arrow-rs/blob/60.2.0/parquet/src/parquet_thrift.rs#L759-L775
+[pages]: https://github.com/apache/arrow-rs/blob/60.2.0/parquet/src/file/serialized_reader.rs#L439-L461
+[dict]: https://github.com/apache/arrow-rs/blob/60.2.0/parquet/src/file/metadata/dictionary.rs#L122-L141
+[strings]: https://github.com/apache/arrow-rs/blob/60.2.0/parquet/src/arrow/array_reader/byte_array.rs#L361-L392
+[writer]: https://github.com/apache/arrow-rs/blob/60.2.0/parquet/src/arrow/arrow_writer/mod.rs#L301-L326
