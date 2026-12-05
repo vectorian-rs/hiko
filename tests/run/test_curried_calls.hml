@@ -1,0 +1,34 @@
+(* Saturated, partial and over-saturated calls of curried functions agree. *)
+import Std.Int
+import Std.List
+import Std.Stdio
+import Std.Testing
+
+fun add (a : int) b c = a + b + c
+fun pow b e = if e = 0 then 1 else b * pow b (e - 1)
+fun k a b = fn c => a * 100 + b * 10 + c
+fun count_down n acc = if n = 0 then acc else count_down (n - 1) (acc + 1)
+
+val _ = Testing.equal (add 1 2 3) 6 "saturated"
+val _ = Testing.equal ((add 1 2) 3) 6 "parenthesized"
+val add1 = add 1
+val _ = Testing.equal (add1 2 3) 6 "partial"
+val _ = Testing.equal (List.map (add 1 2) [1, 2]) [4, 5] "partial callback"
+val _ = Testing.equal (pow 2 10) 1024 "recursive"
+val _ = Testing.equal (k 1 2 3) 123 "over-saturated"
+val _ = Testing.equal (count_down 1000000 0) 1000000 "tail recursion keeps constant stack"
+
+(* Arguments still evaluate left to right: the test prints 1 then 2. *)
+effect Visit of int
+fun with_visits f =
+  handle f () with
+    return result => result
+  | Visit x k => let val _ = Stdio.println (Int.to_string x) in resume k x end
+fun pair a b = (a, b)
+val _ = Testing.equal (with_visits (fn () => pair (perform Visit 1) (perform Visit 2))) (1, 2) "argument order"
+
+(* A local binding of the same name is called normally. *)
+val shadowed = let fun add a b = a - b in add 5 3 end
+val _ = Testing.equal shadowed 2 "shadowed"
+
+val _ = Stdio.println "curried call tests passed"
