@@ -4,6 +4,7 @@ Experimental ideas and design sketches that are not necessarily implemented.
 
 | File | Status | Summary |
 |---|---|---|
+| [`type-syntax.md`](type-syntax.md) | Proposal, not implemented | Uppercase named types, bare type variables, prefix application, and a single repository-wide cutover (#287). |
 | [`agent-scripting.md`](agent-scripting.md) | R&D/design-only | Sketch for using Hiko as a typed, policy-limited scripting layer for coding agents. |
 | [`json-reader.md`](json-reader.md) | Experimental forward reader | Borrowed/owned jiter frontends and default-off `Std.JsonReader`; source-preserving value copies, explicit validation, native admission and one separate runtime grant (#264–#266). |
 | [`json-reader-evaluation.md`](json-reader-evaluation.md) | Untimed evaluation/protocol | Equivalent text/ADT/reader fixtures, phase/work/storage accounting and a separate unapproved timing gate (#266). |
