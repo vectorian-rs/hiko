@@ -1,6 +1,7 @@
 //! Owner-scoped module interfaces, not ambient caller bindings (#258 rev2).
 #![cfg(feature = "loader-embedded")]
 
+use hiko_compile::op::Op;
 use hiko_compile::{
     chunk::CompiledProgram,
     compiler::{
@@ -55,6 +56,41 @@ fn compile_with_surface(
     )
     .map(|(program, _)| program)
     .map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn imported_records_share_labels_but_not_projection_sites() {
+    let modules = [
+        (
+            "Acme.Narrow",
+            "structure Narrow = struct val r = {z = 17} val value = r.z end",
+            &[][..],
+        ),
+        (
+            "Acme.Wide",
+            "structure Wide = struct val r = {z = 23, a = 1} val value = r.z end",
+            &[][..],
+        ),
+    ];
+    let program = compile(
+        "import Acme.Narrow\nimport Acme.Wide\nval a = Wide.r.a\nval r = Wide.r\nval z = r.z\nval x = Narrow.value + Wide.value",
+        &modules,
+    ).unwrap();
+    // In the imported sources, r.z selects slot 0 in Narrow, and slot 1
+    // in Wide even though Wide lists and interns z before a.
+    for ((_, source, _), op) in modules.iter().zip([Op::GetField0, Op::GetField1]) {
+        let start = source.find("r.z").unwrap() as u32;
+        assert!(
+            program
+                .main
+                .spans
+                .iter()
+                .any(|&(offset, span)| span.start == start
+                    && span.end == start + 3
+                    && program.main.code[offset] == op as u8),
+            "missing {op:?} for {source}"
+        );
+    }
 }
 
 #[test]

@@ -42,7 +42,8 @@ trailing comma; `{}` is an empty record, distinct from `()`. The limit is 255
 fields. Type aliases do not create a new identity, and records are not tuples.
 Field order does not affect the type or pattern, but a literal evaluates each
 field expression exactly once, in written order. Record equality requires
-that all field types admit equality.
+that all field types admit equality. The formatter preserves comment-bearing
+record literals, patterns and types verbatim.
 
 Projection associates left and binds tighter than application:
 `f r.child.name` means `f (r.child.name)`. In `S3.default_bucket.name`, the

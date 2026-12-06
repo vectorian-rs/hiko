@@ -1,3 +1,7 @@
+function record(member) {
+  return seq("{", optional(seq(member, repeat(seq(",", member)))), "}");
+}
+
 const PREC = {
   annotation: 1,
   pipe: 2,
@@ -23,6 +27,8 @@ module.exports = grammar({
   ],
 
   word: $ => $.identifier,
+
+  externals: $ => [$.record_label],
 
   supertypes: $ => [
     $._declaration,
@@ -305,6 +311,7 @@ module.exports = grammar({
     _atomic_expression: $ => choice(
       $.if_expression,
       $.let_expression,
+      alias($._let_projection, $.field_projection),
       $.case_expression,
       $.fn_expression,
       $.perform_expression,
@@ -314,6 +321,25 @@ module.exports = grammar({
     ),
 
     application_atom: $ => choice(
+      $._projection_base,
+      $.upper_identifier,
+      alias($.qualified_constructor, $.qualified_name),
+      $.field_projection,
+    ),
+
+    field_projection: $ => prec.left(seq(
+      field("receiver", choice($._projection_base, $.field_projection)),
+      ".",
+      field("label", $.record_label),
+    )),
+
+    _let_projection: $ => prec.left(seq(
+      field("receiver", choice($.let_expression, alias($._let_projection, $.field_projection))),
+      ".",
+      field("label", $.record_label),
+    )),
+
+    _projection_base: $ => choice(
       $.integer_literal,
       $.float_literal,
       $.string_literal,
@@ -321,11 +347,23 @@ module.exports = grammar({
       $.boolean_literal,
       $.unit_expression,
       $.identifier,
-      $.upper_identifier,
-      $.qualified_name,
+      alias($._qualified_value, $.qualified_name),
       $.tuple_expression,
       $.list_expression,
+      $.record_expression,
       $.parenthesized_expression,
+    ),
+
+    _qualified_value: $ => seq(
+      field("head", $.upper_identifier),
+      repeat(seq(".", field("tail", $.upper_identifier))),
+      ".",
+      field("tail", $.identifier),
+    ),
+
+    record_expression: $ => record($.expression_field),
+    expression_field: $ => seq(
+      field("label", $.record_label), "=", field("value", $._expression),
     ),
 
     if_expression: $ => seq(
@@ -476,6 +514,7 @@ module.exports = grammar({
       $.unit_pattern,
       $.tuple_pattern,
       $.list_pattern,
+      $.record_pattern,
       $.parenthesized_pattern,
     ),
 
@@ -495,6 +534,11 @@ module.exports = grammar({
         repeat(seq(",", field("element", $._pattern))),
       )),
       "]",
+    ),
+
+    record_pattern: $ => record($.pattern_field),
+    pattern_field: $ => seq(
+      field("label", $.record_label), "=", field("value", $._pattern),
     ),
 
     parenthesized_pattern: $ => seq(
@@ -539,8 +583,14 @@ module.exports = grammar({
     type_argument: $ => choice(
       $.parenthesized_type,
       $.type_tuple_arguments,
+      $.record_type,
       $.type_variable,
       $._type_name,
+    ),
+
+    record_type: $ => record($.type_field),
+    type_field: $ => seq(
+      field("label", $.record_label), ":", field("value", $._type_expression),
     ),
 
     parenthesized_type: $ => seq(

@@ -3,6 +3,7 @@ use crate::lexer::{LexError, Lexer};
 use crate::parser::{ParseError, Parser};
 use crate::pretty::{Comment, line_for_offset, local_comment_split, pretty_program_with_comments};
 use crate::span::Span;
+use crate::token::{Token, TokenKind};
 
 #[derive(Debug, Clone)]
 pub enum FormatError {
@@ -25,16 +26,84 @@ impl From<ParseError> for FormatError {
 
 pub fn format_source(source: &str, file_id: u32) -> Result<String, FormatError> {
     let line_offsets = line_offsets(source);
-    let comments = collect_comments(source, &line_offsets);
+    let mut comments = collect_comments(source, &line_offsets);
     let tokens = Lexer::new(source, file_id).tokenize()?;
+    let records = if comments.is_empty() {
+        Vec::new()
+    } else {
+        record_ranges(&tokens)
+    };
     let mut parser = Parser::new(tokens);
     let program = parser.parse_program()?;
+    // Keep a comment-bearing record verbatim. The declaration formatter
+    // has no expression comment placement policy, and field order must not
+    // change. Plain records use the usual pretty-printer.
+    let mut retained = Vec::new();
+    comments.retain(|comment| {
+        let i = records.partition_point(|range| range.start <= comment.start);
+        if i > 0 && comment.end <= records[i - 1].end {
+            if retained.last() != Some(&(i - 1)) {
+                retained.push(i - 1);
+            }
+            false
+        } else {
+            true
+        }
+    });
     validate_comment_convention(&program, &comments, &line_offsets, file_id)?;
     let mut formatted = pretty_program_with_comments(&program, &comments, &line_offsets);
+    if !retained.is_empty() {
+        let formatted_records = record_ranges(&Lexer::new(&formatted, file_id).tokenize()?);
+        if formatted_records.len() != records.len() {
+            return Err(FormatError::Parse(ParseError {
+                message: "formatter lost a record while preserving comments".into(),
+                span: records[retained[0]],
+            }));
+        }
+        let mut output = String::new();
+        let mut start = 0;
+        for i in retained {
+            let replaced = formatted_records[i];
+            let original = records[i];
+            output.push_str(&formatted[start..replaced.start as usize]);
+            output.push_str(&source[original.start as usize..original.end as usize]);
+            start = replaced.end as usize;
+        }
+        output.push_str(&formatted[start..]);
+        formatted = output;
+    }
     if !formatted.is_empty() && !formatted.ends_with('\n') {
         formatted.push('\n');
     }
     Ok(formatted)
+}
+
+// Braces are exclusive to records. Collect only outermost ranges, so
+// nested records containing comments are retained as part of their parent.
+fn record_ranges(tokens: &[Token]) -> Vec<Span> {
+    let mut ranges = Vec::new();
+    let mut open = None;
+    let mut depth = 0usize;
+    for token in tokens {
+        match token.kind {
+            TokenKind::LBrace => {
+                if depth == 0 {
+                    open = Some(token.span);
+                }
+                depth += 1;
+            }
+            TokenKind::RBrace if depth > 0 => {
+                depth -= 1;
+                if depth == 0
+                    && let Some(start) = open.take()
+                {
+                    ranges.push(start.merge(token.span));
+                }
+            }
+            _ => {}
+        }
+    }
+    ranges
 }
 
 fn line_offsets(source: &str) -> Vec<usize> {
@@ -256,6 +325,16 @@ mod tests {
             fmt(source),
             "val s = \"(* not a comment *)\"\n(* real comment *)\nval _ = println s\n"
         );
+    }
+
+    #[test]
+    fn formats_records_without_moving_fields_or_comments() {
+        let source = "(* Header *)\ntype T={z:int,a:string}\nval r={z = 1, (* stays here *) a = \"λ\"}\nval x=(get_bucket r).a (* end *)\n";
+        let result = fmt(source);
+        assert!(result.contains("type T = {z : int, a : string}"));
+        assert!(result.contains("{z = 1, (* stays here *) a = \"λ\"}"));
+        assert!(result.contains("(get_bucket r).a  (* end *)"));
+        assert_eq!(fmt(&result), result);
     }
 
     #[test]

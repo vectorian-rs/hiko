@@ -318,6 +318,14 @@ impl<'src> Lexer<'src> {
                 self.pos += 1;
                 TokenKind::RBracket
             }
+            b'{' => {
+                self.pos += 1;
+                TokenKind::LBrace
+            }
+            b'}' => {
+                self.pos += 1;
+                TokenKind::RBrace
+            }
             b',' => {
                 self.pos += 1;
                 TokenKind::Comma

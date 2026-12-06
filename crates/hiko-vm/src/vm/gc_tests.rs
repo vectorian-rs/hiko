@@ -9,6 +9,33 @@ fn garbage(vm: &mut VM, count: usize) {
         vm.heap.alloc(HeapObject::String("garbage".into())).unwrap();
     }
 }
+#[test]
+fn reordered_record_fields_are_rooted_across_gc() {
+    let source = r#"
+fun make s = {z = {name = s ^ "!"}, a = let val item = {label = s ^ "?"} in item end}
+val r = make "record"
+val result = r.z.name = "record!" andalso r.a.label = "record?"
+"#;
+    let run = |mut vm: VM| {
+        // Put the first field near the threshold and allocate again while
+        // its value is held only by the record-construction temporaries.
+        garbage(&mut vm, 1022);
+        vm.run().unwrap();
+        assert!(matches!(vm.get_global("result"), Some(Value::Bool(true))));
+        assert!(vm.heap_live_count() < 1022, "collection did not run");
+    };
+
+    #[cfg(feature = "register-vm")]
+    {
+        let program = crate::test_support::compile_source_hermetic(source);
+        for code in register_check::both_codes(&program).unwrap() {
+            run(VM::from_parts(program.clone(), None, code));
+        }
+    }
+    #[cfg(not(feature = "register-vm"))]
+    run(machine(source));
+}
+
 fn reserved_vm(budget: &Arc<crate::budget::SharedBudget>, requested: u64) -> VM {
     let mut vm = machine("val unused = 0");
     vm.fuel_remaining = Some(budget.reserve_up_to(requested));

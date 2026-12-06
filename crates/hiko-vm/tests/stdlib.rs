@@ -65,6 +65,32 @@ fn test_curried_calls() {
 }
 
 #[test]
+fn test_closed_records() {
+    let compiled = common::compile_file_hermetic("../../tests/run/test_records.hml");
+    let mut runtime = hiko_vm::runtime::Runtime::new();
+    runtime.spawn_root(compiled);
+    let output = runtime.run_to_completion().expect("record assertions");
+    assert_eq!(output, ["1\n", "2\n", "record tests passed\n"]);
+}
+
+#[test]
+fn record_arity_255_and_last_field_fit_the_product_encoding() {
+    let fields = (0..255)
+        .rev()
+        .map(|i| format!("f{i:03} = {i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!("val r = {{{fields}}} val last = r.f254");
+    let program = common::compile_source(&source);
+    let mut vm = hiko_vm::vm::VM::new(program);
+    vm.run().unwrap();
+    assert!(matches!(
+        vm.get_global("last"),
+        Some(hiko_vm::value::Value::Int(254))
+    ));
+}
+
+#[test]
 fn test_stdlib_time() {
     run_hiko_file("../../tests/run/test_time.hml");
 }

@@ -486,6 +486,25 @@ fn pretty_tyvars(buf: &mut String, tyvars: &[crate::intern::Symbol], interner: &
 
 // ── Expressions ──────────────────────────────────────────────────────
 
+fn pretty_record<T>(
+    buf: &mut String,
+    fields: &[RecordField<T>],
+    separator: &str,
+    interner: &StringInterner,
+    mut print_value: impl FnMut(&mut String, &T),
+) {
+    buf.push('{');
+    for (i, field) in fields.iter().enumerate() {
+        if i > 0 {
+            buf.push_str(", ");
+        }
+        buf.push_str(interner.resolve(field.label));
+        buf.push_str(separator);
+        print_value(buf, &field.value);
+    }
+    buf.push('}');
+}
+
 fn pretty_expr(buf: &mut String, expr: &Expr, indent: usize, interner: &StringInterner) {
     match &expr.kind {
         ExprKind::IntLit(n) => write!(buf, "{n}").unwrap(),
@@ -499,6 +518,21 @@ fn pretty_expr(buf: &mut String, expr: &Expr, indent: usize, interner: &StringIn
         ExprKind::Var(sym) => buf.push_str(interner.resolve(*sym)),
         ExprKind::Constructor(sym) => buf.push_str(interner.resolve(*sym)),
 
+        ExprKind::Record(fields) => pretty_record(buf, fields, " = ", interner, |buf, value| {
+            pretty_expr(buf, value, indent, interner)
+        }),
+        ExprKind::Project(receiver, label, _) => {
+            let wrap = needs_parens_as_atom(receiver);
+            if wrap {
+                buf.push('(');
+            }
+            pretty_expr(buf, receiver, indent, interner);
+            if wrap {
+                buf.push(')');
+            }
+            buf.push('.');
+            buf.push_str(interner.resolve(*label));
+        }
         ExprKind::Tuple(elems) => {
             buf.push('(');
             for (i, e) in elems.iter().enumerate() {
@@ -787,6 +821,8 @@ fn needs_parens_as_atom(expr: &Expr) -> bool {
             | ExprKind::Var(_)
             | ExprKind::Constructor(_)
             | ExprKind::Tuple(_)
+            | ExprKind::Record(_)
+            | ExprKind::Project(..)
             | ExprKind::List(_)
             | ExprKind::Paren(_)
     )
@@ -912,6 +948,9 @@ fn pretty_pat(buf: &mut String, pat: &Pat, interner: &StringInterner) {
         PatKind::BoolLit(true) => buf.push_str("true"),
         PatKind::BoolLit(false) => buf.push_str("false"),
         PatKind::Unit => buf.push_str("()"),
+        PatKind::Record(fields) => pretty_record(buf, fields, " = ", interner, |buf, value| {
+            pretty_pat(buf, value, interner)
+        }),
         PatKind::Tuple(elems) => {
             buf.push('(');
             for (i, p) in elems.iter().enumerate() {
@@ -1006,6 +1045,11 @@ fn pretty_type(buf: &mut String, ty: &TypeExpr, interner: &StringInterner) {
             pretty_arrow_lhs(buf, lhs, interner);
             buf.push_str(" -> ");
             pretty_type(buf, rhs, interner);
+        }
+        TypeExprKind::Record(fields) => {
+            pretty_record(buf, fields, " : ", interner, |buf, value| {
+                pretty_type(buf, value, interner)
+            })
         }
         TypeExprKind::Tuple(elems) => {
             for (i, t) in elems.iter().enumerate() {

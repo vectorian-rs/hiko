@@ -26,6 +26,27 @@ mod tests {
     use tree_sitter::Parser;
 
     #[test]
+    fn rejects_bad_record_delimiters_and_field_forms() {
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        for src in [
+            "val r = {name = 1,}",
+            "val r = {name : 1}",
+            "val r = {name}",
+            "val r = {Name = 1}",
+            "val r = {with = 1}",
+            "val x = r.true",
+            "val x = r.Name",
+            "type R = {name = string}",
+        ] {
+            assert!(
+                parser.parse(src, None).unwrap().root_node().has_error(),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
     fn loads_grammar_and_parses_hiko() {
         let mut parser = Parser::new();
         parser

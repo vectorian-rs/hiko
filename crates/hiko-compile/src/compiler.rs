@@ -1101,6 +1101,7 @@ struct CachedImportedProgram {
     /// Imported lexers currently reuse file_id 0, so spans alone are not
     /// compilation-wide expression identities.
     expr_types: HashMap<Span, Type>,
+    projection_slots: HashMap<Span, usize>,
     source_id: u64,
     interface: Arc<SourceInterface>,
     codegen_interface: Option<Arc<CodegenInterface>>,
@@ -2993,6 +2994,7 @@ impl Compiler {
         self.infer_ctx.swap_source_names(&mut importer_names);
         let importer = self.infer_ctx.suspend_declaration();
         let importer_expr_types = std::mem::take(&mut self.infer_ctx.expr_types);
+        let importer_projection_slots = std::mem::take(&mut self.infer_ctx.projection_slots);
         let result = self
             .install_extension_basis()
             .and_then(|()| {
@@ -3013,6 +3015,10 @@ impl Compiler {
                     .map_err(CompileError::from)
             });
         let expr_types = std::mem::replace(&mut self.infer_ctx.expr_types, importer_expr_types);
+        let projection_slots = std::mem::replace(
+            &mut self.infer_ctx.projection_slots,
+            importer_projection_slots,
+        );
         self.infer_ctx.resume_declaration(importer);
         self.infer_ctx.swap_source_names(&mut importer_names);
 
@@ -3029,6 +3035,7 @@ impl Compiler {
                 decls: desugared,
                 builtin_module,
                 expr_types,
+                projection_slots,
                 source_id,
                 interface,
                 codegen_interface: None,
@@ -3104,6 +3111,10 @@ impl Compiler {
         };
         self.swap_codegen_names(&mut caller_names);
         std::mem::swap(&mut self.infer_ctx.expr_types, &mut cached.expr_types);
+        std::mem::swap(
+            &mut self.infer_ctx.projection_slots,
+            &mut cached.projection_slots,
+        );
         let frame_count = self.func_stack.len();
         let local_count = self.ctx().locals.len();
         let old_depth = self.ctx().scope_depth;
@@ -3121,6 +3132,10 @@ impl Compiler {
         self.ctx_mut().locals.truncate(local_count);
         self.ctx_mut().scope_depth = old_depth;
         std::mem::swap(&mut self.infer_ctx.expr_types, &mut cached.expr_types);
+        std::mem::swap(
+            &mut self.infer_ctx.projection_slots,
+            &mut cached.projection_slots,
+        );
         self.swap_codegen_names(&mut caller_names);
         self.compiling_builtin = old_builtin;
         self.importing_extension = old_extension;
@@ -3213,28 +3228,35 @@ impl Compiler {
                 self.emit(Op::Pop);
                 Ok(())
             }
-            PatKind::Tuple(pats) => {
-                let tup_slot = self.add_local("_tup".to_string());
-                for (i, p) in pats.iter().enumerate() {
-                    self.emit_local_field(tup_slot, i)?;
-                    self.compile_binding_pattern(p)?;
-                }
-                // At top level the fields went to globals, so the tuple is
-                // back on top of the stack and nothing else will remove it.
-                // In a local scope the fields are locals above it, and the
-                // scope end removes them together.
-                if self.ctx().scope_depth == 0 {
-                    self.ctx_mut().locals.pop();
-                    self.emit(Op::Pop);
-                }
-                Ok(())
-            }
+            PatKind::Tuple(pats) => self.compile_product_binding(pats.iter()),
+            PatKind::Record(fields) => self.compile_product_binding(
+                record_order(fields, &self.interner)
+                    .into_iter()
+                    .map(|i| &fields[i].value),
+            ),
             PatKind::Paren(p) | PatKind::Ann(p, _) => self.compile_binding_pattern(p),
             _ => Err(CompileError::codegen(format!(
                 "unsupported pattern in binding: {:?}",
                 pat.kind
             ))),
         }
+    }
+
+    fn compile_product_binding<'p>(
+        &mut self,
+        patterns: impl Iterator<Item = &'p Pat>,
+    ) -> Result<(), CompileError> {
+        let slot = self.add_local(String::new());
+        for (i, pat) in patterns.enumerate() {
+            self.emit_local_field(slot, i)?;
+            self.compile_binding_pattern(pat)?;
+        }
+        // Top-level fields became globals; local fields stay until scope end.
+        if self.ctx().scope_depth == 0 {
+            self.ctx_mut().locals.pop();
+            self.emit(Op::Pop);
+        }
+        Ok(())
     }
 
     fn compile_datatype(&mut self, dt: &DatatypeDecl) -> Result<(), CompileError> {
@@ -3702,6 +3724,18 @@ impl Compiler {
                 }
             }
 
+            PatKind::Record(fields) => {
+                for (slot_index, source_index) in
+                    record_order(fields, &self.interner).into_iter().enumerate()
+                {
+                    self.emit_field_extract_test(
+                        slot,
+                        slot_index,
+                        &fields[source_index].value,
+                        fail_jumps,
+                    )?;
+                }
+            }
             PatKind::Tuple(pats) => {
                 for (i, p) in pats.iter().enumerate() {
                     self.emit_field_extract_test(slot, i, p, fail_jumps)?;
@@ -3774,6 +3808,14 @@ impl Compiler {
                 self.compile_pattern_bind(field_slot, sub_pat)?;
             }
 
+            PatKind::Record(fields) => {
+                for (slot_index, source_index) in
+                    record_order(fields, &self.interner).into_iter().enumerate()
+                {
+                    let field_slot = self.emit_field_extract(slot, slot_index)?;
+                    self.compile_pattern_bind(field_slot, &fields[source_index].value)?;
+                }
+            }
             PatKind::Tuple(pats) => {
                 for (i, p) in pats.iter().enumerate() {
                     let field_slot = self.emit_field_extract(slot, i)?;
@@ -4037,6 +4079,30 @@ impl Compiler {
         Ok(())
     }
 
+    fn compile_record(&mut self, fields: &[RecordField<Expr>]) -> Result<(), CompileError> {
+        let order = record_order(fields, &self.interner);
+        if order.iter().copied().eq(0..fields.len()) {
+            let operands: Vec<_> = fields.iter().map(|f| &f.value).collect();
+            self.compile_operands(&operands)?;
+            return self.emit_make_tuple(fields.len());
+        }
+
+        // A later initializer may allocate, suspend, or introduce locals.
+        // Keep earlier values in unnamed, stack-rooted slots until assembly.
+        self.begin_scope();
+        let base = self.ctx().locals.len();
+        for field in fields {
+            self.compile_expr(&field.value)?;
+            self.add_local(String::new());
+        }
+        for index in order {
+            self.emit_get_local(checked_u16(base + index, "record field temporaries")?);
+        }
+        self.emit_make_tuple(fields.len())?;
+        self.end_scope_keep_result();
+        Ok(())
+    }
+
     fn compile_expr_tail(&mut self, expr: &Expr) -> Result<(), CompileError> {
         self.compile_expr_inner(expr, true)
     }
@@ -4066,6 +4132,17 @@ impl Compiler {
                 self.emit_get_var(&name)?;
             }
 
+            ExprKind::Record(fields) => self.compile_record(fields)?,
+            ExprKind::Project(receiver, ..) => {
+                let slot = *self
+                    .infer_ctx
+                    .projection_slots
+                    .get(&expr.span)
+                    .ok_or_else(|| CompileError::codegen("missing typed record projection"))?;
+                self.compile_expr(receiver)?;
+                self.emit_span(expr.span);
+                self.emit_get_field(slot)?;
+            }
             ExprKind::Tuple(elems) => {
                 let elems_refs: Vec<&Expr> = elems.iter().collect();
                 self.compile_operands(&elems_refs)?;
@@ -4500,6 +4577,53 @@ mod tests {
         assert!(error.span.start > 0 && error.span.end > error.span.start);
         assert!(!error.message.contains("unknown type"));
         assert!(!error.message.contains("non-exhaustive"));
+    }
+
+    #[test]
+    fn record_imports_share_and_keep_the_callers_type_work_budget() {
+        let root = unique_temp_dir("record-import-budget");
+        write_file(&root.join("hiko.toml"), "[project]\nname = 'budget'\n");
+        write_file(
+            &root.join("src/Model.hml"),
+            "structure Model = struct val r = {z = 1, a = true} end",
+        );
+        let entry = root.join("main.hml");
+        let source = "import Proj.Model\nval out = case Model.r of {a = true, z = n} => n | {z = n, a = _} => n";
+        let run = |limit| {
+            let program = parse_program(source);
+            let mut compiler = Compiler::new(
+                root.clone(),
+                Some(entry.clone()),
+                ModuleLoaderOptions::default(),
+                program.interner,
+            );
+            compiler.infer_ctx.set_max_type_work(limit);
+            compiler
+                .infer_decl_pass(&program.decls[0])
+                .expect("import fits");
+            let imported = compiler.infer_ctx.type_work();
+            let result = compiler.infer_decl_pass(&program.decls[1]);
+            (imported, compiler, result)
+        };
+        let (imported, compiler, result) = run(u64::MAX);
+        result.unwrap();
+        let exact = compiler.infer_ctx.type_work();
+        assert!(imported < exact - 1);
+        run(exact).2.unwrap();
+        let (_, mut refused, result) = run(exact - 1);
+        assert!(format!("{:?}", result.unwrap_err()).contains("work limit"));
+        let used = refused.infer_ctx.type_work();
+        refused.infer_ctx.set_max_type_work(u64::MAX);
+        let retry = parse_program(source);
+        assert!(
+            format!(
+                "{:?}",
+                refused.infer_decl_pass(&retry.decls[1]).unwrap_err()
+            )
+            .contains("work limit")
+        );
+        assert_eq!(refused.infer_ctx.type_work(), used);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -5257,6 +5381,8 @@ mod tests {
                     format!("fun f [{}_] = 1", "_, ".repeat(n)),
                     format!("val f : int{} = 1", " -> int".repeat(n)),
                     format!("val xs : int{} = []", " list".repeat(n)),
+                    format!("val x = r{}", ".field".repeat(n)),
+                    format!("val x = {}1{}", "{field = ".repeat(n), "}".repeat(n)),
                 ] {
                     assert_eq!(parse_error(&src), "nesting limit exceeded");
                 }
@@ -5283,6 +5409,7 @@ mod tests {
                         " end".repeat(m)
                     ),
                     format!("val x = {}1{}", "[".repeat(m), "]".repeat(m)),
+                    format!("val x = {}1{}", "{field = ".repeat(m), "}".repeat(m)),
                     format!("val xs : int{} = []", " list".repeat(m)),
                     format!("val f : (int{}) -> int = fn _ => 1", " -> int".repeat(m)),
                 ] {
