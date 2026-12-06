@@ -96,7 +96,9 @@ mul_expr           ::= app_expr { mul_op app_expr } ;
 
 mul_op             ::= "*" | "/" | "mod" | "*." | "/." ;
 
-app_expr           ::= unary_expr { atom_expr } ;
+app_expr           ::= unary_expr { postfix_expr } ;
+
+postfix_expr       ::= atom_expr { "." ident } ;
 
 unary_expr         ::= "~" unary_expr
                      | "not" unary_expr
@@ -107,7 +109,7 @@ unary_expr         ::= "~" unary_expr
                      | perform_expr
                      | handle_expr
                      | resume_expr
-                     | atom_expr ;
+                     | postfix_expr ;
 
 if_expr            ::= "if" expr "then" expr "else" expr ;
 
@@ -119,7 +121,7 @@ case_expr          ::= "case" expr "of" case_arm { "|" case_arm } ;
 
 case_arm           ::= pat "=>" expr ;
 
-perform_expr       ::= "perform" upper_ident expr ;
+perform_expr       ::= "perform" upper_ident postfix_expr ;
 
 handle_expr        ::= "handle" expr "with"
                        "return" ident "=>" expr
@@ -127,7 +129,7 @@ handle_expr        ::= "handle" expr "with"
 
 effect_arm         ::= upper_ident ident ident "=>" expr ;
 
-resume_expr        ::= "resume" expr expr ;
+resume_expr        ::= "resume" postfix_expr postfix_expr ;
 
 atom_expr          ::= int_literal
                      | float_literal
@@ -138,10 +140,18 @@ atom_expr          ::= int_literal
                      | unit_expr
                      | ident
                      | upper_ident
-                     | qualified_name
+                     | qualified_value
+                     | qualified_constructor
                      | tuple_expr
                      | list_expr
+                     | record_expr
                      | "(" expr ")" ;
+
+qualified_value    ::= upper_ident { "." upper_ident } "." ident ;
+
+record_expr        ::= "{" [ expr_field { "," expr_field } ] "}" ;
+
+expr_field         ::= ident "=" expr ;
 
 tuple_expr         ::= "(" expr "," expr { "," expr } ")" ;
 
@@ -167,7 +177,7 @@ app_pat            ::= qualified_constructor [ atom_pat ]
                      | atom_pat ;
 
 qualified_constructor
-                   ::= upper_ident "." upper_ident ;
+                   ::= upper_ident "." upper_ident { "." upper_ident } ;
 
 atom_pat           ::= "_"
                      | ident
@@ -180,7 +190,12 @@ atom_pat           ::= "_"
                      | unit_pat
                      | tuple_pat
                      | list_pat
+                     | record_pat
                      | "(" pat ")" ;
+
+record_pat         ::= "{" [ pat_field { "," pat_field } ] "}" ;
+
+pat_field          ::= ident "=" pat ;
 
 tuple_pat          ::= "(" pat "," pat { "," pat } ")" ;
 
@@ -200,9 +215,14 @@ tuple_type         ::= type_app { "*" type_app } ;
 type_app           ::= atom_type { atom_type } ;
 
 atom_type          ::= name
+                     | record_type
                      | tyvar
                      | "(" type_expr ")"
                      | "(" type_expr "," type_expr { "," type_expr } ")" name ;
+
+record_type        ::= "{" [ type_field { "," type_field } ] "}" ;
+
+type_field         ::= ident ":" type_expr ;
 
 tyvar_params       ::= tyvar
                      | "(" tyvar { "," tyvar } ")"
