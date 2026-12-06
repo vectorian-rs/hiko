@@ -1,5 +1,5 @@
-call fn=probe fn_arity=1 at=7:14 op=TailCall path=closure argc=1 target=- tuple_arg=yes
-call fn=probe/loop fn_arity=1 at=5:67 op=TailCallSelf path=self argc=1 target=probe/loop tuple_arg=yes
+call fn=probe fn_arity=1 at=7:5 op=TailCall path=closure argc=1 target=- tuple_arg=yes
+call fn=probe/loop fn_arity=1 at=5:48 op=TailCallSelf path=self argc=1 target=probe/loop tuple_arg=yes
 build fn=<main> MakeClosure=2
 build fn=probe MakeClosure=1 MakeTuple=1
 build fn=probe/loop MakeTuple=1

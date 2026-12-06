@@ -1,6 +1,6 @@
 call fn=apply_n fn_arity=1 at=- op=TailCallDirect path=direct-flat argc=3 target=apply_n tuple_arg=no
-call fn=apply_n fn_arity=3 at=2:71 op=Call path=closure argc=1 target=- tuple_arg=no
-call fn=apply_n fn_arity=3 at=2:71 op=TailCallDirect path=direct-flat argc=3 target=apply_n tuple_arg=no
-call fn=probe fn_arity=1 at=5:42 op=TailCallDirect path=direct-flat argc=3 target=apply_n tuple_arg=no
+call fn=apply_n fn_arity=3 at=2:69 op=Call path=closure argc=1 target=- tuple_arg=no
+call fn=apply_n fn_arity=3 at=2:50 op=TailCallDirect path=direct-flat argc=3 target=apply_n tuple_arg=no
+call fn=probe fn_arity=1 at=5:15 op=TailCallDirect path=direct-flat argc=3 target=apply_n tuple_arg=no
 build fn=<main> MakeClosure=3
 build fn=probe MakeClosure=1

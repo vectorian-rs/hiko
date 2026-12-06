@@ -1,4 +1,4 @@
 call fn=count fn_arity=1 at=- op=TailCallDirect path=direct-flat argc=2 target=count tuple_arg=no
-call fn=count fn_arity=2 at=2:65 op=TailCallDirect path=direct-flat argc=2 target=count tuple_arg=no
-call fn=probe fn_arity=1 at=5:25 op=TailCallDirect path=direct-flat argc=2 target=count tuple_arg=no
+call fn=count fn_arity=2 at=2:45 op=TailCallDirect path=direct-flat argc=2 target=count tuple_arg=no
+call fn=probe fn_arity=1 at=5:15 op=TailCallDirect path=direct-flat argc=2 target=count tuple_arg=no
 build fn=<main> MakeClosure=3

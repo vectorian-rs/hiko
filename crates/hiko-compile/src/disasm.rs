@@ -241,8 +241,8 @@ pub fn chunks(program: &CompiledProgram) -> impl Iterator<Item = (Option<usize>,
 /// Display names for every function proto. A function created by another
 /// function is named under it, as `List.length/loop` or `Option.map/<lambda>`,
 /// so a name prefix selects a function with its local functions and lambdas.
-/// Top-level and flat-entry functions keep their own name; a lambda in the
-/// main chunk is `<main>/<lambda>`.
+/// Functions created by the main chunk keep their own name, whether top-level
+/// or local to a top-level expression; a lambda there is `<main>/<lambda>`.
 pub fn function_names(program: &CompiledProgram) -> Result<Vec<String>, String> {
     let functions = &program.functions;
     let mut parent = vec![None; functions.len()];
@@ -315,9 +315,12 @@ pub struct CallSite {
     pub argc: usize,
     /// The callee's proto index, when the call names it.
     pub target: Option<usize>,
-    /// The single argument is a tuple built by the instruction just before
+    /// The single argument is a tuple built just before the call on every
+    /// path: the previous instruction is `MakeTuple` and no jump lands on
     /// the call.
     pub tuple_arg: bool,
+    /// The call expression's span; `None` for a call the compiler generated,
+    /// such as a wrapper forwarding to its flat entry.
     pub span: Option<Span>,
 }
 
@@ -327,6 +330,8 @@ pub fn call_sites(program: &CompiledProgram) -> Result<Vec<CallSite>, String> {
     let mut sites = Vec::new();
     for (function, chunk) in chunks(program) {
         let instrs = decode(chunk)?;
+        let targets: std::collections::HashSet<usize> =
+            instrs.iter().flat_map(jump_targets).collect();
         for (i, instr) in instrs.iter().enumerate() {
             let (path, argc, target) = match (instr.op, &instr.operands) {
                 (Op::CallDirect | Op::TailCallDirect, Operands::Index(proto)) => {
@@ -351,7 +356,10 @@ pub fn call_sites(program: &CompiledProgram) -> Result<Vec<CallSite>, String> {
                 }
                 _ => continue,
             };
-            let tuple_arg = argc == 1 && i > 0 && instrs[i - 1].op == Op::MakeTuple;
+            let tuple_arg = argc == 1
+                && i > 0
+                && instrs[i - 1].op == Op::MakeTuple
+                && !targets.contains(&instr.offset);
             sites.push(CallSite {
                 function,
                 op: instr.op,
@@ -359,11 +367,29 @@ pub fn call_sites(program: &CompiledProgram) -> Result<Vec<CallSite>, String> {
                 argc,
                 target,
                 tuple_arg,
-                span: chunk.span_at(instr.offset),
+                span: chunk
+                    .spans
+                    .binary_search_by_key(&instr.offset, |(offset, _)| *offset)
+                    .ok()
+                    .map(|i| chunk.spans[i].1),
             });
         }
     }
     Ok(sites)
+}
+
+fn jump_targets(instr: &Instr) -> Vec<usize> {
+    match &instr.operands {
+        Operands::Target(target) | Operands::TagTest { target, .. } => vec![*target],
+        Operands::Handler(clauses) => clauses
+            .iter()
+            .filter_map(|clause| match clause {
+                HandlerClause::Abort { target, .. } => Some(*target),
+                HandlerClause::Provider { .. } => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Ops that build a heap value, counted per chunk: `MakeTuple`, `MakeData`
@@ -394,8 +420,8 @@ pub fn construct_counts(chunk: &Chunk) -> Result<Vec<(Op, usize)>, String> {
 pub fn listing(program: &CompiledProgram, only: Option<&str>) -> Result<String, String> {
     let names = function_names(program)?;
     let mut out = String::new();
-    if only.is_none() {
-        writeln!(out, "main locals={}", program.main_n_locals).unwrap();
+    if only.is_none_or(|prefix| "<main>".starts_with(prefix)) {
+        writeln!(out, "<main> locals={}", program.main_n_locals).unwrap();
         write_chunk(&mut out, program, &names, &program.main)?;
     }
     for (idx, proto) in program.functions.iter().enumerate() {

@@ -4,7 +4,6 @@
 use std::process;
 
 use codespan_reporting::files::Files;
-use hiko_compile::compiler::ExtensionSurface;
 use hiko_compile::disasm::{call_sites, chunks, construct_counts, function_names, listing};
 use hiko_syntax::ast::DeclKind;
 use hiko_syntax::lexer::Lexer;
@@ -12,12 +11,12 @@ use hiko_syntax::parser::Parser;
 use hiko_vm::config::RunConfig;
 
 use super::{
-    Compiled, RuntimeSurface, build_vm_or_exit, compile_or_exit, compile_source_or_exit,
-    extension_surface_or_exit, load_policy_config, parse_flag_value, parse_script_args,
-    read_source_or_exit, resolve_runtime_surface,
+    Compiled, RuntimeSurface, ScriptOptions, build_vm_or_exit, compile_or_exit,
+    compile_source_or_exit, extension_surface_or_exit, load_policy_config, load_surface_config,
+    parse_flag_value, parse_script_args, read_source_or_exit, resolve_runtime_surface,
 };
 
-const DISASM_USAGE: &str = "Usage: hiko disasm [--calls] [--function <prefix>] <file.hml>";
+const DISASM_USAGE: &str = "Usage: hiko disasm [--config <hiko.toml>] [--policy <name>] [--calls] [--function <prefix>] <file.hml>";
 const PROBE_USAGE: &str =
     "Usage: hiko probe [--config <hiko.toml>] [--policy <name>] [--sizes <n,n,...>] <file.hml>";
 
@@ -27,29 +26,46 @@ fn usage_error(message: &str, usage: &str) -> ! {
     process::exit(1);
 }
 
-pub(crate) fn disasm_command(args: &[String]) {
-    let (mut calls, mut only, mut path) = (false, None, None);
+/// Parse `--config`, `--policy` and the script path; `own(args, i)` takes the
+/// command's own flags and returns how many arguments it consumed at `i`.
+fn script_options(
+    args: &[String],
+    usage: &str,
+    mut own: impl FnMut(&[String], usize) -> usize,
+) -> ScriptOptions {
+    let mut rest = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        if let Some((value, consumed)) = parse_flag_value(args, "--function", i, DISASM_USAGE) {
-            only = Some(value.to_string());
+        let consumed = own(args, i);
+        if consumed > 0 {
             i += consumed;
             continue;
         }
-        match args[i].as_str() {
-            "--calls" => calls = true,
-            arg if arg.starts_with('-') => {
-                usage_error(&format!("Unknown option: {arg}"), DISASM_USAGE)
-            }
-            arg if path.is_none() => path = Some(arg.to_string()),
-            arg => usage_error(&format!("Unexpected extra argument: {arg}"), DISASM_USAGE),
+        let arg = args[i].as_str();
+        if arg == "--strict" || arg == "--workers" || arg.starts_with("--workers=") {
+            usage_error(&format!("Unknown option: {arg}"), usage);
         }
+        rest.push(args[i].clone());
         i += 1;
     }
-    let Some(path) = path else {
-        usage_error("missing <file.hml>", DISASM_USAGE)
-    };
-    let compiled = compile_or_exit(&path, ExtensionSurface::default());
+    parse_script_args(&rest, usage, true)
+}
+
+pub(crate) fn disasm_command(args: &[String]) {
+    let (mut calls, mut only) = (false, None);
+    let options = script_options(args, DISASM_USAGE, |args, i| {
+        if args[i] == "--calls" {
+            calls = true;
+            return 1;
+        }
+        parse_flag_value(args, "--function", i, DISASM_USAGE).map_or(0, |(value, consumed)| {
+            only = Some(value.to_string());
+            consumed
+        })
+    });
+    let config = load_surface_config(&resolve_runtime_surface(&options));
+    let path = options.script_path.expect("disasm requires a script");
+    let compiled = compile_or_exit(&path, extension_surface_or_exit(config.as_ref()));
     let result = if calls {
         calls_report(&compiled, only.as_deref())
     } else {
@@ -136,22 +152,12 @@ fn has_imports(source: &str) -> bool {
 
 pub(crate) fn probe_command(args: &[String]) {
     let mut sizes = vec![0, 10, 100, 1000];
-    let mut rest = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        if let Some((value, consumed)) = parse_flag_value(args, "--sizes", i, PROBE_USAGE) {
+    let options = script_options(args, PROBE_USAGE, |args, i| {
+        parse_flag_value(args, "--sizes", i, PROBE_USAGE).map_or(0, |(value, consumed)| {
             sizes = parse_sizes(value);
-            i += consumed;
-        } else if matches!(args[i].as_str(), "--strict" | "--workers")
-            || args[i].starts_with("--workers=")
-        {
-            usage_error(&format!("Unknown option: {}", args[i]), PROBE_USAGE);
-        } else {
-            rest.push(args[i].clone());
-            i += 1;
-        }
-    }
-    let options = parse_script_args(&rest, PROBE_USAGE, true);
+            consumed
+        })
+    });
     let RuntimeSurface::Policy(policy) = resolve_runtime_surface(&options) else {
         eprintln!(
             "probe requires a runtime policy; register a named policy in hiko.toml and use: hiko probe --config /path/to/hiko.toml --policy core probe.hml"
@@ -163,11 +169,7 @@ pub(crate) fn probe_command(args: &[String]) {
     let path = options.script_path.expect("probe requires a script");
     let source = read_source_or_exit(&path);
 
-    let vm = if cfg!(feature = "register-vm") {
-        "register"
-    } else {
-        "stack"
-    };
+    let vm = hiko_vm::vm::VM_KIND;
     let list: Vec<String> = sizes.iter().map(u64::to_string).collect();
     println!("probe file={path} vm={vm} sizes={}", list.join(","));
     let mut rows = Vec::with_capacity(sizes.len());

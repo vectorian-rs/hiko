@@ -1,6 +1,6 @@
 call fn=sum fn_arity=1 at=- op=TailCallDirect path=direct-flat argc=2 target=sum tuple_arg=no
-call fn=sum fn_arity=2 at=4:64 op=CallDirect path=direct-flat argc=2 target=add tuple_arg=no
-call fn=sum fn_arity=2 at=4:64 op=TailCallDirect path=direct-flat argc=2 target=sum tuple_arg=no
-call fn=probe fn_arity=1 at=7:23 op=TailCallDirect path=direct-flat argc=2 target=sum tuple_arg=no
+call fn=sum fn_arity=2 at=4:55 op=CallDirect path=direct-flat argc=2 target=add tuple_arg=no
+call fn=sum fn_arity=2 at=4:43 op=TailCallDirect path=direct-flat argc=2 target=sum tuple_arg=no
+call fn=probe fn_arity=1 at=7:15 op=TailCallDirect path=direct-flat argc=2 target=sum tuple_arg=no
 build fn=<main> MakeClosure=4
 build fn=add MakeClosure=1

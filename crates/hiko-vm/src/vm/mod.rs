@@ -24,6 +24,14 @@ use crate::process::ProcessFailure;
 use crate::value::{BuiltinEntry, ClauseAction, Fields, GcRef, HandlerClause, HeapObject, Value};
 use crate::verify::{VerificationError, verify_program};
 
+/// The VM that runs programs in this build: `register-vm` translates
+/// bytecode to register code.
+pub const VM_KIND: &str = if cfg!(feature = "register-vm") {
+    "register"
+} else {
+    "stack"
+};
+
 mod builtins;
 mod child_globals;
 mod dispatch;

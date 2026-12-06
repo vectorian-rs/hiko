@@ -7,7 +7,7 @@ or a cost.
 ## Tools
 
 ```bash
-hiko disasm <file.hml>                      # every function's ops; not a stable format
+hiko disasm [--config hiko.toml --policy <name>] <file.hml>   # ops; not a stable format
 hiko disasm --calls [--function <prefix>] <file.hml>
 hiko probe --config hiko.toml --policy benchmark [--sizes 0,10,100,1000] <file.hml>
 ```
