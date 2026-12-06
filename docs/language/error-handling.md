@@ -150,13 +150,12 @@ when a successful list has no match, and leaves an `Err` unchanged.
 
 ## Text from outside the program
 
-A `string` is always valid UTF-8. A builtin that turns outside data into a
-`string` checks it once and fails with a runtime error naming the builtin when
-the data is not valid UTF-8. This covers file contents, `exec` output, HTTP
-bodies and header values, `Bytes.to_string`, `Env.get`, and the names returned
-by `list_dir`, `walk_dir` and `glob` with a filesystem policy. Nothing is
-replaced. The one exception is `glob` without a filesystem policy, which can skip
-names that are not valid UTF-8. Read data that may not be text as `bytes`.
+A `string` is always valid UTF-8. Builtins that turn outside data into a
+`string` (file contents, `exec` output, HTTP bodies and header values,
+`Bytes.to_string`, `Env.get`, and names from `list_dir`, `walk_dir` and
+`glob`) fail with a runtime error naming the builtin on invalid UTF-8.
+`glob` without a filesystem policy can skip such names. Read data that may
+not be text as `bytes`.
 
 ## Result Combinators
 

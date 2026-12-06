@@ -1037,7 +1037,7 @@ fn aio_http(
         .map_err(|e| format!("{builtin}: {e}"))?;
 
     let status = SendableValue::Int(response.status().as_u16() as i64);
-    let headers: Vec<SendableValue> = hiko_common::response_headers(&response)
+    let headers: Vec<SendableValue> = hiko_common::response_headers(response.headers())
         .map_err(|e| format!("{builtin}: {e}"))?
         .into_iter()
         .map(|(k, v)| {

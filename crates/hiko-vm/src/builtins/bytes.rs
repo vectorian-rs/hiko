@@ -202,9 +202,9 @@ mod tests {
     #[test]
     fn bytes_to_string_valid_utf8() {
         let mut heap = Heap::new();
-        let arg = bytes_arg(&mut heap, b"hello");
+        let arg = bytes_arg(&mut heap, "hé👨‍👩‍👧".as_bytes());
         let result = bytes_to_string(&[arg], &mut heap).unwrap();
-        assert_eq!(heap_string(result, &heap), "hello");
+        assert_eq!(heap_string(result, &heap), "hé👨‍👩‍👧");
     }
 
     #[test]
@@ -216,14 +216,6 @@ mod tests {
             err,
             "bytes_to_string: invalid utf-8 sequence of 1 bytes from index 1"
         );
-    }
-
-    #[test]
-    fn bytes_to_string_multibyte_utf8() {
-        let mut heap = Heap::new();
-        let arg = bytes_arg(&mut heap, "é👨‍👩‍👧".as_bytes());
-        let result = bytes_to_string(&[arg], &mut heap).unwrap();
-        assert_eq!(heap_string(result, &heap), "é👨‍👩‍👧");
     }
 
     #[test]

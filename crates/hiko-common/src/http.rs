@@ -62,11 +62,8 @@ pub fn dispatch_ureq(
 
 /// Response headers as text. A value that is not valid UTF-8 is an error
 /// naming the header, never replaced.
-pub fn response_headers(
-    response: &ureq::http::Response<ureq::Body>,
-) -> Result<Vec<(&str, &str)>, String> {
-    response
-        .headers()
+pub fn response_headers(headers: &ureq::http::HeaderMap) -> Result<Vec<(&str, &str)>, String> {
+    headers
         .iter()
         .map(|(key, value)| {
             std::str::from_utf8(value.as_bytes())
@@ -306,7 +303,7 @@ mod tests {
         );
         let response = dispatch_ureq("GET", &format!("{base}/"), &[], "", TEST_TIMEOUTS).unwrap();
         assert!(
-            response_headers(&response)
+            response_headers(response.headers())
                 .unwrap()
                 .contains(&("x-name", "café"))
         );
@@ -317,7 +314,7 @@ mod tests {
         );
         let response = dispatch_ureq("GET", &format!("{base}/"), &[], "", TEST_TIMEOUTS).unwrap();
         assert_eq!(
-            response_headers(&response).unwrap_err(),
+            response_headers(response.headers()).unwrap_err(),
             "header 'x-bad' is not valid UTF-8"
         );
         server.join().unwrap();
