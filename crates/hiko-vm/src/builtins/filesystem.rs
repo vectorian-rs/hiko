@@ -27,6 +27,14 @@ fn string_arg(args: &[Value], heap: &Heap, name: &str) -> Result<Arc<str>, Strin
     }
 }
 
+/// A path or name from the OS as text; one that is not valid UTF-8 is an
+/// error, never replaced.
+fn os_text(builtin: &str, text: &std::ffi::OsStr) -> Result<String, String> {
+    text.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{builtin}: {text:?} is not valid UTF-8"))
+}
+
 fn cap_io<T>(
     builtin: &str,
     path: &str,
@@ -177,7 +185,7 @@ pub(super) fn list_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String>
     let mut entries = Vec::new();
     for entry in &mut read_dir {
         let entry = entry.map_err(|e| format!("list_dir: {e}"))?;
-        let text = entry.file_name().to_string_lossy().to_string();
+        let text = os_text("list_dir", &entry.file_name())?;
         heap.charge_io_bytes(text.len() as u64)
             .map_err(|e| format!("list_dir: {e}"))?;
         entries.push(heap_alloc(heap, HeapObject::String(text.into()))?);
@@ -316,7 +324,7 @@ pub(super) fn glob(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
             let pattern_text = if std::path::Path::new(&pattern).is_absolute() {
                 pattern.clone()
             } else {
-                candidate.root.join(&pattern).to_string_lossy().to_string()
+                os_text("glob", candidate.root.join(&pattern).as_os_str())?
             };
             let pattern = glob::Pattern::new(&pattern_text).map_err(|e| format!("glob: {e}"))?;
             let mut all_paths = Vec::new();
@@ -329,13 +337,11 @@ pub(super) fn glob(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
                 &mut all_paths,
             )?;
             for path in all_paths {
-                if pattern.matches_path(&path) {
-                    let text = path.to_string_lossy().to_string();
-                    if seen.insert(text.clone()) {
-                        heap.charge_io_bytes(text.len() as u64)
-                            .map_err(|e| format!("glob: {e}"))?;
-                        paths.push(heap_alloc(heap, HeapObject::String(text.into()))?);
-                    }
+                let text = os_text("glob", path.as_os_str())?;
+                if pattern.matches(&text) && seen.insert(text.clone()) {
+                    heap.charge_io_bytes(text.len() as u64)
+                        .map_err(|e| format!("glob: {e}"))?;
+                    paths.push(heap_alloc(heap, HeapObject::String(text.into()))?);
                 }
             }
         }
@@ -345,7 +351,7 @@ pub(super) fn glob(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     // Without a filesystem policy the pattern is used as given.
     for entry in glob::glob(&pattern).map_err(|e| format!("glob: {e}"))? {
         let path = entry.map_err(|e| format!("glob: {e}"))?;
-        let text = path.to_string_lossy().to_string();
+        let text = os_text("glob", path.as_os_str())?;
         if seen.insert(text.clone()) {
             heap.charge_io_bytes(text.len() as u64)
                 .map_err(|e| format!("glob: {e}"))?;
@@ -401,13 +407,13 @@ pub(super) fn walk_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String>
                         };
                         walk_cap(root, cap_dir, relative_target, visited, out)?;
                     } else if target.is_file() {
-                        out.push(target.to_string_lossy().to_string());
+                        out.push(os_text("walk_dir", target.as_os_str())?);
                     }
                 } else if file_type.is_dir() {
                     walk_cap(root, cap_dir, &child, visited, out)?;
                 } else if file_type.is_file() {
                     let display_child = child.strip_prefix(".").unwrap_or(&child);
-                    out.push(root.join(display_child).to_string_lossy().to_string());
+                    out.push(os_text("walk_dir", root.join(display_child).as_os_str())?);
                 }
             }
             Ok(())
@@ -455,13 +461,14 @@ pub(super) fn walk_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String>
             entries.sort_by_key(|entry| entry.path());
 
             for entry in entries {
+                let entry_path = os_text("walk_dir", entry.path().as_os_str())?;
                 let checked_path = heap
-                    .check_fs_path_for("walk_dir", entry.path().to_string_lossy().as_ref())
+                    .check_fs_path_for("walk_dir", &entry_path)
                     .map_err(|e| format!("walk_dir: {e}"))?;
                 if checked_path.is_dir() {
                     walk(&checked_path, heap, visited, out)?;
                 } else if checked_path.is_file() {
-                    out.push(checked_path.to_string_lossy().to_string());
+                    out.push(os_text("walk_dir", checked_path.as_os_str())?);
                 }
             }
             Ok(())
@@ -498,6 +505,45 @@ mod tests {
             heap.alloc(HeapObject::String(text.into()))
                 .expect("allocate string"),
         )
+    }
+
+    /// Linux only: macOS (APFS) refuses file names that are not UTF-8.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn listings_reject_names_that_are_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time before epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("hiko-non-utf8-{nanos}"));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        std::fs::write(dir.join(std::ffi::OsStr::from_bytes(b"bad\xff")), "")
+            .expect("write file with a non-UTF-8 name");
+        let dir = dir.to_str().expect("temp dir is UTF-8").to_owned();
+
+        // Without a policy, list_dir only reads below the working directory;
+        // both modes decode entry names on the same line.
+        let cases: [(&str, BuiltinFn, &str, bool); 4] = [
+            ("walk_dir", walk_dir, &dir, false),
+            ("list_dir", list_dir, ".", true),
+            ("walk_dir", walk_dir, ".", true),
+            ("glob", glob, "*", true),
+        ];
+        for (builtin, f, path, policy) in cases {
+            let mut heap = Heap::new();
+            if policy {
+                heap.set_fs_root(dir.clone());
+            }
+            let arg = string_value(&mut heap, path);
+            let err = f(&[arg], &mut heap).unwrap_err();
+            assert!(
+                err.starts_with(&format!("{builtin}: "))
+                    && err.ends_with(r#"bad\xFF" is not valid UTF-8"#),
+                "{builtin} (policy: {policy}): {err}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

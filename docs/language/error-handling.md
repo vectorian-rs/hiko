@@ -155,7 +155,7 @@ A `string` is always valid UTF-8. A builtin that turns outside data into a
 the data is not valid UTF-8. This covers file contents, `exec` output, HTTP
 bodies and header values, `Bytes.to_string`, `Env.get`, and the names returned
 by `list_dir`, `walk_dir` and `glob` with a filesystem policy. Nothing is
-replaced. The one exception is `glob` without a filesystem policy, which skips
+replaced. The one exception is `glob` without a filesystem policy, which can skip
 names that are not valid UTF-8. Read data that may not be text as `bytes`.
 
 ## Result Combinators

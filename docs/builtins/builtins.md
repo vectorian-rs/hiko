@@ -96,7 +96,7 @@ builtins and is not exhaustive.
 | `is_dir`          | `string -> bool`          | Is path a directory                                                                                      |
 | `is_file`         | `string -> bool`          | Is path a regular file                                                                                   |
 | `list_dir`        | `string -> string list`   | List directory entries; errors on a name that is not UTF-8                                               |
-| `glob`            | `string -> string list`   | Glob pattern matching; with a filesystem policy errors on a path that is not UTF-8, without one skips it |
+| `glob`            | `string -> string list`   | Glob pattern matching; with a filesystem policy errors on a path that is not UTF-8, without one can skip it |
 | `walk_dir`        | `string -> string list`   | Recursive directory walk; errors on a path that is not UTF-8                                             |
 
 ## Path
