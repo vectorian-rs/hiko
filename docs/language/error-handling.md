@@ -148,6 +148,16 @@ not expose their constructors.
 The two compose: `Result.map (List.find predicate) result` returns `Ok None`
 when a successful list has no match, and leaves an `Err` unchanged.
 
+## Text from outside the program
+
+A `string` is always valid UTF-8. A builtin that turns outside data into a
+`string` checks it once and fails with a runtime error naming the builtin when
+the data is not valid UTF-8. This covers file contents, `exec` output, HTTP
+bodies and header values, `Bytes.to_string`, `Env.get`, and the names returned
+by `list_dir`, `walk_dir` and `glob` with a filesystem policy. Nothing is
+replaced. The one exception is `glob` without a filesystem policy, which skips
+names that are not valid UTF-8. Read data that may not be text as `bytes`.
+
 ## Result Combinators
 
 `Std.Result` is designed to work naturally with `|>`. `Result.tee` and

@@ -58,19 +58,20 @@ builtins and is not exhaustive.
 
 ## string Operations
 
-| Builtin           | Type                                 | Description                            |
-| ----------------- | ------------------------------------ | -------------------------------------- |
-| `string_length`   | `string -> int`                      | Number of characters                   |
-| `substring`       | `string * int * int -> string`       | Substring from start index with length |
-| `string_contains` | `string * string -> bool`            | Does haystack contain needle           |
-| `trim`            | `string -> string`                   | Strip leading/trailing whitespace      |
-| `split`           | `string * string -> string list`     | Split string by delimiter              |
-| `string_replace`  | `string * string * string -> string` | Replace all occurrences                |
-| `string_join`     | `string list * string -> string`     | Join list with separator               |
-| `starts_with`     | `string * string -> bool`            | Prefix test                            |
-| `ends_with`       | `string * string -> bool`            | Suffix test                            |
-| `to_upper`        | `string -> string`                   | Uppercase                              |
-| `to_lower`        | `string -> string`                   | Lowercase                              |
+| Builtin              | Type                                 | Description                            |
+| -------------------- | ------------------------------------ | -------------------------------------- |
+| `string_length`      | `string -> int`                      | Number of Unicode scalar values        |
+| `string_byte_length` | `string -> int`                      | Number of UTF-8 bytes                  |
+| `substring`          | `string * int * int -> string`       | Substring from start index with length |
+| `string_contains`    | `string * string -> bool`            | Does haystack contain needle           |
+| `trim`               | `string -> string`                   | Strip leading/trailing whitespace      |
+| `split`              | `string * string -> string list`     | Split string by delimiter              |
+| `string_replace`     | `string * string * string -> string` | Replace all occurrences                |
+| `string_join`        | `string list * string -> string`     | Join list with separator               |
+| `starts_with`        | `string * string -> bool`            | Prefix test                            |
+| `ends_with`          | `string * string -> bool`            | Suffix test                            |
+| `to_upper`           | `string -> string`                   | Uppercase                              |
+| `to_lower`           | `string -> string`                   | Lowercase                              |
 
 ## Math
 
@@ -84,19 +85,19 @@ builtins and is not exhaustive.
 
 ## File System
 
-| Builtin           | Type                      | Description                               |
-| ----------------- | ------------------------- | ----------------------------------------- |
-| `read_file`       | `string -> string`        | Read entire file as string                |
-| `read_file_bytes` | `string -> bytes`         | Read entire file as raw bytes             |
-| `write_file`      | `string * string -> unit` | Write string to file (creates/overwrites) |
-| `file_exists`     | `string -> bool`          | Does path exist                           |
-| `remove_file`     | `string -> unit`          | Delete a file                             |
-| `create_dir`      | `string -> unit`          | Create directory (recursive)              |
-| `is_dir`          | `string -> bool`          | Is path a directory                       |
-| `is_file`         | `string -> bool`          | Is path a regular file                    |
-| `list_dir`        | `string -> string list`   | List directory entries                    |
-| `glob`            | `string -> string list`   | Glob pattern matching                     |
-| `walk_dir`        | `string -> string list`   | Recursive directory walk                  |
+| Builtin           | Type                      | Description                                                                                              |
+| ----------------- | ------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `read_file`       | `string -> string`        | Read entire file as string                                                                               |
+| `read_file_bytes` | `string -> bytes`         | Read entire file as raw bytes                                                                            |
+| `write_file`      | `string * string -> unit` | Write string to file (creates/overwrites)                                                                |
+| `file_exists`     | `string -> bool`          | Does path exist                                                                                          |
+| `remove_file`     | `string -> unit`          | Delete a file                                                                                            |
+| `create_dir`      | `string -> unit`          | Create directory (recursive)                                                                             |
+| `is_dir`          | `string -> bool`          | Is path a directory                                                                                      |
+| `is_file`         | `string -> bool`          | Is path a regular file                                                                                   |
+| `list_dir`        | `string -> string list`   | List directory entries; errors on a name that is not UTF-8                                               |
+| `glob`            | `string -> string list`   | Glob pattern matching; with a filesystem policy errors on a path that is not UTF-8, without one skips it |
+| `walk_dir`        | `string -> string list`   | Recursive directory walk; errors on a path that is not UTF-8                                             |
 
 ## Path
 
@@ -113,6 +114,8 @@ builtins and is not exhaustive.
 | `http_json`    | `string * string * (string * string) list * string -> int * (string * string) list * 'a`     | HTTP with JSON-parsed body                                         |
 | `http_msgpack` | `string * string * (string * string) list * string -> int * (string * string) list * 'a`     | HTTP with msgpack-parsed body                                      |
 | `http_bytes`   | `string * string * (string * string) list * string -> int * (string * string) list * bytes`  | HTTP with raw bytes body                                           |
+
+Response header values and text bodies must be valid UTF-8; otherwise the call fails.
 
 In the threaded runtime, `http_get` and `read_file` suspend the process instead of blocking the worker thread.
 
@@ -174,14 +177,14 @@ speed or complete physical-memory bound is established.
 
 ## bytes
 
-| Builtin           | Type                         | Description                    |
-| ----------------- | ---------------------------- | ------------------------------ |
-| `bytes_length`    | `bytes -> int`               | Number of bytes                |
-| `bytes_to_string` | `bytes -> string`            | Decode UTF-8                   |
-| `string_to_bytes` | `string -> bytes`            | Encode UTF-8                   |
-| `bytes_get`       | `bytes * int -> int`         | Get byte at index (0-255)      |
-| `bytes_slice`     | `bytes * int * int -> bytes` | Slice from start with length   |
-| `random_bytes`    | `int -> bytes`               | Cryptographically random bytes |
+| Builtin           | Type                         | Description                                                |
+| ----------------- | ---------------------------- | ---------------------------------------------------------- |
+| `bytes_length`    | `bytes -> int`               | Number of bytes                                            |
+| `bytes_to_string` | `bytes -> string`            | Decode UTF-8; errors with the byte offset of invalid input |
+| `string_to_bytes` | `string -> bytes`            | Encode UTF-8                                               |
+| `bytes_get`       | `bytes * int -> int`         | Get byte at index (0-255)                                  |
+| `bytes_slice`     | `bytes * int * int -> bytes` | Slice from start with length                               |
+| `random_bytes`    | `int -> bytes`               | Cryptographically random bytes                             |
 
 ## Hash
 
@@ -217,12 +220,12 @@ Pure functional RNG (PCG-XSH-RR). State is threaded explicitly — no mutation.
 
 ## Environment & System
 
-| Builtin  | Type                                            | Description                                                 |
-| -------- | ----------------------------------------------- | ----------------------------------------------------------- |
-| `getenv` | `string -> string`                              | Get environment variable (empty string if unset)            |
-| `exec`   | `string * string list -> int * string * string` | Run command: (program, args) -> (exit_code, stdout, stderr) |
-| `exit`   | `int -> unit`                                   | Exit process with status code                               |
-| `panic`  | `string -> 'a`                                  | Abort with error message                                    |
+| Builtin  | Type                                            | Description                                                                          |
+| -------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `getenv` | `string -> string`                              | Get environment variable (empty string if unset; errors if the value is not Unicode) |
+| `exec`   | `string * string list -> int * string * string` | Run command: (program, args) -> (exit_code, stdout, stderr)                          |
+| `exit`   | `int -> unit`                                   | Exit process with status code                                                        |
+| `panic`  | `string -> 'a`                                  | Abort with error message                                                             |
 
 ### Exec policy
 
