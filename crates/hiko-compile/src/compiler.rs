@@ -4027,50 +4027,31 @@ impl Compiler {
         func: &'e Expr,
         arg: &'e Expr,
     ) -> Option<(u16, Vec<&'e Expr>)> {
-        if let ExprKind::Var(sym) = &func.kind {
-            let mut arg = arg;
-            while let ExprKind::Paren(inner) = &arg.kind {
-                arg = inner;
-            }
-            if let ExprKind::Tuple(items) = &arg.kind {
-                let name = self.interner.resolve(*sym).to_string();
-                let flat = self.direct_flat_proto(&name, items.len(), FlatShape::Tuple)?;
-                return Some((flat, items.iter().collect()));
-            }
+        if let ExprKind::Var(sym) = &func.kind
+            && let ExprKind::Tuple(items) = &strip_parens(arg).kind
+        {
+            let name = self.interner.resolve(*sym).to_string();
+            let flat = self.direct_flat_proto(&name, items.len(), FlatShape::Tuple)?;
+            return Some((flat, items.iter().collect()));
         }
-        // Count the spine before allocating: most applications are not
-        // saturated calls of a known curried function.
-        let mut count = 1;
+        let mut args = vec![arg];
         let mut head = func;
         let sym = loop {
-            match &head.kind {
-                ExprKind::Paren(inner) => head = inner,
-                ExprKind::App(f, _) => {
-                    count += 1;
-                    head = f;
-                }
-                ExprKind::Var(sym) => break *sym,
-                _ => return None,
-            }
-        };
-        if count < 2 {
-            return None;
-        }
-        let name = self.interner.resolve(sym).to_string();
-        let flat = self.direct_flat_proto(&name, count, FlatShape::Curried)?;
-        let mut args = Vec::with_capacity(count);
-        args.push(arg);
-        let mut head = func;
-        loop {
             match &head.kind {
                 ExprKind::Paren(inner) => head = inner,
                 ExprKind::App(f, a) => {
                     args.push(a);
                     head = f;
                 }
-                _ => break,
+                ExprKind::Var(sym) => break *sym,
+                _ => return None,
             }
+        };
+        if args.len() < 2 {
+            return None;
         }
+        let name = self.interner.resolve(sym).to_string();
+        let flat = self.direct_flat_proto(&name, args.len(), FlatShape::Curried)?;
         args.reverse();
         Some((flat, args))
     }
