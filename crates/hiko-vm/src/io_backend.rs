@@ -1037,13 +1037,13 @@ fn aio_http(
         .map_err(|e| format!("{builtin}: {e}"))?;
 
     let status = SendableValue::Int(response.status().as_u16() as i64);
-    let headers: Vec<SendableValue> = response
-        .headers()
-        .iter()
+    let headers: Vec<SendableValue> = hiko_common::response_headers(&response)
+        .map_err(|e| format!("{builtin}: {e}"))?
+        .into_iter()
         .map(|(k, v)| {
             SendableValue::Tuple(vec![
-                SendableValue::String(k.as_str().into()),
-                SendableValue::String(v.to_str().unwrap_or("").into()),
+                SendableValue::String(k.into()),
+                SendableValue::String(v.into()),
             ])
         })
         .collect();

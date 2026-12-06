@@ -56,10 +56,7 @@ fn do_http_request(
 
     let status = Value::Int(response.status().as_u16() as i64);
     let resp_headers = collect_headers(
-        response
-            .headers()
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.to_str().unwrap_or(""))),
+        hiko_common::response_headers(&response).map_err(|e| format!("{name}: {e}"))?,
         heap,
     )?;
     let reader = Box::new(response.into_body().into_reader()) as Box<dyn std::io::Read + Send>;
@@ -75,10 +72,7 @@ pub(super) fn http_get(args: &[Value], heap: &mut Heap) -> Result<Value, String>
             .map_err(|e| format!("http_get: {e}"))?;
     let status = Value::Int(response.status().as_u16() as i64);
     let headers = collect_headers(
-        response
-            .headers()
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.to_str().unwrap_or(""))),
+        hiko_common::response_headers(&response).map_err(|e| format!("http_get: {e}"))?,
         heap,
     )?;
     let reader = Box::new(response.into_body().into_reader()) as Box<dyn std::io::Read + Send>;
