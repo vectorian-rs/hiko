@@ -684,8 +684,9 @@ impl Heap {
         self.peak_bytes
     }
 
-    #[cfg(test)]
-    pub(crate) fn successful_allocations(&self) -> u64 {
+    /// GC objects allocated so far, across collections; `hiko probe` reads it.
+    #[cfg(any(test, feature = "heap-metrics"))]
+    pub fn successful_allocations(&self) -> u64 {
         self.successful_allocations
     }
 

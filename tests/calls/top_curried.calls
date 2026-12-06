@@ -1,0 +1,5 @@
+call fn=count fn_arity=2 at=2:63 op=TailCallDirect path=direct-flat argc=2 target=count tuple_arg=no
+call fn=count/<lambda> fn_arity=1 at=2:63 op=TailCallDirect path=direct-flat argc=2 target=count tuple_arg=no
+call fn=probe fn_arity=1 at=5:23 op=TailCallDirect path=direct-flat argc=2 target=count tuple_arg=no
+build fn=<main> MakeClosure=3
+build fn=count MakeClosure=1

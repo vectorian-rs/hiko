@@ -18,7 +18,8 @@ use hiko_compile::compiler::{
     CompileError, Compiler, ExtensionSurface, ModuleLoaderOptions, bounded_lockfile_path,
     bounded_project_path, toml_error_text,
 };
-use hiko_compile::op::{HANDLER_CLAUSE_BYTES, Op};
+use hiko_compile::disasm::{Operands, decode};
+use hiko_compile::op::Op;
 use hiko_syntax::format::{FormatError, format_source};
 use hiko_syntax::lexer::Lexer;
 use hiko_syntax::parser::Parser;
@@ -30,6 +31,7 @@ use hiko_vm::vm::{StderrOutputSink, StdoutOutputSink, VM};
 use serde::Deserialize;
 
 mod build_vm;
+mod inspect;
 pub(crate) use hiko_compile::compiler::find_project_manifest_from;
 #[cfg(feature = "cli-lock")]
 mod install;
@@ -56,6 +58,12 @@ fn main() {
         #[cfg(feature = "cli-lock")]
         eprintln!("  lock verify [--config <hiko.toml>]  Verify locked remote modules");
         eprintln!("  inspect-work <file.hml>  Print static bytecode opcode counts");
+        eprintln!(
+            "  disasm [--calls] [--function <prefix>] <file.hml>  Print bytecode, or one line per call site"
+        );
+        eprintln!(
+            "  probe [--config <hiko.toml>] [--policy <name>] [--sizes <n,...>] <file.hml>  Measure one call per input size"
+        );
         #[cfg(feature = "cli-hash")]
         eprintln!("  hash <file>...  Print BLAKE3 hashes for files");
         eprintln!(
@@ -95,6 +103,8 @@ fn main() {
             let path = parse_inspect_work_args(&args[2..]);
             inspect_work_file(&path);
         }
+        "disasm" => inspect::disasm_command(&args[2..]),
+        "probe" => inspect::probe_command(&args[2..]),
         "install" => {
             #[cfg(feature = "cli-lock")]
             install::install_command(&args[2..]);
@@ -362,7 +372,11 @@ fn build_vm_or_exit(config: &RunConfig, program: CompiledProgram) -> hiko_vm::vm
 }
 
 fn compile_or_exit(path: &str, extensions: ExtensionSurface) -> Compiled {
-    let source = read_source_or_exit(path);
+    compile_source_or_exit(path, read_source_or_exit(path), extensions)
+}
+
+/// Compile `source` as if it were the contents of `path`.
+fn compile_source_or_exit(path: &str, source: String, extensions: ExtensionSurface) -> Compiled {
     let ctx = DiagCtx::new(path, source.clone());
     check_script_project(Path::new(path)).unwrap_or_else(|message| {
         ctx.error(&message, None);
@@ -698,143 +712,11 @@ fn resolve_run_target(config: &RunConfig, script_path: Option<&str>) -> String {
     process::exit(1);
 }
 
-fn read_u8(code: &[u8], ip: &mut usize) -> Result<u8, String> {
-    let byte = *code
-        .get(*ip)
-        .ok_or_else(|| "unexpected end of bytecode".to_string())?;
-    *ip += 1;
-    Ok(byte)
-}
-
-fn read_u16(code: &[u8], ip: &mut usize) -> Result<u16, String> {
-    let bytes = code
-        .get(*ip..*ip + 2)
-        .ok_or_else(|| "unexpected end of bytecode".to_string())?;
-    *ip += 2;
-    Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
-}
-
-fn skip_bytes(code: &[u8], ip: &mut usize, n: usize) -> Result<(), String> {
-    code.get(*ip..*ip + n)
-        .ok_or_else(|| "unexpected end of bytecode".to_string())?;
-    *ip += n;
-    Ok(())
-}
-
 fn global_name(globals: &[Arc<str>], slot: usize) -> Result<String, String> {
     globals
         .get(slot)
         .map(|name| name.to_string())
         .ok_or_else(|| format!("global slot out of bounds: {slot}"))
-}
-
-fn advance_operands(code: &[u8], ip: &mut usize, op: Op) -> Result<(), String> {
-    match op {
-        Op::Const
-        | Op::GetLocal
-        | Op::GetLocalField0
-        | Op::GetLocalField1
-        | Op::SetLocal
-        | Op::GetUpvalue
-        | Op::GetGlobal
-        | Op::SetGlobal
-        | Op::Jump
-        | Op::JumpIfFalse
-        | Op::JumpIfNotEq
-        | Op::JumpIfEq
-        | Op::JumpIfNotLtInt
-        | Op::JumpIfNotGtInt
-        | Op::JumpIfNotLeInt
-        | Op::JumpIfNotGeInt
-        | Op::CallDirect
-        | Op::TailCallDirect
-        | Op::Panic
-        | Op::Perform => {
-            skip_bytes(code, ip, 2)?;
-        }
-        Op::GetField | Op::Call | Op::TailCall | Op::MakeTuple => {
-            skip_bytes(code, ip, 1)?;
-        }
-        Op::MakeData => {
-            skip_bytes(code, ip, 3)?;
-        }
-        Op::JumpIfNotTag => {
-            skip_bytes(code, ip, 4)?;
-        }
-        Op::JumpIfLocalNotTag => {
-            skip_bytes(code, ip, 6)?;
-        }
-        Op::MakeClosure => {
-            let _proto_idx = read_u16(code, ip)?;
-            let n_captures = read_u8(code, ip)? as usize;
-            skip_bytes(code, ip, n_captures * 3)?;
-        }
-        Op::MakeRecClosures => {
-            let n_closures = read_u8(code, ip)? as usize;
-            for _ in 0..n_closures {
-                let _proto_idx = read_u16(code, ip)?;
-                let n_captures = read_u8(code, ip)? as usize;
-                skip_bytes(code, ip, n_captures * 3)?;
-            }
-        }
-        Op::InstallHandler => {
-            let n_clauses = read_u16(code, ip)? as usize;
-            skip_bytes(code, ip, n_clauses * HANDLER_CLAUSE_BYTES)?;
-        }
-        Op::Unit
-        | Op::CallSelf
-        | Op::TailCallSelf
-        | Op::True
-        | Op::False
-        | Op::Pop
-        | Op::AddInt
-        | Op::SubInt
-        | Op::MulInt
-        | Op::DivInt
-        | Op::ModInt
-        | Op::Neg
-        | Op::AddFloat
-        | Op::SubFloat
-        | Op::MulFloat
-        | Op::DivFloat
-        | Op::NegFloat
-        | Op::Eq
-        | Op::Ne
-        | Op::LtInt
-        | Op::GtInt
-        | Op::LeInt
-        | Op::GeInt
-        | Op::LtFloat
-        | Op::GtFloat
-        | Op::LeFloat
-        | Op::GeFloat
-        | Op::AddWord
-        | Op::SubWord
-        | Op::MulWord
-        | Op::DivWord
-        | Op::ModWord
-        | Op::LtWord
-        | Op::GtWord
-        | Op::LeWord
-        | Op::GeWord
-        | Op::ConcatString
-        | Op::Not
-        | Op::GetLocal0
-        | Op::GetLocal1
-        | Op::GetLocal2
-        | Op::GetLocal3
-        | Op::SetLocal0
-        | Op::SetLocal1
-        | Op::SetLocal2
-        | Op::SetLocal3
-        | Op::GetField0
-        | Op::GetField1
-        | Op::MakeCons
-        | Op::Return
-        | Op::Halt
-        | Op::RemoveHandler => {}
-    }
-    Ok(())
 }
 
 fn scan_chunk_globals(
@@ -843,23 +725,18 @@ fn scan_chunk_globals(
     defs: &mut HashSet<String>,
     reads: &mut Vec<(String, Option<Span>)>,
 ) -> Result<(), String> {
-    let mut ip = 0usize;
-    let code = &chunk.code;
-
-    while ip < code.len() {
-        let offset = ip;
-        let op = Op::try_from(read_u8(code, &mut ip)?)
-            .map_err(|byte| format!("invalid opcode while scanning bytecode: {byte}"))?;
-        match op {
-            Op::GetGlobal => {
-                let slot = read_u16(code, &mut ip)? as usize;
-                reads.push((global_name(globals, slot)?, chunk.span_at(offset)));
+    for instr in decode(chunk)? {
+        match (instr.op, instr.operands) {
+            (Op::GetGlobal, Operands::Index(slot)) => {
+                reads.push((
+                    global_name(globals, slot as usize)?,
+                    chunk.span_at(instr.offset),
+                ));
             }
-            Op::SetGlobal => {
-                let slot = read_u16(code, &mut ip)? as usize;
-                defs.insert(global_name(globals, slot)?);
+            (Op::SetGlobal, Operands::Index(slot)) => {
+                defs.insert(global_name(globals, slot as usize)?);
             }
-            _ => advance_operands(code, &mut ip, op)?,
+            _ => {}
         }
     }
 
@@ -1027,18 +904,7 @@ impl WorkInspection {
 }
 
 fn count_chunk_opcodes(chunk: &Chunk) -> Result<usize, String> {
-    let mut ip = 0usize;
-    let code = &chunk.code;
-    let mut count = 0usize;
-
-    while ip < code.len() {
-        count += 1;
-        let op = Op::try_from(read_u8(code, &mut ip)?)
-            .map_err(|byte| format!("invalid opcode while counting bytecode: {byte}"))?;
-        advance_operands(code, &mut ip, op)?;
-    }
-
-    Ok(count)
+    Ok(decode(chunk)?.len())
 }
 
 fn inspect_program_work(program: &CompiledProgram) -> Result<WorkInspection, String> {

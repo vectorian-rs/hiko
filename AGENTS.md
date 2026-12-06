@@ -66,6 +66,11 @@ plan revisions and merges ready PRs.
   entry point is `bun scripts/lint.ts`; CI tests default and all features.
 - For documentation-only changes, check local links and instruction references.
 - Report the result, validation actually run, and any remaining limitations.
+- In PRs, issues and docs, back each claim about a call path, an allocation
+  or a cost with the command that measured it and its output: `hiko disasm
+  --calls`, `hiko probe` or a benchmark (see
+  [call paths](docs/architecture/call-paths.md)). Label any other such claim
+  "unmeasured".
 
 ## Required PR skills
 

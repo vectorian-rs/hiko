@@ -18,6 +18,8 @@ are explicitly requested. Record actual passes and reviewer mode.
   ABI compatibility, and feature combinations affected by the change.
 - Verify suspicions against the implementation. Separate confirmed defects from
   questions and identify missing evidence where it matters.
+- Report a claim about a call path, an allocation or a cost that cites no
+  command output and is not labelled "unmeasured" as missing evidence.
 - Keep the review read-only unless the user also requests fixes. Avoid style
   comments already handled by formatting or linting.
 - Lead with findings in severity order. Each finding should identify the file

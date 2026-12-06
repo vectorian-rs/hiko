@@ -1,0 +1,7 @@
+call fn=probe fn_arity=1 at=7:10 op=Call path=closure argc=1 target=- tuple_arg=no
+call fn=probe fn_arity=1 at=7:12 op=TailCall path=closure argc=1 target=- tuple_arg=no
+call fn=probe/loop/<lambda> fn_arity=1 at=5:55 op=Call path=closure argc=1 target=- tuple_arg=no
+call fn=probe/loop/<lambda> fn_arity=1 at=5:65 op=TailCall path=closure argc=1 target=- tuple_arg=no
+build fn=<main> MakeClosure=2
+build fn=probe MakeRecClosures=1
+build fn=probe/loop MakeClosure=1
