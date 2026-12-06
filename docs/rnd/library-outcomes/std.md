@@ -15,6 +15,14 @@ Runtime Big-O annotations for **all** functions, including unchanged ones, are i
 | [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L85) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
 | [`List.find`](../../../libraries/Std-v0.1.0/modules/List.hml#L121) | `('a -> bool) -> 'a list -> 'a` | `('a -> bool) -> 'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
 
+## Std.Option
+
+| Export | Baseline | Proposed | Rule / cases | Direct native references |
+|---|---|---|---|---|
+| [`Option.get_or`](../../../libraries/Std-v0.1.0/modules/Option.hml#L29) | `'a option -> 'a -> 'a` | `'a -> 'a option -> 'a` (alias of `with_default`) | data-last order | — |
+| [`Option.or_else`](../../../libraries/Std-v0.1.0/modules/Option.hml#L32) | — (new) | `(unit -> O<'a>) -> O<'a> -> O<'a>` | fallback only for None | — |
+| [`Option.unwrap_or_else`](../../../libraries/Std-v0.1.0/modules/Option.hml#L37) | — (new) | `(unit -> 'a) -> O<'a> -> 'a` | fallback only for None | — |
+
 ## Std.Result
 
 | Export | Baseline | Proposed | Rule / cases | Direct native references |

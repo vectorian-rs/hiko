@@ -78,6 +78,7 @@ costs; proposal targets are not runtime verification. Includes unchanged source-
 
 | Export | Runtime cost (B baseline / P proposal) |
 |---|---|
+| [`List.InvalidCount`](../../../libraries/Std-v0.1.0/modules/List.hml#L8) (constructor) | O(1) |
 | [`List.foldl`](../../../libraries/Std-v0.1.0/modules/List.hml#L10) (function) | O(n) + C |
 | [`List.reverse`](../../../libraries/Std-v0.1.0/modules/List.hml#L15) (function) | O(n) |
 | [`List.map`](../../../libraries/Std-v0.1.0/modules/List.hml#L18) (function) | O(n) + C |
@@ -106,6 +107,8 @@ costs; proposal targets are not runtime verification. Includes unchanged source-
 | [`Option.map_option`](../../../libraries/Std-v0.1.0/modules/Option.hml#L21) (function) | O(1) + C |
 | [`Option.with_default`](../../../libraries/Std-v0.1.0/modules/Option.hml#L23) (function) | O(1) |
 | [`Option.get_or`](../../../libraries/Std-v0.1.0/modules/Option.hml#L29) (function) | O(1) |
+| [`Option.or_else`](../../../libraries/Std-v0.1.0/modules/Option.hml#L32) (function) | O(1) + C; fallback called at most once, only for None |
+| [`Option.unwrap_or_else`](../../../libraries/Std-v0.1.0/modules/Option.hml#L37) (function) | O(1) + C; fallback called at most once, only for None |
 | [`Option.flat_map_option`](../../../libraries/Std-v0.1.0/modules/Option.hml#L42) (function) | O(1) + C |
 
 ## Std.Result

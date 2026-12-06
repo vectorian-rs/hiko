@@ -49,8 +49,8 @@ it uses before that block ends. Mutually recursive exports keep their lexical
 bindings and call captured functions through their closure environments.
 Captured values remain GC roots and use the normal spawn sendability checks.
 Capture-free functions retain direct calls, tuple flattening and their existing
-work accounting. A capture-free curried `fun` also gets an entry taking all its
-arguments, so a call that supplies every argument skips the intermediate
+work accounting. A capture-free curried `fun` with one clause and 2–255 simple
+parameters also gets an entry taking all its arguments, so a call that supplies every argument skips the intermediate
 closures. This uses the ordinary closure representation.
 
 Rebinding a top-level name creates a new lexical identity. Functions and
