@@ -130,6 +130,31 @@ fn formerly_core_only_examples_use_the_named_core_policy() {
     }
 }
 
+/// Strict checks need every leaf of an imported module, so a policy that
+/// grants a whole family must also grant the leaves added to it later.
+#[test]
+fn string_example_passes_strict_check_under_full_family_policies() {
+    populate_module_cache();
+    for policy in ["core", "software-developer-role"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hiko-cli"))
+            .current_dir(repo_root())
+            .env("NO_COLOR", "1")
+            .args([
+                "check",
+                "--strict",
+                "--config",
+                "hiko.toml",
+                "--policy",
+                policy,
+            ])
+            .arg("examples/string_utils.hml")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{policy}: {stderr}");
+    }
+}
+
 // Exit is tested only in subprocesses with a private integrity cache.
 #[cfg(all(feature = "cli-lock", feature = "loader-named-imports"))]
 mod thin_modules {

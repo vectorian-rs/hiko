@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Strict UTF-8 at Std Boundaries (#294)
+
+- **No replacement text**: `Bytes.to_string`, `Env.get`, `list_dir`,
+  `walk_dir`, `glob` with a filesystem policy, and HTTP response header
+  values fail with a runtime error naming the builtin when data is not valid
+  UTF-8, instead of returning replacement characters or `""`. Non-ASCII
+  UTF-8 header values are now returned.
+- **`String.byte_length`**: the UTF-8 byte count in O(1). Policies that grant
+  the whole `String` family enable `capabilities.string.byte_length`.
+
 ### Composable Std List, Option and Result Outcomes (#279)
 
 - **Absence returns `Option`**: `List.nth index xs` (index first),
