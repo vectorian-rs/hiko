@@ -1810,30 +1810,46 @@ impl Compiler {
         .then_some(entry.flat)
     }
 
+    /// At top level, the proto and flat entry, if any, of the capture-free
+    /// function `name` is bound to.
+    fn global_function_entries(&mut self, name: &str) -> Option<(u16, Option<FlatEntry>)> {
+        if self.ctx().scope_depth != 0 {
+            return None;
+        }
+        let proto = self.direct_call_proto(name)?;
+        let flat = self
+            .global_flat_protos
+            .get(name)
+            .copied()
+            .filter(|entry| entry.wrapper == proto);
+        Some((proto, flat))
+    }
+
+    /// Let the global `name`, now bound to the same function, keep its
+    /// direct and flat entries.
+    fn alias_global_function(&mut self, name: String, (proto, flat): (u16, Option<FlatEntry>)) {
+        if let Some(entry) = flat {
+            self.global_flat_protos.insert(name.clone(), entry);
+        }
+        self.global_protos.insert(name, proto);
+    }
+
     /// For a top-level `val x = f` where `f` is a capture-free global
-    /// function: `x`, `f`'s proto and its flat entry, if any.
+    /// function: `x` and `f`'s entries.
     fn global_fun_alias(
         &mut self,
         pat: &Pat,
         expr: &Expr,
-    ) -> Option<(String, u16, Option<FlatEntry>)> {
-        if self.ctx().scope_depth != 0 {
-            return None;
-        }
-        let PatKind::Var(alias) = &pat.kind else {
+    ) -> Option<(String, (u16, Option<FlatEntry>))> {
+        let PatKind::Var(alias) = &strip_pat_parens(pat).kind else {
             return None;
         };
         let ExprKind::Var(target) = &strip_parens(expr).kind else {
             return None;
         };
         let target = self.interner.resolve(*target).to_string();
-        let proto = self.direct_call_proto(&target)?;
-        let flat = self
-            .global_flat_protos
-            .get(&target)
-            .copied()
-            .filter(|entry| entry.wrapper == proto);
-        Some((self.interner.resolve(*alias).to_string(), proto, flat))
+        let entries = self.global_function_entries(&target)?;
+        Some((self.interner.resolve(*alias).to_string(), entries))
     }
 
     fn forget_global_proto(&mut self, name: &str) {
@@ -1986,11 +2002,8 @@ impl Compiler {
                 self.compile_binding_pattern(pat)?;
                 // The global now holds the same capture-free function, so it
                 // keeps that function's direct and flat entries.
-                if let Some((name, proto, flat)) = alias {
-                    self.global_protos.insert(name.clone(), proto);
-                    if let Some(entry) = flat {
-                        self.global_flat_protos.insert(name, entry);
-                    }
+                if let Some((name, entries)) = alias {
+                    self.alias_global_function(name, entries);
                 }
                 Ok(())
             }
@@ -2121,13 +2134,11 @@ impl Compiler {
                     span: decl.span,
                 })?;
                 let internal = self.interner.resolve(*internal_name).to_string();
-                let internal_proto = self.direct_call_proto(&internal);
+                let entries = self.global_function_entries(&internal);
                 let name = self.interner.resolve(*public_name).to_string();
                 self.bind_name(&name)?;
-                if self.ctx().scope_depth == 0
-                    && let Some(proto_idx) = internal_proto
-                {
-                    self.global_protos.insert(name, proto_idx);
+                if let Some(entries) = entries {
+                    self.alias_global_function(name, entries);
                 }
                 Ok(())
             }
@@ -4027,31 +4038,36 @@ impl Compiler {
         func: &'e Expr,
         arg: &'e Expr,
     ) -> Option<(u16, Vec<&'e Expr>)> {
-        if let ExprKind::Var(sym) = &func.kind
+        if let ExprKind::Var(sym) = &strip_parens(func).kind
             && let ExprKind::Tuple(items) = &strip_parens(arg).kind
         {
             let name = self.interner.resolve(*sym).to_string();
             let flat = self.direct_flat_proto(&name, items.len(), FlatShape::Tuple)?;
             return Some((flat, items.iter().collect()));
         }
-        let mut args = vec![arg];
-        let mut head = func;
-        let sym = loop {
-            match &head.kind {
-                ExprKind::Paren(inner) => head = inner,
-                ExprKind::App(f, a) => {
-                    args.push(a);
-                    head = f;
-                }
-                ExprKind::Var(sym) => break *sym,
-                _ => return None,
-            }
+        // Count the spine and check the head before allocating: most
+        // applications are not saturated calls of a known curried function.
+        let mut width = 1;
+        let mut head = strip_parens(func);
+        while let ExprKind::App(f, _) = &head.kind {
+            width += 1;
+            head = strip_parens(f);
+        }
+        let ExprKind::Var(sym) = &head.kind else {
+            return None;
         };
-        if args.len() < 2 {
+        if width < 2 {
             return None;
         }
-        let name = self.interner.resolve(sym).to_string();
-        let flat = self.direct_flat_proto(&name, args.len(), FlatShape::Curried)?;
+        let name = self.interner.resolve(*sym).to_string();
+        let flat = self.direct_flat_proto(&name, width, FlatShape::Curried)?;
+        let mut args = Vec::with_capacity(width);
+        args.push(arg);
+        let mut head = strip_parens(func);
+        while let ExprKind::App(f, a) = &head.kind {
+            args.push(a);
+            head = strip_parens(f);
+        }
         args.reverse();
         Some((flat, args))
     }
@@ -4303,6 +4319,13 @@ fn continuation_error(span: Span, message: impl Into<String>) -> CompileError {
         message: message.into(),
         span,
     })
+}
+
+fn strip_pat_parens(pat: &Pat) -> &Pat {
+    match &pat.kind {
+        PatKind::Paren(p) | PatKind::Ann(p, _) => strip_pat_parens(p),
+        _ => pat,
+    }
 }
 
 fn strip_parens(expr: &Expr) -> &Expr {
@@ -5487,15 +5510,39 @@ mod tests {
              val plus = add\n\
              val both = (pair)\n\
              val typed = (add : int -> int -> int)\n\
+             val (pinned : int -> int -> int) = add\n\
              fun add (a : int) b = a - b\n\
              val r = plus 1 2\n\
              val s = both (3, 4)\n\
-             val t = typed 5 6\n",
+             val t = typed 5 6\n\
+             val u = pinned 7 8\n\
+             val v = (pair) (9, 10)\n\
+             val w = (plus : int -> int -> int) 11 12\n",
         );
         let (compiled, _) = Compiler::compile(program).expect("compile");
         let main = compiled.main.ops();
         let count = |op| main.iter().filter(|&&o| o == op).count();
-        assert_eq!(count(Op::CallDirect), 3);
+        assert_eq!(count(Op::CallDirect), 6);
+        assert_eq!(count(Op::Call), 0);
+        assert_eq!(count(Op::MakeTuple), 0);
+    }
+
+    /// A structure's public names under `:>` keep the flat entries.
+    #[test]
+    fn compile_opaque_exports_keep_flat_entries() {
+        let program = parse_program(
+            "signature ADD = sig\n\
+               val add : int -> int -> int\n\
+             end\n\
+             structure Add :> ADD = struct\n\
+               fun add (a : int) b = a + b\n\
+             end\n\
+             val r = Add.add 1 2\n",
+        );
+        let (compiled, _) = Compiler::compile(program).expect("compile");
+        let main = compiled.main.ops();
+        let count = |op| main.iter().filter(|&&o| o == op).count();
+        assert_eq!(count(Op::CallDirect), 1);
         assert_eq!(count(Op::Call), 0);
     }
 
