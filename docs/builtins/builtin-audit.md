@@ -181,6 +181,7 @@ Features are unchanged; availability never implies runtime permission.
 | split | builtin-string | capabilities.string.split | Std.String.split | capabilities.string.split | primitive: existing scalar/codec operation |
 | sqrt | builtin-math | capabilities.float.sqrt | Std.Float.sqrt | capabilities.float.sqrt | primitive: existing scalar/codec operation |
 | starts_with | builtin-string | capabilities.string.starts_with | Std.String.starts_with | capabilities.string.starts_with | primitive: existing scalar/codec operation |
+| string_byte_length | builtin-string | capabilities.string.byte_length | Std.String.byte_length | capabilities.string.byte_length | primitive: existing scalar/codec operation |
 | string_contains | builtin-string | capabilities.string.contains | Std.String.contains | capabilities.string.contains | primitive: existing scalar/codec operation |
 | string_join | builtin-string | capabilities.string.join | Std.String.join | capabilities.string.join | primitive: existing scalar/codec operation |
 | string_length | builtin-string | capabilities.string.length | Std.String.length | capabilities.string.length | primitive: existing scalar/codec operation |

@@ -8,6 +8,12 @@ pub const BUILTINS: &[BuiltinMeta] = &[
         "Std.String.length",
     ),
     BuiltinMeta::module_only(
+        "string_byte_length",
+        "capabilities.string.byte_length",
+        &["__Builtin.String"],
+        "Std.String.byte_length",
+    ),
+    BuiltinMeta::module_only(
         "substring",
         "capabilities.string.substring",
         &["__Builtin.String"],

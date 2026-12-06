@@ -101,6 +101,7 @@ end
 
 const STRING_SOURCE: &str = r#"structure BuiltinString = struct
   fun length value = string_length value
+  fun byte_length value = string_byte_length value
   fun substring value = substring value
   fun contains value = string_contains value
   fun starts_with value = starts_with value

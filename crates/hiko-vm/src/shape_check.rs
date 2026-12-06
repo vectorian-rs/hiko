@@ -1302,6 +1302,10 @@ mod tests {
                 args: one_string,
             },
             BuiltinShapeCase {
+                name: "string_byte_length",
+                args: one_string,
+            },
+            BuiltinShapeCase {
                 name: "substring",
                 args: substring_args,
             },

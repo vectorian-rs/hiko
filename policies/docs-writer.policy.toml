@@ -20,6 +20,9 @@ enabled = true
 [capabilities.string.length]
 enabled = true
 
+[capabilities.string.byte_length]
+enabled = true
+
 [capabilities.string.substring]
 enabled = true
 

@@ -65,6 +65,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
 
         // String
         "string_length" => "string -> int",
+        "string_byte_length" => "string -> int",
         "substring" => "string * int * int -> string",
         "string_contains" | "starts_with" | "ends_with" => "string * string -> bool",
         "trim" | "to_upper" | "to_lower" => "string -> string",

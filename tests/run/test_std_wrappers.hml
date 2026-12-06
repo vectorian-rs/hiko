@@ -11,6 +11,8 @@ import Std.Exec
 
 val _ = Testing.equal (String.length "café") 4 "String.length counts chars"
 
+val _ = Testing.equal (String.byte_length "café") 5 "String.byte_length counts UTF-8 bytes"
+
 val _ = Testing.equal (String.substring 1 3 "hello") "ell" "String.substring"
 
 val _ = Testing.check (String.contains "ell" "hello") "String.contains"
