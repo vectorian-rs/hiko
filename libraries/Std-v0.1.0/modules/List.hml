@@ -53,14 +53,10 @@ structure List = struct
 
   (* Zero-based lookup. Negative indices and missing elements return None. *)
   fun nth index xs =
-    let
-      fun loop (n, rest) =
-        case rest of
-            [] => Option.None
-          | x :: tail => if n = 0 then Option.Some x else loop (n - 1, tail)
-    in
-      if index < 0 then Option.None else loop (index, xs)
-    end
+    if index < 0 then Option.None else
+      case xs of
+          [] => Option.None
+        | x :: tail => if index = 0 then Option.Some x else nth (index - 1) tail
 
   fun last xs =
     case xs of
@@ -83,16 +79,11 @@ structure List = struct
 
   (* Drop up to count elements, sharing the remaining suffix. *)
   fun drop count xs =
-    let
-      fun loop (n, rest) =
-        if n = 0 then rest else
-          case rest of
-              [] => []
-            | _ :: tail => loop (n - 1, tail)
-    in
-      if count < 0 then Result.Err (InvalidCount count)
-      else Result.Ok (loop (count, xs))
-    end
+    if count < 0 then Result.Err (InvalidCount count)
+    else if count = 0 then Result.Ok xs else
+      case xs of
+          [] => Result.Ok []
+        | _ :: tail => drop (count - 1) tail
 
   (* Stops at the shorter input. *)
   fun zip xs ys =

@@ -87,13 +87,13 @@ costs; proposal targets are not runtime verification. Includes unchanged source-
 | [`List.length`](../../../libraries/Std-v0.1.0/modules/List.hml#L42) (function) | O(n) |
 | [`List.append`](../../../libraries/Std-v0.1.0/modules/List.hml#L52) (function) | O(n₁) |
 | [`List.nth`](../../../libraries/Std-v0.1.0/modules/List.hml#L55) (function) | B: O(k); P: target O(k), negative O(1) |
-| [`List.last`](../../../libraries/Std-v0.1.0/modules/List.hml#L65) (function) | O(n) |
-| [`List.take`](../../../libraries/Std-v0.1.0/modules/List.hml#L72) (function) | B: O(k); P: target O(k), negative O(1) |
-| [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L85) (function) | B: O(k); P: target O(k), negative O(1) |
-| [`List.zip`](../../../libraries/Std-v0.1.0/modules/List.hml#L98) (function) | O(min(n₁,n₂)) |
-| [`List.all`](../../../libraries/Std-v0.1.0/modules/List.hml#L110) (function) | O(k) + C |
-| [`List.any`](../../../libraries/Std-v0.1.0/modules/List.hml#L115) (function) | O(k) + C |
-| [`List.find`](../../../libraries/Std-v0.1.0/modules/List.hml#L121) (function) | O(k) + C |
+| [`List.last`](../../../libraries/Std-v0.1.0/modules/List.hml#L61) (function) | O(n) |
+| [`List.take`](../../../libraries/Std-v0.1.0/modules/List.hml#L68) (function) | B: O(k); P: target O(k), negative O(1) |
+| [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L81) (function) | B: O(k); P: target O(k), negative O(1) |
+| [`List.zip`](../../../libraries/Std-v0.1.0/modules/List.hml#L89) (function) | O(min(n₁,n₂)) |
+| [`List.all`](../../../libraries/Std-v0.1.0/modules/List.hml#L101) (function) | O(k) + C |
+| [`List.any`](../../../libraries/Std-v0.1.0/modules/List.hml#L106) (function) | O(k) + C |
+| [`List.find`](../../../libraries/Std-v0.1.0/modules/List.hml#L112) (function) | O(k) + C |
 
 ## Std.Option
 

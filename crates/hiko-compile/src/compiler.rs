@@ -1810,6 +1810,32 @@ impl Compiler {
         .then_some(entry.flat)
     }
 
+    /// For a top-level `val x = f` where `f` is a capture-free global
+    /// function: `x`, `f`'s proto and its flat entry, if any.
+    fn global_fun_alias(
+        &mut self,
+        pat: &Pat,
+        expr: &Expr,
+    ) -> Option<(String, u16, Option<FlatEntry>)> {
+        if self.ctx().scope_depth != 0 {
+            return None;
+        }
+        let PatKind::Var(alias) = &pat.kind else {
+            return None;
+        };
+        let ExprKind::Var(target) = &strip_parens(expr).kind else {
+            return None;
+        };
+        let target = self.interner.resolve(*target).to_string();
+        let proto = self.direct_call_proto(&target)?;
+        let flat = self
+            .global_flat_protos
+            .get(&target)
+            .copied()
+            .filter(|entry| entry.wrapper == proto);
+        Some((self.interner.resolve(*alias).to_string(), proto, flat))
+    }
+
     fn forget_global_proto(&mut self, name: &str) {
         if self.ctx().scope_depth == 0 {
             self.global_protos.remove(name);
@@ -1936,6 +1962,7 @@ impl Compiler {
     fn compile_decl(&mut self, decl: &Decl) -> Result<(), CompileError> {
         match &decl.kind {
             DeclKind::Val(pat, expr) => {
+                let alias = self.global_fun_alias(pat, expr);
                 self.compile_expr(expr)?;
                 if let (PatKind::Constructor(alias, None), ExprKind::Constructor(target)) =
                     (&pat.kind, &expr.kind)
@@ -1956,7 +1983,16 @@ impl Compiler {
                     self.constructor_arities.insert(name.clone(), arity);
                     return self.bind_name(&name);
                 }
-                self.compile_binding_pattern(pat)
+                self.compile_binding_pattern(pat)?;
+                // The global now holds the same capture-free function, so it
+                // keeps that function's direct and flat entries.
+                if let Some((name, proto, flat)) = alias {
+                    self.global_protos.insert(name.clone(), proto);
+                    if let Some(entry) = flat {
+                        self.global_flat_protos.insert(name, entry);
+                    }
+                }
+                Ok(())
             }
             DeclKind::ValRec(sym, expr) => {
                 let name = self.interner.resolve(*sym).to_string();
@@ -5458,6 +5494,28 @@ mod tests {
         // of the ordinary entry; applying k's result to 3 is a closure call.
         assert_eq!(count(Op::CallDirect), 4);
         assert_eq!(count(Op::Call), 1);
+    }
+
+    /// `val x = f` keeps `f`'s direct and flat entries; a later rebinding of
+    /// `f` does not change what `x` holds.
+    #[test]
+    fn compile_val_alias_keeps_direct_calls() {
+        let program = parse_program(
+            "fun add (a : int) b = a + b\n\
+             fun pair (a : int, b) = a + b\n\
+             val plus = add\n\
+             val both = (pair)\n\
+             val typed = (add : int -> int -> int)\n\
+             fun add (a : int) b = a - b\n\
+             val r = plus 1 2\n\
+             val s = both (3, 4)\n\
+             val t = typed 5 6\n",
+        );
+        let (compiled, _) = Compiler::compile(program).expect("compile");
+        let main = compiled.main.ops();
+        let count = |op| main.iter().filter(|&&o| o == op).count();
+        assert_eq!(count(Op::CallDirect), 3);
+        assert_eq!(count(Op::Call), 0);
     }
 
     /// A body that rebinds the name stops the direct calls: the inner `fact`
