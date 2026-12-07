@@ -89,8 +89,8 @@ No formula supplies fuel/host-work calibration, RSS, live-service or independent
 
 ## Proposed-only functions
 
-Option.or_else and Option.unwrap_or_else target `O(1) + C`, with the fallback called at most once
-and only for None. New fixed-arity error/path/status constructors target O(1) reference wrapping;
+Option.or_else and Option.unwrap_or_else shipped in #279 and are in the [Std.Option catalog](complexity-core.md#stdoption).
+New fixed-arity error/path/status constructors target O(1) reference wrapping;
 constructing their strings/lists beforehand is not free. These are future implementation targets.
 All eleven registered native extension functions are covered in the [provider notes](complexity-notes.md).
 Return to the [outcome index](index.md).

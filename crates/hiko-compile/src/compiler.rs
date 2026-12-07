@@ -862,16 +862,22 @@ impl FuncCtx {
 
 /// A top-level function with an entry that takes its arguments separately:
 /// `flat` has `width` parameters and `wrapper` is the ordinary entry.
-/// For a tuple parameter, `wrapper` takes the tuple and calls `flat`. For a
-/// curried function (`curried`), `wrapper` is the usual chain of one-argument
-/// closures and `flat` compiles the same body, for calls that supply every
-/// argument.
 #[derive(Debug, Clone, Copy)]
 struct FlatEntry {
     wrapper: u16,
     flat: u16,
     width: usize,
-    curried: bool,
+    shape: FlatShape,
+}
+
+/// How a call supplies the arguments of a [`FlatEntry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlatShape {
+    /// `f (a, b)`: `wrapper` takes the tuple and calls `flat`.
+    Tuple,
+    /// `f a b`: `wrapper` is the usual chain of one-argument closures and
+    /// `flat` compiles the same body, for calls that supply every argument.
+    Curried,
 }
 
 /// Hashable identity of a non-string constant. Floats compare by bit
@@ -1795,14 +1801,56 @@ impl Compiler {
         self.global_protos.get(name).copied()
     }
 
-    /// Flat proto for a direct call of `name` with a written-out tuple of
-    /// `width` components, while `name` is still bound to that function.
-    fn direct_flat_proto(&mut self, name: &str, width: usize, curried: bool) -> Option<u16> {
+    /// Flat proto for a direct call of `name` with `width` arguments in
+    /// `shape`, while `name` is still bound to that function.
+    fn direct_flat_proto(&mut self, name: &str, width: usize, shape: FlatShape) -> Option<u16> {
         let entry = *self.global_flat_protos.get(name)?;
-        (entry.curried == curried
+        (entry.shape == shape
             && entry.width == width
             && self.direct_call_proto(name) == Some(entry.wrapper))
         .then_some(entry.flat)
+    }
+
+    /// At top level, the proto and flat entry, if any, of the capture-free
+    /// function `name` is bound to.
+    fn global_function_entries(&mut self, name: &str) -> Option<(u16, Option<FlatEntry>)> {
+        if self.ctx().scope_depth != 0 {
+            return None;
+        }
+        let proto = self.direct_call_proto(name)?;
+        let flat = self
+            .global_flat_protos
+            .get(name)
+            .copied()
+            .filter(|entry| entry.wrapper == proto);
+        Some((proto, flat))
+    }
+
+    /// Let the global `name`, now bound to the same function, keep its
+    /// direct and flat entries.
+    fn alias_global_function(&mut self, name: String, (proto, flat): (u16, Option<FlatEntry>)) {
+        if let Some(entry) = flat {
+            self.global_flat_protos.insert(name.clone(), entry);
+        }
+        self.global_protos.insert(name, proto);
+    }
+
+    /// For a top-level `val x = f` where `f` is a capture-free global
+    /// function: `x` and `f`'s entries.
+    fn global_fun_alias(
+        &mut self,
+        pat: &Pat,
+        expr: &Expr,
+    ) -> Option<(String, (u16, Option<FlatEntry>))> {
+        let PatKind::Var(alias) = &strip_pat_parens(pat).kind else {
+            return None;
+        };
+        let ExprKind::Var(target) = &strip_parens(expr).kind else {
+            return None;
+        };
+        let target = self.interner.resolve(*target).to_string();
+        let entries = self.global_function_entries(&target)?;
+        Some((self.interner.resolve(*alias).to_string(), entries))
     }
 
     fn forget_global_proto(&mut self, name: &str) {
@@ -1931,6 +1979,7 @@ impl Compiler {
     fn compile_decl(&mut self, decl: &Decl) -> Result<(), CompileError> {
         match &decl.kind {
             DeclKind::Val(pat, expr) => {
+                let alias = self.global_fun_alias(pat, expr);
                 self.compile_expr(expr)?;
                 if let (PatKind::Constructor(alias, None), ExprKind::Constructor(target)) =
                     (&pat.kind, &expr.kind)
@@ -1951,7 +2000,13 @@ impl Compiler {
                     self.constructor_arities.insert(name.clone(), arity);
                     return self.bind_name(&name);
                 }
-                self.compile_binding_pattern(pat)
+                self.compile_binding_pattern(pat)?;
+                // The global now holds the same capture-free function, so it
+                // keeps that function's direct and flat entries.
+                if let Some((name, entries)) = alias {
+                    self.alias_global_function(name, entries);
+                }
+                Ok(())
             }
             DeclKind::ValRec(sym, expr) => {
                 let name = self.interner.resolve(*sym).to_string();
@@ -2014,17 +2069,14 @@ impl Compiler {
                     if !captures {
                         self.global_protos.insert(name.clone(), proto_idx);
                     }
-                    let shape = flat_tuple_width(binding)
-                        .map(|width| (width, false))
-                        .or_else(|| curried_width(binding).map(|width| (width, true)));
-                    let flat = match shape.filter(|_| !captures) {
-                        Some((width, curried)) => {
+                    let flat = match flat_shape(binding).filter(|_| !captures) {
+                        Some((width, shape)) => {
                             let flat = self.reserve_proto()?;
                             let entry = FlatEntry {
                                 wrapper: proto_idx,
                                 flat,
                                 width,
-                                curried,
+                                shape,
                             };
                             self.global_flat_protos.insert(name.clone(), entry);
                             Some(entry)
@@ -2035,19 +2087,22 @@ impl Compiler {
                 }
                 for (binding, (name, proto_idx, flat, captures)) in bindings.iter().zip(&members) {
                     let closure = match flat {
-                        Some(entry) if entry.curried => {
-                            self.pending_reserved_proto = Some(entry.flat);
-                            let flat_fn = self.compile_curried_flat_fun(name, binding)?;
-                            check_top_level_closure(name, &flat_fn, entry.flat)?;
-                            self.pending_reserved_proto = Some(*proto_idx);
-                            self.compile_fun_binding(binding)?
-                        }
                         Some(entry) => {
                             self.pending_reserved_proto = Some(entry.flat);
-                            let flat_fn = self.compile_flat_fun(name, entry.width, binding)?;
+                            let flat_fn = match entry.shape {
+                                FlatShape::Tuple => {
+                                    self.compile_flat_fun(name, entry.width, binding)?
+                                }
+                                FlatShape::Curried => {
+                                    self.compile_curried_flat_fun(name, binding)?
+                                }
+                            };
                             check_top_level_closure(name, &flat_fn, entry.flat)?;
                             self.pending_reserved_proto = Some(*proto_idx);
-                            self.compile_flat_wrapper(name, *entry)?
+                            match entry.shape {
+                                FlatShape::Tuple => self.compile_flat_wrapper(name, *entry)?,
+                                FlatShape::Curried => self.compile_fun_binding(binding)?,
+                            }
                         }
                         None => {
                             self.pending_reserved_proto = Some(*proto_idx);
@@ -2080,13 +2135,11 @@ impl Compiler {
                     span: decl.span,
                 })?;
                 let internal = self.interner.resolve(*internal_name).to_string();
-                let internal_proto = self.direct_call_proto(&internal);
+                let entries = self.global_function_entries(&internal);
                 let name = self.interner.resolve(*public_name).to_string();
                 self.bind_name(&name)?;
-                if self.ctx().scope_depth == 0
-                    && let Some(proto_idx) = internal_proto
-                {
-                    self.global_protos.insert(name, proto_idx);
+                if let Some(entries) = entries {
+                    self.alias_global_function(name, entries);
                 }
                 Ok(())
             }
@@ -3299,8 +3352,7 @@ impl Compiler {
         binding: &FunBinding,
     ) -> Result<PendingClosure, CompileError> {
         let name = self.interner.resolve(binding.name).to_string();
-        if binding.clauses.len() == 1 && binding.clauses[0].pats.iter().all(is_simple_pat) {
-            let clause = &binding.clauses[0];
+        if let Some(clause) = simple_clause(binding) {
             return self.compile_curried_fn(Some(&name), &clause.pats, 0, &clause.body);
         }
         let arity = binding.clauses[0].pats.len();
@@ -4020,49 +4072,45 @@ impl Compiler {
     }
 
     /// The flat proto and tuple components of `func arg`, when `func` names
-    /// a function with a flat entry and `arg` is a tuple expression.
-    fn flat_call_target<'e>(&mut self, func: &Expr, arg: &'e Expr) -> Option<(u16, &'e [Expr])> {
-        let ExprKind::Var(sym) = &func.kind else {
-            return None;
-        };
-        let mut arg = arg;
-        while let ExprKind::Paren(inner) = &arg.kind {
-            arg = inner;
-        }
-        let ExprKind::Tuple(items) = &arg.kind else {
-            return None;
-        };
-        let name = self.interner.resolve(*sym).to_string();
-        let flat = self.direct_flat_proto(&name, items.len(), false)?;
-        Some((flat, items))
-    }
-
-    /// The flat proto and arguments of `f a1 ... aN`, when `f` names a
-    /// curried function with a flat entry of exactly N parameters.
-    fn curried_call_target<'e>(
+    /// a function with a tuple flat entry and `arg` is a tuple expression.
+    /// Or, when `func arg` is `f a1 ... aN` supplying every argument of a
+    /// curried function with a flat entry, the flat proto and `a1 ... aN`.
+    fn flat_call_target<'e>(
         &mut self,
         func: &'e Expr,
         arg: &'e Expr,
     ) -> Option<(u16, Vec<&'e Expr>)> {
-        let mut args = vec![arg];
-        let mut head = func;
-        let sym = loop {
-            match &head.kind {
-                ExprKind::Paren(inner) => head = inner,
-                ExprKind::App(f, a) => {
-                    args.push(a);
-                    head = f;
-                }
-                ExprKind::Var(sym) => break *sym,
-                _ => return None,
-            }
+        if let ExprKind::Var(sym) = &strip_parens(func).kind
+            && let ExprKind::Tuple(items) = &strip_parens(arg).kind
+        {
+            let name = self.interner.resolve(*sym).to_string();
+            let flat = self.direct_flat_proto(&name, items.len(), FlatShape::Tuple)?;
+            return Some((flat, items.iter().collect()));
+        }
+        // Count the spine and check the head before allocating: most
+        // applications are not saturated calls of a known curried function.
+        let mut width = 1;
+        let mut head = strip_parens(func);
+        while let ExprKind::App(f, _) = &head.kind {
+            width += 1;
+            head = strip_parens(f);
+        }
+        let ExprKind::Var(sym) = &head.kind else {
+            return None;
         };
-        if args.len() < 2 {
+        if width < 2 {
             return None;
         }
+        let name = self.interner.resolve(*sym).to_string();
+        let flat = self.direct_flat_proto(&name, width, FlatShape::Curried)?;
+        let mut args = Vec::with_capacity(width);
+        args.push(arg);
+        let mut head = strip_parens(func);
+        while let ExprKind::App(f, a) = &head.kind {
+            args.push(a);
+            head = strip_parens(f);
+        }
         args.reverse();
-        let name = self.interner.resolve(sym).to_string();
-        let flat = self.direct_flat_proto(&name, args.len(), true)?;
         Some((flat, args))
     }
 
@@ -4201,21 +4249,10 @@ impl Compiler {
                 self.emit(if tail { Op::TailCallSelf } else { Op::CallSelf });
             }
             ExprKind::App(func, arg)
-                if let Some((flat, items)) = self.flat_call_target(func, arg) =>
+                if let Some((flat, args)) = self.flat_call_target(func, arg) =>
             {
-                // `f (e1, ..., eN)` of a function with a flat entry: pass
-                // the components as arguments instead of building a tuple.
-                self.compile_operands(&items.iter().collect::<Vec<_>>())?;
-                self.emit(if tail {
-                    Op::TailCallDirect
-                } else {
-                    Op::CallDirect
-                });
-                self.emit_u16(flat);
-            }
-            ExprKind::App(func, arg)
-                if let Some((flat, args)) = self.curried_call_target(func, arg) =>
-            {
+                // `f (e1, ..., eN)` of a function with a flat entry: pass the
+                // components as arguments instead of building a tuple.
                 // `f a1 ... aN` supplying every argument of a curried
                 // function: skip the intermediate closures. Their creation
                 // has no effect, and arguments still evaluate left to right.
@@ -4361,6 +4398,13 @@ fn continuation_error(span: Span, message: impl Into<String>) -> CompileError {
     })
 }
 
+fn strip_pat_parens(pat: &Pat) -> &Pat {
+    match &pat.kind {
+        PatKind::Paren(p) | PatKind::Ann(p, _) => strip_pat_parens(p),
+        _ => pat,
+    }
+}
+
 fn strip_parens(expr: &Expr) -> &Expr {
     match &expr.kind {
         ExprKind::Paren(e) | ExprKind::Ann(e, _) => strip_parens(e),
@@ -4436,16 +4480,23 @@ fn check_top_level_closure(
     Ok(())
 }
 
-/// The parameter count of a curried function that `compile_fun_binding`
-/// compiles as nested one-argument closures: one clause of at least two
-/// simple parameters.
-fn curried_width(binding: &FunBinding) -> Option<usize> {
+/// The one clause of a function that `compile_fun_binding` compiles as
+/// nested one-argument closures: every parameter is simple.
+fn simple_clause(binding: &FunBinding) -> Option<&FunClause> {
     let [clause] = binding.clauses.as_slice() else {
         return None;
     };
-    let width = clause.pats.len();
-    (width >= 2 && width <= usize::from(u8::MAX) && clause.pats.iter().all(is_simple_pat))
-        .then_some(width)
+    clause.pats.iter().all(is_simple_pat).then_some(clause)
+}
+
+/// The width and shape of a function's flat entry, if it gets one: a tuple
+/// parameter, or a curried function of at least two parameters.
+fn flat_shape(binding: &FunBinding) -> Option<(usize, FlatShape)> {
+    if let Some(width) = flat_tuple_width(binding) {
+        return Some((width, FlatShape::Tuple));
+    }
+    let width = simple_clause(binding)?.pats.len();
+    (width >= 2 && width <= usize::from(u8::MAX)).then_some((width, FlatShape::Curried))
 }
 
 fn is_simple_pat(pat: &Pat) -> bool {
@@ -5574,6 +5625,52 @@ mod tests {
         // of the ordinary entry; applying k's result to 3 is a closure call.
         assert_eq!(count(Op::CallDirect), 4);
         assert_eq!(count(Op::Call), 1);
+    }
+
+    /// `val x = f` keeps `f`'s direct and flat entries; a later rebinding of
+    /// `f` does not change what `x` holds.
+    #[test]
+    fn compile_val_alias_keeps_direct_calls() {
+        let program = parse_program(
+            "fun add (a : int) b = a + b\n\
+             fun pair (a : int, b) = a + b\n\
+             val plus = add\n\
+             val both = (pair)\n\
+             val typed = (add : int -> int -> int)\n\
+             val (pinned : int -> int -> int) = add\n\
+             fun add (a : int) b = a - b\n\
+             val r = plus 1 2\n\
+             val s = both (3, 4)\n\
+             val t = typed 5 6\n\
+             val u = pinned 7 8\n\
+             val v = (pair) (9, 10)\n\
+             val w = (plus : int -> int -> int) 11 12\n",
+        );
+        let (compiled, _) = Compiler::compile(program).expect("compile");
+        let main = compiled.main.ops();
+        let count = |op| main.iter().filter(|&&o| o == op).count();
+        assert_eq!(count(Op::CallDirect), 6);
+        assert_eq!(count(Op::Call), 0);
+        assert_eq!(count(Op::MakeTuple), 0);
+    }
+
+    /// A structure's public names under `:>` keep the flat entries.
+    #[test]
+    fn compile_opaque_exports_keep_flat_entries() {
+        let program = parse_program(
+            "signature ADD = sig\n\
+               val add : int -> int -> int\n\
+             end\n\
+             structure Add :> ADD = struct\n\
+               fun add (a : int) b = a + b\n\
+             end\n\
+             val r = Add.add 1 2\n",
+        );
+        let (compiled, _) = Compiler::compile(program).expect("compile");
+        let main = compiled.main.ops();
+        let count = |op| main.iter().filter(|&&o| o == op).count();
+        assert_eq!(count(Op::CallDirect), 1);
+        assert_eq!(count(Op::Call), 0);
     }
 
     /// A body that rebinds the name stops the direct calls: the inner `fact`
