@@ -1111,10 +1111,10 @@ impl Parser {
                 span,
             },
             1 if matches!(leaves[0].kind, ExprKind::Var(_)) => {
-                let hole = self.as_string(leaves.swap_remove(0));
+                let hole = self.as_string(leaves.pop().expect("one leaf"));
                 self.as_string(hole)
             }
-            _ => concat_balanced(leaves),
+            n => concat_balanced(&mut leaves.into_iter(), n),
         };
         // Errors about the template's use point at the whole template.
         lowered.span = span;
@@ -1861,14 +1861,15 @@ impl Parser {
     }
 }
 
-/// `^` over `leaves` as a balanced tree: `n` leaves are at most
-/// `ceil(log2 n)` levels deep, where a left-nested chain would be `n - 1`.
-fn concat_balanced(mut leaves: Vec<Expr>) -> Expr {
-    if leaves.len() == 1 {
-        return leaves.pop().expect("one leaf");
+/// `^` over the next `n` (at least one) leaves as a balanced tree: they are
+/// at most `ceil(log2 n)` levels deep, where a left-nested chain would be
+/// `n - 1`.
+fn concat_balanced(leaves: &mut std::vec::IntoIter<Expr>, n: usize) -> Expr {
+    if n == 1 {
+        return leaves.next().expect("n leaves");
     }
-    let right = concat_balanced(leaves.split_off(leaves.len() / 2));
-    let left = concat_balanced(leaves);
+    let left = concat_balanced(leaves, n / 2);
+    let right = concat_balanced(leaves, n - n / 2);
     Expr {
         span: left.span.merge(right.span),
         kind: ExprKind::BinOp(BinOp::ConcatStr, Box::new(left), Box::new(right)),

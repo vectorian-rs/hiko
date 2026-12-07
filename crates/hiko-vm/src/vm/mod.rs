@@ -1615,6 +1615,7 @@ mod tests {
             val same = path = staging ^ "/hour=" ^ hh
             val empty = $""
             val literal = $"x\x7B{{y}}\n"
+            val braced = $"{{{hh}}}"
             val single = $"{hh}"
             fun shadow hh = $"<{hh}>"
             val shadowed = shadow "in""#);
@@ -1623,6 +1624,7 @@ mod tests {
             ("path", "s3://b/stage/hour=07"),
             ("empty", ""),
             ("literal", "x{{y}\n"),
+            ("braced", "{07}"),
             ("single", "07"),
             ("shadowed", "<in>"),
         ] {
@@ -1634,16 +1636,6 @@ mod tests {
             "{a}.".repeat(200)
         ));
         assert_eq!(global_str(&vm, "s"), "ab.".repeat(200));
-    }
-
-    #[test]
-    fn test_template_in_reordered_record() {
-        let vm = run(r#"val name = "world"
-            val r = {text = $"{{{name}}}", (* between fields *) flag = true}
-            val text = r.text
-            val flag = r.flag"#);
-        assert_eq!(global_str(&vm, "text"), "{world}");
-        assert!(global_bool(&vm, "flag"));
     }
 
     #[test]

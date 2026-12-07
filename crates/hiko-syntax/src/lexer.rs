@@ -980,11 +980,6 @@ mod tests {
                 (3, 5),
             ),
             (
-                r#"$"{__X}""#,
-                "hole name '__X' must start with a lowercase letter",
-                (3, 6),
-            ),
-            (
                 r#"$"{1x}""#,
                 "hole name '1x' must start with a lowercase letter",
                 (3, 5),

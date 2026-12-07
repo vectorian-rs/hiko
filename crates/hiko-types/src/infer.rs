@@ -1643,11 +1643,7 @@ impl InferCtx {
     /// `Int` would otherwise be the same type as `int`. Structure members
     /// arrive mangled (`S.t`, `S.$t`); their own name is checked.
     fn check_new_type_name(&self, name: &str, span: Span) -> Result<(), TypeError> {
-        let own = name
-            .rsplit('.')
-            .next()
-            .unwrap_or(name)
-            .trim_start_matches('$');
+        let own = hiko_syntax::desugar::member_name(name);
         if Type::primitive(own).is_some() || Type::primitive_surface_name(own).is_some() {
             return Err(self.err(
                 &format!("type name '{own}' is reserved for a primitive type"),

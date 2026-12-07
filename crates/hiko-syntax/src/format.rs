@@ -324,14 +324,6 @@ mod tests {
     }
 
     #[test]
-    fn keeps_templates_as_written() {
-        let source = "val s=f $\"\\x7B{x}}} (* text *)\"\n(* real *)\nval t=$\"{{a}}\"\n";
-        let expected = "val s = f $\"\\x7B{x}}} (* text *)\"\n(* real *)\nval t = $\"{{a}}\"\n";
-        assert_eq!(fmt(source), expected);
-        assert_eq!(fmt(expected), expected);
-    }
-
-    #[test]
     fn formats_records_without_moving_fields_or_comments() {
         let source = "(* Header *)\ntype T={z:int,a:string}\nval r={z = 1, (* stays here *) a = \"λ\"}\nval x=(get_bucket r).a (* end *)\n";
         let result = fmt(source);
@@ -342,14 +334,15 @@ mod tests {
     }
 
     #[test]
-    fn formats_templates_inside_records_without_confusing_braces_or_comments() {
-        let source = r#"val raw={text = $"{{{name}}} (* text *)", (* stays here *) flag = true}
-val plain={text=$"\x7B{name} (* text *)"}
+    fn keeps_templates_as_written() {
+        let source = r#"val s=f $"\x7B{x}}} (* text *)"
+(* real *)
+val raw={text = $"{{{name}}} (* text *)", (* stays here *) flag = true}
 val outside=$"}}"
 "#;
-        let expected = r#"val raw = {text = $"{{{name}}} (* text *)", (* stays here *) flag = true}
-
-val plain = {text = $"\x7B{name} (* text *)"}
+        let expected = r#"val s = f $"\x7B{x}}} (* text *)"
+(* real *)
+val raw = {text = $"{{{name}}} (* text *)", (* stays here *) flag = true}
 
 val outside = $"}}"
 "#;

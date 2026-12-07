@@ -302,6 +302,15 @@ fn mangle_symbol(
     interner.intern(&qualified)
 }
 
+/// The member's own name in a `mangle_symbol` result: `S.T.x` and `S.$x`
+/// are both `x`.
+pub fn member_name(mangled: &str) -> &str {
+    mangled
+        .rsplit_once('.')
+        .map_or(mangled, |(_, own)| own)
+        .trim_start_matches('$')
+}
+
 fn signature_assertions(
     signature: &SignatureDecl,
     scope: &ModuleScope,
