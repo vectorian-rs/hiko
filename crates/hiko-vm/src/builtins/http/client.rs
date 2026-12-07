@@ -11,13 +11,10 @@ pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
     ]
 }
 
-fn collect_headers(
-    headers: &hiko_common::HeaderMap,
-    name: &str,
+fn collect_headers<'a>(
+    header_pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
     heap: &mut Heap,
 ) -> Result<Value, String> {
-    let header_pairs =
-        hiko_common::response_headers(headers).map_err(|e| format!("{name}: {e}"))?;
     let mut header_values: Vec<Value> = Vec::new();
     for (k, v) in header_pairs {
         let k = heap_alloc(heap, HeapObject::String(k.into()))?;
@@ -58,7 +55,13 @@ fn do_http_request(
     };
 
     let status = Value::Int(response.status().as_u16() as i64);
-    let resp_headers = collect_headers(response.headers(), name, heap)?;
+    let resp_headers = collect_headers(
+        response
+            .headers()
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.to_str().unwrap_or(""))),
+        heap,
+    )?;
     let reader = Box::new(response.into_body().into_reader()) as Box<dyn std::io::Read + Send>;
     Ok((status, resp_headers, reader))
 }
@@ -71,7 +74,13 @@ pub(super) fn http_get(args: &[Value], heap: &mut Heap) -> Result<Value, String>
         hiko_common::dispatch_ureq("GET", &url, &[], "", heap.io_limits().http_timeouts())
             .map_err(|e| format!("http_get: {e}"))?;
     let status = Value::Int(response.status().as_u16() as i64);
-    let headers = collect_headers(response.headers(), "http_get", heap)?;
+    let headers = collect_headers(
+        response
+            .headers()
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.to_str().unwrap_or(""))),
+        heap,
+    )?;
     let reader = Box::new(response.into_body().into_reader()) as Box<dyn std::io::Read + Send>;
     let (body_str, io_bytes) =
         crate::io_backend::read_to_string_limited(reader, heap.http_response_limit(), "http_get")?;

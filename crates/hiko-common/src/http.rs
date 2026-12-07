@@ -60,19 +60,6 @@ pub fn dispatch_ureq(
     }
 }
 
-/// Response headers as text. A value that is not valid UTF-8 is an error
-/// naming the header, never replaced.
-pub fn response_headers(headers: &ureq::http::HeaderMap) -> Result<Vec<(&str, &str)>, String> {
-    headers
-        .iter()
-        .map(|(key, value)| {
-            std::str::from_utf8(value.as_bytes())
-                .map(|value| (key.as_str(), value))
-                .map_err(|_| format!("header '{key}' is not valid UTF-8"))
-        })
-        .collect()
-}
-
 /// Fetch a module source over HTTP.
 ///
 /// Module fetches are verified by hash afterwards, but the fetch itself still
@@ -294,30 +281,6 @@ mod tests {
         ] {
             assert!(request_host(url).is_err(), "{url} should be rejected");
         }
-    }
-
-    #[test]
-    fn response_headers_decode_utf8_and_reject_other_bytes() {
-        let (base, server) = serve_once(
-            b"HTTP/1.1 200 OK\r\nX-Name: caf\xc3\xa9\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        );
-        let response = dispatch_ureq("GET", &format!("{base}/"), &[], "", TEST_TIMEOUTS).unwrap();
-        assert!(
-            response_headers(response.headers())
-                .unwrap()
-                .contains(&("x-name", "café"))
-        );
-        server.join().unwrap();
-
-        let (base, server) = serve_once(
-            b"HTTP/1.1 200 OK\r\nX-Bad: \xff\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        );
-        let response = dispatch_ureq("GET", &format!("{base}/"), &[], "", TEST_TIMEOUTS).unwrap();
-        assert_eq!(
-            response_headers(response.headers()).unwrap_err(),
-            "header 'x-bad' is not valid UTF-8"
-        );
-        server.join().unwrap();
     }
 
     #[test]
