@@ -813,15 +813,17 @@ fn rewrite_narrative_doc_page(module: &ModuleInfo) -> Result<(), DynError> {
 }
 
 fn ensure_narrative_doc_css_patch(html: &str) -> String {
-    if html.contains(NARRATIVE_DOC_PATCH_MARKER) {
-        return html.to_owned();
+    let patched = format!("{NARRATIVE_DOC_CSS_PATCH}\n  </style>");
+    // An earlier patch runs from its marker line to `</style>`. Replace it so
+    // new token rules reach pages that already have one.
+    if let Some(marker) = html.find(NARRATIVE_DOC_PATCH_MARKER) {
+        let start = html[..marker].rfind('\n').unwrap_or(marker);
+        if let Some(end) = html[start..].find("</style>") {
+            let end = start + end + "</style>".len();
+            return format!("{}{patched}{}", &html[..start], &html[end..]);
+        }
     }
-
-    html.replacen(
-        "</style>",
-        &format!("{NARRATIVE_DOC_CSS_PATCH}\n  </style>"),
-        1,
-    )
+    html.replacen("</style>", &patched, 1)
 }
 
 fn highlight_html_code_blocks(html: &str) -> Result<String, DynError> {
@@ -1141,6 +1143,16 @@ end
         let twice = ensure_narrative_doc_css_patch(&once);
         assert_eq!(once, twice);
         assert!(once.contains(NARRATIVE_DOC_PATCH_MARKER));
+    }
+
+    #[test]
+    fn narrative_doc_patch_replaces_an_older_copy() {
+        let old = "<style>body {}\n  \n    /* hiko-docgen narrative patch */\n    .tok-old { color: red; }\n\n  </style>\n<p>x</p>";
+        let html = ensure_narrative_doc_css_patch(old);
+        assert!(!html.contains(".tok-old"), "{html}");
+        assert_eq!(html.matches(NARRATIVE_DOC_PATCH_MARKER).count(), 1);
+        assert!(html.contains(".tok-string-escape {"), "{html}");
+        assert!(html.ends_with("  </style>\n<p>x</p>"), "{html}");
     }
 
     #[test]
