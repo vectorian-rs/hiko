@@ -1609,6 +1609,43 @@ mod tests {
     }
 
     #[test]
+    fn test_string_templates_match_concatenation() {
+        let vm = run(r#"val staging = "s3://b/stage" val hh = "07" val e = ""
+            val path = $"{staging}/hour={hh}"
+            val same = path = staging ^ "/hour=" ^ hh
+            val empty = $""
+            val literal = $"x\x7B{{y}}\n"
+            val single = $"{hh}"
+            val adjacent = $"{staging}{hh}"
+            val repeated = $"{hh}-{hh}"
+            val blanks = $"{e}{e}"
+            fun shadow hh = $"<{hh}>"
+            val shadowed = shadow "in"
+            structure S = struct val hh = "member" fun get () = $"{hh}" end
+            val member = S.get ()"#);
+        assert!(global_bool(&vm, "same"));
+        for (name, expected) in [
+            ("path", "s3://b/stage/hour=07"),
+            ("empty", ""),
+            ("literal", "x{{y}\n"),
+            ("single", "07"),
+            ("adjacent", "s3://b/stage07"),
+            ("repeated", "07-07"),
+            ("blanks", ""),
+            ("shadowed", "<in>"),
+            ("member", "member"),
+        ] {
+            assert_eq!(global_str(&vm, name), expected, "{name}");
+        }
+
+        let vm = run(&format!(
+            r#"val a = "ab" val s = $"{}""#,
+            "{a}.".repeat(200)
+        ));
+        assert_eq!(global_str(&vm, "s"), "ab.".repeat(200));
+    }
+
+    #[test]
     fn test_string_equality() {
         let vm = run(r#"val a = "hello" = "hello" val b = "hello" = "world""#);
         assert!(global_bool(&vm, "a"));

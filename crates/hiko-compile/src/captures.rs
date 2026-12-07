@@ -71,6 +71,7 @@ impl<'a> PrivateCaptures<'a> {
             | ExprKind::Not(e)
             | ExprKind::Ann(e, _)
             | ExprKind::Paren(e)
+            | ExprKind::Template { lowered: e, .. }
             | ExprKind::Perform(_, e) => self.expr(e),
             ExprKind::Fn(pat, body) => {
                 let mark = self.added.len();

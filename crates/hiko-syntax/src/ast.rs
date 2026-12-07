@@ -18,6 +18,13 @@ pub enum ExprKind {
     CharLit(char),
     BoolLit(bool),
     Unit,
+    /// `$"..."`: `raw` is the source between the quotes, kept for the
+    /// formatter; `lowered` is the equivalent `^` expression, which replaces
+    /// the node in desugaring.
+    Template {
+        raw: String,
+        lowered: Box<Expr>,
+    },
     Var(Symbol),
     Constructor(Symbol),
     Tuple(Vec<Expr>),

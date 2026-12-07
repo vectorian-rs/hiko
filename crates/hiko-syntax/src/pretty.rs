@@ -492,6 +492,7 @@ fn pretty_expr(buf: &mut String, expr: &Expr, indent: usize, interner: &StringIn
         ExprKind::FloatLit(f) => pretty_float(buf, *f),
         ExprKind::WordLit(w) => write!(buf, "0w{w}").unwrap(),
         ExprKind::StringLit(s) => write_escaped_string(buf, s),
+        ExprKind::Template { raw, .. } => write!(buf, "$\"{raw}\"").unwrap(),
         ExprKind::CharLit(c) => write_escaped_char(buf, *c),
         ExprKind::BoolLit(true) => buf.push_str("true"),
         ExprKind::BoolLit(false) => buf.push_str("false"),
@@ -781,6 +782,7 @@ fn needs_parens_as_atom(expr: &Expr) -> bool {
             | ExprKind::FloatLit(_)
             | ExprKind::WordLit(_)
             | ExprKind::StringLit(_)
+            | ExprKind::Template { .. }
             | ExprKind::CharLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Unit

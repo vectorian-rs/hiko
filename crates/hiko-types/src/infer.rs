@@ -1775,6 +1775,7 @@ impl InferCtx {
             ExprKind::Not(_) => {
                 unreachable!("desugared to if-then-else")
             }
+            ExprKind::Template { .. } => unreachable!("desugared to its lowered form"),
 
             ExprKind::App(func, arg) => {
                 let func_ty = self.infer_expr(func)?;
@@ -2774,6 +2775,38 @@ mod tests {
         let program = hiko_syntax::desugar::desugar_program(program);
         let mut ctx = trusted_ctx(program.interner.clone());
         ctx.infer_program(&program).unwrap_err().message
+    }
+
+    #[test]
+    fn test_template_holes_are_plain_string_references() {
+        let ctx = infer(
+            r#"val staging = "s" val hh = "07"
+               val path = $"{staging}/hour={hh}"
+               fun f staging = $"{staging}"
+               val g = fn hh => $"[{hh}]""#,
+        );
+        assert_eq!(type_of(&ctx, "path"), "string");
+        assert_eq!(type_of(&ctx, "f"), "string -> string");
+        assert_eq!(type_of(&ctx, "g"), "string -> string");
+    }
+
+    #[test]
+    fn test_template_errors_point_at_the_hole() {
+        for (src, message) in [
+            (r#"val x = 1 val s = $"{x}""#, "type mismatch"),
+            (r#"val x = 1 val s = $"a{x}b""#, "type mismatch"),
+            (r#"val x = 1 val s = $"\n\x41{x}""#, "type mismatch"),
+            (r#"val s = $"a{x}""#, "unbound variable: x"),
+        ] {
+            let tokens = Lexer::new(src, 0).tokenize().expect("lex error");
+            let program = Parser::new(tokens).parse_program().expect("parse error");
+            let program = hiko_syntax::desugar::desugar_program(program);
+            let mut ctx = trusted_ctx(program.interner.clone());
+            let err = ctx.infer_program(&program).unwrap_err();
+            assert!(err.message.contains(message), "{src}: {}", err.message);
+            let hole = src.find("{x}").unwrap() as u32 + 1;
+            assert_eq!((err.span.start, err.span.end), (hole, hole + 1), "{src}");
+        }
     }
 
     /// `val x0 = 0 val x1 = (x0, x0) ...`: the type of `xn` has 2^n leaves.

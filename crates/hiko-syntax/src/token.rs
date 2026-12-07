@@ -14,6 +14,11 @@ pub enum TokenKind {
     WordLit(u64),
     StringLit(String),
     CharLit(char),
+    /// `$"..."`: `raw` is the source between the quotes.
+    Template {
+        raw: String,
+        parts: Vec<TemplatePart>,
+    },
 
     // Identifiers
     Ident(String),      // lowercase-initial
@@ -99,6 +104,14 @@ pub enum TokenKind {
 
     // Special
     Eof,
+}
+
+/// A part of a lexed `$"..."`. Text has its escapes and `{{`/`}}` decoded
+/// and is never empty; a hole is a value name, spanned at the name.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TemplatePart {
+    Text(String, Span),
+    Hole(String, Span),
 }
 
 impl TokenKind {
