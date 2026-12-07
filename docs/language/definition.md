@@ -35,8 +35,7 @@ val path = $"{staging}/hour={hh}"   (* staging ^ "/hour=" ^ hh *)
 ```
 
 - A hole `{name}` holds one value name that starts with a lowercase letter.
-  Keywords, `_` prefixes, qualified names, whitespace and expressions are
-  errors. The name resolves like a plain reference and must have type
+  Keywords, qualified names, whitespace and expressions are errors. The name resolves like a plain reference and must have type
   `string`; there is no implicit conversion.
 - Only a raw `{` or `}` is structural. Escapes keep their string meaning and
   are always text (`\x7B` is `{`); `{{` and `}}` are literal braces. A lone

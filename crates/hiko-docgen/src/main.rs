@@ -1008,10 +1008,24 @@ fn path_parts(path: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        NARRATIVE_DOC_PATCH_MARKER, decode_html_entities, ensure_narrative_doc_css_patch,
+        DOCGEN_CSS, HIGHLIGHTS_QUERY, LANGUAGE, NARRATIVE_DOC_CSS_PATCH,
+        NARRATIVE_DOC_PATCH_MARKER, Query, decode_html_entities, ensure_narrative_doc_css_patch,
         escape_html, extract_exports, highlight_html_code_blocks, highlight_source,
         strip_span_tags, trim_hash,
     };
+
+    #[test]
+    fn every_highlight_capture_has_a_css_rule() {
+        let query = Query::new(&LANGUAGE.into(), HIGHLIGHTS_QUERY).unwrap();
+        for name in query.capture_names() {
+            let rule = format!(".tok-{} {{", name.replace('.', "-"));
+            assert!(DOCGEN_CSS.contains(&rule), "DOCGEN_CSS lacks {rule}");
+            assert!(
+                NARRATIVE_DOC_CSS_PATCH.contains(&rule),
+                "NARRATIVE_DOC_CSS_PATCH lacks {rule}"
+            );
+        }
+    }
 
     #[test]
     fn trim_hash_shortens_for_display() {

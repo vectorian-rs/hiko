@@ -32,8 +32,7 @@
 (string_literal) @string
 (template ["$\"" "\""] @string)
 (template_text) @string
-(escape_sequence) @string.escape
-(brace_escape) @string.escape
+[(escape_sequence) (brace_escape)] @string.escape
 (hole
   "{" @punctuation.special
   name: (identifier) @variable

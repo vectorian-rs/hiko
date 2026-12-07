@@ -188,8 +188,10 @@ impl<'src> Lexer<'src> {
             }));
         }
         if !name.as_bytes()[0].is_ascii_lowercase() {
-            let message = format!("hole name '{name}' must start with a lowercase letter");
-            return Err(self.err(&message, name_start));
+            return Err(self.err(
+                &format!("hole name '{name}' must start with a lowercase letter"),
+                name_start,
+            ));
         }
         if TokenKind::keyword_from_str(name).is_some() {
             return Err(self.err(

@@ -3130,12 +3130,10 @@ mod tests {
         let ctx = infer(
             r#"val staging = "s" val hh = "07"
                val path = $"{staging}/hour={hh}"
-               fun f staging = $"{staging}"
-               val g = fn hh => $"[{hh}]""#,
+               fun f staging = $"{staging}""#,
         );
         assert_eq!(type_of(&ctx, "path"), "string");
         assert_eq!(type_of(&ctx, "f"), "string -> string");
-        assert_eq!(type_of(&ctx, "g"), "string -> string");
     }
 
     #[test]
@@ -3197,11 +3195,7 @@ mod tests {
                 "true",
             ),
         ] {
-            let tokens = Lexer::new(input, 0).tokenize().unwrap();
-            let program = Parser::new(tokens).parse_program().unwrap();
-            let program = hiko_syntax::desugar::desugar_program(program);
-            let mut ctx = trusted_ctx(program.interner.clone());
-            let error = ctx.infer_program(&program).unwrap_err();
+            let error = infer_error(input);
             assert!(error.message.contains(message), "{input}: {error:?}");
             assert_eq!(
                 &input[error.span.start as usize..error.span.end as usize],

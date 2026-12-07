@@ -115,8 +115,7 @@ val text = r.text"#,
         assert_eq!(sexp.matches("(comment)").count(), 1, "{sexp}");
     }
 
-    /// Mirrors the compiler lexer's template tests (hiko-syntax lexer.rs);
-    /// keep the verdicts in sync by hand.
+    /// Tree-sitter and the compiler lexer give each template the same verdict.
     #[test]
     fn templates_match_the_compiler_lexer() {
         let mut parser = Parser::new();
@@ -144,8 +143,11 @@ val text = r.text"#,
             (r#"$ "x""#, false),
         ] {
             let source = format!("val s = f {template}");
-            let tree = parser.parse(&source, None).unwrap();
-            assert_eq!(!tree.root_node().has_error(), valid, "{source}");
+            let lexes = hiko_syntax::lexer::Lexer::new(&source, 0)
+                .tokenize()
+                .is_ok();
+            let parses = !parser.parse(&source, None).unwrap().root_node().has_error();
+            assert_eq!((lexes, parses), (valid, valid), "{source}");
         }
     }
 }
