@@ -2,10 +2,10 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use hiko_syntax::ast::*;
-use hiko_syntax::intern::StringInterner;
+use hiko_syntax::intern::{StringInterner, Symbol};
 use hiko_syntax::span::Span;
 
-use crate::exhaustive::{self, TypeInfo};
+use crate::exhaustive::{self, TypeInfo, record_sort_work};
 use crate::ty::{Scheme, Type};
 
 mod interface;
@@ -99,6 +99,80 @@ impl Default for SourceNames {
     }
 }
 
+/// What inference records for codegen, keyed by span within one source.
+#[derive(Debug, Default)]
+pub struct CodegenFacts {
+    /// Resolved operand types of overloaded operators.
+    pub expr_types: HashMap<Span, Type>,
+    /// The product slot each record projection reads.
+    pub projection_slots: HashMap<Span, usize>,
+}
+
+/// Syntax available at a type comparison, used only after a record mismatch.
+#[derive(Clone, Copy)]
+enum RecordSite<'a> {
+    Expr(&'a Expr),
+    Pat(&'a Pat),
+    Type(&'a TypeExpr),
+}
+
+impl<'a> RecordSite<'a> {
+    fn span(self) -> Span {
+        match self {
+            Self::Expr(expr) => expr.span,
+            Self::Pat(pat) => pat.span,
+            Self::Type(ty) => ty.span,
+        }
+    }
+
+    fn field(self, name: &str, interner: &StringInterner) -> Option<(Span, Self)> {
+        fn find<'a, T>(
+            fields: &'a [RecordField<T>],
+            name: &str,
+            interner: &StringInterner,
+        ) -> Option<&'a RecordField<T>> {
+            fields.iter().find(|f| interner.resolve(f.label) == name)
+        }
+        match self {
+            Self::Expr(expr) => match &expr.kind {
+                ExprKind::Record(fields) => {
+                    let f = find(fields, name, interner)?;
+                    Some((f.label_span, Self::Expr(&f.value)))
+                }
+                ExprKind::Paren(inner) | ExprKind::Ann(inner, _) => {
+                    Self::Expr(inner).field(name, interner)
+                }
+                _ => None,
+            },
+            Self::Pat(pat) => match &pat.kind {
+                PatKind::Record(fields) => {
+                    let f = find(fields, name, interner)?;
+                    Some((f.label_span, Self::Pat(&f.value)))
+                }
+                PatKind::Paren(inner) => Self::Pat(inner).field(name, interner),
+                PatKind::Ann(inner, annotation) => Self::Pat(inner)
+                    .field(name, interner)
+                    .or_else(|| Self::Type(annotation).field(name, interner)),
+                _ => None,
+            },
+            Self::Type(ty) => match &ty.kind {
+                TypeExprKind::Record(fields) => {
+                    let f = find(fields, name, interner)?;
+                    Some((f.label_span, Self::Type(&f.value)))
+                }
+                TypeExprKind::Paren(inner) => Self::Type(inner).field(name, interner),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// The path is collected from the failing field outwards, only on error.
+enum RecordMismatch {
+    Label(String),
+    Value(String),
+}
+
 pub struct InferCtx {
     subst: HashMap<u32, Type>,
     next_var: u32,
@@ -118,8 +192,7 @@ pub struct InferCtx {
     datatype_constructors: HashMap<String, Vec<(String, usize)>>,
     /// Accumulated warnings (redundant clauses, etc.)
     pub warnings: Vec<Warning>,
-    /// Resolved types for expressions (keyed by span, for typed codegen)
-    pub expr_types: HashMap<hiko_syntax::span::Span, Type>,
+    pub codegen: CodegenFacts,
     /// Overloaded operators whose operand type is not known yet. See
     /// [`InferCtx::finish_overloads`].
     pending: Vec<PendingOverload>,
@@ -417,7 +490,7 @@ impl InferCtx {
             level: TOP_LEVEL,
             datatype_constructors: HashMap::new(),
             warnings: Vec::new(),
-            expr_types: HashMap::new(),
+            codegen: CodegenFacts::default(),
             pending: Vec::new(),
             decl_depth: 0,
             interner: StringInterner::new(),
@@ -548,6 +621,7 @@ impl InferCtx {
                     self.lower_levels(tail, level);
                 }
             }
+            Type::Record(fields) => fields.iter().for_each(|(_, t)| self.lower_levels(t, level)),
             Type::Tuple(ts) | Type::App(_, ts) => {
                 for t in ts {
                     self.lower_levels(t, level);
@@ -650,6 +724,47 @@ impl InferCtx {
         }
     }
 
+    fn map_record(
+        fields: &[(String, Type)],
+        mut map: impl FnMut(&str, &Type) -> Result<Type, TypeError>,
+    ) -> Result<Type, TypeError> {
+        Ok(Type::Record(
+            fields
+                .iter()
+                .map(|(label, ty)| {
+                    let ty = map(label, ty)?;
+                    Ok((label.clone(), ty))
+                })
+                .collect::<Result<_, _>>()?,
+        ))
+    }
+
+    fn infer_record<T>(
+        &mut self,
+        fields: &[RecordField<T>],
+        span: Span,
+        mut infer: impl FnMut(&mut Self, &T) -> Result<Type, TypeError>,
+    ) -> Result<Type, TypeError> {
+        let context = self.work_context.get().unwrap_or(WorkContext {
+            construct: WorkConstruct::Inference,
+            span,
+        });
+        self.charge_at(context, fields.len())?;
+        self.charge_at(context, record_sort_work(fields, &self.interner))?;
+        let mut types = Vec::with_capacity(fields.len());
+        for field in fields {
+            types.push(Some(infer(self, &field.value)?));
+        }
+        let shape = record_order(fields, &self.interner)
+            .into_iter()
+            .map(|i| {
+                let label = self.interner.resolve(fields[i].label).to_owned();
+                (label, types[i].take().expect("each field once"))
+            })
+            .collect();
+        Ok(Type::Record(shape))
+    }
+
     /// Checked deep copying, including dynamic buffers, before allocation.
     fn copy_type(&self, ty: &Type, context: WorkContext) -> Result<Type, TypeError> {
         self.charge_at(context, 1)?;
@@ -669,6 +784,10 @@ impl InferCtx {
             }
             Type::Arrow(a, b, row) => Type::arrow(copy(a)?, copy(b)?, copy(row)?),
             Type::Tuple(items) => Type::Tuple(items.iter().map(copy).collect::<Result<_, _>>()?),
+            Type::Record(fields) => Self::map_record(fields, |label, ty| {
+                self.charge_at(context, 1 + label.len())?;
+                self.copy_type(ty, context)
+            })?,
             Type::Row(labels, tail) => {
                 let labels = labels
                     .iter()
@@ -717,6 +836,16 @@ impl InferCtx {
                 Some(tail) => extend_row(labels, apply(tail)),
             },
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(apply).collect()),
+            Type::Record(fields) => {
+                let mut result = Vec::with_capacity(fields.len());
+                for (label, ty) in fields {
+                    if charge && !self.charge_amount(1 + label.len() as u64) {
+                        return Type::unit();
+                    }
+                    result.push((label.clone(), apply(ty)));
+                }
+                Type::Record(result)
+            }
             Type::App(n, args) => Type::App(n.clone(), args.iter().map(apply).collect()),
             Type::Con(_) => ty.clone(),
         }
@@ -755,6 +884,10 @@ impl InferCtx {
             }
             Type::Row(_, None) | Type::Con(_) => self.copy_type(ty, context)?,
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(substitute).collect::<Result<_, _>>()?),
+            Type::Record(fields) => Self::map_record(fields, |label, ty| {
+                self.charge_at(context, 1 + label.len())?;
+                self.substitute_vars_checked(ty, mapping)
+            })?,
             Type::App(name, args) => {
                 self.charge_at(context, name.len())?;
                 Type::App(
@@ -774,7 +907,99 @@ impl InferCtx {
 
     // ── Unification ──────────────────────────────────────────────────
 
+    fn unify_records(
+        &mut self,
+        left: &[(String, Type)],
+        right: &[(String, Type)],
+        span: Span,
+        mut mismatch: Option<&mut Vec<RecordMismatch>>,
+    ) -> Result<(), TypeError> {
+        let context = WorkContext {
+            construct: WorkConstruct::Inference,
+            span,
+        };
+        let mut unmatched = None;
+        for (i, (name, _)) in left.iter().enumerate() {
+            let Some((candidate, _)) = right.get(i) else {
+                unmatched = Some(name);
+                break;
+            };
+            self.charge_at(context, 1 + name.len().min(candidate.len()))?;
+            if name != candidate {
+                unmatched = Some(name.min(candidate));
+                break;
+            }
+        }
+        if let Some(name) = unmatched.or_else(|| right.get(left.len()).map(|(name, _)| name)) {
+            if let Some(path) = mismatch {
+                path.push(RecordMismatch::Label(name.clone()));
+            }
+            return Err(self.err(
+                &format!("record shape mismatch: unmatched field '{name}'"),
+                span,
+            ));
+        }
+        for ((label, a), (_, b)) in left.iter().zip(right) {
+            self.unify_at(a, b, span, mismatch.as_deref_mut())
+                .map_err(|error| {
+                    // A work-limit refusal is not about this field.
+                    if self.work_exhausted() {
+                        return error;
+                    }
+                    if let Some(path) = mismatch.as_deref_mut() {
+                        path.push(RecordMismatch::Value(label.clone()));
+                    }
+                    self.err(
+                        &format!("record field '{label}': {}", error.message),
+                        error.span,
+                    )
+                })?;
+        }
+        Ok(())
+    }
+
+    fn unify_record_sites(
+        &mut self,
+        left: &Type,
+        right: &Type,
+        span: Span,
+        mut actual: Option<RecordSite<'_>>,
+        mut expected: Option<RecordSite<'_>>,
+    ) -> Result<(), TypeError> {
+        let mut path = Vec::new();
+        self.unify_at(left, right, span, Some(&mut path))
+            .map_err(|mut err| {
+                if path.is_empty() || self.work_exhausted() {
+                    return err;
+                }
+                err.span = actual.or(expected).map_or(span, RecordSite::span);
+                for mismatch in path.iter().rev() {
+                    let (RecordMismatch::Label(name) | RecordMismatch::Value(name)) = mismatch;
+                    let a = actual.and_then(|site| site.field(name, &self.interner));
+                    let b = expected.and_then(|site| site.field(name, &self.interner));
+                    let Some((label, value)) = a.or(b) else { break };
+                    err.span = match mismatch {
+                        RecordMismatch::Label(_) => label,
+                        RecordMismatch::Value(_) => value.span(),
+                    };
+                    actual = a.map(|(_, site)| site);
+                    expected = b.map(|(_, site)| site);
+                }
+                err
+            })
+    }
+
     fn unify(&mut self, t1: &Type, t2: &Type, span: Span) -> Result<(), TypeError> {
+        self.unify_at(t1, t2, span, None)
+    }
+
+    fn unify_at(
+        &mut self,
+        t1: &Type,
+        t2: &Type,
+        span: Span,
+        mismatch: Option<&mut Vec<RecordMismatch>>,
+    ) -> Result<(), TypeError> {
         let t1 = self.apply(t1);
         let t2 = self.apply(t2);
         match (&t1, &t2) {
@@ -804,6 +1029,9 @@ impl InferCtx {
                 self.unify(r1, r2, span)
             }
             (Type::Row(l1, t1), Type::Row(l2, t2)) => self.unify_rows(l1, t1, l2, t2, span),
+            (Type::Record(left), Type::Record(right)) => {
+                self.unify_records(left, right, span, mismatch)
+            }
             (Type::Tuple(ts1), Type::Tuple(ts2)) if ts1.len() == ts2.len() => {
                 for (a, b) in ts1.iter().zip(ts2.iter()) {
                     self.unify(a, b, span)?;
@@ -937,6 +1165,7 @@ impl InferCtx {
             Type::Arrow(a, b, row) => self.occurs(v, a) || self.occurs(v, b) || self.occurs(v, row),
             Type::Row(_, tail) => tail.as_ref().is_some_and(|tail| self.occurs(v, tail)),
             Type::Tuple(ts) | Type::App(_, ts) => ts.iter().any(|t| self.occurs(v, t)),
+            Type::Record(fields) => fields.iter().any(|(_, t)| self.occurs(v, t)),
             Type::Con(_) => false,
         }
     }
@@ -967,8 +1196,11 @@ impl InferCtx {
     }
 
     fn instantiate(&mut self, scheme: &Scheme) -> Type {
-        let ty = self.apply(&scheme.ty);
-        let mapping: HashMap<u32, Type> = scheme.vars.iter().map(|&v| (v, self.fresh())).collect();
+        self.instantiate_applied(self.apply(&scheme.ty), &scheme.vars)
+    }
+
+    fn instantiate_applied(&mut self, ty: Type, vars: &[u32]) -> Type {
+        let mapping: HashMap<u32, Type> = vars.iter().map(|&v| (v, self.fresh())).collect();
         self.substitute_vars(&ty, &mapping)
     }
 
@@ -1167,7 +1399,13 @@ impl InferCtx {
                 let bindings = self.at_inner_level(|this| {
                     let expr_ty = this.infer_expr(expr)?;
                     let (pat_ty, bindings) = this.infer_pat(pat)?;
-                    this.unify(&expr_ty, &pat_ty, decl.span)?;
+                    this.unify_record_sites(
+                        &expr_ty,
+                        &pat_ty,
+                        decl.span,
+                        Some(RecordSite::Expr(expr)),
+                        Some(RecordSite::Pat(pat)),
+                    )?;
                     Ok::<_, TypeError>(bindings)
                 })?;
                 let can_gen = is_syntactic_value(expr);
@@ -1673,6 +1911,10 @@ impl InferCtx {
                 let b = self.reveal_abstract_types(b, ann, span)?;
                 Type::arrow(a, b, self.copy_type(row, context)?)
             }
+            Type::Record(fields) => Self::map_record(fields, |label, ty| {
+                self.charge_at(context, 1 + label.len())?;
+                self.reveal_abstract_types(ty, ann, span)
+            })?,
             Type::Tuple(ts) => Type::Tuple(
                 ts.iter()
                     .map(|t| self.reveal_abstract_types(t, ann, span))
@@ -1708,6 +1950,51 @@ impl InferCtx {
 
     // ── Expression inference ─────────────────────────────────────────
 
+    fn infer_projection(
+        &mut self,
+        receiver: &Expr,
+        label: Symbol,
+        label_span: Span,
+        span: Span,
+    ) -> Result<Type, TypeError> {
+        let inferred = self.infer_expr(receiver)?;
+        // Follow links without copying all the fields just to select one.
+        let mut ty = &inferred;
+        let context = WorkContext {
+            construct: WorkConstruct::Inference,
+            span: receiver.span,
+        };
+        while let Type::Var(id) = ty {
+            self.charge_at(context, 1)?;
+            let Some(next) = self.subst.get(id) else {
+                break;
+            };
+            ty = next;
+        }
+        let name = self.interner.resolve(label);
+        let Type::Record(fields) = ty else {
+            return Err(match ty {
+                Type::Var(_) => self.err("cannot infer record shape; annotate the receiver with its complete record type", receiver.span),
+                _ => self.err("field projection requires a record", receiver.span),
+            });
+        };
+        let context = WorkContext {
+            construct: WorkConstruct::Inference,
+            span: label_span,
+        };
+        // A comparison inspects at most the bytes of the requested label.
+        self.charge_at(
+            context,
+            (1 + name.len()).saturating_mul(fields.len().checked_ilog2().unwrap_or(0) as usize + 2),
+        )?;
+        let slot = fields
+            .binary_search_by(|(field, _)| field.as_str().cmp(name))
+            .map_err(|_| self.err(&format!("unknown record field '{name}'"), label_span))?;
+        let projected = self.copy_type(&fields[slot].1, context)?;
+        self.codegen.projection_slots.insert(span, slot);
+        Ok(projected)
+    }
+
     fn infer_expr(&mut self, expr: &Expr) -> Result<Type, TypeError> {
         match &expr.kind {
             ExprKind::IntLit(_) => Ok(Type::int()),
@@ -1720,21 +2007,29 @@ impl InferCtx {
 
             ExprKind::Var(sym) => {
                 let name = self.interner.resolve(*sym);
-                if let Some(scheme) = self.lookup(name).cloned() {
-                    Ok(self.instantiate(&scheme))
+                if let Some(scheme) = self.lookup(name) {
+                    let ty = self.apply(&scheme.ty);
+                    let vars = scheme.vars.clone();
+                    Ok(self.instantiate_applied(ty, &vars))
                 } else {
                     Err(self.err(&unbound_message(name), expr.span))
                 }
             }
             ExprKind::Constructor(sym) => {
                 let name = self.interner.resolve(*sym);
-                if let Some(scheme) = self.visible_constructor(name).cloned() {
-                    Ok(self.instantiate(&scheme))
+                if let Some(scheme) = self.visible_constructor(name) {
+                    let ty = self.apply(&scheme.ty);
+                    let vars = scheme.vars.clone();
+                    Ok(self.instantiate_applied(ty, &vars))
                 } else {
                     Err(self.err(&format!("unknown constructor: {name}"), expr.span))
                 }
             }
 
+            ExprKind::Record(fields) => self.infer_record(fields, expr.span, Self::infer_expr),
+            ExprKind::Project(receiver, label, label_span) => {
+                self.infer_projection(receiver, *label, *label_span, expr.span)
+            }
             ExprKind::Tuple(elems) => {
                 let tys: Vec<Type> = elems
                     .iter()
@@ -1824,7 +2119,13 @@ impl InferCtx {
                 for (pat, body) in branches {
                     self.push_scope();
                     let (pat_ty, bindings) = self.infer_pat(pat)?;
-                    self.unify(&pat_ty, &scrut_ty, pat.span)?;
+                    self.unify_record_sites(
+                        &pat_ty,
+                        &scrut_ty,
+                        pat.span,
+                        Some(RecordSite::Pat(pat)),
+                        Some(RecordSite::Expr(scrutinee)),
+                    )?;
                     for (name, ty) in bindings {
                         self.bind(name, Scheme::mono(ty));
                     }
@@ -1849,7 +2150,13 @@ impl InferCtx {
             ExprKind::Ann(e, ty_expr) => {
                 let inferred = self.infer_expr(e)?;
                 let declared = self.resolve_type_expr(ty_expr, &mut Annotation::default())?;
-                self.unify(&inferred, &declared, expr.span)?;
+                self.unify_record_sites(
+                    &inferred,
+                    &declared,
+                    expr.span,
+                    Some(RecordSite::Expr(e)),
+                    Some(RecordSite::Type(ty_expr)),
+                )?;
                 Ok(declared)
             }
 
@@ -2035,7 +2342,7 @@ impl InferCtx {
                 p.op.allowed_text()
             ),
             Type::Con(n) if p.op.allowed().contains(&n.as_str()) => {
-                self.expr_types.insert(p.span, resolved);
+                self.codegen.expr_types.insert(p.span, resolved);
                 return Ok(true);
             }
             Type::Con(_) if resolved == Type::word() => {
@@ -2086,6 +2393,15 @@ impl InferCtx {
             PatKind::BoolLit(_) => Ok((Type::bool(), vec![])),
             PatKind::Unit => Ok((Type::unit(), vec![])),
 
+            PatKind::Record(fields) => {
+                let mut all_bindings = Vec::new();
+                let ty = self.infer_record(fields, pat.span, |this, field| {
+                    let (ty, bindings) = this.infer_pat_inner(field)?;
+                    all_bindings.extend(bindings);
+                    Ok(ty)
+                })?;
+                Ok((ty, all_bindings))
+            }
             PatKind::Tuple(pats) => {
                 let mut tys = Vec::new();
                 let mut all_bindings = Vec::new();
@@ -2134,7 +2450,13 @@ impl InferCtx {
             PatKind::Ann(p, ty_expr) => {
                 let (pat_ty, bindings) = self.infer_pat_inner(p)?;
                 let declared = self.resolve_type_expr(ty_expr, &mut Annotation::default())?;
-                self.unify(&pat_ty, &declared, pat.span)?;
+                self.unify_record_sites(
+                    &pat_ty,
+                    &declared,
+                    pat.span,
+                    Some(RecordSite::Pat(p)),
+                    Some(RecordSite::Type(ty_expr)),
+                )?;
                 Ok((declared, bindings))
             }
             PatKind::As(sym, p) => {
@@ -2326,6 +2648,11 @@ impl InferCtx {
                 let row = self.annotation_row(ann);
                 Ok(Type::arrow(a, b, Type::open_row(row)))
             }
+            TypeExprKind::Record(fields) => {
+                self.infer_record(fields, ty_expr.span, |this, field| {
+                    this.resolve_type_expr_inner(field, ann, strict_tyvars)
+                })
+            }
             TypeExprKind::Tuple(ts) => {
                 let resolved: Vec<Type> = ts
                     .iter()
@@ -2347,6 +2674,12 @@ impl InferCtx {
         self.charge_at(context, 1)?;
         match &pat.kind {
             PatKind::StringLit(s) => self.charge_at(context, s.len())?,
+            PatKind::Record(fields) => {
+                self.charge_at(context, fields.len())?;
+                for field in fields {
+                    self.charge_pattern_copy(&field.value, span)?;
+                }
+            }
             PatKind::Tuple(ps) | PatKind::List(ps) => {
                 self.charge_at(context, ps.len())?;
                 for p in ps {
@@ -2372,6 +2705,12 @@ impl InferCtx {
     fn charge_type_expr_copy(&self, ty: &TypeExpr, context: WorkContext) -> Result<(), TypeError> {
         self.charge_at(context, 1)?;
         match &ty.kind {
+            TypeExprKind::Record(fields) => {
+                self.charge_at(context, fields.len())?;
+                for field in fields {
+                    self.charge_type_expr_copy(&field.value, context)?;
+                }
+            }
             TypeExprKind::App(_, ts) | TypeExprKind::Tuple(ts) => {
                 self.charge_at(context, ts.len())?;
                 for t in ts {
@@ -2412,6 +2751,7 @@ impl InferCtx {
                 }
             }
             Type::Tuple(elems) => TypeInfo::tuple_type(elems.len()),
+            Type::Record(fields) => TypeInfo::tuple_type(fields.len()),
             Type::Var(_) => TypeInfo::infinite(), // unconstrained, assume infinite
             Type::Arrow(..) | Type::Row(..) => TypeInfo::infinite(),
         }
@@ -2632,6 +2972,7 @@ fn mentions_rigid_var(ty: &Type) -> bool {
         Type::Arrow(a, b, _) => mentions_rigid_var(a) || mentions_rigid_var(b),
         Type::Row(..) => false,
         Type::Tuple(ts) | Type::App(_, ts) => ts.iter().any(mentions_rigid_var),
+        Type::Record(fields) => fields.iter().any(|(_, t)| mentions_rigid_var(t)),
     }
 }
 
@@ -2648,6 +2989,7 @@ fn is_syntactic_value(expr: &Expr) -> bool {
         | ExprKind::Constructor(_)
         | ExprKind::Fn(_, _) => true,
         ExprKind::Tuple(elems) | ExprKind::List(elems) => elems.iter().all(is_syntactic_value),
+        ExprKind::Record(fields) => fields.iter().all(|f| is_syntactic_value(&f.value)),
         ExprKind::Cons(hd, tl) => is_syntactic_value(hd) && is_syntactic_value(tl),
         ExprKind::App(func, arg) => {
             matches!(&func.kind, ExprKind::Constructor(_)) && is_syntactic_value(arg)
@@ -2774,6 +3116,157 @@ mod tests {
         let program = hiko_syntax::desugar::desugar_program(program);
         let mut ctx = trusted_ctx(program.interner.clone());
         ctx.infer_program(&program).unwrap_err().message
+    }
+
+    #[test]
+    fn record_mismatches_point_to_available_field_syntax() {
+        for (input, message, highlighted) in [
+            ("val r : {x : int} = {x = true}", "record field 'x'", "true"),
+            (
+                "val r = ({x = 0, z = 1} : {x : int})",
+                "unmatched field 'z'",
+                "z",
+            ),
+            (
+                "val r : {x : int, z : int} = {x = 0}",
+                "unmatched field 'z'",
+                "z",
+            ),
+            (
+                "val r = ({outer = {x = true}} : {outer : {x : int}})",
+                "record field 'x'",
+                "true",
+            ),
+            (
+                "type T = {x : int, z : int} val r : T = {x = 0}",
+                "unmatched field 'z'",
+                "{x = 0}",
+            ),
+            (
+                "val x = case {x = 0} of {x = true} => 0",
+                "record field 'x'",
+                "true",
+            ),
+        ] {
+            let tokens = Lexer::new(input, 0).tokenize().unwrap();
+            let program = Parser::new(tokens).parse_program().unwrap();
+            let program = hiko_syntax::desugar::desugar_program(program);
+            let mut ctx = trusted_ctx(program.interner.clone());
+            let error = ctx.infer_program(&program).unwrap_err();
+            assert!(error.message.contains(message), "{input}: {error:?}");
+            assert_eq!(
+                &input[error.span.start as usize..error.span.end as usize],
+                highlighted,
+                "{input}: {error:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn record_shapes_and_projection_diagnostics() {
+        let ctx = infer(
+            "type T = {label : string, n : int} val r : T = {n = 2, label = \"two\"} val x = r.label",
+        );
+        assert_eq!(type_of(&ctx, "r"), "{label : string, n : int}");
+        assert_eq!(type_of(&ctx, "x"), "string");
+        for (src, message) in [
+            ("fun f x = x.name", "annotate the receiver"),
+            (
+                "val x = {name = \"ok\"}.missing",
+                "unknown record field 'missing'",
+            ),
+            ("val x = (1, 2).name", "projection requires a record"),
+            (
+                "datatype T = T of {name : string} val x = (T {name = \"ok\"}).name",
+                "projection requires a record",
+            ),
+            (
+                "val x : {x : int, y : int} = {x = 0}",
+                "unmatched field 'y'",
+            ),
+            ("val x : {x : int} = {x = 0, y = 1}", "unmatched field 'y'"),
+            ("val x : {x : int} = {x = true}", "record field 'x'"),
+            ("val x : int * int = {x = 0, y = 1}", "type mismatch"),
+            ("val x : unit = {}", "type mismatch"),
+            (
+                "val x = {f = fn x => x} = {f = fn x => x}",
+                "equality types",
+            ),
+            ("val x = {xs = [1]} <> {xs = [1]}", "equality types"),
+            ("fun f {flag = true} = 1", "non-exhaustive"),
+            (
+                "signature S = sig type T val r : T end structure M :> S = struct type T = {x : int} val r = {x = 1} end val y = M.r.x",
+                "projection requires a record",
+            ),
+        ] {
+            let error = infer_err(src);
+            assert!(error.contains(message), "{src}: {error}");
+        }
+
+        let ctx = infer("fun f {x = _, y = _} = 1 | f {y = _, x = _} = 2");
+        assert!(ctx.warnings.iter().any(|w| w.message.contains("redundant")));
+    }
+
+    #[test]
+    fn record_type_work_is_cumulative_and_bounded() {
+        // Use the CLI's stack size for the near-limit nested fixture.
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(|| {
+                for shape in [
+                    (|size: usize| {
+                        let fields = (0..size)
+                            .rev()
+                            .map(|i| format!("f{i:03} = 1"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("val r = {{{fields}}} val projected = r.f000")
+                    }) as fn(usize) -> String,
+                    |size| format!("val r = {}1{}", "{field = ".repeat(size), "}".repeat(size)),
+                    |size| {
+                        format!(
+                            "val r = {{b = 2, a = 1}}\n{}",
+                            "val projected = r.b\n".repeat(size)
+                        )
+                    },
+                ] {
+                    let work = [32, 64, 128].map(|size| infer(&shape(size)).type_work());
+                    eprintln!("record type work at 32/64/128: {work:?}");
+                    assert!(work[0] < work[1] && work[1] < work[2], "{work:?}");
+                    assert!(work[2] <= 6 * work[0], "{work:?}");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+
+        let source = "val r = {z = 1, a = true} val x = case r of {a = true, z = n} => n | {z = n, a = _} => n";
+        let program = hiko_syntax::desugar::desugar_program(
+            Parser::new(Lexer::new(source, 0).tokenize().unwrap())
+                .parse_program()
+                .unwrap(),
+        );
+        let used = infer(source).type_work();
+        let mut ctx = trusted_ctx(program.interner.clone());
+        ctx.set_max_type_work(used);
+        ctx.infer_program(&program).unwrap();
+        let mut ctx = trusted_ctx(program.interner.clone());
+        ctx.set_max_type_work(used - 1);
+        assert!(
+            ctx.infer_program(&program)
+                .unwrap_err()
+                .message
+                .contains("work limit")
+        );
+        let work = ctx.type_work();
+        ctx.set_max_type_work(u64::MAX);
+        assert!(
+            ctx.infer_program(&program)
+                .unwrap_err()
+                .message
+                .contains("work limit")
+        );
+        assert_eq!(ctx.type_work(), work);
     }
 
     /// `val x0 = 0 val x1 = (x0, x0) ...`: the type of `xn` has 2^n leaves.
@@ -4414,7 +4907,7 @@ mod tests {
     #[test]
     fn a_deferred_operator_records_its_resolved_type() {
         let ctx = infer("fun f (a, b) = let val d = a - b in d * sqrt d end");
-        assert!(ctx.expr_types.values().all(|t| *t == Type::float()));
-        assert_eq!(ctx.expr_types.len(), 2);
+        assert!(ctx.codegen.expr_types.values().all(|t| *t == Type::float()));
+        assert_eq!(ctx.codegen.expr_types.len(), 2);
     }
 }

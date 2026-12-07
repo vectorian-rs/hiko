@@ -1,0 +1,7 @@
+(* Call to a partially applied function *)
+fun add (a : int) b = a + b
+val inc = add 1
+fun sum (n, acc) = if n = 0 then acc else sum (n - 1, inc acc)
+
+fun setup n = n
+fun probe n = sum (n, 0)

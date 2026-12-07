@@ -10,6 +10,9 @@ comparing.
 bun scripts/bench.ts target/bench.md      # RUNS=n for more runs, HIKO_BIN=path to skip the build
 ```
 
+For deterministic per-call work and allocations, use `hiko probe` and
+`hiko disasm --calls` ([call paths](call-paths.md)).
+
 The runner uses Bun (pinned in `mise.toml`) and
 [hyperfine](https://github.com/sharkdp/hyperfine). It runs:
 

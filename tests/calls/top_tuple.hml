@@ -1,0 +1,5 @@
+(* Top-level self-recursion with a tuple argument *)
+fun count (n, acc) = if n = 0 then acc else count (n - 1, acc + 1)
+
+fun setup n = n
+fun probe n = count (n, 0)

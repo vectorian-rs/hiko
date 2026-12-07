@@ -1022,6 +1022,24 @@ mod tests {
     }
 
     #[test]
+    fn highlight_source_marks_qualified_values_and_record_fields() {
+        let html = highlight_source("val x = (List.map, {name = 1}, r.name)").unwrap();
+        assert!(
+            html.contains(r#"<span class="tok-variable-member">map</span>"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<span class="tok-variable">r</span>"#),
+            "{html}"
+        );
+        assert_eq!(
+            html.matches(r#"tok-variable-member">name<"#).count(),
+            2,
+            "{html}"
+        );
+    }
+
+    #[test]
     fn extract_exports_finds_functions_and_datatypes() {
         let source = "\
 structure Option = struct
