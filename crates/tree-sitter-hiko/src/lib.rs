@@ -44,4 +44,42 @@ mod tests {
             "parser produced syntax errors"
         );
     }
+
+    /// Both parsers accept and reject the same templates. Known gap:
+    /// Tree-sitter 0.24 has no reserved words, so it accepts a keyword hole
+    /// such as `{if}`, which the compiler rejects.
+    #[test]
+    fn templates_agree_with_the_compiler_parser() {
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        for (template, valid) in [
+            (r#"$"""#, true),
+            (r#"$"{staging}/hour={hh}""#, true),
+            (r#"$"a (* b  {x_1}\x7B{{c}}\n\"q\"""#, true),
+            (r#"$"{ x }""#, false),
+            (r#"$"{}""#, false),
+            (r#"$"{""#, false),
+            (r#"$"}""#, false),
+            (r#"$"{X}""#, false),
+            (r#"$"{A.x}""#, false),
+            (r#"$"\q""#, false),
+            (r#"$ "x""#, false),
+        ] {
+            let source = format!("val s = f {template}");
+            let compiler = hiko_syntax::lexer::Lexer::new(&source, 0)
+                .tokenize()
+                .is_ok_and(|tokens| {
+                    hiko_syntax::parser::Parser::new(tokens)
+                        .parse_program()
+                        .is_ok()
+                });
+            let tree = parser.parse(&source, None).unwrap();
+            assert_eq!(compiler, valid, "compiler: {source}");
+            assert_eq!(
+                !tree.root_node().has_error(),
+                valid,
+                "tree-sitter: {source}"
+            );
+        }
+    }
 }

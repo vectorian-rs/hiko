@@ -317,6 +317,7 @@ module.exports = grammar({
       $.integer_literal,
       $.float_literal,
       $.string_literal,
+      $.template,
       $.char_literal,
       $.boolean_literal,
       $.unit_expression,
@@ -616,6 +617,26 @@ module.exports = grammar({
       )),
       '"',
     )),
+    // Every part is an immediate token, so whitespace and `(* ... *)`
+    // inside a template are text, not extras.
+    template: $ => seq(
+      '$"',
+      repeat(choice(
+        $.template_text,
+        $.escape_sequence,
+        $.brace_escape,
+        $.hole,
+      )),
+      token.immediate('"'),
+    ),
+    template_text: _ => token.immediate(prec(1, /[^"\\{}]+/)),
+    escape_sequence: _ => token.immediate(/\\(x[0-9a-fA-F]{2}|[ntr0\\"])/),
+    brace_escape: _ => token.immediate(choice("{{", "}}")),
+    hole: $ => seq(
+      token.immediate("{"),
+      field("name", alias(token.immediate(/[a-z][a-zA-Z0-9_]*/), $.identifier)),
+      token.immediate("}"),
+    ),
     char_literal: _ => token(seq(
       "'",
       choice(

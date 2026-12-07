@@ -17,4 +17,5 @@ tree-sitter-language = "0.1"
 cc = "1.1"
 
 [dev-dependencies]
+hiko-syntax = { version = "0.8.0", path = "../hiko-syntax" }
 tree-sitter = "0.24"
