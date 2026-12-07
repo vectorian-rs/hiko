@@ -25,6 +25,29 @@ Until this draft is expanded, use:
 - [`../verification/verification.md`](../verification/verification.md) for bytecode verifier coverage, tests, and the `specs/` formal-model inventory.
 - The Rust implementation and tests when docs and code disagree.
 
+## String templates
+
+`$"..."` builds a string from literal text and named string values
+([grammar](hiko.ebnf)):
+
+```sml
+val path = $"{staging}/hour={hh}"   (* staging ^ "/hour=" ^ hh *)
+```
+
+- A hole `{name}` holds one value name that starts with a lowercase letter.
+  Keywords, `_` prefixes, qualified names, whitespace and expressions are
+  errors. The name resolves like a plain reference and must have type
+  `string`; there is no implicit conversion.
+- Only a raw `{` or `}` is structural. Escapes keep their string meaning and
+  are always text (`\x7B` is `{`); `{{` and `}}` are literal braces. A lone
+  brace is an error. `$` must touch the opening quote.
+- The parser lowers a template to a balanced `^` tree, so its depth grows with
+  the logarithm of its part count and counts against the nesting limit. A
+  template with a single hole lowers to `(name : string)`. No VM operation is
+  added.
+- Name and type errors point at the hole name in the source.
+- The formatter keeps a template exactly as written.
+
 ## First specification outline
 
 The first complete version should cover:
