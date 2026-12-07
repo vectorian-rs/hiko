@@ -129,5 +129,48 @@ window. Before the implementation PR:
   locked default and all-feature workspace suites, and exact-head CI before
   requesting maintainer review.
 
+## Separate follow-up: function return annotations
+
+**Proposed, not part of the type-syntax cutover.** Today, annotate a body
+(`fun double x = (x + x : int)`) or a whole function value. After the cutover,
+allow an optional `: type` after the arguments and before `=` in a `fun`
+clause. The colon annotates the result of supplying all the clause's
+arguments, not the last argument. Use `(x : T)` to annotate an argument.
+
+```sml
+fun double x : Int = x + x
+fun greet (name : String) : String = "Hello, " ^ name
+fun add_base base : Int -> Int = fn n => base + n
+
+fun nonzero 0 : Bool = false
+  | nonzero n = true
+```
+
+```ebnf
+fun_clause ::= atom_pat { atom_pat } [ ":" type ] "=" expr ;
+```
+
+- A clause annotation checks its body like `(body : T)`; it is not a new
+  inference rule. An arrow in `T` can describe a function returned by the
+  body. A mismatch points to the clause body; a malformed annotation or
+  unknown type points to the offending syntax in the annotation.
+- Each clause can omit the annotation or write its own. Clauses still share
+  one inferred result, so incompatible annotated or unannotated bodies fail.
+  Each annotation has the same variable scope as an expression annotation.
+  Reusing a type variable name in a parameter annotation does not bind it in
+  the result annotation. Use a whole-function type to relate those positions
+  explicitly.
+- Preserve the clause annotation in the surface syntax for formatting and
+  editing. Reuse existing annotation checking after lowering; preserve
+  recursion, generalization, effect checking, tail position and evaluation.
+  No VM change, explicit type arguments, or return syntax for `fn` is proposed.
+
+**Implementation acceptance:** test inferred and annotated functions, curried
+and function-valued returns, mixed annotated/unannotated clauses, incompatible
+clauses, recursion, and annotation-variable scope. Check diagnostic spans,
+compiler/Tree-sitter agreement, formatter round trips, and parity with the
+body-annotation form. Implement in a separate PR after the type cutover, with
+its own approved issue and normal workspace verification.
+
 [types]: ../../crates/hiko-types/src/ty.rs
 [infer]: ../../crates/hiko-types/src/infer.rs
