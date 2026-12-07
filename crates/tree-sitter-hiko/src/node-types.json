@@ -12,6 +12,10 @@
         "named": true
       },
       {
+        "type": "field_projection",
+        "named": true
+      },
+      {
         "type": "fn_expression",
         "named": true
       },
@@ -308,6 +312,10 @@
           "named": true
         },
         {
+          "type": "field_projection",
+          "named": true
+        },
+        {
           "type": "float_literal",
           "named": true
         },
@@ -329,6 +337,10 @@
         },
         {
           "type": "qualified_name",
+          "named": true
+        },
+        {
+          "type": "record_expression",
           "named": true
         },
         {
@@ -552,6 +564,10 @@
         },
         {
           "type": "qualified_constructor",
+          "named": true
+        },
+        {
+          "type": "record_pattern",
           "named": true
         },
         {
@@ -908,6 +924,114 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "expression_field",
+    "named": true,
+    "fields": {
+      "label": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "record_label",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "field_projection",
+    "named": true,
+    "fields": {
+      "label": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "record_label",
+            "named": true
+          }
+        ]
+      },
+      "receiver": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "boolean_literal",
+            "named": true
+          },
+          {
+            "type": "char_literal",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "float_literal",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer_literal",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "list_expression",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "qualified_name",
+            "named": true
+          },
+          {
+            "type": "record_expression",
+            "named": true
+          },
+          {
+            "type": "string_literal",
+            "named": true
+          },
+          {
+            "type": "template",
+            "named": true
+          },
+          {
+            "type": "tuple_expression",
+            "named": true
+          },
+          {
+            "type": "unit_expression",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -1431,6 +1555,32 @@
     }
   },
   {
+    "type": "pattern_field",
+    "named": true,
+    "fields": {
+      "label": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "record_label",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_pattern",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "perform_expression",
     "named": true,
     "fields": {
@@ -1440,6 +1590,14 @@
         "types": [
           {
             "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
             "named": true
           }
         ]
@@ -1502,6 +1660,14 @@
         "types": [
           {
             "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
             "named": true
           }
         ]
@@ -1567,11 +1733,64 @@
         "required": true,
         "types": [
           {
+            "type": "identifier",
+            "named": true
+          },
+          {
             "type": "name",
+            "named": true
+          },
+          {
+            "type": "upper_identifier",
             "named": true
           }
         ]
       }
+    }
+  },
+  {
+    "type": "record_expression",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "expression_field",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "record_pattern",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "pattern_field",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "record_type",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "type_field",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -1585,6 +1804,14 @@
           {
             "type": "application_atom",
             "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
           }
         ]
       },
@@ -1594,6 +1821,14 @@
         "types": [
           {
             "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
             "named": true
           }
         ]
@@ -1968,6 +2203,10 @@
           "named": true
         },
         {
+          "type": "record_type",
+          "named": true
+        },
+        {
           "type": "type_tuple_arguments",
           "named": true
         },
@@ -1976,6 +2215,32 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "type_field",
+    "named": true,
+    "fields": {
+      "label": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "record_label",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_type_expression",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -2383,6 +2648,10 @@
   {
     "type": "rec",
     "named": false
+  },
+  {
+    "type": "record_label",
+    "named": true
   },
   {
     "type": "resume",

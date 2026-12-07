@@ -1,0 +1,7 @@
+size=0 work=18 allocs=1
+size=10 work=198 allocs=1
+size=100 work=1818 allocs=1
+size=1000 work=18018 allocs=1
+growth 0..10 work/elem=18.00 allocs/elem=0.00
+growth 10..100 work/elem=18.00 allocs/elem=0.00
+growth 100..1000 work/elem=18.00 allocs/elem=0.00

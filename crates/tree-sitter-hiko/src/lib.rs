@@ -26,6 +26,56 @@ mod tests {
     use tree_sitter::Parser;
 
     #[test]
+    fn rejects_bad_record_delimiters_and_field_forms() {
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        for src in [
+            "val r = {name = 1,}",
+            "val r = {name : 1}",
+            "val r = {name}",
+            "val r = {Name = 1}",
+            "val r = {with = 1}",
+            "val x = r.true",
+            "val x = r.Name",
+            "type R = {name = string}",
+        ] {
+            assert!(
+                parser.parse(src, None).unwrap().root_node().has_error(),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn let_projections_are_postfix_operands() {
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        let input = "effect E of int\n\
+                     val a = perform E let val r = {x = 1} in r end.x\n\
+                     val b = f not let val r = {x = true} in r end.x\n\
+                     val c = resume let val r = {k = cont} in r end.k let val r = {x = 1} in r end.x";
+        let tree = parser.parse(input, None).unwrap();
+        let root = tree.root_node();
+        let sexp = root.to_sexp();
+        assert!(!root.has_error(), "{sexp}");
+        assert_eq!(
+            sexp.matches("(field_projection receiver: (let_expression")
+                .count(),
+            4,
+            "{sexp}"
+        );
+    }
+
+    #[test]
+    fn error_recovery_does_not_read_words_as_record_labels() {
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        let tree = parser.parse("fun f x = ) foo\nval z = 2", None).unwrap();
+        let sexp = tree.root_node().to_sexp();
+        assert!(!sexp.contains("record_label"), "{sexp}");
+    }
+
+    #[test]
     fn loads_grammar_and_parses_hiko() {
         let mut parser = Parser::new();
         parser
@@ -43,6 +93,26 @@ mod tests {
             !tree.root_node().has_error(),
             "parser produced syntax errors"
         );
+    }
+
+    #[test]
+    fn templates_and_records_parse_together() {
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        let tree = parser
+            .parse(
+                r#"val r = {text = $"{{{name}}} (* text *)", (* field comment *) flag = true}
+val text = r.text"#,
+                None,
+            )
+            .unwrap();
+        let root = tree.root_node();
+        let sexp = root.to_sexp();
+        assert!(!root.has_error(), "{sexp}");
+        assert!(sexp.contains("(record_expression"), "{sexp}");
+        assert!(sexp.contains("(template "), "{sexp}");
+        assert!(sexp.contains("(field_projection "), "{sexp}");
+        assert_eq!(sexp.matches("(comment)").count(), 1, "{sexp}");
     }
 
     /// The same templates the compiler lexer accepts and rejects. Known gap:

@@ -91,6 +91,8 @@ pub enum TokenKind {
     RParen,     // )
     LBracket,   // [
     RBracket,   // ]
+    LBrace,     // {
+    RBrace,     // }
     Comma,      // ,
     Dot,        // .
     Colon,      // :

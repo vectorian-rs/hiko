@@ -1,5 +1,30 @@
-use crate::intern::Symbol;
+use crate::intern::{StringInterner, Symbol};
 use crate::span::Span;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordField<T> {
+    pub label: Symbol,
+    pub label_span: Span,
+    pub value: T,
+}
+
+impl<T> RecordField<T> {
+    pub fn map(self, f: impl FnOnce(T) -> T) -> Self {
+        Self {
+            value: f(self.value),
+            ..self
+        }
+    }
+}
+
+pub const MAX_RECORD_FIELDS: usize = u8::MAX as usize;
+
+/// Source indices in the runtime product's canonical label order.
+pub fn record_order<T>(fields: &[RecordField<T>], interner: &StringInterner) -> Vec<usize> {
+    let mut order: Vec<_> = (0..fields.len()).collect();
+    order.sort_unstable_by_key(|&i| interner.resolve(fields[i].label));
+    order
+}
 
 // ── Expressions ──────────────────────────────────────────────────────
 
@@ -28,6 +53,8 @@ pub enum ExprKind {
     Var(Symbol),
     Constructor(Symbol),
     Tuple(Vec<Expr>),
+    Record(Vec<RecordField<Expr>>),
+    Project(Box<Expr>, Symbol, Span),
     List(Vec<Expr>),
     Cons(Box<Expr>, Box<Expr>),
     BinOp(BinOp, Box<Expr>, Box<Expr>),
@@ -242,6 +269,7 @@ pub enum PatKind {
     BoolLit(bool),
     Unit,
     Tuple(Vec<Pat>),
+    Record(Vec<RecordField<Pat>>),
     Constructor(Symbol, Option<Box<Pat>>),
     Cons(Box<Pat>, Box<Pat>),
     List(Vec<Pat>),
@@ -270,6 +298,7 @@ pub enum TypeExprKind {
     Arrow(Box<TypeExpr>, Box<TypeExpr>),
     /// Tuple: `a * b * c`
     Tuple(Vec<TypeExpr>),
+    Record(Vec<RecordField<TypeExpr>>),
     /// Parenthesized
     Paren(Box<TypeExpr>),
 }

@@ -62,6 +62,8 @@ impl<'a> PrivateCaptures<'a> {
     fn expr(&mut self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Var(name) | ExprKind::Constructor(name) => self.var(*name),
+            ExprKind::Record(fields) => fields.iter().any(|field| self.expr(&field.value)),
+            ExprKind::Project(e, ..) => self.expr(e),
             ExprKind::Tuple(items) | ExprKind::List(items) => items.iter().any(|e| self.expr(e)),
             ExprKind::Cons(a, b)
             | ExprKind::BinOp(_, a, b)
@@ -213,6 +215,9 @@ fn pattern_names(pat: &Pat, names: &mut Vec<Symbol>) {
             names.push(*name);
             pattern_names(inner, names);
         }
+        PatKind::Record(fields) => fields
+            .iter()
+            .for_each(|field| pattern_names(&field.value, names)),
         PatKind::Tuple(items) | PatKind::List(items) => {
             for item in items {
                 pattern_names(item, names);

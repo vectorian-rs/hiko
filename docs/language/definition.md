@@ -46,6 +46,34 @@ val path = $"{staging}/hour={hh}"   (* staging ^ "/hour=" ^ hh *)
 - Name and type errors point at the hole name in the source.
 - The formatter keeps a template exactly as written.
 
+## Closed records
+
+A record has an exact set of named fields. Use `=` in literals and patterns,
+and `:` in types. For example:
+
+```sml
+type BucketInfo = {name : string, region : string}
+val bucket : BucketInfo = {region = "west", name = "events"}
+fun bucket_name (b : BucketInfo) = b.name
+```
+
+Labels start with a lowercase ASCII letter and may continue with letters,
+digits or underscores. Labels cannot repeat. Comma-separated fields allow no
+trailing comma; `{}` is an empty record, distinct from `()`. The limit is 255
+fields. Type aliases do not create a new identity, and records are not tuples.
+Field order does not affect the type or pattern, but a literal evaluates each
+field expression exactly once, in written order. Record equality requires
+that all field types admit equality. The formatter preserves comment-bearing
+record literals, patterns and types verbatim.
+
+Projection associates left and binds tighter than application:
+`f r.child.name` means `f (r.child.name)`. In `S3.default_bucket.name`, the
+first lowercase segment ends the qualified value path; `.name` projects from
+that value. `(f x).name` projects from the return value. The receiver's full
+shape must be known at projection; annotate the receiver if it is not. Dot
+access does not open opaque or datatype-wrapped values. Records have no
+partial patterns, row polymorphism, punning or update syntax.
+
 ## First specification outline
 
 The first complete version should cover:

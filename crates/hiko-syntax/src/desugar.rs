@@ -179,6 +179,7 @@ fn pat_value_names(pat: &Pat, out: &mut Vec<Symbol>) {
         PatKind::Tuple(items) | PatKind::List(items) => {
             items.iter().for_each(|item| pat_value_names(item, out));
         }
+        PatKind::Record(fields) => fields.iter().for_each(|f| pat_value_names(&f.value, out)),
         PatKind::Constructor(_, Some(payload)) => pat_value_names(payload, out),
         PatKind::Cons(head, tail) => {
             pat_value_names(head, out);
@@ -614,6 +615,17 @@ fn rename_expr(expr: Expr, scope: &ModuleScope, local_values: &HashSet<Symbol>) 
         ExprKind::Constructor(sym) => {
             ExprKind::Constructor(*scope.constructors.get(&sym).unwrap_or(&sym))
         }
+        ExprKind::Record(fields) => ExprKind::Record(
+            fields
+                .into_iter()
+                .map(|f| f.map(|e| rename_expr(e, scope, local_values)))
+                .collect(),
+        ),
+        ExprKind::Project(e, label, label_span) => ExprKind::Project(
+            Box::new(rename_expr(*e, scope, local_values)),
+            label,
+            label_span,
+        ),
         ExprKind::Tuple(elems) => ExprKind::Tuple(
             elems
                 .into_iter()
@@ -738,6 +750,12 @@ fn rename_pat(pat: Pat, scope: &ModuleScope, export_names: bool) -> Pat {
         } else {
             sym
         }),
+        PatKind::Record(fields) => PatKind::Record(
+            fields
+                .into_iter()
+                .map(|f| f.map(|p| rename_pat(p, scope, export_names)))
+                .collect(),
+        ),
         PatKind::Tuple(pats) => PatKind::Tuple(
             pats.into_iter()
                 .map(|pat| rename_pat(pat, scope, export_names))
@@ -789,6 +807,12 @@ fn rename_type_expr(ty: TypeExpr, scope: &ModuleScope) -> TypeExpr {
             Box::new(rename_type_expr(*lhs, scope)),
             Box::new(rename_type_expr(*rhs, scope)),
         ),
+        TypeExprKind::Record(fields) => TypeExprKind::Record(
+            fields
+                .into_iter()
+                .map(|f| f.map(|t| rename_type_expr(t, scope)))
+                .collect(),
+        ),
         TypeExprKind::Tuple(elems) => TypeExprKind::Tuple(
             elems
                 .into_iter()
@@ -821,6 +845,9 @@ fn collect_pat_bound_names(pat: &Pat, out: &mut HashSet<Symbol>) {
         PatKind::Var(sym) => {
             out.insert(*sym);
         }
+        PatKind::Record(fields) => fields
+            .iter()
+            .for_each(|f| collect_pat_bound_names(&f.value, out)),
         PatKind::Tuple(pats) | PatKind::List(pats) => {
             for pat in pats {
                 collect_pat_bound_names(pat, out);
@@ -917,6 +944,14 @@ fn remap_signature_type_expr(
                 mode,
                 type_specs,
             )),
+        ),
+        TypeExprKind::Record(fields) => TypeExprKind::Record(
+            fields
+                .into_iter()
+                .map(|f| {
+                    f.map(|t| remap_signature_type_expr(t, module_path, interner, mode, type_specs))
+                })
+                .collect(),
         ),
         TypeExprKind::Tuple(elems) => TypeExprKind::Tuple(
             elems
@@ -1029,6 +1064,15 @@ fn desugar_expr(expr: Expr, interner: &mut StringInterner) -> Expr {
                 .map(|(pat, body)| (desugar_pat(pat), desugar_expr(body, interner)))
                 .collect(),
         ),
+        ExprKind::Record(fields) => ExprKind::Record(
+            fields
+                .into_iter()
+                .map(|f| f.map(|e| desugar_expr(e, interner)))
+                .collect(),
+        ),
+        ExprKind::Project(e, label, label_span) => {
+            ExprKind::Project(Box::new(desugar_expr(*e, interner)), label, label_span)
+        }
         ExprKind::Tuple(elems) => ExprKind::Tuple(
             elems
                 .into_iter()
@@ -1085,6 +1129,9 @@ fn desugar_pat(pat: Pat) -> Pat {
                 };
             }
             return result;
+        }
+        PatKind::Record(fields) => {
+            PatKind::Record(fields.into_iter().map(|f| f.map(desugar_pat)).collect())
         }
         PatKind::Tuple(pats) => PatKind::Tuple(pats.into_iter().map(desugar_pat).collect()),
         PatKind::Constructor(name, payload) => {

@@ -1637,6 +1637,16 @@ mod tests {
     }
 
     #[test]
+    fn test_template_in_reordered_record() {
+        let vm = run(r#"val name = "world"
+            val r = {text = $"{{{name}}}", (* between fields *) flag = true}
+            val text = r.text
+            val flag = r.flag"#);
+        assert_eq!(global_str(&vm, "text"), "{world}");
+        assert!(global_bool(&vm, "flag"));
+    }
+
+    #[test]
     fn test_string_equality() {
         let vm = run(r#"val a = "hello" = "hello" val b = "hello" = "world""#);
         assert!(global_bool(&vm, "a"));

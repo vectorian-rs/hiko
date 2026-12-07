@@ -3,7 +3,7 @@
 //! wildcard row covers the query; a wildcard in only one column does not.
 
 use crate::infer::TypeError;
-use hiko_syntax::ast::{Pat, PatKind};
+use hiko_syntax::ast::{Pat, PatKind, RecordField, record_order};
 use hiko_syntax::intern::StringInterner;
 use std::collections::{HashMap, HashSet};
 
@@ -112,6 +112,19 @@ pub struct CheckResult {
     pub redundant_clauses: Vec<usize>,
 }
 
+/// Charge visits, copied label bytes and sort work before forming a layout.
+pub(crate) fn record_sort_work<T>(fields: &[RecordField<T>], interner: &StringInterner) -> usize {
+    let bytes = fields
+        .iter()
+        .map(|f| interner.resolve(f.label).len())
+        .max()
+        .unwrap_or(0);
+    fields
+        .len()
+        .saturating_mul(1 + bytes)
+        .saturating_mul(1 + fields.len().checked_ilog2().unwrap_or(0) as usize)
+}
+
 fn pay(charge: Charge<'_>, count: usize) -> Checked<()> {
     for _ in 0..count {
         charge()?;
@@ -188,6 +201,14 @@ fn simplify_pat(
                 vec![]
             };
             SPat::Con(Constructor::Adt(canonical.to_string(), tag), sub)
+        }
+        PatKind::Record(fields) => {
+            pay(charge, record_sort_work(fields, interner))?;
+            let sub = record_order(fields, interner)
+                .into_iter()
+                .map(|index| simplify_pat(&fields[index].value, tags, aliases, interner, charge))
+                .collect::<Checked<_>>()?;
+            SPat::Con(Constructor::Tuple(fields.len()), sub)
         }
         PatKind::Tuple(pats) => {
             pay(charge, pats.len())?;

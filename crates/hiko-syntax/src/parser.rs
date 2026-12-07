@@ -2,6 +2,7 @@ use crate::ast::*;
 use crate::intern::{StringInterner, Symbol};
 use crate::span::Span;
 use crate::token::{Template, TemplatePart, Token, TokenKind};
+use std::collections::HashSet;
 
 const IMPORT_POSITION: &str =
     "import must come before the first declaration; move it to the top of the file";
@@ -311,6 +312,7 @@ impl Parser {
                 | TokenKind::Not
                 | TokenKind::LParen
                 | TokenKind::LBracket
+                | TokenKind::LBrace
         )
     }
 
@@ -321,6 +323,13 @@ impl Parser {
     }
 
     fn parse_qualified_symbol(&mut self) -> Result<(Symbol, bool, Span), ParseError> {
+        self.parse_qualified_name(false)
+    }
+
+    fn parse_qualified_name(
+        &mut self,
+        stop_at_value: bool,
+    ) -> Result<(Symbol, bool, Span), ParseError> {
         let start = self.span();
         let mut parts = Vec::new();
 
@@ -331,6 +340,10 @@ impl Parser {
 
         while self.eat(&TokenKind::Dot).is_some() {
             match self.peek() {
+                TokenKind::Ident(_) if stop_at_value => {
+                    parts.push(self.take_symbol());
+                    break;
+                }
                 TokenKind::UpperIdent(_) | TokenKind::Ident(_) => parts.push(self.take_symbol()),
                 _ => return Err(self.err("expected name after '.'")),
             }
@@ -366,6 +379,7 @@ impl Parser {
                 | TokenKind::UpperIdent(_)
                 | TokenKind::LParen
                 | TokenKind::LBracket
+                | TokenKind::LBrace
                 | TokenKind::Tilde
         )
     }
@@ -942,7 +956,7 @@ impl Parser {
 
     fn parse_app(&mut self) -> Result<Expr, ParseError> {
         let mut chain = self.begin_chain(true);
-        let mut lhs = self.parse_atom_expr()?;
+        let mut lhs = self.parse_postfix_expr()?;
         self.end_operand(&mut chain);
         while !self.closed && self.can_start_app_arg() {
             self.chain_link(&mut chain)?;
@@ -963,7 +977,7 @@ impl Parser {
         let start = self.span();
         if matches!(self.peek(), TokenKind::Tilde) {
             self.advance();
-            let operand = self.parse_atom_expr()?;
+            let operand = self.parse_postfix_expr()?;
             let span = start.merge(operand.span);
             return Ok(Expr {
                 kind: ExprKind::UnaryNeg(Box::new(operand)),
@@ -972,14 +986,106 @@ impl Parser {
         }
         if matches!(self.peek(), TokenKind::Not) {
             self.advance();
-            let operand = self.parse_atom_expr()?;
+            let operand = self.parse_postfix_expr()?;
             let span = start.merge(operand.span);
             return Ok(Expr {
                 kind: ExprKind::Not(Box::new(operand)),
                 span,
             });
         }
-        self.parse_atom_expr()
+        self.parse_postfix_expr()
+    }
+
+    fn parse_postfix_expr(&mut self) -> Result<Expr, ParseError> {
+        // These forms consume a trailing expression, so a dot is part of
+        // that tail unless the whole form is parenthesized.
+        match self.peek() {
+            TokenKind::If => return self.parse_open_ended(Self::parse_if_expr),
+            TokenKind::Case => return self.parse_open_ended(Self::parse_case_expr),
+            TokenKind::Fn => return self.parse_open_ended(Self::parse_fn_expr),
+            TokenKind::Handle => return self.parse_open_ended(Self::parse_handle_expr),
+            _ => {}
+        }
+        let chain = self.begin_chain(true);
+        let expr = match self.peek() {
+            TokenKind::Let => self.parse_let_expr()?,
+            TokenKind::LBrace => {
+                let (fields, span) = self.parse_record(TokenKind::Eq, "=", Self::parse_expr)?;
+                Expr {
+                    kind: ExprKind::Record(fields),
+                    span,
+                }
+            }
+            _ => self.parse_atom_expr()?,
+        };
+        self.parse_projection_chain(expr, chain)
+    }
+
+    fn parse_projection_chain(
+        &mut self,
+        mut expr: Expr,
+        mut chain: Chain,
+    ) -> Result<Expr, ParseError> {
+        self.end_operand(&mut chain);
+        while !self.closed && self.eat(&TokenKind::Dot).is_some() {
+            self.chain_link(&mut chain)?;
+            let (field, label_span) = self.parse_record_label()?;
+            let span = expr.span.merge(label_span);
+            expr = Expr {
+                kind: ExprKind::Project(Box::new(expr), field, label_span),
+                span,
+            };
+        }
+        self.end_chain(chain)?;
+        Ok(expr)
+    }
+
+    fn parse_record_label(&mut self) -> Result<(Symbol, Span), ParseError> {
+        if matches!(self.peek(), TokenKind::Ident(name) if name.as_bytes()[0].is_ascii_lowercase())
+        {
+            self.expect_ident()
+        } else {
+            Err(self.err("expected lowercase record label"))
+        }
+    }
+
+    fn parse_record<T>(
+        &mut self,
+        separator: TokenKind,
+        spelling: &str,
+        parse: fn(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<(Vec<RecordField<T>>, Span), ParseError> {
+        let start = self.expect(&TokenKind::LBrace, "{")?;
+        let mut fields = Vec::new();
+        let mut seen = HashSet::new();
+        if !matches!(self.peek(), TokenKind::RBrace) {
+            loop {
+                if fields.len() == MAX_RECORD_FIELDS {
+                    return Err(self.err("record has more than 255 fields"));
+                }
+                let (label, label_span) = self.parse_record_label()?;
+                if !seen.insert(label) {
+                    return Err(ParseError {
+                        message: format!(
+                            "duplicate record field '{}'",
+                            self.interner.resolve(label)
+                        ),
+                        span: label_span,
+                    });
+                }
+                self.expect(&separator, spelling)?;
+                fields.push(RecordField {
+                    label,
+                    label_span,
+                    value: parse(self)?,
+                });
+                if self.eat(&TokenKind::Comma).is_none() {
+                    break;
+                }
+            }
+        }
+        let end = self.expect(&TokenKind::RBrace, "}")?;
+        Ok((fields, start.merge(end)))
     }
 
     /// Lower a template's parts to string literals and `^`. One hole alone
@@ -1091,7 +1197,7 @@ impl Parser {
             }
             TokenKind::UpperIdent(_) => {
                 if self.can_start_qualified_path() {
-                    let (name, is_constructor, span) = self.parse_qualified_symbol()?;
+                    let (name, is_constructor, span) = self.parse_qualified_name(true)?;
                     Ok(Expr {
                         kind: if is_constructor {
                             ExprKind::Constructor(name)
@@ -1157,11 +1263,6 @@ impl Parser {
                     span,
                 })
             }
-            TokenKind::If => self.parse_open_ended(Self::parse_if_expr),
-            TokenKind::Let => self.parse_let_expr(),
-            TokenKind::Case => self.parse_open_ended(Self::parse_case_expr),
-            TokenKind::Fn => self.parse_open_ended(Self::parse_fn_expr),
-            TokenKind::Handle => self.parse_open_ended(Self::parse_handle_expr),
             TokenKind::Perform => self.parse_perform_expr(),
             TokenKind::Resume => self.parse_resume_expr(),
             _ => Err(self.err("expected expression")),
@@ -1226,7 +1327,7 @@ impl Parser {
         let start = self.span();
         self.advance(); // consume `perform`
         let (name, _) = self.expect_upper_ident()?;
-        let arg = self.parse_atom_expr()?;
+        let arg = self.parse_postfix_expr()?;
         let span = start.merge(arg.span);
         Ok(Expr {
             kind: ExprKind::Perform(name, Box::new(arg)),
@@ -1237,8 +1338,8 @@ impl Parser {
     fn parse_resume_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.span();
         self.advance(); // consume `resume`
-        let cont = self.parse_atom_expr()?;
-        let arg = self.parse_atom_expr()?;
+        let cont = self.parse_postfix_expr()?;
+        let arg = self.parse_postfix_expr()?;
         let span = start.merge(arg.span);
         Ok(Expr {
             kind: ExprKind::Resume(Box::new(cont), Box::new(arg)),
@@ -1592,6 +1693,13 @@ impl Parser {
                     span,
                 })
             }
+            TokenKind::LBrace => {
+                let (fields, span) = self.parse_record(TokenKind::Eq, "=", Self::parse_pat)?;
+                Ok(Pat {
+                    kind: PatKind::Record(fields),
+                    span,
+                })
+            }
             _ => Err(self.err("expected pattern")),
         }
     }
@@ -1731,6 +1839,14 @@ impl Parser {
                     })
                 }
             }
+            TokenKind::LBrace => {
+                let (fields, span) =
+                    self.parse_record(TokenKind::Colon, ":", Self::parse_type_expr)?;
+                Ok(TypeExpr {
+                    kind: TypeExprKind::Record(fields),
+                    span,
+                })
+            }
             _ => Err(self.err("expected type")),
         }
     }
@@ -1834,6 +1950,10 @@ fn check_expr_nesting(expr: &Expr, depth: u32) -> Result<(), ParseError> {
         ExprKind::Tuple(elems) | ExprKind::List(elems) => elems
             .iter()
             .try_for_each(|elem| check_expr_nesting(elem, inner)),
+        ExprKind::Record(fields) => fields
+            .iter()
+            .try_for_each(|f| check_expr_nesting(&f.value, inner)),
+        ExprKind::Project(e, _, _) => check_expr_nesting(e, inner),
         ExprKind::Cons(lhs, rhs)
         | ExprKind::BinOp(_, lhs, rhs)
         | ExprKind::App(lhs, rhs)
@@ -1904,6 +2024,9 @@ fn check_pat_nesting(pat: &Pat, depth: u32) -> Result<(), ParseError> {
         PatKind::Tuple(pats) => pats
             .iter()
             .try_for_each(|pat| check_pat_nesting(pat, inner)),
+        PatKind::Record(fields) => fields
+            .iter()
+            .try_for_each(|f| check_pat_nesting(&f.value, inner)),
         // Desugared to `p1 :: (p2 :: ... :: [])`: element i sits i levels deeper.
         PatKind::List(pats) => (inner..)
             .zip(pats)
@@ -1933,6 +2056,9 @@ fn check_type_nesting(ty: &TypeExpr, depth: u32) -> Result<(), ParseError> {
             check_type_nesting(lhs, inner)?;
             check_type_nesting(rhs, inner)
         }
+        TypeExprKind::Record(fields) => fields
+            .iter()
+            .try_for_each(|f| check_type_nesting(&f.value, inner)),
         TypeExprKind::Paren(inner_ty) => check_type_nesting(inner_ty, inner),
     }
 }
@@ -1941,6 +2067,102 @@ fn check_type_nesting(ty: &TypeExpr, depth: u32) -> Result<(), ParseError> {
 mod tests {
     use super::*;
     use crate::lexer::Lexer;
+
+    #[test]
+    fn record_projection_precedence() {
+        let p = parse("val x = f S3.default_bucket.name\nval y = (f x).name\nval z = g a.b.c");
+        let value = |i: usize| match &p.decls[i].kind {
+            DeclKind::Val(_, expr) => expr,
+            other => panic!("unexpected declaration {other:?}"),
+        };
+        let ExprKind::App(_, arg) = &value(0).kind else {
+            panic!("expected application")
+        };
+        let ExprKind::Project(base, label, _) = &arg.kind else {
+            panic!("expected projected argument")
+        };
+        assert_eq!(p.interner.resolve(*label), "name");
+        assert!(
+            matches!(base.kind, ExprKind::Var(root) if p.interner.resolve(root) == "S3.default_bucket")
+        );
+        assert!(
+            matches!(&value(1).kind, ExprKind::Project(base, _, _) if matches!(base.kind, ExprKind::Paren(_)))
+        );
+        assert!(
+            matches!(&value(2).kind, ExprKind::App(_, arg) if matches!(&arg.kind,
+            ExprKind::Project(base, _, _) if matches!(base.kind, ExprKind::Project(..))))
+        );
+    }
+
+    #[test]
+    fn let_projections_are_postfix_operands() {
+        let program = parse(
+            "effect E of int\n\
+             val a = perform E let val r = {x = 1} in r end.x\n\
+             val b = f not let val r = {x = true} in r end.x\n\
+             val c = resume let val r = {k = cont} in r end.k let val r = {x = 1} in r end.x",
+        );
+        let value = |i: usize| match &program.decls[i].kind {
+            DeclKind::Val(_, expr) => &expr.kind,
+            other => panic!("expected value declaration: {other:?}"),
+        };
+        let projected_let = |expr: &Expr| matches!(&expr.kind, ExprKind::Project(receiver, ..) if matches!(receiver.kind, ExprKind::Let(..)));
+        assert!(matches!(value(1), ExprKind::Perform(_, arg) if projected_let(arg)));
+        assert!(matches!(value(2), ExprKind::App(_, arg)
+            if matches!(&arg.kind, ExprKind::Not(inner) if projected_let(inner))));
+        assert!(matches!(value(3), ExprKind::Resume(cont, arg)
+            if projected_let(cont) && projected_let(arg)));
+    }
+
+    #[test]
+    fn records_reject_duplicates_invalid_labels_and_excess_width() {
+        for input in [
+            "val x = {name = 1, name = 2}",
+            "fun f {name = _, name = _} = 1",
+            "type T = {name : int, name : int}",
+        ] {
+            let error = Parser::new(Lexer::new(input, 0).tokenize().unwrap())
+                .parse_program()
+                .unwrap_err();
+            assert!(error.message.contains("duplicate record field"));
+            assert_eq!(error.span.start as usize, input.rfind("name").unwrap());
+        }
+        for input in [
+            "val x = {Name = 1}",
+            "val x = {_name = 1}",
+            "val x = {true = 1}",
+            "val x = {name = 1,}",
+            "val x = {name}",
+            "val x = r.Name",
+        ] {
+            assert!(
+                Parser::new(Lexer::new(input, 0).tokenize().unwrap())
+                    .parse_program()
+                    .is_err(),
+                "{input}"
+            );
+        }
+        for (prefix, separator, value, suffix) in [
+            ("val r = ", " = ", "0", ""),
+            ("fun f ", " = ", "_", " = 0"),
+            ("type T = ", " : ", "int", ""),
+        ] {
+            let input = |n: usize| {
+                let fields = (0..n)
+                    .map(|i| format!("f{i}{separator}{value}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{prefix}{{{fields}}}{suffix}")
+            };
+            parse(&input(255));
+            let bad = input(256);
+            let error = Parser::new(Lexer::new(&bad, 0).tokenize().unwrap())
+                .parse_program()
+                .unwrap_err();
+            assert_eq!(error.message, "record has more than 255 fields");
+            assert_eq!(error.span.start as usize, bad.find("f255").unwrap());
+        }
+    }
 
     fn parse(input: &str) -> Program {
         let mut lexer = Lexer::new(input, 0);
