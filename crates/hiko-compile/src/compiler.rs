@@ -4234,6 +4234,7 @@ impl Compiler {
             ExprKind::Not(_) => {
                 unreachable!("desugared to if-then-else")
             }
+            ExprKind::Template { .. } => unreachable!("desugared to its lowered form"),
 
             ExprKind::App(func, arg) if self.is_self_call(func) => {
                 // A local recursive function calling itself: same function,

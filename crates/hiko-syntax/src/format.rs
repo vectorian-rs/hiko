@@ -334,6 +334,23 @@ mod tests {
     }
 
     #[test]
+    fn keeps_templates_as_written() {
+        let source = r#"val s=f $"\x7B{x}}} (* text *)"
+(* real *)
+val raw={text = $"{{{name}}} (* text *)", (* stays here *) flag = true}
+val outside=$"}}"
+"#;
+        let expected = r#"val s = f $"\x7B{x}}} (* text *)"
+(* real *)
+val raw = {text = $"{{{name}}} (* text *)", (* stays here *) flag = true}
+
+val outside = $"}}"
+"#;
+        assert_eq!(fmt(source), expected);
+        assert_eq!(fmt(expected), expected);
+    }
+
+    #[test]
     fn rejects_expression_level_comments() {
         let source = "fun f x =\n  case x of\n      [] => 0\n    | y :: ys => (* branch *) y\n";
         let err = format_source(source, 0).expect_err("expression comment should be rejected");

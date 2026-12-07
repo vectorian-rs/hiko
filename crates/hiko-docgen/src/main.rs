@@ -31,6 +31,8 @@ const DOCGEN_CSS: &str = r#":root {
   --tok-comment: #8f806f;
   --tok-string: #26665a;
   --tok-string-special: #4a5ec9;
+  --tok-string-escape: #4a5ec9;
+  --tok-punctuation-special: #7a331b;
   --tok-number: #8e5b00;
   --tok-number-float: #8e5b00;
   --tok-constant-builtin-boolean: #4b3fb5;
@@ -169,6 +171,8 @@ a:hover {
 .tok-comment { color: var(--tok-comment); font-style: italic; }
 .tok-string { color: var(--tok-string); }
 .tok-string-special { color: var(--tok-string-special); }
+.tok-string-escape { color: var(--tok-string-escape); }
+.tok-punctuation-special { color: var(--tok-punctuation-special); }
 .tok-number { color: var(--tok-number); }
 .tok-number-float { color: var(--tok-number-float); }
 .tok-constant-builtin-boolean { color: var(--tok-constant-builtin-boolean); font-weight: 700; }
@@ -189,6 +193,8 @@ const NARRATIVE_DOC_CSS_PATCH: &str = r#"
     .tok-comment { color: #8f806f; font-style: italic; }
     .tok-string { color: #26665a; }
     .tok-string-special { color: #4a5ec9; }
+    .tok-string-escape { color: #4a5ec9; }
+    .tok-punctuation-special { color: #7a331b; }
     .tok-number { color: #8e5b00; }
     .tok-number-float { color: #8e5b00; }
     .tok-constant-builtin-boolean { color: #4b3fb5; font-weight: 700; }
@@ -807,15 +813,17 @@ fn rewrite_narrative_doc_page(module: &ModuleInfo) -> Result<(), DynError> {
 }
 
 fn ensure_narrative_doc_css_patch(html: &str) -> String {
-    if html.contains(NARRATIVE_DOC_PATCH_MARKER) {
-        return html.to_owned();
+    let patched = format!("{NARRATIVE_DOC_CSS_PATCH}\n  </style>");
+    // An earlier patch runs from its marker line to `</style>`. Replace it so
+    // new token rules reach pages that already have one.
+    if let Some(marker) = html.find(NARRATIVE_DOC_PATCH_MARKER) {
+        let start = html[..marker].rfind('\n').unwrap_or(marker);
+        if let Some(end) = html[start..].find("</style>") {
+            let end = start + end + "</style>".len();
+            return format!("{}{patched}{}", &html[..start], &html[end..]);
+        }
     }
-
-    html.replacen(
-        "</style>",
-        &format!("{NARRATIVE_DOC_CSS_PATCH}\n  </style>"),
-        1,
-    )
+    html.replacen("</style>", &patched, 1)
 }
 
 fn highlight_html_code_blocks(html: &str) -> Result<String, DynError> {
@@ -1002,10 +1010,24 @@ fn path_parts(path: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        NARRATIVE_DOC_PATCH_MARKER, decode_html_entities, ensure_narrative_doc_css_patch,
+        DOCGEN_CSS, HIGHLIGHTS_QUERY, LANGUAGE, NARRATIVE_DOC_CSS_PATCH,
+        NARRATIVE_DOC_PATCH_MARKER, Query, decode_html_entities, ensure_narrative_doc_css_patch,
         escape_html, extract_exports, highlight_html_code_blocks, highlight_source,
         strip_span_tags, trim_hash,
     };
+
+    #[test]
+    fn every_highlight_capture_has_a_css_rule() {
+        let query = Query::new(&LANGUAGE.into(), HIGHLIGHTS_QUERY).unwrap();
+        for name in query.capture_names() {
+            let rule = format!(".tok-{} {{", name.replace('.', "-"));
+            assert!(DOCGEN_CSS.contains(&rule), "DOCGEN_CSS lacks {rule}");
+            assert!(
+                NARRATIVE_DOC_CSS_PATCH.contains(&rule),
+                "NARRATIVE_DOC_CSS_PATCH lacks {rule}"
+            );
+        }
+    }
 
     #[test]
     fn trim_hash_shortens_for_display() {
@@ -1121,6 +1143,16 @@ end
         let twice = ensure_narrative_doc_css_patch(&once);
         assert_eq!(once, twice);
         assert!(once.contains(NARRATIVE_DOC_PATCH_MARKER));
+    }
+
+    #[test]
+    fn narrative_doc_patch_replaces_an_older_copy() {
+        let old = "<style>body {}\n  \n    /* hiko-docgen narrative patch */\n    .tok-old { color: red; }\n\n  </style>\n<p>x</p>";
+        let html = ensure_narrative_doc_css_patch(old);
+        assert!(!html.contains(".tok-old"), "{html}");
+        assert_eq!(html.matches(NARRATIVE_DOC_PATCH_MARKER).count(), 1);
+        assert!(html.contains(".tok-string-escape {"), "{html}");
+        assert!(html.ends_with("  </style>\n<p>x</p>"), "{html}");
     }
 
     #[test]

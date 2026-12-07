@@ -37,6 +37,18 @@ fn rt_val_string() {
 }
 
 #[test]
+fn rt_template_keeps_source_text() {
+    for src in [
+        r#"val s = $"""#,
+        r#"val s = $"{staging}/hour={hh}""#,
+        r#"val s = $"\x7B{x}\n{{lit}} (* text *)  \"q\"""#,
+        r#"val s = f $"{x}" $"b" ^ $"{y}""#,
+    ] {
+        assert_eq!(roundtrip(src).trim_end(), src);
+    }
+}
+
+#[test]
 fn rt_val_unit() {
     assert_roundtrip("val u = ()");
 }

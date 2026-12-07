@@ -302,6 +302,15 @@ fn mangle_symbol(
     interner.intern(&qualified)
 }
 
+/// The member's own name in a `mangle_symbol` result: `S.T.x` and `S.$x`
+/// are both `x`.
+pub fn member_name(mangled: &str) -> &str {
+    mangled
+        .rsplit_once('.')
+        .map_or(mangled, |(_, own)| own)
+        .trim_start_matches('$')
+}
+
 fn signature_assertions(
     signature: &SignatureDecl,
     scope: &ModuleScope,
@@ -610,6 +619,7 @@ fn rename_fun_binding(
 fn rename_expr(expr: Expr, scope: &ModuleScope, local_values: &HashSet<Symbol>) -> Expr {
     let span = expr.span;
     let kind = match expr.kind {
+        ExprKind::Template { lowered, .. } => return rename_expr(*lowered, scope, local_values),
         ExprKind::Var(sym) => ExprKind::Var(rename_value_symbol(sym, scope, local_values)),
         ExprKind::Constructor(sym) => {
             ExprKind::Constructor(*scope.constructors.get(&sym).unwrap_or(&sym))
@@ -992,6 +1002,7 @@ fn desugar_expr(expr: Expr, interner: &mut StringInterner) -> Expr {
     let span = expr.span;
     let kind = match expr.kind {
         ExprKind::Paren(e) => return desugar_expr(*e, interner),
+        ExprKind::Template { lowered, .. } => return desugar_expr(*lowered, interner),
         // List literals stay flat: as nested `Cons` cells, a long literal
         // would drive every later recursive pass one frame deeper per element.
         ExprKind::List(elems) => ExprKind::List(

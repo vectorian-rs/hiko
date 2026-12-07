@@ -94,4 +94,60 @@ mod tests {
             "parser produced syntax errors"
         );
     }
+
+    #[test]
+    fn templates_and_records_parse_together() {
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        let tree = parser
+            .parse(
+                r#"val r = {text = $"{{{name}}} (* text *)", (* field comment *) flag = true}
+val text = r.text"#,
+                None,
+            )
+            .unwrap();
+        let root = tree.root_node();
+        let sexp = root.to_sexp();
+        assert!(!root.has_error(), "{sexp}");
+        assert!(sexp.contains("(record_expression"), "{sexp}");
+        assert!(sexp.contains("(template "), "{sexp}");
+        assert!(sexp.contains("(field_projection "), "{sexp}");
+        assert_eq!(sexp.matches("(comment)").count(), 1, "{sexp}");
+    }
+
+    /// Tree-sitter and the compiler lexer give each template the same verdict.
+    #[test]
+    fn templates_match_the_compiler_lexer() {
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        for (template, valid) in [
+            (r#"$"""#, true),
+            (r#"$"{staging}/hour={hh}""#, true),
+            (r#"$"a (* b  {x_1}\x7B{{c}}\n\"q\"""#, true),
+            (r#"$"{iffy}""#, true),
+            (r#"$"{ x }""#, false),
+            (r#"$"{(* c *)x}""#, false),
+            (r#"$"{if}""#, false),
+            (r#"$"{}""#, false),
+            (r#"$"{""#, false),
+            (r#"$"}""#, false),
+            (r#"$"{X}""#, false),
+            (r#"$"{_x}""#, false),
+            (r#"$"{1x}""#, false),
+            (r#"$"{x y}""#, false),
+            (r#"$"{x}}""#, false),
+            (r#"$"{A.x}""#, false),
+            (r#"$"\q""#, false),
+            (r#"$"abc"#, false),
+            (r#"$"{x"#, false),
+            (r#"$ "x""#, false),
+        ] {
+            let source = format!("val s = f {template}");
+            let lexes = hiko_syntax::lexer::Lexer::new(&source, 0)
+                .tokenize()
+                .is_ok();
+            let parses = !parser.parse(&source, None).unwrap().root_node().has_error();
+            assert_eq!((lexes, parses), (valid, valid), "{source}");
+        }
+    }
 }

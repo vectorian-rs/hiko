@@ -1640,11 +1640,13 @@ impl InferCtx {
 
     /// Reject a user type name that is already declared or that names a
     /// primitive. Primitives are `Type::Con` values, so a datatype named
-    /// `Int` would otherwise be the same type as `int`.
+    /// `Int` would otherwise be the same type as `int`. Structure members
+    /// arrive mangled (`S.t`, `S.$t`); their own name is checked.
     fn check_new_type_name(&self, name: &str, span: Span) -> Result<(), TypeError> {
-        if Type::primitive(name).is_some() || Type::primitive_surface_name(name).is_some() {
+        let own = hiko_syntax::desugar::member_name(name);
+        if Type::primitive(own).is_some() || Type::primitive_surface_name(own).is_some() {
             return Err(self.err(
-                &format!("type name '{name}' is reserved for a primitive type"),
+                &format!("type name '{own}' is reserved for a primitive type"),
                 span,
             ));
         }
@@ -2070,6 +2072,7 @@ impl InferCtx {
             ExprKind::Not(_) => {
                 unreachable!("desugared to if-then-else")
             }
+            ExprKind::Template { .. } => unreachable!("desugared to its lowered form"),
 
             ExprKind::App(func, arg) => {
                 let func_ty = self.infer_expr(func)?;

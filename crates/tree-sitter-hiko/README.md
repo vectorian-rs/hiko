@@ -32,6 +32,8 @@ published `Std` package and its effectful filesystem wrapper:
 - `signature` and `structure`
 - `effect`, `perform`, `handle`, and `resume`
 - the `|>` pipeline operator in expressions
+- closed records, record patterns and `.label` projection
+- `$"..."` string templates with named holes
 - core expressions, patterns, and type expressions used by the current `Std`
   modules
 

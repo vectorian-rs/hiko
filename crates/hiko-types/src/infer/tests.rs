@@ -83,12 +83,56 @@ fn infer(input: &str) -> InferCtx {
     ctx
 }
 
-fn infer_err(input: &str) -> String {
+fn infer_error(input: &str) -> TypeError {
     let tokens = Lexer::new(input, 0).tokenize().expect("lex error");
     let program = Parser::new(tokens).parse_program().expect("parse error");
     let program = hiko_syntax::desugar::desugar_program(program);
     let mut ctx = trusted_ctx(program.interner.clone());
-    ctx.infer_program(&program).unwrap_err().message
+    ctx.infer_program(&program).unwrap_err()
+}
+
+fn infer_err(input: &str) -> String {
+    infer_error(input).message
+}
+
+#[test]
+fn test_template_holes_are_plain_string_references() {
+    let ctx = infer(
+        r#"val staging = "s" val hh = "07"
+               val path = $"{staging}/hour={hh}"
+               fun f staging = $"{staging}""#,
+    );
+    assert_eq!(type_of(&ctx, "path"), "string");
+    assert_eq!(type_of(&ctx, "f"), "string -> string");
+}
+
+#[test]
+fn test_template_use_errors_point_at_the_template() {
+    for src in [
+        r#"val x = "s" val b = if $"{x}" then 1 else 2"#,
+        r#"val x = "s" val b = if $"a{x}" then 1 else 2"#,
+        r#"val b = if $"a" then 1 else 2"#,
+    ] {
+        let err = infer_error(src);
+        let start = src.find("$\"").unwrap() as u32;
+        let end = src.find(" then").unwrap() as u32;
+        assert_eq!((err.span.start, err.span.end), (start, end), "{src}");
+    }
+}
+
+#[test]
+fn test_template_errors_point_at_the_hole() {
+    for (src, message) in [
+        (r#"val x = 1 val s = $"{x}""#, "type mismatch"),
+        (r#"val x = 1 val s = $"a{x}b""#, "type mismatch"),
+        (r#"val x = 1 val s = $"\n\x41{x}""#, "type mismatch"),
+        (r#"val s = $"a{x}""#, "unbound variable: x"),
+    ] {
+        let err = infer_error(src);
+        assert!(err.message.contains(message), "{src}: {}", err.message);
+        let hole = src.find("{x}").unwrap() as u32 + 1;
+        assert_eq!((err.span.start, err.span.end), (hole, hole + 1), "{src}");
+    }
 }
 
 #[test]
@@ -121,11 +165,7 @@ fn record_mismatches_point_to_available_field_syntax() {
             "true",
         ),
     ] {
-        let tokens = Lexer::new(input, 0).tokenize().unwrap();
-        let program = Parser::new(tokens).parse_program().unwrap();
-        let program = hiko_syntax::desugar::desugar_program(program);
-        let mut ctx = trusted_ctx(program.interner.clone());
-        let error = ctx.infer_program(&program).unwrap_err();
+        let error = infer_error(input);
         assert!(error.message.contains(message), "{input}: {error:?}");
         assert_eq!(
             &input[error.span.start as usize..error.span.end as usize],
@@ -1257,6 +1297,15 @@ fn test_datatype_cannot_reuse_primitive_name() {
     assert!(msg.contains("reserved for a primitive"), "got: {msg}");
     let msg = infer_err("type String = int");
     assert!(msg.contains("reserved for a primitive"), "got: {msg}");
+    // Inside a structure too, where `$"{x}"` relies on `string`.
+    for src in [
+        r#"structure S = struct type string = int val x = 1 val s = $"{x}" end"#,
+        "structure S = struct datatype Int = A end",
+        "signature T = sig type string end structure S :> T = struct type string = int end",
+    ] {
+        let msg = infer_err(src);
+        assert!(msg.contains("reserved for a primitive"), "{src}: {msg}");
+    }
 }
 
 // ── val rec polymorphism ─────────────────────────────────────────

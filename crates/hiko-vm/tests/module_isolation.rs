@@ -87,6 +87,20 @@ fn renamed_structure_exposures_preserve_values_constructors_and_cached_identity(
 }
 
 #[test]
+fn template_holes_resolve_imported_names_and_members() {
+    let modules = [(
+        "Acme.Names",
+        r#"structure Names = struct val host = "example.com" fun url path = $"https://{host}/{path}" end"#,
+    )];
+    let vm = run(
+        r#"import Acme.Names (host, url)
+val same = $"https://{host}/a" = url "a""#,
+        &modules,
+    );
+    assert!(matches!(vm.get_global("same"), Some(Value::Bool(true))));
+}
+
+#[test]
 fn private_effect_names_are_not_exported_to_embedders() {
     let modules = [
         (

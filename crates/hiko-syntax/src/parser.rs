@@ -1,7 +1,7 @@
 use crate::ast::*;
 use crate::intern::{StringInterner, Symbol};
 use crate::span::Span;
-use crate::token::{Token, TokenKind};
+use crate::token::{Template, TemplatePart, Token, TokenKind};
 use std::collections::HashSet;
 
 const IMPORT_POSITION: &str =
@@ -129,6 +129,16 @@ impl Parser {
         };
         self.advance();
         self.interner.intern(&s)
+    }
+
+    /// Take a template payload from the current token and advance.
+    fn take_template(&mut self) -> Template {
+        let template = match &mut self.tokens[self.pos].kind {
+            TokenKind::Template(template) => std::mem::take(&mut **template),
+            _ => Template::default(),
+        };
+        self.advance();
+        template
     }
 
     /// Take a string literal payload from the current token and advance.
@@ -292,6 +302,7 @@ impl Parser {
                 | TokenKind::FloatLit(_)
                 | TokenKind::WordLit(_)
                 | TokenKind::StringLit(_)
+                | TokenKind::Template(_)
                 | TokenKind::CharLit(_)
                 | TokenKind::True
                 | TokenKind::False
@@ -1077,6 +1088,51 @@ impl Parser {
         Ok((fields, start.merge(end)))
     }
 
+    /// Lower a template's parts to string literals and `^`. One hole alone
+    /// becomes `((name : string) : string)`: the inner annotation reports a
+    /// non-string hole at the hole, the outer one carries the template's span.
+    fn lower_template(&mut self, parts: Vec<TemplatePart>, span: Span) -> Expr {
+        let mut leaves: Vec<Expr> = parts
+            .into_iter()
+            .map(|part| match part {
+                TemplatePart::Text(text, span) => Expr {
+                    kind: ExprKind::StringLit(text),
+                    span,
+                },
+                TemplatePart::Hole(name, span) => Expr {
+                    kind: ExprKind::Var(self.interner.intern(&name)),
+                    span,
+                },
+            })
+            .collect();
+        let mut lowered = match leaves.len() {
+            0 => Expr {
+                kind: ExprKind::StringLit(String::new()),
+                span,
+            },
+            1 if matches!(leaves[0].kind, ExprKind::Var(_)) => {
+                let hole = self.as_string(leaves.pop().expect("one leaf"));
+                self.as_string(hole)
+            }
+            n => concat_balanced(&mut leaves.into_iter(), n),
+        };
+        // Errors about the template's use point at the whole template.
+        lowered.span = span;
+        lowered
+    }
+
+    /// `(expr : string)`, spanned like `expr`.
+    fn as_string(&mut self, expr: Expr) -> Expr {
+        let string = TypeExpr {
+            kind: TypeExprKind::Named(self.interner.intern("string")),
+            span: expr.span,
+        };
+        Expr {
+            span: expr.span,
+            kind: ExprKind::Ann(Box::new(expr), string),
+        }
+    }
+
     fn parse_atom_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.span();
         match self.peek() {
@@ -1108,6 +1164,14 @@ impl Parser {
                 let s = self.take_string_lit();
                 Ok(Expr {
                     kind: ExprKind::StringLit(s),
+                    span: start,
+                })
+            }
+            TokenKind::Template(_) => {
+                let Template { raw, parts } = self.take_template();
+                let lowered = Box::new(self.lower_template(parts, start));
+                Ok(Expr {
+                    kind: ExprKind::Template { raw, lowered },
                     span: start,
                 })
             }
@@ -1797,6 +1861,21 @@ impl Parser {
     }
 }
 
+/// `^` over the next `n` (at least one) leaves as a balanced tree: they are
+/// at most `ceil(log2 n)` levels deep, where a left-nested chain would be
+/// `n - 1`.
+fn concat_balanced(leaves: &mut std::vec::IntoIter<Expr>, n: usize) -> Expr {
+    if n == 1 {
+        return leaves.next().expect("n leaves");
+    }
+    let left = concat_balanced(leaves, n / 2);
+    let right = concat_balanced(leaves, n - n / 2);
+    Expr {
+        span: left.span.merge(right.span),
+        kind: ExprKind::BinOp(BinOp::ConcatStr, Box::new(left), Box::new(right)),
+    }
+}
+
 // ── Nesting check ────────────────────────────────────────────────────
 //
 // Operator chains and application are parsed in loops, so the parser's
@@ -1892,9 +1971,11 @@ fn check_expr_nesting(expr: &Expr, depth: u32) -> Result<(), ParseError> {
             check_expr_nesting(lhs, inner)?;
             check_expr_nesting(rhs, inner)
         }
-        ExprKind::UnaryNeg(e) | ExprKind::Not(e) | ExprKind::Paren(e) | ExprKind::Perform(_, e) => {
-            check_expr_nesting(e, inner)
-        }
+        ExprKind::UnaryNeg(e)
+        | ExprKind::Not(e)
+        | ExprKind::Paren(e)
+        | ExprKind::Template { lowered: e, .. }
+        | ExprKind::Perform(_, e) => check_expr_nesting(e, inner),
         ExprKind::Fn(pat, body) => {
             check_pat_nesting(pat, inner)?;
             check_expr_nesting(body, inner)
@@ -2883,7 +2964,11 @@ mod tests {
                 ExprKind::Cons(a, b) | ExprKind::BinOp(_, a, b) | ExprKind::App(a, b) => {
                     expr(a).max(expr(b))
                 }
-                ExprKind::UnaryNeg(a) | ExprKind::Not(a) | ExprKind::Paren(a) => expr(a),
+                ExprKind::UnaryNeg(a)
+                | ExprKind::Not(a)
+                | ExprKind::Paren(a)
+                | ExprKind::Template { lowered: a, .. } => expr(a),
+                ExprKind::Ann(a, t) => expr(a).max(ty(t)),
                 ExprKind::Fn(p, b) => pat(p).max(expr(b)),
                 _ => 0,
             }
@@ -2921,7 +3006,7 @@ mod tests {
         // At the limit it must parse; one level more must not, whether the
         // depth comes from parentheses or from an operator chain.
         type Shape = (&'static str, fn(usize, usize) -> String);
-        let shapes: [Shape; 8] = [
+        let shapes: [Shape; 9] = [
             ("left chain, deep first operand", |m, k| {
                 format!(
                     "val x = {}1{}{}",
@@ -2974,6 +3059,14 @@ mod tests {
                     ")".repeat(k)
                 )
             }),
+            ("template", |m, k| {
+                format!(
+                    "val x = {}$\"{}\"{}",
+                    "(".repeat(k),
+                    "{a}".repeat(m),
+                    ")".repeat(k)
+                )
+            }),
             ("type application", |m, k| {
                 format!(
                     "type t = {}int{}{}",
@@ -3001,6 +3094,72 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// The lowered form of the template bound by `val s = ...`.
+    fn template(src: &str) -> (Expr, StringInterner) {
+        let prog = parse(src);
+        let DeclKind::Val(_, expr) = &prog.decls[0].kind else {
+            panic!("expected val");
+        };
+        let ExprKind::Template { lowered, .. } = &expr.kind else {
+            panic!("expected template, got {:?}", expr.kind);
+        };
+        ((**lowered).clone(), prog.interner)
+    }
+
+    /// `^` trees as nested lists of leaves, literals quoted.
+    fn shape(expr: &Expr, interner: &StringInterner) -> String {
+        match &expr.kind {
+            ExprKind::BinOp(BinOp::ConcatStr, l, r) => {
+                format!("[{} {}]", shape(l, interner), shape(r, interner))
+            }
+            ExprKind::StringLit(s) => format!("{s:?}"),
+            ExprKind::Var(x) => interner.resolve(*x).to_string(),
+            ExprKind::Ann(e, ty) => {
+                let TypeExprKind::Named(name) = ty.kind else {
+                    panic!("expected a named type");
+                };
+                format!("({} : {})", shape(e, interner), interner.resolve(name))
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_template_lowering() {
+        for (src, expected) in [
+            (r#"val s = $"""#, r#""""#),
+            (r#"val s = $"abc""#, r#""abc""#),
+            (r#"val s = $"{x}""#, "((x : string) : string)"),
+            (r#"val s = $"a{x}""#, r#"["a" x]"#),
+            (r#"val s = $"{x}{x}""#, "[x x]"),
+            (r#"val s = $"{x}{y}{z}""#, "[x [y z]]"),
+            (r#"val s = $"{{a}}{x}\n""#, r#"["{a}" [x "\n"]]"#),
+            (
+                r#"val s = $"{staging}/hour={hh}""#,
+                r#"[staging ["/hour=" hh]]"#,
+            ),
+        ] {
+            let (lowered, interner) = template(src);
+            assert_eq!(shape(&lowered, &interner), expected, "{src}");
+        }
+
+        // The lowered root has the template's span; a lone hole's inner
+        // annotation keeps the hole's, so its type errors point there.
+        let (lowered, _) = template(r#"val s = $"{x}""#);
+        let ExprKind::Ann(inner, _) = &lowered.kind else {
+            panic!("expected an annotation");
+        };
+        assert_eq!((lowered.span.start, lowered.span.end), (8, 14));
+        assert_eq!((inner.span.start, inner.span.end), (11, 12));
+        let (lowered, _) = template(r#"val s = $"a{x}""#);
+        assert_eq!((lowered.span.start, lowered.span.end), (8, 15));
+
+        // 200 holes and 199 separators: 399 leaves, ceil(log2 399) = 9
+        // levels above them, under the declaration and the template.
+        let src = format!("val s = $\"{}{{a}}\"", "{a}-".repeat(199));
+        assert_eq!(ast_depth(&parse(&src)), 2 + 9 + 1);
     }
 
     #[test]
