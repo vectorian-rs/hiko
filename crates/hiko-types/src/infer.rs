@@ -99,6 +99,15 @@ impl Default for SourceNames {
     }
 }
 
+/// What inference records for codegen, keyed by span within one source.
+#[derive(Debug, Default)]
+pub struct CodegenFacts {
+    /// Resolved operand types of overloaded operators.
+    pub expr_types: HashMap<Span, Type>,
+    /// The product slot each record projection reads.
+    pub projection_slots: HashMap<Span, usize>,
+}
+
 pub struct InferCtx {
     subst: HashMap<u32, Type>,
     next_var: u32,
@@ -118,9 +127,7 @@ pub struct InferCtx {
     datatype_constructors: HashMap<String, Vec<(String, usize)>>,
     /// Accumulated warnings (redundant clauses, etc.)
     pub warnings: Vec<Warning>,
-    /// Resolved types for expressions (keyed by span, for typed codegen)
-    pub expr_types: HashMap<hiko_syntax::span::Span, Type>,
-    pub projection_slots: HashMap<Span, usize>,
+    pub codegen: CodegenFacts,
     /// Overloaded operators whose operand type is not known yet. See
     /// [`InferCtx::finish_overloads`].
     pending: Vec<PendingOverload>,
@@ -418,8 +425,7 @@ impl InferCtx {
             level: TOP_LEVEL,
             datatype_constructors: HashMap::new(),
             warnings: Vec::new(),
-            expr_types: HashMap::new(),
-            projection_slots: HashMap::new(),
+            codegen: CodegenFacts::default(),
             pending: Vec::new(),
             decl_depth: 0,
             interner: StringInterner::new(),
@@ -680,12 +686,17 @@ impl InferCtx {
         });
         self.charge_at(context, fields.len())?;
         self.charge_at(context, record_sort_work(fields, &self.interner))?;
-        let mut shape = Vec::with_capacity(fields.len());
+        let mut types = Vec::with_capacity(fields.len());
         for field in fields {
-            let label = self.interner.resolve(field.label).to_owned();
-            shape.push((label, infer(self, &field.value)?));
+            types.push(Some(infer(self, &field.value)?));
         }
-        shape.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let shape = record_order(fields, &self.interner)
+            .into_iter()
+            .map(|i| {
+                let label = self.interner.resolve(fields[i].label).to_owned();
+                (label, types[i].take().expect("each field once"))
+            })
+            .collect();
         Ok(Type::Record(shape))
     }
 
@@ -761,7 +772,7 @@ impl InferCtx {
             },
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(apply).collect()),
             Type::Record(fields) => {
-                let mut result = Vec::new();
+                let mut result = Vec::with_capacity(fields.len());
                 for (label, ty) in fields {
                     if charge && !self.charge_amount(1 + label.len() as u64) {
                         return Type::unit();
@@ -841,24 +852,19 @@ impl InferCtx {
             construct: WorkConstruct::Inference,
             span,
         };
-        let mut other = right.iter();
-        for (name, _) in left {
-            let Some((candidate, _)) = other.next() else {
-                return Err(self.err(
-                    &format!("record shape mismatch: unmatched field '{name}'"),
-                    span,
-                ));
+        let mut unmatched = None;
+        for (i, (name, _)) in left.iter().enumerate() {
+            let Some((candidate, _)) = right.get(i) else {
+                unmatched = Some(name);
+                break;
             };
             self.charge_at(context, 1 + name.len().min(candidate.len()))?;
             if name != candidate {
-                let unmatched = name.min(candidate);
-                return Err(self.err(
-                    &format!("record shape mismatch: unmatched field '{unmatched}'"),
-                    span,
-                ));
+                unmatched = Some(name.min(candidate));
+                break;
             }
         }
-        if let Some((name, _)) = other.next() {
+        if let Some(name) = unmatched.or_else(|| right.get(left.len()).map(|(name, _)| name)) {
             return Err(self.err(
                 &format!("record shape mismatch: unmatched field '{name}'"),
                 span,
@@ -1859,7 +1865,7 @@ impl InferCtx {
             .binary_search_by(|(field, _)| field.as_str().cmp(name))
             .map_err(|_| self.err(&format!("unknown record field '{name}'"), label_span))?;
         let projected = self.copy_type(&fields[slot].1, context)?;
-        self.projection_slots.insert(span, slot);
+        self.codegen.projection_slots.insert(span, slot);
         Ok(projected)
     }
 
@@ -2198,7 +2204,7 @@ impl InferCtx {
                 p.op.allowed_text()
             ),
             Type::Con(n) if p.op.allowed().contains(&n.as_str()) => {
-                self.expr_types.insert(p.span, resolved);
+                self.codegen.expr_types.insert(p.span, resolved);
                 return Ok(true);
             }
             Type::Con(_) if resolved == Type::word() => {
@@ -4713,7 +4719,7 @@ mod tests {
     #[test]
     fn a_deferred_operator_records_its_resolved_type() {
         let ctx = infer("fun f (a, b) = let val d = a - b in d * sqrt d end");
-        assert!(ctx.expr_types.values().all(|t| *t == Type::float()));
-        assert_eq!(ctx.expr_types.len(), 2);
+        assert!(ctx.codegen.expr_types.values().all(|t| *t == Type::float()));
+        assert_eq!(ctx.codegen.expr_types.len(), 2);
     }
 }

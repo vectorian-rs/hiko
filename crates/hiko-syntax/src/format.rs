@@ -28,11 +28,7 @@ pub fn format_source(source: &str, file_id: u32) -> Result<String, FormatError> 
     let line_offsets = line_offsets(source);
     let mut comments = collect_comments(source, &line_offsets);
     let tokens = Lexer::new(source, file_id).tokenize()?;
-    let records = if comments.is_empty() {
-        Vec::new()
-    } else {
-        record_ranges(&tokens)
-    };
+    let records = record_ranges(&tokens);
     let mut parser = Parser::new(tokens);
     let program = parser.parse_program()?;
     // Keep a comment-bearing record verbatim. The declaration formatter

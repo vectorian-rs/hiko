@@ -47,6 +47,15 @@ mod tests {
     }
 
     #[test]
+    fn error_recovery_does_not_read_words_as_record_labels() {
+        let mut parser = Parser::new();
+        parser.set_language(&LANGUAGE.into()).unwrap();
+        let tree = parser.parse("fun f x = ) foo\nval z = 2", None).unwrap();
+        let sexp = tree.root_node().to_sexp();
+        assert!(!sexp.contains("record_label"), "{sexp}");
+    }
+
+    #[test]
     fn loads_grammar_and_parses_hiko() {
         let mut parser = Parser::new();
         parser

@@ -3,7 +3,7 @@
 
 // Tree-sitter 0.24's contextual lexer will accept keywords as identifiers
 // when only an identifier is expected. Record labels forbid that fallback.
-enum Token { RECORD_LABEL };
+enum Token { RECORD_LABEL, ERROR_SENTINEL };
 
 static const char *const keywords[] = {
     "val", "fun", "fn", "let", "in", "end", "if", "then", "else", "case",
@@ -36,7 +36,9 @@ void tree_sitter_hiko_external_scanner_deserialize(void *payload, const char *bu
 bool tree_sitter_hiko_external_scanner_scan(void *payload, TSLexer *lexer,
                                           const bool *valid_symbols) {
     (void)payload;
-    if (!valid_symbols[RECORD_LABEL]) return false;
+    // Error recovery marks every symbol valid; a label must not swallow
+    // the words that recovery skips.
+    if (valid_symbols[ERROR_SENTINEL] || !valid_symbols[RECORD_LABEL]) return false;
     while (lexer->lookahead == ' ' ||
            (lexer->lookahead >= '\t' && lexer->lookahead <= '\r')) {
         lexer->advance(lexer, true);

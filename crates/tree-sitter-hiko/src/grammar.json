@@ -3213,6 +3213,10 @@
     {
       "type": "SYMBOL",
       "name": "record_label"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_error_sentinel"
     }
   ],
   "inline": [],

@@ -522,14 +522,7 @@ fn pretty_expr(buf: &mut String, expr: &Expr, indent: usize, interner: &StringIn
             pretty_expr(buf, value, indent, interner)
         }),
         ExprKind::Project(receiver, label, _) => {
-            let wrap = needs_parens_as_atom(receiver);
-            if wrap {
-                buf.push('(');
-            }
-            pretty_expr(buf, receiver, indent, interner);
-            if wrap {
-                buf.push(')');
-            }
+            pretty_atom_expr(buf, receiver, indent, interner);
             buf.push('.');
             buf.push_str(interner.resolve(*label));
         }

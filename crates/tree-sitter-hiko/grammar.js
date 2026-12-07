@@ -28,7 +28,8 @@ module.exports = grammar({
 
   word: $ => $.identifier,
 
-  externals: $ => [$.record_label],
+  // _error_sentinel is never used: it is valid only during error recovery.
+  externals: $ => [$.record_label, $._error_sentinel],
 
   supertypes: $ => [
     $._declaration,
