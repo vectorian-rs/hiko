@@ -1676,7 +1676,11 @@ impl Compiler {
         let ExprKind::Var(sym) = &strip_parens(expr).kind else {
             return None;
         };
-        let name = self.interner.resolve(*sym);
+        self.local_slot(self.interner.resolve(*sym))
+    }
+
+    /// The local slot `name` reads; a private builtin name is never local.
+    fn local_slot(&self, name: &str) -> Option<u16> {
         if self.is_private_builtin(name) {
             return None;
         }
@@ -1684,16 +1688,16 @@ impl Compiler {
     }
 
     fn emit_get_var(&mut self, name: &str) -> Result<(), CompileError> {
-        if !self.is_private_builtin(name) {
-            if let Some(slot) = self.resolve_local(name) {
-                self.emit_get_local(slot);
-                return Ok(());
-            }
-            if let Some(idx) = self.resolve_upvalue(name) {
-                self.emit(Op::GetUpvalue);
-                self.emit_u16(idx);
-                return Ok(());
-            }
+        if let Some(slot) = self.local_slot(name) {
+            self.emit_get_local(slot);
+            return Ok(());
+        }
+        if !self.is_private_builtin(name)
+            && let Some(idx) = self.resolve_upvalue(name)
+        {
+            self.emit(Op::GetUpvalue);
+            self.emit_u16(idx);
+            return Ok(());
         }
         let slot = self.global_slot(name)?;
         if self.func_stack.len() > 1 {

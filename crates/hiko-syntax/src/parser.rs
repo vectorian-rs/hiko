@@ -1000,7 +1000,6 @@ impl Parser {
             TokenKind::Let => self.parse_let_expr()?,
             TokenKind::LBrace => {
                 let (fields, span) = self.parse_record(TokenKind::Eq, "=", Self::parse_expr)?;
-                self.closed = false;
                 Expr {
                     kind: ExprKind::Record(fields),
                     span,

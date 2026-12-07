@@ -872,6 +872,10 @@ impl InferCtx {
         }
         for ((label, a), (_, b)) in left.iter().zip(right) {
             self.unify(a, b, span).map_err(|error| {
+                // A work-limit refusal is not about this field.
+                if self.work_exhausted() {
+                    return error;
+                }
                 self.err(
                     &format!("record field '{label}': {}", error.message),
                     error.span,

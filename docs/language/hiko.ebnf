@@ -98,13 +98,12 @@ mul_op             ::= "*" | "/" | "mod" | "*." | "/." ;
 
 app_expr           ::= unary_expr { postfix_expr } ;
 
-postfix_expr       ::= atom_expr { "." ident } ;
+postfix_expr       ::= ( atom_expr | let_expr ) { "." ident } ;
 
 unary_expr         ::= "~" unary_expr
                      | "not" unary_expr
                      | if_expr
                      | fn_expr
-                     | let_expr
                      | case_expr
                      | perform_expr
                      | handle_expr
