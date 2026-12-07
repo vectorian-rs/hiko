@@ -59,7 +59,7 @@ These are deliberate count semantics, unlike a strict range request. Preserve bo
 ## utf8
 
 Bytes.to_string becomes strict: valid UTF-8 -> Ok text, invalid -> Err(InvalidUtf8 byte_offset).
-It currently replacement-decodes. No silent replacement or lossy compatibility API is added here.
+Since #294 invalid input is a runtime error, not replacement text. No silent replacement or lossy compatibility API is added here.
 
 ## byte-lookup
 

@@ -47,10 +47,10 @@ pub(super) fn bytes_to_string(args: &[Value], heap: &mut Heap) -> Result<Value, 
     )?;
     match &args[0] {
         Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
-            HeapObject::Bytes(b) => heap_alloc(
-                heap,
-                HeapObject::String(String::from_utf8_lossy(b).into_owned().into()),
-            ),
+            HeapObject::Bytes(b) => {
+                let text = std::str::from_utf8(b).map_err(|e| format!("bytes_to_string: {e}"))?;
+                heap_alloc(heap, HeapObject::String(text.into()))
+            }
             _ => Err("bytes_to_string: expected Bytes".into()),
         },
         _ => Err("bytes_to_string: expected Bytes".into()),
@@ -202,20 +202,20 @@ mod tests {
     #[test]
     fn bytes_to_string_valid_utf8() {
         let mut heap = Heap::new();
-        let arg = bytes_arg(&mut heap, b"hello");
+        let arg = bytes_arg(&mut heap, "hé👨‍👩‍👧".as_bytes());
         let result = bytes_to_string(&[arg], &mut heap).unwrap();
-        assert_eq!(heap_string(result, &heap), "hello");
+        assert_eq!(heap_string(result, &heap), "hé👨‍👩‍👧");
     }
 
     #[test]
-    fn bytes_to_string_invalid_utf8_lossy() {
+    fn bytes_to_string_rejects_invalid_utf8() {
         let mut heap = Heap::new();
-        // 0xFF is not valid UTF-8
-        let arg = bytes_arg(&mut heap, &[0xFF, 0xFE]);
-        let result = bytes_to_string(&[arg], &mut heap).unwrap();
-        let s = heap_string(result, &heap);
-        // Should contain replacement characters
-        assert!(s.contains('\u{FFFD}'));
+        let arg = bytes_arg(&mut heap, &[0x66, 0xFF]);
+        let err = bytes_to_string(&[arg], &mut heap).unwrap_err();
+        assert_eq!(
+            err,
+            "bytes_to_string: invalid utf-8 sequence of 1 bytes from index 1"
+        );
     }
 
     #[test]

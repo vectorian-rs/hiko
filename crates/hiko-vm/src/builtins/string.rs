@@ -33,6 +33,7 @@ const JOIN_PER_PART_HOST_WORK: u64 = 2;
 pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
     &[
         ("string_length", string_length as BuiltinFn),
+        ("string_byte_length", string_byte_length),
         ("substring", substring),
         ("string_contains", string_contains),
         ("trim", trim),
@@ -54,6 +55,12 @@ pub(super) fn string_length(args: &[Value], heap: &mut Heap) -> Result<Value, St
         host_work(STRING_CHEAP_HOST_WORK, LENGTH_PER_KIB_HOST_WORK, s.len()),
     )?;
     Ok(Value::Int(s.chars().count() as i64))
+}
+
+pub(super) fn string_byte_length(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
+    charge(heap, "string_byte_length", STRING_CHEAP_HOST_WORK)?;
+    let s = extract_string_arg(args, heap, "string_byte_length")?;
+    Ok(Value::Int(s.len() as i64))
 }
 
 pub(super) fn substring(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -411,6 +418,21 @@ mod tests {
         let result = string_length(&[arg], &mut heap);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("host work budget exceeded"));
+    }
+
+    #[test]
+    fn string_byte_length_counts_utf8_bytes() {
+        for (text, bytes) in [
+            ("", 0),
+            ("hello", 5),
+            ("\u{E9}", 2),
+            ("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", 18),
+        ] {
+            let mut heap = Heap::new();
+            let arg = string_arg(&mut heap, text);
+            let result = string_byte_length(&[arg], &mut heap).unwrap();
+            assert_int(result, bytes);
+        }
     }
 
     #[test]

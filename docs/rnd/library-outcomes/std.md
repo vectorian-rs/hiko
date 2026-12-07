@@ -138,7 +138,7 @@ Runtime Big-O annotations for **all** functions, including unchanged ones, are i
 
 | Export | Baseline | Proposed | Rule / cases | Direct native references |
 |---|---|---|---|---|
-| [`String.substring`](../../../libraries/Std-v0.1.0/modules/String.hml#L20) | `int -> int -> string -> string` | `int -> int -> string -> R<string, String.error>` | [range](rules.md#range) / [B](checks.md#b) | `BuiltinString.substring` |
+| [`String.substring`](../../../libraries/Std-v0.1.0/modules/String.hml#L23) | `int -> int -> string -> string` | `int -> int -> string -> R<string, String.error>` | [range](rules.md#range) / [B](checks.md#b) | `BuiltinString.substring` |
 
 ## Std.Env
 

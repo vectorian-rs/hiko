@@ -113,17 +113,18 @@ costs; proposal targets are not runtime verification. Includes unchanged source-
 
 | Export | Runtime cost (B baseline / P proposal) |
 |---|---|
-| [`String.length`](../../../libraries/Std-v0.1.0/modules/String.hml#L18) (function) | O(n + L) |
-| [`String.substring`](../../../libraries/Std-v0.1.0/modules/String.hml#L20) (function) | O(b + L) |
-| [`String.contains`](../../../libraries/Std-v0.1.0/modules/String.hml#L22) (function) | O(n + m) |
-| [`String.starts_with`](../../../libraries/Std-v0.1.0/modules/String.hml#L24) (function) | O(min(n,m)) |
-| [`String.ends_with`](../../../libraries/Std-v0.1.0/modules/String.hml#L26) (function) | O(min(n,m)) |
-| [`String.trim`](../../../libraries/Std-v0.1.0/modules/String.hml#L28) (function) | O(n + L) |
-| [`String.split`](../../../libraries/Std-v0.1.0/modules/String.hml#L30) (function) | O(n + m + p + L) |
-| [`String.replace`](../../../libraries/Std-v0.1.0/modules/String.hml#L32) (function) | O(n + m + L) |
-| [`String.join`](../../../libraries/Std-v0.1.0/modules/String.hml#L34) (function) | O(p + L) |
-| [`String.upper`](../../../libraries/Std-v0.1.0/modules/String.hml#L36) (function) | O(n + L) |
-| [`String.lower`](../../../libraries/Std-v0.1.0/modules/String.hml#L38) (function) | O(n + L) |
+| [`String.length`](../../../libraries/Std-v0.1.0/modules/String.hml#L19) (function) | O(n + L) |
+| [`String.byte_length`](../../../libraries/Std-v0.1.0/modules/String.hml#L21) (function) | O(1) |
+| [`String.substring`](../../../libraries/Std-v0.1.0/modules/String.hml#L23) (function) | O(b + L) |
+| [`String.contains`](../../../libraries/Std-v0.1.0/modules/String.hml#L25) (function) | O(n + m) |
+| [`String.starts_with`](../../../libraries/Std-v0.1.0/modules/String.hml#L27) (function) | O(min(n,m)) |
+| [`String.ends_with`](../../../libraries/Std-v0.1.0/modules/String.hml#L29) (function) | O(min(n,m)) |
+| [`String.trim`](../../../libraries/Std-v0.1.0/modules/String.hml#L31) (function) | O(n + L) |
+| [`String.split`](../../../libraries/Std-v0.1.0/modules/String.hml#L33) (function) | O(n + m + p + L) |
+| [`String.replace`](../../../libraries/Std-v0.1.0/modules/String.hml#L35) (function) | O(n + m + L) |
+| [`String.join`](../../../libraries/Std-v0.1.0/modules/String.hml#L37) (function) | O(p + L) |
+| [`String.upper`](../../../libraries/Std-v0.1.0/modules/String.hml#L39) (function) | O(n + L) |
+| [`String.lower`](../../../libraries/Std-v0.1.0/modules/String.hml#L41) (function) | O(n + L) |
 
 ## Std.System
 

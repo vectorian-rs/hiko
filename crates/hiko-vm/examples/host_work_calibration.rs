@@ -124,6 +124,7 @@ const LOOP: &str = "fun go (k, acc) = if k = 0 then acc else go (k - 1, let val 
 /// `SIZE`.
 const CALLS: &[(&str, &str)] = &[
     ("string_length", "BuiltinString.length text"),
+    ("string_byte_length", "BuiltinString.byte_length text"),
     ("substring", "BuiltinString.substring (text, SIZE / 2, 8)"),
     ("string_contains", "BuiltinString.contains (text, \"zz\")"),
     (

@@ -30,6 +30,9 @@ written `a * b`: `substring : string * int * int -> string` is called as
 `crates/hiko-builtin-meta/src/signatures.rs`; this page covers the common
 builtins and is not exhaustive.
 
+Builtins that return text from outside the program fail on invalid UTF-8; see
+[Text from outside the program](../language/error-handling.md#text-from-outside-the-program).
+
 ## I/O
 
 | Builtin      | Type             | Description                         |
@@ -58,19 +61,20 @@ builtins and is not exhaustive.
 
 ## string Operations
 
-| Builtin           | Type                                 | Description                            |
-| ----------------- | ------------------------------------ | -------------------------------------- |
-| `string_length`   | `string -> int`                      | Number of characters                   |
-| `substring`       | `string * int * int -> string`       | Substring from start index with length |
-| `string_contains` | `string * string -> bool`            | Does haystack contain needle           |
-| `trim`            | `string -> string`                   | Strip leading/trailing whitespace      |
-| `split`           | `string * string -> string list`     | Split string by delimiter              |
-| `string_replace`  | `string * string * string -> string` | Replace all occurrences                |
-| `string_join`     | `string list * string -> string`     | Join list with separator               |
-| `starts_with`     | `string * string -> bool`            | Prefix test                            |
-| `ends_with`       | `string * string -> bool`            | Suffix test                            |
-| `to_upper`        | `string -> string`                   | Uppercase                              |
-| `to_lower`        | `string -> string`                   | Lowercase                              |
+| Builtin              | Type                                 | Description                            |
+| -------------------- | ------------------------------------ | -------------------------------------- |
+| `string_length`      | `string -> int`                      | Number of Unicode scalar values        |
+| `string_byte_length` | `string -> int`                      | Number of UTF-8 bytes                  |
+| `substring`          | `string * int * int -> string`       | Substring from start index with length |
+| `string_contains`    | `string * string -> bool`            | Does haystack contain needle           |
+| `trim`               | `string -> string`                   | Strip leading/trailing whitespace      |
+| `split`              | `string * string -> string list`     | Split string by delimiter              |
+| `string_replace`     | `string * string * string -> string` | Replace all occurrences                |
+| `string_join`        | `string list * string -> string`     | Join list with separator               |
+| `starts_with`        | `string * string -> bool`            | Prefix test                            |
+| `ends_with`          | `string * string -> bool`            | Suffix test                            |
+| `to_upper`           | `string -> string`                   | Uppercase                              |
+| `to_lower`           | `string -> string`                   | Lowercase                              |
 
 ## Math
 
