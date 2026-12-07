@@ -239,10 +239,10 @@ pub fn chunks(program: &CompiledProgram) -> impl Iterator<Item = (Option<usize>,
 }
 
 /// Display names for every function proto. A function created by another
-/// function is named under it, as `List.length/loop` or `Option.map/<lambda>`,
-/// so a name prefix selects a function with its local functions and lambdas.
+/// function is named under it, as `List.length/loop` or `Option.map/<lambda>`.
 /// Functions created by the main chunk keep their own name, whether top-level
 /// or local to a top-level expression; a lambda there is `<main>/<lambda>`.
+/// See [`selects`].
 pub fn function_names(program: &CompiledProgram) -> Result<Vec<String>, String> {
     let functions = &program.functions;
     let mut parent = vec![None; functions.len()];
@@ -279,6 +279,14 @@ pub fn function_names(program: &CompiledProgram) -> Result<Vec<String>, String> 
         })
         .collect();
     Ok(names)
+}
+
+/// Whether `--function <selector>` selects the function `name`: the function
+/// with the functions it creates (`List.length` selects `List.length/loop`),
+/// or, for a selector ending in `.` such as `List.`, a module.
+pub fn selects(selector: &str, name: &str) -> bool {
+    name.strip_prefix(selector)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || selector.ends_with('.'))
 }
 
 /// How a call site reaches its callee.
@@ -420,12 +428,12 @@ pub fn construct_counts(chunk: &Chunk) -> Result<Vec<(Op, usize)>, String> {
 pub fn listing(program: &CompiledProgram, only: Option<&str>) -> Result<String, String> {
     let names = function_names(program)?;
     let mut out = String::new();
-    if only.is_none_or(|prefix| "<main>".starts_with(prefix)) {
+    if only.is_none_or(|selector| selects(selector, "<main>")) {
         writeln!(out, "<main> locals={}", program.main_n_locals).unwrap();
         write_chunk(&mut out, program, &names, &program.main)?;
     }
     for (idx, proto) in program.functions.iter().enumerate() {
-        if only.is_some_and(|prefix| !names[idx].starts_with(prefix)) {
+        if only.is_some_and(|selector| !selects(selector, &names[idx])) {
             continue;
         }
         writeln!(
@@ -574,6 +582,15 @@ val a = area (Box (2, 3)) < 7
         ] {
             assert!(seen.contains(&(op as u8)), "{op:?} not exercised");
         }
+    }
+
+    #[test]
+    fn selector_matches_whole_names_and_modules() {
+        assert!(selects("sum", "sum"));
+        assert!(selects("sum", "sum/<lambda>"));
+        assert!(!selects("sum", "summary"));
+        assert!(selects("List.", "List.length/loop"));
+        assert!(!selects("List", "List.length"));
     }
 
     #[test]

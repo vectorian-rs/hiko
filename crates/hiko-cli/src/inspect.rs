@@ -6,7 +6,9 @@ use std::process;
 use std::fmt::Write;
 
 use codespan_reporting::files::Files;
-use hiko_compile::disasm::{call_sites, chunks, construct_counts, function_names, listing};
+use hiko_compile::disasm::{
+    call_sites, chunks, construct_counts, function_names, listing, selects,
+};
 use hiko_vm::config::RunConfig;
 
 use super::{
@@ -16,7 +18,7 @@ use super::{
     runtime_error_message,
 };
 
-const DISASM_USAGE: &str = "Usage: hiko disasm [--config <hiko.toml>] [--policy <name>] [--calls] [--function <prefix>] <file.hml>";
+const DISASM_USAGE: &str = "Usage: hiko disasm [--config <hiko.toml>] [--policy <name>] [--calls] [--function <name>] <file.hml>";
 const PROBE_USAGE: &str =
     "Usage: hiko probe [--config <hiko.toml>] [--policy <name>] [--sizes <n,n,...>] <file.hml>";
 
@@ -81,13 +83,13 @@ pub(crate) fn disasm_command(args: &[String]) {
 }
 
 /// One `call` line per call site and one `build` line per function that
-/// builds heap values, for the functions whose name starts with `only`.
+/// builds heap values, for the functions `only` selects.
 fn calls_report(compiled: &Compiled, only: Option<&str>) -> Result<String, String> {
     let program = &compiled.program;
     let (files, file) = (&compiled.ctx.files, compiled.ctx.file_id);
     let names = function_names(program)?;
     let name_of = |function: Option<usize>| function.map_or("<main>", |f| names[f].as_str());
-    let selected = |name: &str| only.is_none_or(|prefix| name.starts_with(prefix));
+    let selected = |name: &str| only.is_none_or(|selector| selects(selector, name));
     let mut out = String::new();
     for site in call_sites(program)? {
         let caller = name_of(site.function);

@@ -60,9 +60,22 @@ fn call_paths_match_the_corpus() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// `probe` output without its `allocs` fields.
+fn work(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            let fields: Vec<&str> = line
+                .split(' ')
+                .filter(|f| !f.starts_with("allocs"))
+                .collect();
+            fields.join(" ") + "\n"
+        })
+        .collect()
+}
+
 /// Work and allocations are the same on the stack and register VMs, so both
-/// builds share the expected files. Allocations need `heap-metrics`.
-#[cfg(feature = "heap-metrics")]
+/// builds share the expected files. Allocations need `heap-metrics`; without
+/// it only work is compared, and nothing is blessed.
 #[test]
 fn probe_costs_match_the_corpus() {
     let failures: Vec<String> = corpus()
@@ -78,7 +91,18 @@ fn probe_costs_match_the_corpus() {
             ]);
             // The first line names the file.
             let (_, costs) = output.split_once('\n').unwrap();
-            check(&file.with_extension("probe"), costs)
+            let expected = file.with_extension("probe");
+            if cfg!(feature = "heap-metrics") {
+                return check(&expected, costs);
+            }
+            let wanted = work(&std::fs::read_to_string(&expected).unwrap_or_default());
+            let actual = work(costs);
+            (wanted != actual).then(|| {
+                format!(
+                    "{} work differs; rerun with HIKO_BLESS=1 and --features heap-metrics if the change is intended\n--- expected\n{wanted}--- actual\n{actual}",
+                    expected.display()
+                )
+            })
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));

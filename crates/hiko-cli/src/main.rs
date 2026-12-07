@@ -60,7 +60,7 @@ fn main() {
         eprintln!("  lock verify [--config <hiko.toml>]  Verify locked remote modules");
         eprintln!("  inspect-work <file.hml>  Print static bytecode opcode counts");
         eprintln!(
-            "  disasm [--calls] [--function <prefix>] <file.hml>  Print bytecode, or one line per call site"
+            "  disasm [--config <hiko.toml>] [--policy <name>] [--calls] [--function <name>] <file.hml>  Print bytecode, or one line per call site"
         );
         eprintln!(
             "  probe [--config <hiko.toml>] [--policy <name>] [--sizes <n,...>] <file.hml>  Measure one call per input size"
