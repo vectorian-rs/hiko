@@ -12,8 +12,13 @@ pub(super) fn getenv(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
         },
         _ => return Err("getenv: expected String".into()),
     };
-    match std::env::var(&name) {
-        Ok(val) => heap_alloc(heap, HeapObject::String(val.into())),
-        Err(_) => heap_alloc(heap, HeapObject::String(String::new().into())),
-    }
+    // The value is not echoed: environment variables can hold secrets.
+    let value = match std::env::var(&name) {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => String::new(),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(format!("getenv: value of '{name}' is not valid UTF-8"));
+        }
+    };
+    heap_alloc(heap, HeapObject::String(value.into()))
 }

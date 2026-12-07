@@ -383,6 +383,7 @@ enabled_family!(WordCapabilities {
 
 enabled_family!(StringCapabilities {
     length => "string_length",
+    byte_length => "string_byte_length",
     substring => "substring",
     contains => "string_contains",
     trim => "trim",

@@ -2,6 +2,7 @@ import __Builtin.String
 
 signature STRING = sig
   val length : string -> int
+  val byte_length : string -> int
   val substring : int -> int -> string -> string
   val contains : string -> string -> bool
   val starts_with : string -> string -> bool
@@ -16,6 +17,8 @@ end
 
 structure String :> STRING = struct
   fun length text = BuiltinString.length text
+
+  fun byte_length text = BuiltinString.byte_length text
 
   fun substring start len text = BuiltinString.substring (text, start, len)
 

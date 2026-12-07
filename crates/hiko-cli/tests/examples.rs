@@ -66,11 +66,17 @@ fn populate_module_cache() {}
 
 /// Runs `script` under `policy` with `stdin` and returns (success, stderr).
 fn run(script: &str, policy: &str, stdin: &[u8]) -> (bool, String) {
+    run_with(&["run"], script, policy, stdin)
+}
+
+/// `run` with another subcommand, such as `check --strict`.
+fn run_with(command: &[&str], script: &str, policy: &str, stdin: &[u8]) -> (bool, String) {
     populate_module_cache();
     let mut child = Command::new(env!("CARGO_BIN_EXE_hiko-cli"))
         .current_dir(repo_root())
         .env("NO_COLOR", "1")
-        .args(["run", "--config", "hiko.toml", "--policy", policy, script])
+        .args(command)
+        .args(["--config", "hiko.toml", "--policy", policy, script])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -130,6 +136,19 @@ fn formerly_core_only_examples_use_the_named_core_policy() {
     }
 }
 
+/// A strict check needs every leaf of `Std.String`, including
+/// `byte_length`. The `core` policy is checked in `hiko-vm`'s config tests.
+#[test]
+fn string_example_passes_strict_check_under_the_default_policy() {
+    let (ok, stderr) = run_with(
+        &["check", "--strict"],
+        "examples/string_utils.hml",
+        "software-developer-role",
+        b"",
+    );
+    assert!(ok, "{stderr}");
+}
+
 // Exit is tested only in subprocesses with a private integrity cache.
 #[cfg(all(feature = "cli-lock", feature = "loader-named-imports"))]
 mod thin_modules {
@@ -173,13 +192,14 @@ mod thin_modules {
             Self(root)
         }
 
+        fn command(&self, args: &[&str]) -> Command {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_hiko-cli"));
+            command.current_dir(&self.0).env("NO_COLOR", "1").args(args);
+            command
+        }
+
         fn hiko(&self, args: &[&str]) -> Output {
-            Command::new(env!("CARGO_BIN_EXE_hiko-cli"))
-                .current_dir(&self.0)
-                .env("NO_COLOR", "1")
-                .args(args)
-                .output()
-                .unwrap()
+            self.command(args).output().unwrap()
         }
     }
 
@@ -191,6 +211,35 @@ mod thin_modules {
 
     fn stderr(output: &Output) -> String {
         String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    /// An environment value that is not UTF-8 fails the script, and the
+    /// error does not echo the value.
+    #[cfg(all(unix, feature = "builtin-env"))]
+    #[test]
+    fn env_value_that_is_not_utf8_fails_without_echoing_it() {
+        use std::os::unix::ffi::OsStrExt;
+        let project = Project::new(
+            "env-not-utf8",
+            &[],
+            "import __Builtin.Env\nval _ = BuiltinEnv.get \"HIKO_TEXT_BOUNDARY_TEST\"\n",
+            "[capabilities.env.get]\nenabled = true\n",
+        );
+        let output = project
+            .command(&["run", "main.hml"])
+            .env(
+                "HIKO_TEXT_BOUNDARY_TEST",
+                std::ffi::OsStr::from_bytes(b"secret\xff"),
+            )
+            .output()
+            .unwrap();
+        let stderr = stderr(&output);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("getenv: value of 'HIKO_TEXT_BOUNDARY_TEST' is not valid UTF-8"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("secret"), "{stderr}");
     }
 
     #[cfg(feature = "builtin-convert")]

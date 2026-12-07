@@ -6,7 +6,7 @@ import Std.Testing
 
 fun build n acc = if n = 0 then acc else build (n - 1) (n :: acc)
 
-val child = Fiber.spawn (fn () => build 200 [])
+val child = Fiber.spawn (fn () => build 2000 [])
 
 val heap_status =
   case Fiber.join child of
