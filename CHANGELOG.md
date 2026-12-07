@@ -11,6 +11,17 @@
 - **`String.byte_length`**: the UTF-8 byte count in O(1). Policies that grant
   the whole `String` family enable `capabilities.string.byte_length`.
 
+### Direct Curried Calls (#283)
+
+- **Saturated curried calls**: a call supplying every argument of a
+  capture-free, single-clause top-level curried `fun` is one direct call, with
+  no intermediate closures. An over-saturated call is a direct call followed
+  by a closure call; partial calls are unchanged.
+- **Aliases**: a top-level `val x = f`, and a structure's public name under
+  `:>`, keep `f`'s direct and flat entries, so `Option.get_or` and
+  `Option.map_option` call as fast as their targets.
+- **`List.nth` and `List.drop`** recurse without allocating per element.
+
 ### Composable Std List, Option and Result Outcomes (#279)
 
 - **Absence returns `Option`**: `List.nth index xs` (index first),

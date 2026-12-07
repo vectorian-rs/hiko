@@ -1,10 +1,13 @@
 mod common;
 
-fn run_hiko_file(path: &str) {
+/// Run a test program and return its captured output.
+fn run_hiko_file(path: &str) -> Vec<String> {
     let compiled = common::compile_file_hermetic(path);
     let mut vm = hiko_vm::vm::VM::new(compiled);
+    vm.enable_output_capture();
     vm.run()
         .unwrap_or_else(|error| panic!("runtime error in {path}: {error:?}"));
+    vm.get_output().to_vec()
 }
 
 #[test]
@@ -54,12 +57,8 @@ fn result_taps_reject_non_unit_callbacks() {
 
 #[test]
 fn test_curried_calls() {
-    let compiled = common::compile_file_hermetic("../../tests/run/test_curried_calls.hml");
-    let mut vm = hiko_vm::vm::VM::new(compiled);
-    vm.enable_output_capture();
-    vm.run().expect("curried call assertions");
     assert_eq!(
-        vm.get_output(),
+        run_hiko_file("../../tests/run/test_curried_calls.hml"),
         ["1\n", "2\n", "curried call tests passed\n"]
     );
 }
