@@ -31,6 +31,8 @@ const DOCGEN_CSS: &str = r#":root {
   --tok-comment: #8f806f;
   --tok-string: #26665a;
   --tok-string-special: #4a5ec9;
+  --tok-string-escape: #4a5ec9;
+  --tok-punctuation-special: #7a331b;
   --tok-number: #8e5b00;
   --tok-number-float: #8e5b00;
   --tok-constant-builtin-boolean: #4b3fb5;
@@ -169,6 +171,8 @@ a:hover {
 .tok-comment { color: var(--tok-comment); font-style: italic; }
 .tok-string { color: var(--tok-string); }
 .tok-string-special { color: var(--tok-string-special); }
+.tok-string-escape { color: var(--tok-string-escape); }
+.tok-punctuation-special { color: var(--tok-punctuation-special); }
 .tok-number { color: var(--tok-number); }
 .tok-number-float { color: var(--tok-number-float); }
 .tok-constant-builtin-boolean { color: var(--tok-constant-builtin-boolean); font-weight: 700; }
@@ -189,6 +193,8 @@ const NARRATIVE_DOC_CSS_PATCH: &str = r#"
     .tok-comment { color: #8f806f; font-style: italic; }
     .tok-string { color: #26665a; }
     .tok-string-special { color: #4a5ec9; }
+    .tok-string-escape { color: #4a5ec9; }
+    .tok-punctuation-special { color: #7a331b; }
     .tok-number { color: #8e5b00; }
     .tok-number-float { color: #8e5b00; }
     .tok-constant-builtin-boolean { color: #4b3fb5; font-weight: 700; }

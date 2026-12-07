@@ -115,7 +115,8 @@ val text = r.text"#,
         assert_eq!(sexp.matches("(comment)").count(), 1, "{sexp}");
     }
 
-    /// The same templates the compiler lexer accepts and rejects.
+    /// Mirrors the compiler lexer's template tests (hiko-syntax lexer.rs);
+    /// keep the verdicts in sync by hand.
     #[test]
     fn templates_match_the_compiler_lexer() {
         let mut parser = Parser::new();
@@ -132,8 +133,14 @@ val text = r.text"#,
             (r#"$"{""#, false),
             (r#"$"}""#, false),
             (r#"$"{X}""#, false),
+            (r#"$"{_x}""#, false),
+            (r#"$"{1x}""#, false),
+            (r#"$"{x y}""#, false),
+            (r#"$"{x}}""#, false),
             (r#"$"{A.x}""#, false),
             (r#"$"\q""#, false),
+            (r#"$"abc"#, false),
+            (r#"$"{x"#, false),
             (r#"$ "x""#, false),
         ] {
             let source = format!("val s = f {template}");

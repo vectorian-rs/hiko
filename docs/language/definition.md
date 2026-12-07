@@ -41,8 +41,8 @@ val path = $"{staging}/hour={hh}"   (* staging ^ "/hour=" ^ hh *)
 - Only a raw `{` or `}` is structural. Escapes keep their string meaning and
   are always text (`\x7B` is `{`); `{{` and `}}` are literal braces. A lone
   brace is an error. `$` must touch the opening quote.
-- A template lowers to a balanced `^` tree (a single hole to
-  `(name : string)`), which counts against the nesting limit.
+- A template lowers to a balanced `^` tree (a single hole to `name`
+  annotated as `string`), which counts against the nesting limit.
 - An unknown or non-string hole is reported at the hole name; a type error
   about the template's use, at the whole template.
 - The formatter keeps a template exactly as written.
