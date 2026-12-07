@@ -108,6 +108,71 @@ pub struct CodegenFacts {
     pub projection_slots: HashMap<Span, usize>,
 }
 
+/// Syntax available at a type comparison, used only after a record mismatch.
+#[derive(Clone, Copy)]
+enum RecordSite<'a> {
+    Expr(&'a Expr),
+    Pat(&'a Pat),
+    Type(&'a TypeExpr),
+}
+
+impl<'a> RecordSite<'a> {
+    fn span(self) -> Span {
+        match self {
+            Self::Expr(expr) => expr.span,
+            Self::Pat(pat) => pat.span,
+            Self::Type(ty) => ty.span,
+        }
+    }
+
+    fn field(self, name: &str, interner: &StringInterner) -> Option<(Span, Self)> {
+        fn find<'a, T>(
+            fields: &'a [RecordField<T>],
+            name: &str,
+            interner: &StringInterner,
+        ) -> Option<&'a RecordField<T>> {
+            fields.iter().find(|f| interner.resolve(f.label) == name)
+        }
+        match self {
+            Self::Expr(expr) => match &expr.kind {
+                ExprKind::Record(fields) => {
+                    let f = find(fields, name, interner)?;
+                    Some((f.label_span, Self::Expr(&f.value)))
+                }
+                ExprKind::Paren(inner) | ExprKind::Ann(inner, _) => {
+                    Self::Expr(inner).field(name, interner)
+                }
+                _ => None,
+            },
+            Self::Pat(pat) => match &pat.kind {
+                PatKind::Record(fields) => {
+                    let f = find(fields, name, interner)?;
+                    Some((f.label_span, Self::Pat(&f.value)))
+                }
+                PatKind::Paren(inner) => Self::Pat(inner).field(name, interner),
+                PatKind::Ann(inner, annotation) => Self::Pat(inner)
+                    .field(name, interner)
+                    .or_else(|| Self::Type(annotation).field(name, interner)),
+                _ => None,
+            },
+            Self::Type(ty) => match &ty.kind {
+                TypeExprKind::Record(fields) => {
+                    let f = find(fields, name, interner)?;
+                    Some((f.label_span, Self::Type(&f.value)))
+                }
+                TypeExprKind::Paren(inner) => Self::Type(inner).field(name, interner),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// The path is collected from the failing field outwards, only on error.
+enum RecordMismatch {
+    Label(String),
+    Value(String),
+}
+
 pub struct InferCtx {
     subst: HashMap<u32, Type>,
     next_var: u32,
@@ -847,6 +912,7 @@ impl InferCtx {
         left: &[(String, Type)],
         right: &[(String, Type)],
         span: Span,
+        mut mismatch: Option<&mut Vec<RecordMismatch>>,
     ) -> Result<(), TypeError> {
         let context = WorkContext {
             construct: WorkConstruct::Inference,
@@ -865,27 +931,75 @@ impl InferCtx {
             }
         }
         if let Some(name) = unmatched.or_else(|| right.get(left.len()).map(|(name, _)| name)) {
+            if let Some(path) = mismatch {
+                path.push(RecordMismatch::Label(name.clone()));
+            }
             return Err(self.err(
                 &format!("record shape mismatch: unmatched field '{name}'"),
                 span,
             ));
         }
         for ((label, a), (_, b)) in left.iter().zip(right) {
-            self.unify(a, b, span).map_err(|error| {
-                // A work-limit refusal is not about this field.
-                if self.work_exhausted() {
-                    return error;
-                }
-                self.err(
-                    &format!("record field '{label}': {}", error.message),
-                    error.span,
-                )
-            })?;
+            self.unify_at(a, b, span, mismatch.as_deref_mut())
+                .map_err(|error| {
+                    // A work-limit refusal is not about this field.
+                    if self.work_exhausted() {
+                        return error;
+                    }
+                    if let Some(path) = mismatch.as_deref_mut() {
+                        path.push(RecordMismatch::Value(label.clone()));
+                    }
+                    self.err(
+                        &format!("record field '{label}': {}", error.message),
+                        error.span,
+                    )
+                })?;
         }
         Ok(())
     }
 
+    fn unify_record_sites(
+        &mut self,
+        left: &Type,
+        right: &Type,
+        span: Span,
+        mut actual: Option<RecordSite<'_>>,
+        mut expected: Option<RecordSite<'_>>,
+    ) -> Result<(), TypeError> {
+        let mut path = Vec::new();
+        self.unify_at(left, right, span, Some(&mut path))
+            .map_err(|mut err| {
+                if path.is_empty() || self.work_exhausted() {
+                    return err;
+                }
+                err.span = actual.or(expected).map_or(span, RecordSite::span);
+                for mismatch in path.iter().rev() {
+                    let (RecordMismatch::Label(name) | RecordMismatch::Value(name)) = mismatch;
+                    let a = actual.and_then(|site| site.field(name, &self.interner));
+                    let b = expected.and_then(|site| site.field(name, &self.interner));
+                    let Some((label, value)) = a.or(b) else { break };
+                    err.span = match mismatch {
+                        RecordMismatch::Label(_) => label,
+                        RecordMismatch::Value(_) => value.span(),
+                    };
+                    actual = a.map(|(_, site)| site);
+                    expected = b.map(|(_, site)| site);
+                }
+                err
+            })
+    }
+
     fn unify(&mut self, t1: &Type, t2: &Type, span: Span) -> Result<(), TypeError> {
+        self.unify_at(t1, t2, span, None)
+    }
+
+    fn unify_at(
+        &mut self,
+        t1: &Type,
+        t2: &Type,
+        span: Span,
+        mismatch: Option<&mut Vec<RecordMismatch>>,
+    ) -> Result<(), TypeError> {
         let t1 = self.apply(t1);
         let t2 = self.apply(t2);
         match (&t1, &t2) {
@@ -915,7 +1029,9 @@ impl InferCtx {
                 self.unify(r1, r2, span)
             }
             (Type::Row(l1, t1), Type::Row(l2, t2)) => self.unify_rows(l1, t1, l2, t2, span),
-            (Type::Record(left), Type::Record(right)) => self.unify_records(left, right, span),
+            (Type::Record(left), Type::Record(right)) => {
+                self.unify_records(left, right, span, mismatch)
+            }
             (Type::Tuple(ts1), Type::Tuple(ts2)) if ts1.len() == ts2.len() => {
                 for (a, b) in ts1.iter().zip(ts2.iter()) {
                     self.unify(a, b, span)?;
@@ -1283,7 +1399,13 @@ impl InferCtx {
                 let bindings = self.at_inner_level(|this| {
                     let expr_ty = this.infer_expr(expr)?;
                     let (pat_ty, bindings) = this.infer_pat(pat)?;
-                    this.unify(&expr_ty, &pat_ty, decl.span)?;
+                    this.unify_record_sites(
+                        &expr_ty,
+                        &pat_ty,
+                        decl.span,
+                        Some(RecordSite::Expr(expr)),
+                        Some(RecordSite::Pat(pat)),
+                    )?;
                     Ok::<_, TypeError>(bindings)
                 })?;
                 let can_gen = is_syntactic_value(expr);
@@ -1997,7 +2119,13 @@ impl InferCtx {
                 for (pat, body) in branches {
                     self.push_scope();
                     let (pat_ty, bindings) = self.infer_pat(pat)?;
-                    self.unify(&pat_ty, &scrut_ty, pat.span)?;
+                    self.unify_record_sites(
+                        &pat_ty,
+                        &scrut_ty,
+                        pat.span,
+                        Some(RecordSite::Pat(pat)),
+                        Some(RecordSite::Expr(scrutinee)),
+                    )?;
                     for (name, ty) in bindings {
                         self.bind(name, Scheme::mono(ty));
                     }
@@ -2022,7 +2150,13 @@ impl InferCtx {
             ExprKind::Ann(e, ty_expr) => {
                 let inferred = self.infer_expr(e)?;
                 let declared = self.resolve_type_expr(ty_expr, &mut Annotation::default())?;
-                self.unify(&inferred, &declared, expr.span)?;
+                self.unify_record_sites(
+                    &inferred,
+                    &declared,
+                    expr.span,
+                    Some(RecordSite::Expr(e)),
+                    Some(RecordSite::Type(ty_expr)),
+                )?;
                 Ok(declared)
             }
 
@@ -2316,7 +2450,13 @@ impl InferCtx {
             PatKind::Ann(p, ty_expr) => {
                 let (pat_ty, bindings) = self.infer_pat_inner(p)?;
                 let declared = self.resolve_type_expr(ty_expr, &mut Annotation::default())?;
-                self.unify(&pat_ty, &declared, pat.span)?;
+                self.unify_record_sites(
+                    &pat_ty,
+                    &declared,
+                    pat.span,
+                    Some(RecordSite::Pat(p)),
+                    Some(RecordSite::Type(ty_expr)),
+                )?;
                 Ok((declared, bindings))
             }
             PatKind::As(sym, p) => {
@@ -2976,6 +3116,50 @@ mod tests {
         let program = hiko_syntax::desugar::desugar_program(program);
         let mut ctx = trusted_ctx(program.interner.clone());
         ctx.infer_program(&program).unwrap_err().message
+    }
+
+    #[test]
+    fn record_mismatches_point_to_available_field_syntax() {
+        for (input, message, highlighted) in [
+            ("val r : {x : int} = {x = true}", "record field 'x'", "true"),
+            (
+                "val r = ({x = 0, z = 1} : {x : int})",
+                "unmatched field 'z'",
+                "z",
+            ),
+            (
+                "val r : {x : int, z : int} = {x = 0}",
+                "unmatched field 'z'",
+                "z",
+            ),
+            (
+                "val r = ({outer = {x = true}} : {outer : {x : int}})",
+                "record field 'x'",
+                "true",
+            ),
+            (
+                "type T = {x : int, z : int} val r : T = {x = 0}",
+                "unmatched field 'z'",
+                "{x = 0}",
+            ),
+            (
+                "val x = case {x = 0} of {x = true} => 0",
+                "record field 'x'",
+                "true",
+            ),
+        ] {
+            let tokens = Lexer::new(input, 0).tokenize().unwrap();
+            let program = Parser::new(tokens).parse_program().unwrap();
+            let program = hiko_syntax::desugar::desugar_program(program);
+            let mut ctx = trusted_ctx(program.interner.clone());
+            let error = ctx.infer_program(&program).unwrap_err();
+            assert!(error.message.contains(message), "{input}: {error:?}");
+            assert_eq!(
+                &input[error.span.start as usize..error.span.end as usize],
+                highlighted,
+                "{input}: {error:?}",
+            );
+        }
     }
 
     #[test]

@@ -96,9 +96,13 @@ mul_expr           ::= app_expr { mul_op app_expr } ;
 
 mul_op             ::= "*" | "/" | "mod" | "*." | "/." ;
 
-app_expr           ::= unary_expr { postfix_expr } ;
+app_expr           ::= unary_expr { app_argument } ;
 
-postfix_expr       ::= ( atom_expr | let_expr ) { "." ident } ;
+app_argument       ::= projected_atom | ( "~" | "not" ) postfix_expr ;
+
+projected_atom     ::= atom_expr { "." ident } ;
+
+postfix_expr       ::= projected_atom | let_expr { "." ident } ;
 
 unary_expr         ::= "~" unary_expr
                      | "not" unary_expr

@@ -1283,11 +1283,33 @@
             "name": "argument",
             "content": {
               "type": "SYMBOL",
-              "name": "application_atom"
+              "name": "_postfix_operand"
             }
           }
         ]
       }
+    },
+    "_postfix_operand": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "application_atom"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "let_expression"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_let_projection"
+          },
+          "named": true,
+          "value": "field_projection"
+        }
+      ]
     },
     "unary_expression": {
       "type": "CHOICE",
@@ -1863,7 +1885,7 @@
           "name": "argument",
           "content": {
             "type": "SYMBOL",
-            "name": "application_atom"
+            "name": "_postfix_operand"
           }
         }
       ]
@@ -1986,7 +2008,7 @@
           "name": "continuation",
           "content": {
             "type": "SYMBOL",
-            "name": "application_atom"
+            "name": "_postfix_operand"
           }
         },
         {
@@ -1994,7 +2016,7 @@
           "name": "argument",
           "content": {
             "type": "SYMBOL",
-            "name": "application_atom"
+            "name": "_postfix_operand"
           }
         }
       ]

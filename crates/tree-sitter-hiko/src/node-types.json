@@ -1567,6 +1567,14 @@
           {
             "type": "application_atom",
             "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
           }
         ]
       },
@@ -1628,6 +1636,14 @@
         "types": [
           {
             "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
             "named": true
           }
         ]
@@ -1764,6 +1780,14 @@
           {
             "type": "application_atom",
             "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
           }
         ]
       },
@@ -1773,6 +1797,14 @@
         "types": [
           {
             "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
             "named": true
           }
         ]

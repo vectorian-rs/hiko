@@ -2024,6 +2024,26 @@ mod tests {
     }
 
     #[test]
+    fn let_projections_are_postfix_operands() {
+        let program = parse(
+            "effect E of int\n\
+             val a = perform E let val r = {x = 1} in r end.x\n\
+             val b = f not let val r = {x = true} in r end.x\n\
+             val c = resume let val r = {k = cont} in r end.k let val r = {x = 1} in r end.x",
+        );
+        let value = |i: usize| match &program.decls[i].kind {
+            DeclKind::Val(_, expr) => &expr.kind,
+            other => panic!("expected value declaration: {other:?}"),
+        };
+        let projected_let = |expr: &Expr| matches!(&expr.kind, ExprKind::Project(receiver, ..) if matches!(receiver.kind, ExprKind::Let(..)));
+        assert!(matches!(value(1), ExprKind::Perform(_, arg) if projected_let(arg)));
+        assert!(matches!(value(2), ExprKind::App(_, arg)
+            if matches!(&arg.kind, ExprKind::Not(inner) if projected_let(inner))));
+        assert!(matches!(value(3), ExprKind::Resume(cont, arg)
+            if projected_let(cont) && projected_let(arg)));
+    }
+
+    #[test]
     fn records_reject_duplicates_invalid_labels_and_excess_width() {
         for input in [
             "val x = {name = 1, name = 2}",

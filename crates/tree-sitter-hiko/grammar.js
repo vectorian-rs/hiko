@@ -298,8 +298,14 @@ module.exports = grammar({
 
     prefixed_argument: $ => prec(PREC.unary, seq(
       field("operator", choice("~", "not")),
-      field("argument", $.application_atom),
+      field("argument", $._postfix_operand),
     )),
+
+    _postfix_operand: $ => choice(
+      $.application_atom,
+      $.let_expression,
+      alias($._let_projection, $.field_projection),
+    ),
 
     unary_expression: $ => choice(
       prec(PREC.unary, seq(
@@ -409,7 +415,7 @@ module.exports = grammar({
     perform_expression: $ => seq(
       "perform",
       field("effect", $.upper_identifier),
-      field("argument", $.application_atom),
+      field("argument", $._postfix_operand),
     ),
 
     handle_expression: $ => prec.right(seq(
@@ -433,8 +439,8 @@ module.exports = grammar({
 
     resume_expression: $ => seq(
       "resume",
-      field("continuation", $.application_atom),
-      field("argument", $.application_atom),
+      field("continuation", $._postfix_operand),
+      field("argument", $._postfix_operand),
     ),
 
     tuple_expression: $ => seq(
