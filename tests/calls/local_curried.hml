@@ -1,0 +1,8 @@
+(* Local loop with curried arguments *)
+fun setup n = n
+fun probe n =
+  let
+    fun loop i acc = if i = 0 then acc else loop (i - 1) (acc + 1)
+  in
+    loop n 0
+  end

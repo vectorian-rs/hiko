@@ -4169,6 +4169,8 @@ impl Compiler {
                 // A local recursive function calling itself: same function,
                 // same captures, so no closure is looked up.
                 self.compile_expr(arg)?;
+                // The call op carries the call's span, not its last argument's.
+                self.emit_span(expr.span);
                 self.emit(if tail { Op::TailCallSelf } else { Op::CallSelf });
             }
             ExprKind::App(func, arg)
@@ -4180,6 +4182,7 @@ impl Compiler {
                 // function: skip the intermediate closures. Their creation
                 // has no effect, and arguments still evaluate left to right.
                 self.compile_operands(&args)?;
+                self.emit_span(expr.span);
                 self.emit(if tail {
                     Op::TailCallDirect
                 } else {
@@ -4198,6 +4201,7 @@ impl Compiler {
                 };
                 if let Some(proto_idx) = direct_proto {
                     self.compile_expr(arg)?;
+                    self.emit_span(expr.span);
                     if tail {
                         self.emit(Op::TailCallDirect);
                     } else {
@@ -4206,6 +4210,7 @@ impl Compiler {
                     self.emit_u16(proto_idx);
                 } else {
                     self.compile_operands(&[func, arg])?;
+                    self.emit_span(expr.span);
                     if tail {
                         self.emit(Op::TailCall);
                     } else {

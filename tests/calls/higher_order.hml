@@ -1,0 +1,5 @@
+(* Call to a function passed as an argument *)
+fun apply_n (f, n, acc) = if n = 0 then acc else apply_n (f, n - 1, f acc)
+
+fun setup n = n
+fun probe n = apply_n (fn x => x + 1, n, 0)

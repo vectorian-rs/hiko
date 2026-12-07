@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Call-Path and Cost Tools (#292)
+
+- **`hiko disasm`** prints each function's bytecode; `--calls` prints one line
+  per call site (direct, direct-flat, self or closure, and whether the
+  argument is a tuple) and the heap-building ops per function (#289).
+- **`hiko probe`** measures one call per input size: VM work and, with
+  `--features heap-metrics`, GC allocations, plus their growth per element.
+- **Call-path corpus**: `tests/calls` pins the call path, VM work and
+  allocations of common call patterns; `docs/architecture/call-paths.md` is
+  generated from it.
+- **Call spans**: a call op carries the call expression's span, not its last
+  argument's. Runtime errors at a call, or at a following op without its own
+  span (`div` in `10 div f 3`), point at the call (`f 3`).
+
 ### Direct Curried Calls (#283)
 
 - **Saturated curried calls**: a call supplying every argument of a

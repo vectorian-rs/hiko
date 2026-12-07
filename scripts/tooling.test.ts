@@ -3,6 +3,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } fr
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { docPath, renderDoc } from "./call-paths.ts";
 import { comparisonRow, lastLine } from "./compare.ts";
 import { root, toolchain } from "./common.ts";
 import { acPower, loadLimit, validLoad, median, regresses, validateMetrics, gate, execute, frozenInputs, type GateIO } from "./vm-gate.ts";
@@ -439,4 +440,9 @@ test("VM gate subprocess execution preserves separate bytes and kills/reaps a ti
   expect(Buffer.from(ok.stderr, "base64").toString()).toBe("error");
   const timed = await execute({ argv: [process.execPath, "-e", "setInterval(()=>{},1000)"], cwd: tmpdir(), env, timeoutMs: 50 });
   expect(timed.timedOut).toBe(true); expect(timed.status).not.toBe(0);
+});
+
+test("call-path doc matches the tests/calls corpus", async () => {
+  const doc = await readFile(docPath, "utf8");
+  expect(await renderDoc(doc)).toBe(doc);
 });
