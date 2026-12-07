@@ -52,11 +52,12 @@ populated module cache.
 
 A capture-free top-level `fun` of one clause and k ≥ 2 simple parameters gets a second,
 k-argument entry compiled from the same body (`compile_curried_flat_fun`). It is recorded in
-the flat-entry table used for tuple parameters, marked `curried`, so exports and imports carry
+the flat-entry table used for tuple parameters, with shape `FlatShape::Curried`, so exports and imports carry
 it. A call whose callee is that known global (the `direct_call_proto` guard) and which
-supplies exactly k arguments becomes one `CallDirect` (`curried_call_target`). Partial and
-over-saturated calls keep the nested closures; `k 1 2 3` with `fun k a b = fn c => ...`
-calls the flat entry with `1 2`, then the result with `3`.
+supplies exactly k arguments becomes one `CallDirect` (`flat_call_target`). Partial calls
+keep the nested closures. An over-saturated call uses the flat entry for its first k
+arguments: `k 1 2 3` with `fun k a b = fn c => ...` calls the flat entry with `1 2`, then
+the result with `3`.
 
 - **Evaluation order.** Arguments still evaluate left to right; a test checks it with effects.
   Skipping the outer stages is unobservable apart from allocation, because they only build

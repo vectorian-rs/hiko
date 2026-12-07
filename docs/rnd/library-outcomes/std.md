@@ -10,10 +10,18 @@ Runtime Big-O annotations for **all** functions, including unchanged ones, are i
 | Export | Baseline | Proposed | Rule / cases | Direct native references |
 |---|---|---|---|---|
 | [`List.nth`](../../../libraries/Std-v0.1.0/modules/List.hml#L55) | `'a list -> int -> 'a` | `int -> 'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
-| [`List.last`](../../../libraries/Std-v0.1.0/modules/List.hml#L65) | `'a list -> 'a` | `'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
-| [`List.take`](../../../libraries/Std-v0.1.0/modules/List.hml#L72) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
-| [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L85) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
-| [`List.find`](../../../libraries/Std-v0.1.0/modules/List.hml#L121) | `('a -> bool) -> 'a list -> 'a` | `('a -> bool) -> 'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
+| [`List.last`](../../../libraries/Std-v0.1.0/modules/List.hml#L61) | `'a list -> 'a` | `'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
+| [`List.take`](../../../libraries/Std-v0.1.0/modules/List.hml#L68) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
+| [`List.drop`](../../../libraries/Std-v0.1.0/modules/List.hml#L81) | `int -> 'a list -> 'a list` | `int -> 'a list -> R<'a list, List.error>` | [count](rules.md#count) / [L](checks.md#l) | — |
+| [`List.find`](../../../libraries/Std-v0.1.0/modules/List.hml#L112) | `('a -> bool) -> 'a list -> 'a` | `('a -> bool) -> 'a list -> O<'a>` | [lookup](rules.md#lookup) / [L](checks.md#l) | `BuiltinSystemPanic.panic` |
+
+## Std.Option
+
+| Export | Baseline | Proposed | Rule / cases | Direct native references |
+|---|---|---|---|---|
+| [`Option.get_or`](../../../libraries/Std-v0.1.0/modules/Option.hml#L29) | `'a option -> 'a -> 'a` | `'a -> 'a option -> 'a` (alias of `with_default`) | data-last order | — |
+| [`Option.or_else`](../../../libraries/Std-v0.1.0/modules/Option.hml#L32) | — (new) | `(unit -> O<'a>) -> O<'a> -> O<'a>` | fallback only for None | — |
+| [`Option.unwrap_or_else`](../../../libraries/Std-v0.1.0/modules/Option.hml#L37) | — (new) | `(unit -> 'a) -> O<'a> -> 'a` | fallback only for None | — |
 
 ## Std.Result
 
