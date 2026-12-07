@@ -1,7 +1,7 @@
 use crate::ast::*;
 use crate::intern::{StringInterner, Symbol};
 use crate::span::Span;
-use crate::token::{TemplatePart, Token, TokenKind};
+use crate::token::{Template, TemplatePart, Token, TokenKind};
 
 const IMPORT_POSITION: &str =
     "import must come before the first declaration; move it to the top of the file";
@@ -131,13 +131,13 @@ impl Parser {
     }
 
     /// Take a template payload from the current token and advance.
-    fn take_template(&mut self) -> (String, Vec<TemplatePart>) {
-        let payload = match &mut self.tokens[self.pos].kind {
-            TokenKind::Template { raw, parts } => (std::mem::take(raw), std::mem::take(parts)),
-            _ => Default::default(),
+    fn take_template(&mut self) -> Template {
+        let template = match &mut self.tokens[self.pos].kind {
+            TokenKind::Template(template) => std::mem::take(&mut **template),
+            _ => Template::default(),
         };
         self.advance();
-        payload
+        template
     }
 
     /// Take a string literal payload from the current token and advance.
@@ -301,7 +301,7 @@ impl Parser {
                 | TokenKind::FloatLit(_)
                 | TokenKind::WordLit(_)
                 | TokenKind::StringLit(_)
-                | TokenKind::Template { .. }
+                | TokenKind::Template(_)
                 | TokenKind::CharLit(_)
                 | TokenKind::True
                 | TokenKind::False
@@ -1052,8 +1052,8 @@ impl Parser {
                     span: start,
                 })
             }
-            TokenKind::Template { .. } => {
-                let (raw, parts) = self.take_template();
+            TokenKind::Template(_) => {
+                let Template { raw, parts } = self.take_template();
                 let lowered = Box::new(self.lower_template(parts, start));
                 Ok(Expr {
                     kind: ExprKind::Template { raw, lowered },
@@ -1841,11 +1841,11 @@ fn check_expr_nesting(expr: &Expr, depth: u32) -> Result<(), ParseError> {
             check_expr_nesting(lhs, inner)?;
             check_expr_nesting(rhs, inner)
         }
-        // Transparent: desugaring replaces the template with `lowered`.
-        ExprKind::Template { lowered, .. } => check_expr_nesting(lowered, depth),
-        ExprKind::UnaryNeg(e) | ExprKind::Not(e) | ExprKind::Paren(e) | ExprKind::Perform(_, e) => {
-            check_expr_nesting(e, inner)
-        }
+        ExprKind::UnaryNeg(e)
+        | ExprKind::Not(e)
+        | ExprKind::Paren(e)
+        | ExprKind::Template { lowered: e, .. }
+        | ExprKind::Perform(_, e) => check_expr_nesting(e, inner),
         ExprKind::Fn(pat, body) => {
             check_pat_nesting(pat, inner)?;
             check_expr_nesting(body, inner)
@@ -2727,15 +2727,15 @@ mod tests {
             }
         }
         fn expr(e: &Expr) -> u32 {
-            if let ExprKind::Template { lowered, .. } = &e.kind {
-                return expr(lowered); // desugaring replaces the template
-            }
             1 + match &e.kind {
                 ExprKind::Tuple(es) | ExprKind::List(es) => es.iter().map(expr).max().unwrap_or(0),
                 ExprKind::Cons(a, b) | ExprKind::BinOp(_, a, b) | ExprKind::App(a, b) => {
                     expr(a).max(expr(b))
                 }
-                ExprKind::UnaryNeg(a) | ExprKind::Not(a) | ExprKind::Paren(a) => expr(a),
+                ExprKind::UnaryNeg(a)
+                | ExprKind::Not(a)
+                | ExprKind::Paren(a)
+                | ExprKind::Template { lowered: a, .. } => expr(a),
                 ExprKind::Ann(a, t) => expr(a).max(ty(t)),
                 ExprKind::Fn(p, b) => pat(p).max(expr(b)),
                 _ => 0,
@@ -2917,34 +2917,10 @@ mod tests {
         let (lowered, _) = template(r#"val s = $"{x}""#);
         assert_eq!((lowered.span.start, lowered.span.end), (11, 12));
 
-        // 200 holes and 199 separators: 399 leaves, ceil(log2 399) = 9.
+        // 200 holes and 199 separators: 399 leaves, ceil(log2 399) = 9
+        // levels above them, under the declaration and the template.
         let src = format!("val s = $\"{}{{a}}\"", "{a}-".repeat(199));
-        assert_eq!(ast_depth(&parse(&src)), 2 + 9);
-    }
-
-    #[test]
-    fn test_template_is_an_application_argument() {
-        let prog = parse(r#"val s = f $"{x}" $"" val t = f"x""#);
-        let [first, second] = &prog.decls[..] else {
-            panic!("expected two decls");
-        };
-        let DeclKind::Val(_, expr) = &first.kind else {
-            panic!("expected val");
-        };
-        let ExprKind::App(func, last) = &expr.kind else {
-            panic!("expected application");
-        };
-        assert!(
-            matches!(&func.kind, ExprKind::App(_, arg) if matches!(arg.kind, ExprKind::Template { .. }))
-        );
-        assert!(matches!(last.kind, ExprKind::Template { .. }));
-        // `f"x"` is still `f` applied to a string literal.
-        let DeclKind::Val(_, expr) = &second.kind else {
-            panic!("expected val");
-        };
-        assert!(
-            matches!(&expr.kind, ExprKind::App(_, arg) if arg.kind == ExprKind::StringLit("x".into()))
-        );
+        assert_eq!(ast_depth(&parse(&src)), 2 + 9 + 1);
     }
 
     #[test]

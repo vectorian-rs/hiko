@@ -1,5 +1,5 @@
 use crate::span::Span;
-use crate::token::{TemplatePart, Token, TokenKind};
+use crate::token::{Template, TemplatePart, Token, TokenKind};
 
 #[derive(Debug, Clone)]
 pub struct LexError {
@@ -149,7 +149,7 @@ impl<'src> Lexer<'src> {
                     if byte == b'"' {
                         self.pos += 1;
                         let raw = self.source[start + 2..self.pos - 1].to_string();
-                        let kind = TokenKind::Template { raw, parts };
+                        let kind = TokenKind::Template(Box::new(Template { raw, parts }));
                         return Ok(self.make_token(kind, start, self.pos));
                     }
                     parts.push(self.lex_hole()?);
@@ -187,16 +187,19 @@ impl<'src> Lexer<'src> {
                 "expected '}' after the hole name"
             }));
         }
-        let span = self.span(name_start, self.pos);
-        let message = if !name.as_bytes()[0].is_ascii_lowercase() {
-            format!("hole name '{name}' must start with a lowercase letter")
-        } else if TokenKind::keyword_from_str(name).is_some() {
-            format!("'{name}' is a keyword, not a value name")
-        } else {
-            self.pos += 1; // skip }
-            return Ok(TemplatePart::Hole(name.to_string(), span));
-        };
-        Err(LexError { message, span })
+        if !name.as_bytes()[0].is_ascii_lowercase() {
+            let message = format!("hole name '{name}' must start with a lowercase letter");
+            return Err(self.err(&message, name_start));
+        }
+        if TokenKind::keyword_from_str(name).is_some() {
+            return Err(self.err(
+                &format!("'{name}' is a keyword, not a value name"),
+                name_start,
+            ));
+        }
+        let hole = TemplatePart::Hole(name.to_string(), self.span(name_start, self.pos));
+        self.pos += 1; // skip }
+        Ok(hole)
     }
 
     fn lex_char(&mut self) -> Result<Token, LexError> {
@@ -613,10 +616,10 @@ impl<'src> Lexer<'src> {
 
     /// An error at the character at the current position.
     fn err_here(&self, message: &str) -> LexError {
-        let len = self
-            .bytes
-            .get(self.pos)
-            .map_or(0, |_| self.char_at(self.pos).len_utf8());
+        let len = self.source[self.pos..]
+            .chars()
+            .next()
+            .map_or(0, char::len_utf8);
         LexError {
             message: message.to_string(),
             span: self.span(self.pos, self.pos + len),
@@ -888,58 +891,59 @@ mod tests {
         assert_eq!((err.span.start, err.span.end), (1, 4));
     }
 
-    fn template(input: &str) -> (String, Vec<(String, bool, u32, u32)>) {
-        let token = Lexer::new(input, 0).tokenize().unwrap().remove(0);
-        let TokenKind::Template { raw, parts } = token.kind else {
-            panic!("expected a template, got {:?}", token.kind);
-        };
-        let parts = parts
-            .into_iter()
-            .map(|part| match part {
-                TemplatePart::Text(text, span) => (text, false, span.start, span.end),
-                TemplatePart::Hole(name, span) => (name, true, span.start, span.end),
-            })
-            .collect();
-        (raw, parts)
+    fn template(input: &str) -> Template {
+        match lex(input).remove(0) {
+            TokenKind::Template(template) => *template,
+            other => panic!("expected a template, got {other:?}"),
+        }
     }
 
     #[test]
     fn test_template_parts_have_source_spans() {
-        let text = |s: &str, start, end| (s.to_string(), false, start, end);
-        let hole = |s: &str, start, end| (s.to_string(), true, start, end);
-        assert_eq!(template(r#"$"""#), (String::new(), vec![]));
+        let text = |s: &str, start, end| TemplatePart::Text(s.into(), Span::new(0, start, end));
+        let hole = |s: &str, start, end| TemplatePart::Hole(s.into(), Span::new(0, start, end));
+        assert_eq!(template(r#"$"""#), Template::default());
         assert_eq!(
             template(r#"$"a{x}b{y}{x}""#),
-            (
-                "a{x}b{y}{x}".to_string(),
-                vec![
+            Template {
+                raw: "a{x}b{y}{x}".into(),
+                parts: vec![
                     text("a", 2, 3),
                     hole("x", 4, 5),
                     text("b", 6, 7),
                     hole("y", 8, 9),
                     hole("x", 11, 12),
                 ]
-            )
+            }
         );
         // Escapes are decoded but spans stay source offsets.
         assert_eq!(
-            template(r#"$"\n{x}""#).1,
+            template(r#"$"\n{x}""#).parts,
             vec![text("\n", 2, 4), hole("x", 5, 6)]
         );
         // An escaped brace is text; `{{`/`}}` are literal braces.
         assert_eq!(
-            template(r#"$"\x7B{x}\x7D""#).1,
+            template(r#"$"\x7B{x}\x7D""#).parts,
             vec![text("{", 2, 6), hole("x", 7, 8), text("}", 9, 13)]
         );
-        assert_eq!(template(r#"$"{{x}}""#).1, vec![text("{x}", 2, 7)]);
+        assert_eq!(template(r#"$"{{x}}""#).parts, vec![text("{x}", 2, 7)]);
         assert_eq!(
-            template(r#"$"{{{x}}}""#).1,
+            template(r#"$"{{{x}}}""#).parts,
             vec![text("{", 2, 4), hole("x", 5, 6), text("}", 7, 9)]
         );
         // Comments and whitespace inside are text.
         assert_eq!(
-            template(r#"$"a (* b  {c_1}""#).1,
+            template(r#"$"a (* b  {c_1}""#).parts,
             vec![text("a (* b  ", 2, 10), hole("c_1", 11, 14)]
+        );
+        // `f"x"` is still an identifier and a string.
+        assert_eq!(
+            lex(r#"f"x""#),
+            vec![
+                TokenKind::Ident("f".into()),
+                TokenKind::StringLit("x".into()),
+                TokenKind::Eof
+            ]
         );
     }
 

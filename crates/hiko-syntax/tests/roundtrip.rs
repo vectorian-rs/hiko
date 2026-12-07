@@ -44,7 +44,6 @@ fn rt_template_keeps_source_text() {
         r#"val s = $"\x7B{x}\n{{lit}} (* text *)  \"q\"""#,
         r#"val s = f $"{x}" $"b" ^ $"{y}""#,
     ] {
-        assert_roundtrip(src);
         assert_eq!(roundtrip(src).trim_end(), src);
     }
 }

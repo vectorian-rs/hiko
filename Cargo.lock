@@ -3149,7 +3149,6 @@ name = "tree-sitter-hiko"
 version = "0.8.0"
 dependencies = [
  "cc",
- "hiko-syntax",
  "tree-sitter",
  "tree-sitter-language",
 ]

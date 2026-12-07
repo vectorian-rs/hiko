@@ -2769,12 +2769,16 @@ mod tests {
         ctx
     }
 
-    fn infer_err(input: &str) -> String {
+    fn infer_error(input: &str) -> TypeError {
         let tokens = Lexer::new(input, 0).tokenize().expect("lex error");
         let program = Parser::new(tokens).parse_program().expect("parse error");
         let program = hiko_syntax::desugar::desugar_program(program);
         let mut ctx = trusted_ctx(program.interner.clone());
-        ctx.infer_program(&program).unwrap_err().message
+        ctx.infer_program(&program).unwrap_err()
+    }
+
+    fn infer_err(input: &str) -> String {
+        infer_error(input).message
     }
 
     #[test]
@@ -2798,11 +2802,7 @@ mod tests {
             (r#"val x = 1 val s = $"\n\x41{x}""#, "type mismatch"),
             (r#"val s = $"a{x}""#, "unbound variable: x"),
         ] {
-            let tokens = Lexer::new(src, 0).tokenize().expect("lex error");
-            let program = Parser::new(tokens).parse_program().expect("parse error");
-            let program = hiko_syntax::desugar::desugar_program(program);
-            let mut ctx = trusted_ctx(program.interner.clone());
-            let err = ctx.infer_program(&program).unwrap_err();
+            let err = infer_error(src);
             assert!(err.message.contains(message), "{src}: {}", err.message);
             let hole = src.find("{x}").unwrap() as u32 + 1;
             assert_eq!((err.span.start, err.span.end), (hole, hole + 1), "{src}");

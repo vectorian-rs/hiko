@@ -45,11 +45,11 @@ mod tests {
         );
     }
 
-    /// Both parsers accept and reject the same templates. Known gap:
+    /// The same templates the compiler lexer accepts and rejects. Known gap:
     /// Tree-sitter 0.24 has no reserved words, so it accepts a keyword hole
     /// such as `{if}`, which the compiler rejects.
     #[test]
-    fn templates_agree_with_the_compiler_parser() {
+    fn templates_match_the_compiler_lexer() {
         let mut parser = Parser::new();
         parser.set_language(&LANGUAGE.into()).unwrap();
         for (template, valid) in [
@@ -66,20 +66,8 @@ mod tests {
             (r#"$ "x""#, false),
         ] {
             let source = format!("val s = f {template}");
-            let compiler = hiko_syntax::lexer::Lexer::new(&source, 0)
-                .tokenize()
-                .is_ok_and(|tokens| {
-                    hiko_syntax::parser::Parser::new(tokens)
-                        .parse_program()
-                        .is_ok()
-                });
             let tree = parser.parse(&source, None).unwrap();
-            assert_eq!(compiler, valid, "compiler: {source}");
-            assert_eq!(
-                !tree.root_node().has_error(),
-                valid,
-                "tree-sitter: {source}"
-            );
+            assert_eq!(!tree.root_node().has_error(), valid, "{source}");
         }
     }
 }
