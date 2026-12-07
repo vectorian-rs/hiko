@@ -106,11 +106,16 @@ test-only dependencies. Keep benchmarks and fuzz harnesses separate from the
 ordinary test suite. Reuse an existing fixture helper when its setup and
 capability grants match; avoid a workspace-wide test utility crate by default.
 
-Organize implementation modules around responsibilities and invariants, not a
-line limit. Split tests out before splitting coherent production code just to
-shorten a file. Migrate large suites when there is a concrete readability gain;
-do not reshuffle the workspace or change test names, feature gates, or assertions
-as part of a mechanical move.
+Organize modules around responsibilities and invariants. Can a contributor
+find the implementation and its tests from the task name, and usually make the
+change without editing the parent module? Around 800 lines is a prompt to look
+for a real boundary, not a limit. Keep a protocol and its invariants together
+when splitting them would make review harder.
+
+When splitting a subsystem by responsibility, group its private tests by the
+same topics in the same change. Keep the relocation mechanical: preserve test
+function names, feature gates, and assertions, and check any test filters that
+refer to the old module paths.
 
 [rust-testing]: https://doc.rust-lang.org/book/ch11-03-test-organization.html
 [cargo-test-targets]: https://doc.rust-lang.org/cargo/reference/cargo-targets.html#tests
