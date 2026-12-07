@@ -43,7 +43,8 @@ val path = $"{staging}/hour={hh}"   (* staging ^ "/hour=" ^ hh *)
   brace is an error. `$` must touch the opening quote.
 - A template lowers to a balanced `^` tree (a single hole to
   `(name : string)`), which counts against the nesting limit.
-- Name and type errors point at the hole name in the source.
+- An unknown or non-string hole is reported at the hole name; a type error
+  about the template's use, at the whole template.
 - The formatter keeps a template exactly as written.
 
 ## Closed records

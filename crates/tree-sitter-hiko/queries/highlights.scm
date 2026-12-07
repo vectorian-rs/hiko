@@ -30,7 +30,8 @@
 (comment) @comment
 
 (string_literal) @string
-(template) @string
+(template ["$\"" "\""] @string)
+(template_text) @string
 (escape_sequence) @string.escape
 (brace_escape) @string.escape
 (hole

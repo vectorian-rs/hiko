@@ -3143,6 +3143,20 @@ mod tests {
     }
 
     #[test]
+    fn test_template_use_errors_point_at_the_template() {
+        for src in [
+            r#"val x = "s" val b = if $"{x}" then 1 else 2"#,
+            r#"val x = "s" val b = if $"a{x}" then 1 else 2"#,
+            r#"val b = if $"a" then 1 else 2"#,
+        ] {
+            let err = infer_error(src);
+            let start = src.find("$\"").unwrap() as u32;
+            let end = src.find(" then").unwrap() as u32;
+            assert_eq!((err.span.start, err.span.end), (start, end), "{src}");
+        }
+    }
+
+    #[test]
     fn test_template_errors_point_at_the_hole() {
         for (src, message) in [
             (r#"val x = 1 val s = $"{x}""#, "type mismatch"),

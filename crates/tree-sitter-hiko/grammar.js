@@ -29,7 +29,7 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   // _error_sentinel is never used: it is valid only during error recovery.
-  externals: $ => [$.record_label, $._error_sentinel],
+  externals: $ => [$.record_label, $._hole_open, $._error_sentinel],
 
   supertypes: $ => [
     $._declaration,
@@ -690,7 +690,8 @@ module.exports = grammar({
     escape_sequence: _ => token.immediate(/\\(x[0-9a-fA-F]{2}|[ntr0\\"])/),
     brace_escape: _ => token.immediate(choice("{{", "}}")),
     hole: $ => seq(
-      token.immediate("{"),
+      // The scanner checks the name and closing brace before opening.
+      alias($._hole_open, "{"),
       field("name", alias(token.immediate(/[a-z][a-zA-Z0-9_]*/), $.identifier)),
       token.immediate("}"),
     ),

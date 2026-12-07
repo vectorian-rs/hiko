@@ -1089,7 +1089,8 @@ impl Parser {
     }
 
     /// Lower a template's parts to string literals and `^`. One hole alone
-    /// becomes `(name : string)`, so it is still checked as a string.
+    /// becomes `((name : string) : string)`: the inner annotation reports a
+    /// non-string hole at the hole, the outer one carries the template's span.
     fn lower_template(&mut self, parts: Vec<TemplatePart>, span: Span) -> Expr {
         let mut leaves: Vec<Expr> = parts
             .into_iter()
@@ -1104,23 +1105,31 @@ impl Parser {
                 },
             })
             .collect();
-        match leaves.len() {
+        let mut lowered = match leaves.len() {
             0 => Expr {
                 kind: ExprKind::StringLit(String::new()),
                 span,
             },
             1 if matches!(leaves[0].kind, ExprKind::Var(_)) => {
-                let hole = leaves.swap_remove(0);
-                let string = TypeExpr {
-                    kind: TypeExprKind::Named(self.interner.intern("string")),
-                    span: hole.span,
-                };
-                Expr {
-                    span: hole.span,
-                    kind: ExprKind::Ann(Box::new(hole), string),
-                }
+                let hole = self.as_string(leaves.swap_remove(0));
+                self.as_string(hole)
             }
             _ => concat_balanced(leaves),
+        };
+        // Errors about the template's use point at the whole template.
+        lowered.span = span;
+        lowered
+    }
+
+    /// `(expr : string)`, spanned like `expr`.
+    fn as_string(&mut self, expr: Expr) -> Expr {
+        let string = TypeExpr {
+            kind: TypeExprKind::Named(self.interner.intern("string")),
+            span: expr.span,
+        };
+        Expr {
+            span: expr.span,
+            kind: ExprKind::Ann(Box::new(expr), string),
         }
     }
 
@@ -3121,7 +3130,7 @@ mod tests {
         for (src, expected) in [
             (r#"val s = $"""#, r#""""#),
             (r#"val s = $"abc""#, r#""abc""#),
-            (r#"val s = $"{x}""#, "(x : string)"),
+            (r#"val s = $"{x}""#, "((x : string) : string)"),
             (r#"val s = $"a{x}""#, r#"["a" x]"#),
             (r#"val s = $"{x}{x}""#, "[x x]"),
             (r#"val s = $"{x}{y}{z}""#, "[x [y z]]"),
@@ -3135,9 +3144,16 @@ mod tests {
             assert_eq!(shape(&lowered, &interner), expected, "{src}");
         }
 
-        // A lone hole is annotated at the hole, so its errors point there.
+        // The lowered root has the template's span; a lone hole's inner
+        // annotation keeps the hole's, so its type errors point there.
         let (lowered, _) = template(r#"val s = $"{x}""#);
-        assert_eq!((lowered.span.start, lowered.span.end), (11, 12));
+        let ExprKind::Ann(inner, _) = &lowered.kind else {
+            panic!("expected an annotation");
+        };
+        assert_eq!((lowered.span.start, lowered.span.end), (8, 14));
+        assert_eq!((inner.span.start, inner.span.end), (11, 12));
+        let (lowered, _) = template(r#"val s = $"a{x}""#);
+        assert_eq!((lowered.span.start, lowered.span.end), (8, 15));
 
         // 200 holes and 199 separators: 399 leaves, ceil(log2 399) = 9
         // levels above them, under the declaration and the template.

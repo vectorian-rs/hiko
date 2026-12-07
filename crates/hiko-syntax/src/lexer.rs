@@ -182,7 +182,7 @@ impl<'src> Lexer<'src> {
         }
         if self.peek() != Some(b'}') {
             return Err(self.err_here(if self.peek() == Some(b'.') {
-                "a hole holds one unqualified value name; bind the value to a local name first"
+                "a hole holds one value name, not a qualified name or field projection; bind the value to a local name first"
             } else {
                 "expected '}' after the hole name"
             }));
@@ -964,7 +964,11 @@ mod tests {
             (r#"$"}""#, "unmatched '}'", (2, 3)),
             (r#"$"{x}}""#, "unmatched '}'", (5, 6)),
             (r#"$"{x y}""#, "expected '}' after the hole name", (4, 5)),
-            (r#"$"{A.x}""#, "one unqualified value name", (4, 5)),
+            (
+                r#"$"{A.x}""#,
+                "not a qualified name or field projection",
+                (4, 5),
+            ),
             (
                 r#"$"{X}""#,
                 "hole name 'X' must start with a lowercase letter",

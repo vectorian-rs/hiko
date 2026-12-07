@@ -115,9 +115,7 @@ val text = r.text"#,
         assert_eq!(sexp.matches("(comment)").count(), 1, "{sexp}");
     }
 
-    /// The same templates the compiler lexer accepts and rejects. Known gap:
-    /// Tree-sitter 0.24 has no reserved words, so it accepts a keyword hole
-    /// such as `{if}`, which the compiler rejects.
+    /// The same templates the compiler lexer accepts and rejects.
     #[test]
     fn templates_match_the_compiler_lexer() {
         let mut parser = Parser::new();
@@ -126,7 +124,10 @@ val text = r.text"#,
             (r#"$"""#, true),
             (r#"$"{staging}/hour={hh}""#, true),
             (r#"$"a (* b  {x_1}\x7B{{c}}\n\"q\"""#, true),
+            (r#"$"{iffy}""#, true),
             (r#"$"{ x }""#, false),
+            (r#"$"{(* c *)x}""#, false),
+            (r#"$"{if}""#, false),
             (r#"$"{}""#, false),
             (r#"$"{""#, false),
             (r#"$"}""#, false),
