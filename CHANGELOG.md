@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### String Templates (#285)
+
+- **`$"..."`**: `$"{staging}/hour={hh}"` means `staging ^ "/hour=" ^ hh`.
+  A hole holds one lowercase value name of type `string`; `{{` and `}}` are
+  literal braces, and escapes are always text. It lowers to a balanced `^`
+  tree; no VM change.
+- **Primitive type names in structures**: `type string = ...` inside a
+  structure is now rejected, as at top level.
+
 ### Direct Curried Calls (#283)
 
 - **Saturated curried calls**: a call supplying every argument of a

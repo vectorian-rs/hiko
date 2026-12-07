@@ -1402,11 +1402,13 @@ impl InferCtx {
 
     /// Reject a user type name that is already declared or that names a
     /// primitive. Primitives are `Type::Con` values, so a datatype named
-    /// `Int` would otherwise be the same type as `int`.
+    /// `Int` would otherwise be the same type as `int`. Structure members
+    /// arrive mangled (`S.t`, `S.$t`); their own name is checked.
     fn check_new_type_name(&self, name: &str, span: Span) -> Result<(), TypeError> {
-        if Type::primitive(name).is_some() || Type::primitive_surface_name(name).is_some() {
+        let own = name.rsplit('.').next().unwrap_or(name).trim_start_matches('$');
+        if Type::primitive(own).is_some() || Type::primitive_surface_name(own).is_some() {
             return Err(self.err(
-                &format!("type name '{name}' is reserved for a primitive type"),
+                &format!("type name '{own}' is reserved for a primitive type"),
                 span,
             ));
         }
@@ -3825,6 +3827,15 @@ mod tests {
         assert!(msg.contains("reserved for a primitive"), "got: {msg}");
         let msg = infer_err("type String = int");
         assert!(msg.contains("reserved for a primitive"), "got: {msg}");
+        // Inside a structure too, where `$"{x}"` relies on `string`.
+        for src in [
+            r#"structure S = struct type string = int val x = 1 val s = $"{x}" end"#,
+            "structure S = struct datatype Int = A end",
+            "signature T = sig type string end structure S :> T = struct type string = int end",
+        ] {
+            let msg = infer_err(src);
+            assert!(msg.contains("reserved for a primitive"), "{src}: {msg}");
+        }
     }
 
     // ── val rec polymorphism ─────────────────────────────────────────
