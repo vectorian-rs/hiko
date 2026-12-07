@@ -109,6 +109,18 @@
   tail: (name
     (identifier) @variable.member))
 
+; A qualified value in an expression has bare segments.
+(qualified_name
+  tail: (upper_identifier) @module)
+
+(qualified_name
+  tail: (identifier) @variable.member)
+
+(field_projection
+  receiver: (identifier) @variable)
+
+(record_label) @variable.member
+
 (qualified_constructor
   head: (upper_identifier) @namespace
   tail: (upper_identifier) @constructor)

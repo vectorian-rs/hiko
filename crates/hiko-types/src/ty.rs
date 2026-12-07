@@ -10,6 +10,8 @@ pub enum Type {
     /// is a `Row`, or a `Var` that stands for one.
     Arrow(Box<Type>, Box<Type>, Box<Type>),
     Tuple(Vec<Type>),
+    /// Fields sorted by label spelling.
+    Record(Vec<(String, Type)>),
     /// An effect row: the effects a call may perform, as sorted, distinct
     /// names, and a tail that stands for any further effects. `None` closes
     /// the row; otherwise the tail is a `Var` (or, before substitution is
@@ -118,6 +120,7 @@ impl Type {
             Type::App(n, _) => n == "pid",
             Type::Var(_) => false, // conservative: block until resolved to a concrete equality type
             Type::Tuple(elems) => elems.iter().all(|e| e.is_equality()),
+            Type::Record(fields) => fields.iter().all(|(_, t)| t.is_equality()),
             _ => false,
         }
     }
@@ -127,6 +130,7 @@ impl Type {
         match self {
             Type::Var(_) => true,
             Type::Tuple(elems) => elems.iter().all(|e| e.may_be_equality()),
+            Type::Record(fields) => fields.iter().all(|(_, t)| t.may_be_equality()),
             _ => self.is_equality(),
         }
     }
@@ -191,6 +195,9 @@ impl Type {
                 from.visit_display_names(visit);
                 to.visit_display_names(visit);
             }
+            Type::Record(fields) => fields
+                .iter_mut()
+                .for_each(|(_, ty)| ty.visit_display_names(visit)),
             Type::Tuple(types) => {
                 for ty in types {
                     ty.visit_display_names(visit);
@@ -222,6 +229,9 @@ impl Type {
                     tail.collect_free_vars(vars, seen);
                 }
             }
+            Type::Record(fields) => fields
+                .iter()
+                .for_each(|(_, ty)| ty.collect_free_vars(vars, seen)),
             Type::Tuple(ts) | Type::App(_, ts) => {
                 for t in ts {
                     t.collect_free_vars(vars, seen);
@@ -261,6 +271,16 @@ impl fmt::Display for Type {
                 if let Some(tail) = tail {
                     let bar = if labels.is_empty() { "| " } else { " | " };
                     write!(f, "{bar}{tail}")?;
+                }
+                write!(f, "}}")
+            }
+            Type::Record(fields) => {
+                write!(f, "{{")?;
+                for (i, (name, ty)) in fields.iter().enumerate() {
+                    if i != 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{name} : {ty}")?;
                 }
                 write!(f, "}}")
             }

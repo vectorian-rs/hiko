@@ -1,0 +1,53 @@
+import Std.Fiber
+import Std.Int
+import Std.Result (Ok, Err)
+import Std.Stdio
+import Std.System
+import Std.Testing
+
+type BucketInfo = {name : string, region : string}
+structure S3 = struct
+  val default_bucket : BucketInfo = {region = "west", name = "events"}
+  datatype bucket = Bucket of BucketInfo
+  val wrapped = Bucket default_bucket
+end
+
+fun name (b : BucketInfo) = b.name
+fun get_bucket () = S3.default_bucket
+fun unbox (S3.Bucket b) = b
+val _ = Testing.equal (name S3.default_bucket) "events" "qualified value"
+val _ = Testing.equal (Int.to_string {count = 7}.count) "7" "dot before application"
+val _ = Testing.equal (get_bucket ()).name S3.default_bucket.name "project from call"
+val _ = Testing.equal (unbox S3.wrapped).region "west" "ADT payload"
+
+val {name = label, region = place} = S3.default_bucket
+val _ = Testing.equal (label, place) ("events", "west") "top-level record pattern"
+fun flag {tag = true, other = false} = 1
+  | flag {other = _, tag = _} = 2
+val _ = Testing.equal (flag {other = false, tag = true}) 1 "canonical pattern slots"
+val _ = Testing.equal (flag {tag = false, other = true}) 2 "pattern fallback"
+val _ = Testing.check ({} = {}) "empty record"
+val _ = Testing.check ({a = 1, b = true} = {b = true, a = 1}) "record equality"
+val _ = Testing.check ({a = 1} <> {a = 2}) "one-field inequality"
+
+fun project {item = x} = x
+val _ = Testing.equal (project {item = 3}, project {item = "three"}) (3, "three") "polymorphic record pattern"
+fun reporter (r : BucketInfo) = fn suffix => {meta = r, report = r.name ^ suffix}
+val _ = Testing.equal ((reporter S3.default_bucket "!").meta.region) "west" "nested closure capture"
+
+(* Effects witness source order. The record is a later tuple operand.
+   The second initializer allocates and uses a local binding. *)
+effect Visit of int
+fun traced f = handle f () with
+  return result => result
+  | Visit x k => let val _ = Stdio.println (Int.to_string x) in resume k x end
+val (_, {a = a, z = z}) = traced (fn () =>
+  ("prior", {z = (perform Visit 1), a = (let val box = {value = perform Visit 2} in box.value end)}))
+val _ = Testing.equal (a, z) (2, 1) "evaluation order and slots"
+
+val child = Fiber.spawn (fn () => {z = S3.default_bucket, a = "child"})
+val returned = case Fiber.join child of
+    Ok value => value
+  | Err err => System.panic (Fiber.render_error err)
+val _ = Testing.equal (returned.a, returned.z.name) ("child", "events") "fiber transfer"
+val _ = Stdio.println "record tests passed"

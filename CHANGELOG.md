@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Closed Records and Dot Access (#286)
+
+- **Records**: `{name = e, ...}` literals, `{name = p, ...}` patterns and
+  `{name : t, ...}` types, with exact shapes and fields in any order. `{}` is
+  a record, not unit. Records compile to the existing product ops.
+- **Projection**: `r.name` binds tighter than application, so `f x.name` is
+  `f (x.name)`. `M.value.field` projects from a qualified value. A receiver
+  whose shape is not known needs a record annotation.
+- **Tools**: the formatter keeps field order and comments inside records;
+  Tree-sitter and its highlights cover the new forms.
+
 ### Call-Path and Cost Tools (#292)
 
 - **`hiko disasm`** prints each function's bytecode; `--calls` prints one line

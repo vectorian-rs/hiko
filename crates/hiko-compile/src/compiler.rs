@@ -15,8 +15,7 @@ use hiko_syntax::lexer::Lexer;
 use hiko_syntax::parser::Parser;
 use hiko_syntax::span::Span;
 use hiko_syntax::token::{Token, TokenKind};
-use hiko_types::infer::{InferCtx, SourceInterface, SourceNames, TypeError};
-use hiko_types::ty::Type;
+use hiko_types::infer::{CodegenFacts, InferCtx, SourceInterface, SourceNames, TypeError};
 use serde::Deserialize;
 
 use crate::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
@@ -1106,7 +1105,7 @@ struct CachedImportedProgram {
     builtin_module: Option<&'static InternalBuiltinModule>,
     /// Imported lexers currently reuse file_id 0, so spans alone are not
     /// compilation-wide expression identities.
-    expr_types: HashMap<Span, Type>,
+    codegen: CodegenFacts,
     source_id: u64,
     interface: Arc<SourceInterface>,
     codegen_interface: Option<Arc<CodegenInterface>>,
@@ -1672,17 +1671,33 @@ impl Compiler {
         Ok(())
     }
 
+    /// The local slot `expr` reads, if it is a plain local variable.
+    fn local_var(&self, expr: &Expr) -> Option<u16> {
+        let ExprKind::Var(sym) = &strip_parens(expr).kind else {
+            return None;
+        };
+        self.local_slot(self.interner.resolve(*sym))
+    }
+
+    /// The local slot `name` reads; a private builtin name is never local.
+    fn local_slot(&self, name: &str) -> Option<u16> {
+        if self.is_private_builtin(name) {
+            return None;
+        }
+        self.resolve_local(name)
+    }
+
     fn emit_get_var(&mut self, name: &str) -> Result<(), CompileError> {
-        if !self.is_private_builtin(name) {
-            if let Some(slot) = self.resolve_local(name) {
-                self.emit_get_local(slot);
-                return Ok(());
-            }
-            if let Some(idx) = self.resolve_upvalue(name) {
-                self.emit(Op::GetUpvalue);
-                self.emit_u16(idx);
-                return Ok(());
-            }
+        if let Some(slot) = self.local_slot(name) {
+            self.emit_get_local(slot);
+            return Ok(());
+        }
+        if !self.is_private_builtin(name)
+            && let Some(idx) = self.resolve_upvalue(name)
+        {
+            self.emit(Op::GetUpvalue);
+            self.emit_u16(idx);
+            return Ok(());
         }
         let slot = self.global_slot(name)?;
         if self.func_stack.len() > 1 {
@@ -3045,7 +3060,7 @@ impl Compiler {
         );
         self.infer_ctx.swap_source_names(&mut importer_names);
         let importer = self.infer_ctx.suspend_declaration();
-        let importer_expr_types = std::mem::take(&mut self.infer_ctx.expr_types);
+        let importer_codegen = std::mem::take(&mut self.infer_ctx.codegen);
         let result = self
             .install_extension_basis()
             .and_then(|()| {
@@ -3065,7 +3080,7 @@ impl Compiler {
                     .map(Arc::new)
                     .map_err(CompileError::from)
             });
-        let expr_types = std::mem::replace(&mut self.infer_ctx.expr_types, importer_expr_types);
+        let codegen = std::mem::replace(&mut self.infer_ctx.codegen, importer_codegen);
         self.infer_ctx.resume_declaration(importer);
         self.infer_ctx.swap_source_names(&mut importer_names);
 
@@ -3081,7 +3096,7 @@ impl Compiler {
                 base_dir: imported_base_dir,
                 decls: desugared,
                 builtin_module,
-                expr_types,
+                codegen,
                 source_id,
                 interface,
                 codegen_interface: None,
@@ -3156,7 +3171,7 @@ impl Compiler {
             ..Default::default()
         };
         self.swap_codegen_names(&mut caller_names);
-        std::mem::swap(&mut self.infer_ctx.expr_types, &mut cached.expr_types);
+        std::mem::swap(&mut self.infer_ctx.codegen, &mut cached.codegen);
         let frame_count = self.func_stack.len();
         let local_count = self.ctx().locals.len();
         let old_depth = self.ctx().scope_depth;
@@ -3173,7 +3188,7 @@ impl Compiler {
         self.func_stack.truncate(frame_count);
         self.ctx_mut().locals.truncate(local_count);
         self.ctx_mut().scope_depth = old_depth;
-        std::mem::swap(&mut self.infer_ctx.expr_types, &mut cached.expr_types);
+        std::mem::swap(&mut self.infer_ctx.codegen, &mut cached.codegen);
         self.swap_codegen_names(&mut caller_names);
         self.compiling_builtin = old_builtin;
         self.importing_extension = old_extension;
@@ -3266,21 +3281,9 @@ impl Compiler {
                 self.emit(Op::Pop);
                 Ok(())
             }
-            PatKind::Tuple(pats) => {
-                let tup_slot = self.add_local("_tup".to_string());
-                for (i, p) in pats.iter().enumerate() {
-                    self.emit_local_field(tup_slot, i)?;
-                    self.compile_binding_pattern(p)?;
-                }
-                // At top level the fields went to globals, so the tuple is
-                // back on top of the stack and nothing else will remove it.
-                // In a local scope the fields are locals above it, and the
-                // scope end removes them together.
-                if self.ctx().scope_depth == 0 {
-                    self.ctx_mut().locals.pop();
-                    self.emit(Op::Pop);
-                }
-                Ok(())
+            PatKind::Tuple(_) | PatKind::Record(_) => {
+                let items = self.product_items(pat);
+                self.compile_product_binding(items)
             }
             PatKind::Paren(p) | PatKind::Ann(p, _) => self.compile_binding_pattern(p),
             _ => Err(CompileError::codegen(format!(
@@ -3288,6 +3291,32 @@ impl Compiler {
                 pat.kind
             ))),
         }
+    }
+
+    /// A tuple or record pattern's subpatterns, in runtime field order.
+    fn product_items<'p>(&self, pat: &'p Pat) -> Vec<&'p Pat> {
+        match &pat.kind {
+            PatKind::Tuple(pats) => pats.iter().collect(),
+            PatKind::Record(fields) => record_order(fields, &self.interner)
+                .into_iter()
+                .map(|i| &fields[i].value)
+                .collect(),
+            _ => unreachable!("not a product pattern"),
+        }
+    }
+
+    fn compile_product_binding(&mut self, patterns: Vec<&Pat>) -> Result<(), CompileError> {
+        let slot = self.add_local(String::new());
+        for (i, pat) in patterns.into_iter().enumerate() {
+            self.emit_local_field(slot, i)?;
+            self.compile_binding_pattern(pat)?;
+        }
+        // Top-level fields became globals; local fields stay until scope end.
+        if self.ctx().scope_depth == 0 {
+            self.ctx_mut().locals.pop();
+            self.emit(Op::Pop);
+        }
+        Ok(())
     }
 
     fn compile_datatype(&mut self, dt: &DatatypeDecl) -> Result<(), CompileError> {
@@ -3754,8 +3783,8 @@ impl Compiler {
                 }
             }
 
-            PatKind::Tuple(pats) => {
-                for (i, p) in pats.iter().enumerate() {
+            PatKind::Tuple(_) | PatKind::Record(_) => {
+                for (i, p) in self.product_items(pat).into_iter().enumerate() {
                     self.emit_field_extract_test(slot, i, p, fail_jumps)?;
                 }
             }
@@ -3826,8 +3855,8 @@ impl Compiler {
                 self.compile_pattern_bind(field_slot, sub_pat)?;
             }
 
-            PatKind::Tuple(pats) => {
-                for (i, p) in pats.iter().enumerate() {
+            PatKind::Tuple(_) | PatKind::Record(_) => {
+                for (i, p) in self.product_items(pat).into_iter().enumerate() {
                     let field_slot = self.emit_field_extract(slot, i)?;
                     self.compile_pattern_bind(field_slot, p)?;
                 }
@@ -3857,7 +3886,7 @@ impl Compiler {
 
     fn resolve_generic_binop(&self, op: BinOp, span: hiko_syntax::span::Span) -> Option<Op> {
         use hiko_types::ty::Type;
-        let ty = self.infer_ctx.expr_types.get(&span)?;
+        let ty = self.infer_ctx.codegen.expr_types.get(&span)?;
         let is_int = matches!(ty, Type::Con(n) if n == "Int");
         let is_float = matches!(ty, Type::Con(n) if n == "Float");
         let is_word = matches!(ty, Type::Con(n) if n == "Word");
@@ -4085,6 +4114,30 @@ impl Compiler {
         Ok(())
     }
 
+    fn compile_record(&mut self, fields: &[RecordField<Expr>]) -> Result<(), CompileError> {
+        let order = record_order(fields, &self.interner);
+        if order.iter().copied().eq(0..fields.len()) {
+            let operands: Vec<_> = fields.iter().map(|f| &f.value).collect();
+            self.compile_operands(&operands)?;
+            return self.emit_make_tuple(fields.len());
+        }
+
+        // A later initializer may allocate, suspend, or introduce locals.
+        // Keep earlier values in unnamed, stack-rooted slots until assembly.
+        self.begin_scope();
+        let base = self.ctx().locals.len();
+        for field in fields {
+            self.compile_expr(&field.value)?;
+            self.add_local(String::new());
+        }
+        for index in order {
+            self.emit_get_local(checked_u16(base + index, "record field temporaries")?);
+        }
+        self.emit_make_tuple(fields.len())?;
+        self.end_scope_keep_result();
+        Ok(())
+    }
+
     fn compile_expr_tail(&mut self, expr: &Expr) -> Result<(), CompileError> {
         self.compile_expr_inner(expr, true)
     }
@@ -4114,6 +4167,22 @@ impl Compiler {
                 self.emit_get_var(&name)?;
             }
 
+            ExprKind::Record(fields) => self.compile_record(fields)?,
+            ExprKind::Project(receiver, ..) => {
+                let slot = *self
+                    .infer_ctx
+                    .codegen
+                    .projection_slots
+                    .get(&expr.span)
+                    .ok_or_else(|| CompileError::codegen("missing typed record projection"))?;
+                if let Some(local) = self.local_var(receiver) {
+                    self.emit_local_field(local, slot)?;
+                } else {
+                    self.compile_expr(receiver)?;
+                    self.emit_span(expr.span);
+                    self.emit_get_field(slot)?;
+                }
+            }
             ExprKind::Tuple(elems) => {
                 let elems_refs: Vec<&Expr> = elems.iter().collect();
                 self.compile_operands(&elems_refs)?;
@@ -4156,6 +4225,7 @@ impl Compiler {
                 self.compile_expr(e)?;
                 let is_float = self
                     .infer_ctx
+                    .codegen
                     .expr_types
                     .get(&expr.span)
                     .is_some_and(|t| matches!(t, hiko_types::ty::Type::Con(n) if n == "Float"));
@@ -4556,6 +4626,53 @@ mod tests {
         assert!(error.span.start > 0 && error.span.end > error.span.start);
         assert!(!error.message.contains("unknown type"));
         assert!(!error.message.contains("non-exhaustive"));
+    }
+
+    #[test]
+    fn record_imports_share_and_keep_the_callers_type_work_budget() {
+        let root = unique_temp_dir("record-import-budget");
+        write_file(&root.join("hiko.toml"), "[project]\nname = 'budget'\n");
+        write_file(
+            &root.join("src/Model.hml"),
+            "structure Model = struct val r = {z = 1, a = true} end",
+        );
+        let entry = root.join("main.hml");
+        let source = "import Proj.Model\nval out = case Model.r of {a = true, z = n} => n | {z = n, a = _} => n";
+        let run = |limit| {
+            let program = parse_program(source);
+            let mut compiler = Compiler::new(
+                root.clone(),
+                Some(entry.clone()),
+                ModuleLoaderOptions::default(),
+                program.interner,
+            );
+            compiler.infer_ctx.set_max_type_work(limit);
+            compiler
+                .infer_decl_pass(&program.decls[0])
+                .expect("import fits");
+            let imported = compiler.infer_ctx.type_work();
+            let result = compiler.infer_decl_pass(&program.decls[1]);
+            (imported, compiler, result)
+        };
+        let (imported, compiler, result) = run(u64::MAX);
+        result.unwrap();
+        let exact = compiler.infer_ctx.type_work();
+        assert!(imported < exact - 1);
+        run(exact).2.unwrap();
+        let (_, mut refused, result) = run(exact - 1);
+        assert!(format!("{:?}", result.unwrap_err()).contains("work limit"));
+        let used = refused.infer_ctx.type_work();
+        refused.infer_ctx.set_max_type_work(u64::MAX);
+        let retry = parse_program(source);
+        assert!(
+            format!(
+                "{:?}",
+                refused.infer_decl_pass(&retry.decls[1]).unwrap_err()
+            )
+            .contains("work limit")
+        );
+        assert_eq!(refused.infer_ctx.type_work(), used);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -5313,6 +5430,8 @@ mod tests {
                     format!("fun f [{}_] = 1", "_, ".repeat(n)),
                     format!("val f : int{} = 1", " -> int".repeat(n)),
                     format!("val xs : int{} = []", " list".repeat(n)),
+                    format!("val x = r{}", ".field".repeat(n)),
+                    format!("val x = {}1{}", "{field = ".repeat(n), "}".repeat(n)),
                 ] {
                     assert_eq!(parse_error(&src), "nesting limit exceeded");
                 }
@@ -5339,6 +5458,7 @@ mod tests {
                         " end".repeat(m)
                     ),
                     format!("val x = {}1{}", "[".repeat(m), "]".repeat(m)),
+                    format!("val x = {}1{}", "{field = ".repeat(m), "}".repeat(m)),
                     format!("val xs : int{} = []", " list".repeat(m)),
                     format!("val f : (int{}) -> int = fn _ => 1", " -> int".repeat(m)),
                 ] {
