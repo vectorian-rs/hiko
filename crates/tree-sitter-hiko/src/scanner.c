@@ -2,8 +2,9 @@
 #include <string.h>
 
 // Tree-sitter 0.24's contextual lexer will accept keywords as identifiers
-// when only an identifier is expected. Record labels forbid that fallback.
-enum Token { RECORD_LABEL, ERROR_SENTINEL };
+// when only an identifier is expected. Record labels and template hole
+// names forbid that fallback.
+enum Token { RECORD_LABEL, HOLE_OPEN, ERROR_SENTINEL };
 
 static const char *const keywords[] = {
     "val", "fun", "fn", "let", "in", "end", "if", "then", "else", "case",
@@ -33,18 +34,9 @@ void tree_sitter_hiko_external_scanner_deserialize(void *payload, const char *bu
     (void)length;
 }
 
-bool tree_sitter_hiko_external_scanner_scan(void *payload, TSLexer *lexer,
-                                          const bool *valid_symbols) {
-    (void)payload;
-    // Error recovery marks every symbol valid; a label must not swallow
-    // the words that recovery skips.
-    if (valid_symbols[ERROR_SENTINEL] || !valid_symbols[RECORD_LABEL]) return false;
-    while (lexer->lookahead == ' ' ||
-           (lexer->lookahead >= '\t' && lexer->lookahead <= '\r')) {
-        lexer->advance(lexer, true);
-    }
+// A lowercase name that is not a keyword; leaves the lexer after it.
+static bool scan_name(TSLexer *lexer) {
     if (!lower(lexer->lookahead)) return false;
-
     char text[sizeof("structure")];
     size_t size = 0;
     do {
@@ -57,6 +49,31 @@ bool tree_sitter_hiko_external_scanner_scan(void *payload, TSLexer *lexer,
             if (strcmp(text, keywords[i]) == 0) return false;
         }
     }
+    return true;
+}
+
+bool tree_sitter_hiko_external_scanner_scan(void *payload, TSLexer *lexer,
+                                          const bool *valid_symbols) {
+    (void)payload;
+    // Error recovery marks every symbol valid; a label must not swallow
+    // the words that recovery skips.
+    if (valid_symbols[ERROR_SENTINEL]) return false;
+    if (valid_symbols[HOLE_OPEN]) {
+        // In a template, `{` opens a hole only when a name and `}` follow
+        // directly, as in the compiler lexer.
+        if (lexer->lookahead != '{') return false;
+        lexer->advance(lexer, false);
+        lexer->mark_end(lexer);
+        if (!scan_name(lexer) || lexer->lookahead != '}') return false;
+        lexer->result_symbol = HOLE_OPEN;
+        return true;
+    }
+    if (!valid_symbols[RECORD_LABEL]) return false;
+    while (lexer->lookahead == ' ' ||
+           (lexer->lookahead >= '\t' && lexer->lookahead <= '\r')) {
+        lexer->advance(lexer, true);
+    }
+    if (!scan_name(lexer)) return false;
     lexer->mark_end(lexer);
     lexer->result_symbol = RECORD_LABEL;
     return true;

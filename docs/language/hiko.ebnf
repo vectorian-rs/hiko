@@ -137,6 +137,7 @@ resume_expr        ::= "resume" postfix_expr postfix_expr ;
 atom_expr          ::= int_literal
                      | float_literal
                      | string_literal
+                     | template
                      | char_literal
                      | "true"
                      | "false"
@@ -248,6 +249,14 @@ float_literal      ::= digit { digit } "." digit { digit } ;
 
 string_literal     ::= '"' { string_char } '"' ;
 
+(* No whitespace or comments between template parts: they are all text. *)
+template           ::= '$"' { template_part } '"' ;
+
+template_part      ::= template_char | "{{" | "}}" | hole ;
+
+(* `ident` excluding keywords. *)
+hole               ::= "{" ident "}" ;
+
 char_literal       ::= "'" char_content "'" ;
 
 letter             ::= lowercase_letter | uppercase_letter ;
@@ -263,5 +272,7 @@ uppercase_letter   ::= "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I"
 digit              ::= "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
 
 string_char        ::= ? any valid string character or escape ? ;
+
+template_char      ::= ? any string_char except a raw "{" or "}" ? ;
 
 char_content       ::= ? any valid character literal content or escape ? ;

@@ -348,6 +348,10 @@
           "named": true
         },
         {
+          "type": "template",
+          "named": true
+        },
+        {
           "type": "tuple_expression",
           "named": true
         },
@@ -1015,6 +1019,10 @@
             "named": true
           },
           {
+            "type": "template",
+            "named": true
+          },
+          {
             "type": "tuple_expression",
             "named": true
           },
@@ -1182,6 +1190,22 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "hole",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -1944,6 +1968,33 @@
     }
   },
   {
+    "type": "template",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "brace_escape",
+          "named": true
+        },
+        {
+          "type": "escape_sequence",
+          "named": true
+        },
+        {
+          "type": "hole",
+          "named": true
+        },
+        {
+          "type": "template_text",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "tuple_expression",
     "named": true,
     "fields": {
@@ -2347,6 +2398,14 @@
     }
   },
   {
+    "type": "\"",
+    "named": false
+  },
+  {
+    "type": "$\"",
+    "named": false
+  },
+  {
     "type": "(",
     "named": false
   },
@@ -2479,6 +2538,10 @@
     "named": false
   },
   {
+    "type": "brace_escape",
+    "named": true
+  },
+  {
     "type": "case",
     "named": false
   },
@@ -2505,6 +2568,10 @@
   {
     "type": "end",
     "named": false
+  },
+  {
+    "type": "escape_sequence",
+    "named": true
   },
   {
     "type": "false",
@@ -2613,6 +2680,10 @@
   {
     "type": "structure",
     "named": false
+  },
+  {
+    "type": "template_text",
+    "named": true
   },
   {
     "type": "then",

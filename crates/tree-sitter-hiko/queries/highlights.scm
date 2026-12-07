@@ -30,6 +30,13 @@
 (comment) @comment
 
 (string_literal) @string
+(template ["$\"" "\""] @string)
+(template_text) @string
+[(escape_sequence) (brace_escape)] @string.escape
+(hole
+  "{" @punctuation.special
+  name: (identifier) @variable
+  "}" @punctuation.special)
 (char_literal) @string.special
 
 (integer_literal) @number

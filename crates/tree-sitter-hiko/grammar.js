@@ -29,7 +29,7 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   // _error_sentinel is never used: it is valid only during error recovery.
-  externals: $ => [$.record_label, $._error_sentinel],
+  externals: $ => [$.record_label, $._hole_open, $._error_sentinel],
 
   supertypes: $ => [
     $._declaration,
@@ -350,6 +350,7 @@ module.exports = grammar({
       $.integer_literal,
       $.float_literal,
       $.string_literal,
+      $.template,
       $.char_literal,
       $.boolean_literal,
       $.unit_expression,
@@ -673,6 +674,27 @@ module.exports = grammar({
       )),
       '"',
     )),
+    // Every part is an immediate token, so whitespace and `(* ... *)`
+    // inside a template are text, not extras.
+    template: $ => seq(
+      '$"',
+      repeat(choice(
+        $.template_text,
+        $.escape_sequence,
+        $.brace_escape,
+        $.hole,
+      )),
+      token.immediate('"'),
+    ),
+    template_text: _ => token.immediate(prec(1, /[^"\\{}]+/)),
+    escape_sequence: _ => token.immediate(/\\(x[0-9a-fA-F]{2}|[ntr0\\"])/),
+    brace_escape: _ => token.immediate(choice("{{", "}}")),
+    hole: $ => seq(
+      // The scanner checks the name and closing brace before opening.
+      alias($._hole_open, "{"),
+      field("name", alias(token.immediate(/[a-z][a-zA-Z0-9_]*/), $.identifier)),
+      token.immediate("}"),
+    ),
     char_literal: _ => token(seq(
       "'",
       choice(
