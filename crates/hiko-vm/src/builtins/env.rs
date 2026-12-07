@@ -17,7 +17,7 @@ pub(super) fn getenv(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
         Ok(value) => value,
         Err(std::env::VarError::NotPresent) => String::new(),
         Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(format!("getenv: value of '{name}' is not valid Unicode"));
+            return Err(format!("getenv: value of '{name}' is not valid UTF-8"));
         }
     };
     heap_alloc(heap, HeapObject::String(value.into()))

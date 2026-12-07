@@ -381,7 +381,7 @@ pub(super) fn walk_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String>
             cap_dir: &cap_std::fs::Dir,
             dir: &std::path::Path,
             visited: &mut std::collections::HashSet<std::path::PathBuf>,
-            out: &mut Vec<String>,
+            out: &mut Vec<std::path::PathBuf>,
         ) -> Result<(), String> {
             if !visited.insert(dir.to_path_buf()) {
                 return Ok(());
@@ -412,13 +412,13 @@ pub(super) fn walk_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String>
                         };
                         walk_cap(root, cap_dir, relative_target, visited, out)?;
                     } else if target.is_file() {
-                        out.push(os_text("walk_dir", target)?);
+                        out.push(target);
                     }
                 } else if file_type.is_dir() {
                     walk_cap(root, cap_dir, &child, visited, out)?;
                 } else if file_type.is_file() {
                     let display_child = child.strip_prefix(".").unwrap_or(&child);
-                    out.push(os_text("walk_dir", root.join(display_child))?);
+                    out.push(root.join(display_child));
                 }
             }
             Ok(())
@@ -452,7 +452,7 @@ pub(super) fn walk_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String>
             dir: &std::path::Path,
             heap: &Heap,
             visited: &mut std::collections::HashSet<std::path::PathBuf>,
-            out: &mut Vec<String>,
+            out: &mut Vec<std::path::PathBuf>,
         ) -> Result<(), String> {
             let canonical_dir = std::fs::canonicalize(dir).map_err(|e| format!("walk_dir: {e}"))?;
             if !visited.insert(canonical_dir) {
@@ -473,7 +473,7 @@ pub(super) fn walk_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String>
                 if checked_path.is_dir() {
                     walk(&checked_path, heap, visited, out)?;
                 } else if checked_path.is_file() {
-                    out.push(os_text("walk_dir", checked_path)?);
+                    out.push(checked_path);
                 }
             }
             Ok(())
@@ -483,6 +483,7 @@ pub(super) fn walk_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String>
     }
     let mut values = Vec::with_capacity(files.len());
     for f in files {
+        let f = os_text("walk_dir", f)?;
         heap.charge_io_bytes(f.len() as u64)
             .map_err(|e| format!("walk_dir: {e}"))?;
         values.push(heap_alloc(heap, HeapObject::String(f.into()))?);
@@ -527,8 +528,6 @@ mod tests {
             .expect("write file with a non-UTF-8 name");
         let dir = dir.to_str().expect("temp dir is UTF-8").to_owned();
 
-        // Without a policy, list_dir only reads below the working directory;
-        // both modes decode entry names on the same line.
         let cases: [(&str, BuiltinFn, &str, bool); 4] = [
             ("walk_dir", walk_dir, &dir, false),
             ("list_dir", list_dir, ".", true),
