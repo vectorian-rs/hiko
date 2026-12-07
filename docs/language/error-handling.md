@@ -153,10 +153,10 @@ when a successful list has no match, and leaves an `Err` unchanged.
 A `string` is always valid UTF-8. Builtins that turn outside data into a
 `string` (file contents, `exec` output, HTTP bodies, `Bytes.to_string`,
 `Env.get`, and names from `list_dir`, `walk_dir` and `glob`) fail with a
-runtime error naming the builtin on invalid UTF-8. `glob` without a
-filesystem policy can skip such names. HTTP response header values are not
-covered yet: a value that is not ASCII becomes `""` (#280). Read data that
-may not be text as `bytes`.
+runtime error naming the builtin on invalid UTF-8. Gaps tracked in #280:
+`glob` can skip a name that is not UTF-8 instead of failing, and an HTTP
+response header value that is not ASCII becomes `""`. Read data that may not
+be text as `bytes`.
 
 ## Result Combinators
 

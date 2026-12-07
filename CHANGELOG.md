@@ -5,9 +5,9 @@
 ### Strict UTF-8 at Std Boundaries (#294)
 
 - **No replacement text**: `Bytes.to_string`, `Env.get`, `list_dir`,
-  `walk_dir` and `glob` fail with a runtime error naming the builtin when data
-  is not valid UTF-8, instead of returning replacement characters (or, for
-  `glob` with a filesystem policy, skipping the name).
+  `walk_dir` and the paths `glob` returns fail with a runtime error naming the
+  builtin when data is not valid UTF-8, instead of returning replacement
+  characters.
 - **`String.byte_length`**: the UTF-8 byte count in O(1). Every policy that
   grants `capabilities.string.length` also grants `string.byte_length`.
 
