@@ -9,8 +9,8 @@
   argument is a tuple) and the heap-building ops per function (#289).
 - **`hiko probe`** measures one call per input size: VM work and, with
   `--features heap-metrics`, GC allocations, plus their growth per element.
-- **Call-path corpus**: `tests/calls` pins the call path and allocations of
-  common call patterns; `docs/architecture/call-paths.md` is generated from it.
+- **Call-path corpus**: `tests/calls` pins the call path, VM work and
+  allocations of common call patterns; `docs/architecture/call-paths.md` is generated from it.
 
 ### Direct Curried Calls (#283)
 

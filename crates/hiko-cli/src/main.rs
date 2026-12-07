@@ -20,6 +20,7 @@ use hiko_compile::compiler::{
 };
 use hiko_compile::disasm::{Operands, decode};
 use hiko_compile::op::Op;
+use hiko_syntax::ast::DeclKind;
 use hiko_syntax::format::{FormatError, format_source};
 use hiko_syntax::lexer::Lexer;
 use hiko_syntax::parser::Parser;
@@ -199,6 +200,9 @@ impl DiagCtx {
 struct Compiled {
     program: CompiledProgram,
     ctx: DiagCtx,
+    /// The entry file imports modules. Their spans share its file id, so
+    /// they cannot be mapped to positions.
+    imports: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,6 +395,12 @@ fn compile_source_or_exit(path: &str, source: String, extensions: ExtensionSurfa
         ctx.error(&e.message, Some(e.span));
         process::exit(1);
     });
+    let imports = program.decls.iter().any(|decl| {
+        matches!(
+            decl.kind,
+            DeclKind::Import(_) | DeclKind::ImportWithNames(..)
+        )
+    });
     let options = ModuleLoaderOptions {
         extensions,
         ..Default::default()
@@ -409,7 +419,11 @@ fn compile_source_or_exit(path: &str, source: String, extensions: ExtensionSurfa
     for warning in &warnings {
         ctx.warning(&warning.message, Some(warning.span));
     }
-    Compiled { program, ctx }
+    Compiled {
+        program,
+        ctx,
+        imports,
+    }
 }
 
 fn load_policy_config(policy: &ResolvedPolicy) -> RunConfig {

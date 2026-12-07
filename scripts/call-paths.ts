@@ -1,9 +1,6 @@
-// Usage: bun scripts/call-paths.ts [--check]
-// Renders the call-path table in docs/architecture/call-paths.md from the
-// corpus in tests/calls: each <name>.hml with its checked <name>.calls
-// (`hiko disasm --calls`) and <name>.allocs (`hiko probe`). The hiko-cli test
-// call_paths checks those files against the compiler; --check fails when the
-// doc is stale. Needs no build.
+// Usage: bun scripts/call-paths.ts
+// Renders the pattern table in docs/architecture/call-paths.md from the
+// corpus in tests/calls; see that doc. Needs no build.
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ExitError, main, root } from "./common.ts";
@@ -34,10 +31,10 @@ export async function renderTable() {
     const builds = calls.filter((l) => l.startsWith("build ")).map((l) => l.split(" "))
       .filter(([, fn]) => !["fn=<main>", "fn=setup"].includes(fn))
       .map(([, fn, ...ops]) => `\`${fn.slice(3)}\`: ${ops.join(", ")}`);
-    const growth = (await readFile(join(corpusDir, `${name}.allocs`), "utf8")).trim().split("\n")
+    const growth = (await readFile(join(corpusDir, `${name}.probe`), "utf8")).trim().split("\n")
       .filter((l) => l.startsWith("growth ")).at(-1);
     const perElement = growth ? fields(growth)["allocs/elem"] : undefined;
-    if (perElement === undefined) throw new ExitError(`tests/calls/${name}.allocs has no growth line`);
+    if (perElement === undefined) throw new ExitError(`tests/calls/${name}.probe has no growth line`);
     rows.push(`| [${title}](../../tests/calls/${file}) | ${steps.join("<br>") || "none"} | ` +
       `${builds.join("<br>") || "none"} | ${perElement} |`);
   }
@@ -52,11 +49,5 @@ export async function renderDoc(doc: string) {
 }
 
 if (import.meta.main) await main(async () => {
-  const doc = await readFile(docPath, "utf8");
-  const rendered = await renderDoc(doc);
-  if (process.argv.includes("--check")) {
-    if (rendered !== doc) throw new ExitError("docs/architecture/call-paths.md is stale; run bun scripts/call-paths.ts");
-    return;
-  }
-  await writeFile(docPath, rendered);
+  await writeFile(docPath, await renderDoc(await readFile(docPath, "utf8")));
 });

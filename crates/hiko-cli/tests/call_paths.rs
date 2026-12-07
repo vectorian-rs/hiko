@@ -1,8 +1,5 @@
-//! The call-path corpus: for each `tests/calls/<name>.hml`, the output of
-//! `hiko disasm --calls` must match `<name>.calls`, and in `heap-metrics`
-//! builds the allocations from `hiko probe` must match `<name>.allocs`.
-//! `HIKO_BLESS=1` rewrites the expected files instead of comparing.
-//! `bun scripts/call-paths.ts` renders them into docs/architecture/call-paths.md.
+//! Checks the call-path corpus in `tests/calls`; `HIKO_BLESS=1` rewrites it.
+//! See docs/architecture/call-paths.md.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -51,30 +48,23 @@ fn check(expected: &Path, actual: &str) -> Option<String> {
     })
 }
 
-fn relative(path: &Path) -> String {
-    path.strip_prefix(repo_root())
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
-}
-
 #[test]
 fn call_paths_match_the_corpus() {
     let failures: Vec<String> = corpus()
         .iter()
         .filter_map(|file| {
-            let actual = hiko(&["disasm", "--calls", &relative(file)]);
+            let actual = hiko(&["disasm", "--calls", &file.to_string_lossy()]);
             check(&file.with_extension("calls"), &actual)
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Allocations do not depend on the VM, so stack and register builds share
-/// the expected files. VM work does, so it is not checked here.
+/// Work and allocations are the same on the stack and register VMs, so both
+/// builds share the expected files. Allocations need `heap-metrics`.
 #[cfg(feature = "heap-metrics")]
 #[test]
-fn probe_allocations_match_the_corpus() {
+fn probe_costs_match_the_corpus() {
     let failures: Vec<String> = corpus()
         .iter()
         .filter_map(|file| {
@@ -84,20 +74,11 @@ fn probe_allocations_match_the_corpus() {
                 "hiko.toml",
                 "--policy",
                 "benchmark",
-                &relative(file),
+                &file.to_string_lossy(),
             ]);
-            let allocs: String = output
-                .lines()
-                .filter(|line| line.starts_with("size=") || line.starts_with("growth "))
-                .map(|line| {
-                    let kept: Vec<&str> = line
-                        .split(' ')
-                        .filter(|field| !field.starts_with("work"))
-                        .collect();
-                    format!("{}\n", kept.join(" "))
-                })
-                .collect();
-            check(&file.with_extension("allocs"), &allocs)
+            // The first line names the file.
+            let (_, costs) = output.split_once('\n').unwrap();
+            check(&file.with_extension("probe"), costs)
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));

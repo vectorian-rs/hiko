@@ -1,7 +1,0 @@
-size=0 allocs=0
-size=10 allocs=0
-size=100 allocs=0
-size=1000 allocs=0
-growth 0..10 allocs/elem=0.00
-growth 10..100 allocs/elem=0.00
-growth 100..1000 allocs/elem=0.00

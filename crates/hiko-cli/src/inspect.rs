@@ -3,17 +3,17 @@
 
 use std::process;
 
+use std::fmt::Write;
+
 use codespan_reporting::files::Files;
 use hiko_compile::disasm::{call_sites, chunks, construct_counts, function_names, listing};
-use hiko_syntax::ast::DeclKind;
-use hiko_syntax::lexer::Lexer;
-use hiko_syntax::parser::Parser;
 use hiko_vm::config::RunConfig;
 
 use super::{
-    Compiled, RuntimeSurface, ScriptOptions, build_vm_or_exit, compile_or_exit,
+    Compiled, ResolvedPolicy, RuntimeSurface, ScriptOptions, build_vm_or_exit, compile_or_exit,
     compile_source_or_exit, extension_surface_or_exit, load_policy_config, load_surface_config,
     parse_flag_value, parse_script_args, read_source_or_exit, resolve_runtime_surface,
+    runtime_error_message,
 };
 
 const DISASM_USAGE: &str = "Usage: hiko disasm [--config <hiko.toml>] [--policy <name>] [--calls] [--function <prefix>] <file.hml>";
@@ -85,13 +85,9 @@ pub(crate) fn disasm_command(args: &[String]) {
 fn calls_report(compiled: &Compiled, only: Option<&str>) -> Result<String, String> {
     let program = &compiled.program;
     let (files, file) = (&compiled.ctx.files, compiled.ctx.file_id);
-    let source = files.source(file).map_err(|e| e.to_string())?;
     let names = function_names(program)?;
     let name_of = |function: Option<usize>| function.map_or("<main>", |f| names[f].as_str());
     let selected = |name: &str| only.is_none_or(|prefix| name.starts_with(prefix));
-    // Imported modules share the entry file's span file id, so a span can be
-    // mapped to a position only when the entry file imports nothing.
-    let positions = !has_imports(source);
     let mut out = String::new();
     for site in call_sites(program)? {
         let caller = name_of(site.function);
@@ -100,7 +96,7 @@ fn calls_report(compiled: &Compiled, only: Option<&str>) -> Result<String, Strin
         }
         let at = match site.span {
             None => "-".to_string(),
-            Some(_) if !positions => "unmapped".to_string(),
+            Some(_) if compiled.imports => "unmapped".to_string(),
             Some(span) => {
                 let location = files
                     .location(file, span.start as usize)
@@ -111,13 +107,15 @@ fn calls_report(compiled: &Compiled, only: Option<&str>) -> Result<String, Strin
         let target = site.target.map_or("-", |t| names[t].as_str());
         // A top-level function's wrapper and flat entry share a name.
         let arity = site.function.map_or(0, |f| program.functions[f].arity);
-        out.push_str(&format!(
-            "call fn={caller} fn_arity={arity} at={at} op={:?} path={} argc={} target={target} tuple_arg={}\n",
+        writeln!(
+            out,
+            "call fn={caller} fn_arity={arity} at={at} op={:?} path={} argc={} target={target} tuple_arg={}",
             site.op,
             site.path.as_str(),
             site.argc,
             if site.tuple_arg { "yes" } else { "no" },
-        ));
+        )
+        .unwrap();
     }
     for (function, chunk) in chunks(program) {
         let counts = construct_counts(chunk)?;
@@ -125,29 +123,9 @@ fn calls_report(compiled: &Compiled, only: Option<&str>) -> Result<String, Strin
             continue;
         }
         let counts: Vec<String> = counts.iter().map(|(op, n)| format!("{op:?}={n}")).collect();
-        out.push_str(&format!(
-            "build fn={} {}\n",
-            name_of(function),
-            counts.join(" ")
-        ));
+        writeln!(out, "build fn={} {}", name_of(function), counts.join(" ")).unwrap();
     }
     Ok(out)
-}
-
-/// The source already compiled, so it lexes and parses.
-fn has_imports(source: &str) -> bool {
-    let tokens = Lexer::new(source, 0)
-        .tokenize()
-        .expect("compiled source lexes");
-    let program = Parser::new(tokens)
-        .parse_program()
-        .expect("compiled source parses");
-    program.decls.iter().any(|decl| {
-        matches!(
-            decl.kind,
-            DeclKind::Import(_) | DeclKind::ImportWithNames(..)
-        )
-    })
 }
 
 pub(crate) fn probe_command(args: &[String]) {
@@ -169,17 +147,13 @@ pub(crate) fn probe_command(args: &[String]) {
     let path = options.script_path.expect("probe requires a script");
     let source = read_source_or_exit(&path);
 
-    let vm = hiko_vm::vm::VM_KIND;
     let list: Vec<String> = sizes.iter().map(u64::to_string).collect();
-    println!("probe file={path} vm={vm} sizes={}", list.join(","));
+    println!("probe file={path} sizes={}", list.join(","));
+    let run = |entry: String| measure(&path, format!("{source}\n{entry}\n"), &config, &policy);
     let mut rows = Vec::with_capacity(sizes.len());
     for &n in &sizes {
-        let base = measure(&path, &format!("{source}\nval _ = setup {n}\n"), &config);
-        let full = measure(
-            &path,
-            &format!("{source}\nval _ = probe (setup {n})\n"),
-            &config,
-        );
+        let base = run(format!("val _ = setup {n}"));
+        let full = run(format!("val _ = probe (setup {n})"));
         let row = Cost {
             work: full.work.saturating_sub(base.work),
             allocs: full
@@ -226,22 +200,19 @@ fn show(value: Option<u64>) -> String {
     value.map_or("n/a".into(), |v| v.to_string())
 }
 
-fn measure(path: &str, source: &str, config: &RunConfig) -> Cost {
-    let compiled = compile_source_or_exit(
-        path,
-        source.to_string(),
-        extension_surface_or_exit(Some(config)),
-    );
+fn measure(path: &str, source: String, config: &RunConfig, policy: &ResolvedPolicy) -> Cost {
+    let compiled = compile_source_or_exit(path, source, extension_surface_or_exit(Some(config)));
     let mut vm = build_vm_or_exit(config, compiled.program);
     if vm.fuel_budget().is_none() {
         vm.set_max_work(u64::MAX);
     }
     vm.enable_output_capture();
     if let Err(error) = vm.run() {
-        compiled.ctx.error(&error.message, vm.error_span());
+        let message = runtime_error_message(&error.message, policy);
+        compiled.ctx.error(&message, vm.error_span());
         process::exit(1);
     }
-    let work = vm.fuel_budget().map_or(0, |budget| budget.used());
+    let work = vm.fuel_budget().expect("work budget set above").used();
     #[cfg(feature = "heap-metrics")]
     let allocs = Some(vm.heap().successful_allocations());
     #[cfg(not(feature = "heap-metrics"))]
