@@ -84,6 +84,42 @@ Add or update tests for:
 - compiler/typechecker/runtime boundary behavior
 - regression-prone ABI or encoding assumptions
 
+### Test placement and module layout
+
+Choose the test location by what the test needs to see, not by whether it is
+fast or slow. Follow the [Rust testing model][rust-testing] and
+[Cargo's test target layout][cargo-test-targets]:
+
+| Test | Put it here |
+| --- | --- |
+| A focused check of a private helper or invariant | A short `#[cfg(test)] mod tests { ... }` beside the implementation. |
+| A growing suite that needs private access | `#[cfg(test)] mod tests;` in the owning module, with the body in its child file (for example, `src/sendable/tests.rs` for `src/sendable.rs`). Keep existing named test modules when that makes their scope clearer. |
+| A public API, CLI, or cross-component contract | The owning crate's `tests/`, grouped by subsystem or contract. Use public entry points; do not make internals public for a test. |
+| A runnable Hiko behavior fixture | `tests/run/`, driven by an existing Rust harness. Keep crate-specific fixtures beside their harness. |
+| A public usage example | A doctest when it can run cheaply and deterministically; use integration tests for broader environment or policy setup. |
+
+Keep private shared test support behind `#[cfg(test)]`. Integration tests
+compile the library as a dependency and cannot use its test-only modules;
+put shared integration helpers in `tests/common/mod.rs`, not `tests/common.rs`
+(which Cargo discovers as another test binary). Use `[dev-dependencies]` for
+test-only dependencies. Keep benchmarks and fuzz harnesses separate from the
+ordinary test suite. Reuse an existing fixture helper when its setup and
+capability grants match; avoid a workspace-wide test utility crate by default.
+
+Organize modules around responsibilities and invariants. Can a contributor
+find the implementation and its tests from the task name, and usually make the
+change without editing the parent module? Around 800 lines is a prompt to look
+for a real boundary, not a limit. Keep a protocol and its invariants together
+when splitting them would make review harder.
+
+When splitting a subsystem by responsibility, group its private tests by the
+same topics in the same change. Keep the relocation mechanical: preserve test
+function names, feature gates, and assertions, and check any test filters that
+refer to the old module paths.
+
+[rust-testing]: https://doc.rust-lang.org/book/ch11-03-test-organization.html
+[cargo-test-targets]: https://doc.rust-lang.org/cargo/reference/cargo-targets.html#tests
+
 ### Concurrent runtime fixtures
 
 Use a deterministic blocking backend or an explicit handshake when a test
