@@ -1,5 +1,10 @@
 # Parquet in Hiko
 
+**Earlier inspection proposal; not implemented.** The [native S3 ETL
+proposal](../rnd/s3-parquet-etl.md) proposes one plan-oriented `Parquet` module
+first. If inspection is added later, it should fit that module rather than
+introduce a second Parquet surface.
+
 ## Goal
 
 The first Parquet feature in Hiko should make it easy to:

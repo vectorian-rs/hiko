@@ -1,0 +1,15 @@
+[package]
+name = "hiko-parquet"
+version = "0.8.0"
+edition = "2024"
+publish = false
+
+# An offline feasibility harness, not a runtime dependency or public library.
+[[test]]
+name = "admission"
+path = "tests/admission.rs"
+
+[dev-dependencies]
+bytes = "=1.11.1"
+parquet = { version = "=60.2.0", default-features = false, features = ["arrow", "async"] }
+tokio = { version = "=1.54.1", features = ["macros", "rt"] }
