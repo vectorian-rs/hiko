@@ -12,9 +12,20 @@
 //! RUSTFLAGS="--cfg loom" cargo test -p hiko-vm --release loom
 //! ```
 
-use super::*;
+use super::joins::{handle_await, handle_wait_any};
+use super::lifecycle::{Terminations, handle_cancel, park, terminate_process};
+use super::worker::handle_io_completion;
+use super::{Ctx, ProcessTable};
+use crate::io_backend::{IoBackend, IoResult, IoToken};
+use crate::process::{
+    AwaitKind, BlockReason, ChildOutcome, Pid, Process, ProcessFailure, ProcessStatus,
+};
+use crate::scheduler::{FifoScheduler, Scheduler};
 use crate::sendable::SendableValue;
 use crate::sync::Mutex;
+use crate::value::Value;
+use crate::vm::VM;
+use hiko_compile::chunk::CompiledProgram;
 use loom::sync::Arc as LoomArc;
 use loom::thread;
 use std::sync::OnceLock;
