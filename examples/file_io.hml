@@ -1,5 +1,6 @@
 (* Read, write, and check files *)
 import Std.Filesystem
+import Std.Result
 import Std.Stdio
 import Std.String
 import Std.Testing
@@ -8,7 +9,10 @@ val path = "target/hiko_example.txt"
 
 val _ = Filesystem.run (fn () => Filesystem.write_text path "Hello from Hiko!\nLine 2\n")
 
-val contents = Filesystem.run (fn () => Filesystem.read_text path)
+val contents =
+  case Filesystem.run (fn () => Filesystem.read_text path) of
+      Result.Ok text => text
+    | Result.Err _ => Testing.fail ("cannot read " ^ path)
 
 val _ = Stdio.println contents
 

@@ -413,10 +413,14 @@ fn parent_exit_cancels_unawaited_children() {
     assert_scenario(source, Io::Stuck, &["7\n"], "Done");
 }
 
+/// Reading a directory stops the child on Unix. Windows reports an access
+/// denial with an OS code instead, which is `Err PermissionDenied`.
+#[cfg(unix)]
 #[test]
 fn child_failing_during_io_is_observed_by_awaiters() {
     // On the threaded runtime the failure arrives as an I/O completion; on
-    // the single-threaded runtime the builtin fails inline.
+    // the single-threaded runtime the builtin fails inline. Reading a
+    // directory is not a handled failure (a missing file would be data).
     let source = "\
         import __Builtin.Fiber\n\
         import __Builtin.String\n\
@@ -428,11 +432,11 @@ fn child_failing_during_io_is_observed_by_awaiters() {
             | BuiltinFiber.Err (BuiltinFiber.RuntimeError m) =>\n\
                 if BuiltinString.contains (m, \"read_file\") then \"io error\" else \"other error: \" ^ m\n\
             | BuiltinFiber.Err _ => \"other\"\n\
-        val direct = BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/definitely/not/here.txt\")\n\
+        val direct = BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/\")\n\
         val _ = BuiltinStdio.println (show (BuiltinFiber.await_result direct))\n\
-        val nested = BuiltinFiber.spawn (fn () => BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/definitely/not/here.txt\")))\n\
+        val nested = BuiltinFiber.spawn (fn () => BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/\")))\n\
         val _ = BuiltinStdio.println (show (BuiltinFiber.await_result nested))\n\
-        val _ = BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/definitely/not/here.txt\"))\n";
+        val _ = BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/\"))\n";
     let program = compile(source);
     let single = run_single(&program);
     assert_eq!(single.output, vec!["io error\n", "io error\n"]);

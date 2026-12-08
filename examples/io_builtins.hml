@@ -14,6 +14,7 @@
 import Std.Json
 import Std.Env
 import Std.Filesystem
+import Std.Result
 import Std.Int
 import Std.Stdio
 import Std.String
@@ -27,7 +28,8 @@ val path = "target/hiko_io_demo.txt"
 
 val _ = Filesystem.run (fn () => Filesystem.write_text path "line one\nline two\nline three\n")
 
-val contents = Filesystem.run (fn () => Filesystem.read_text path)
+(* A file this script just wrote should read back; an empty text if not. *)
+val contents = Filesystem.run (fn () => Filesystem.read_text path) |> Result.unwrap_or ""
 
 val _ = Stdio.println ("Wrote and read back:\n" ^ contents)
 

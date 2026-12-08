@@ -189,11 +189,12 @@ imports resolve through `hiko.toml` and the lockfile.
 fun lines s = String.split "\n" s
 fun count xs = List.length xs
 
+(* Ok n, or Err with a Filesystem.error if the file cannot be read *)
 val fn_count =
   Filesystem.run (fn () => Filesystem.read_text "examples/pipeline.hml")
-  |> lines
-  |> List.filter (Regex.matches "^fun ")
-  |> count
+  |> Result.map lines
+  |> Result.map (List.filter (Regex.matches "^fun "))
+  |> Result.map count
 ```
 
 `|>` is left-associative and desugars to ordinary application, so `x |> f` means `f x`.

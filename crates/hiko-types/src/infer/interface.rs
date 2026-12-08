@@ -1,5 +1,6 @@
 //! Source-visible interfaces. No private namespace or type arena is copied.
 use super::*;
+use hiko_builtin_meta::{AbiConstructor, AbiPayload, DatatypeAbi};
 
 type Alias = (Vec<u32>, Option<u32>, Type);
 
@@ -61,12 +62,26 @@ impl SourceInterface {
 impl SourceNames {
     /// `None` is reserved for compiler-owned ABI sources; every ordinary
     /// source, including the entry, gets a compilation-unique identity.
-    pub fn for_source(source_id: Option<u64>, canonical_option: bool) -> Self {
+    /// `canonical_module` names the verified Std module this source is, so its
+    /// datatypes can take their native layouts after validation.
+    pub fn for_source(source_id: Option<u64>, canonical_module: Option<String>) -> Self {
         Self {
             source_id,
-            canonical_option,
+            canonical_module,
             ..Self::default()
         }
+    }
+
+    /// The native layouts this verified Std module must declare.
+    pub(super) fn canonical_abis(&self) -> impl Iterator<Item = &'static DatatypeAbi> + '_ {
+        hiko_builtin_meta::DATATYPE_ABIS
+            .iter()
+            .filter(|abi| self.canonical_module.as_deref() == Some(abi.module))
+    }
+
+    /// The native layout a datatype with this name must match, if any.
+    pub(super) fn canonical_abi(&self, type_name: &str) -> Option<&'static DatatypeAbi> {
+        self.canonical_abis().find(|abi| abi.type_name == type_name)
     }
 
     pub(super) fn identity(&self, name: &str) -> String {
@@ -205,18 +220,22 @@ impl InferCtx {
                 ),
             );
         }
-        if self.names.canonical_option
-            && self
+        for abi in self.names.canonical_abis() {
+            if self
                 .names
                 .type_identities
-                .get(hiko_builtin_meta::OPTION_ABI.type_name)
+                .get(abi.type_name)
                 .map(String::as_str)
-                != Some(hiko_builtin_meta::OPTION_ABI.type_key)
-        {
-            return Err(self.err(
-                "Std.Option must declare the canonical Option.option datatype",
-                span,
-            ));
+                != Some(abi.type_key)
+            {
+                return Err(self.err(
+                    &format!(
+                        "{} must declare the native {} datatype",
+                        abi.module, abi.type_name
+                    ),
+                    span,
+                ));
+            }
         }
         Ok(interface)
     }
@@ -418,25 +437,74 @@ impl InferCtx {
         Ok(())
     }
 
-    pub(super) fn validate_option_layout(&self, dt: &DatatypeDecl) -> Result<(), TypeError> {
-        let abi = hiko_builtin_meta::OPTION_ABI;
-        let valid = dt.tyvars.len() == abi.parameters && dt.constructors.len() == 2
-            && self.interner.resolve(dt.constructors[usize::from(abi.none_tag)].name) == abi.none_name
-            && dt.constructors[usize::from(abi.none_tag)].payload.is_none()
-            && self.interner.resolve(dt.constructors[usize::from(abi.some_tag)].name) == abi.some_name
-            && dt.constructors[usize::from(abi.some_tag)].payload.as_ref().is_some_and(|payload| {
-                let mut payload = payload;
-                while let TypeExprKind::Paren(inner) = &payload.kind { payload = inner; }
-                matches!(payload.kind, TypeExprKind::Var(var) if var == dt.tyvars[abi.payload_parameter])
+    /// A datatype in a verified Std module must match its native layout
+    /// exactly: parameters, constructor names and order, and each payload's
+    /// resolved type. `payloads` holds each constructor's resolved payload.
+    pub(super) fn validate_abi_layout(
+        &self,
+        dt: &DatatypeDecl,
+        abi: &DatatypeAbi,
+        payloads: &[Option<Type>],
+        params: &[u32],
+    ) -> Result<(), TypeError> {
+        let mut expected_payloads = Vec::with_capacity(abi.constructors.len());
+        for con in abi.constructors {
+            expected_payloads.push(match con.payload {
+                AbiPayload::None => None,
+                // A missing parameter is drift, reported by the count check.
+                AbiPayload::Param(i) => params.get(i).map(|&var| Type::Var(var)),
+                AbiPayload::Primitive(name) => Some(Type::primitive(name).ok_or_else(|| {
+                    self.err(
+                        &format!("native layout {}: unknown primitive '{name}'", con.name),
+                        dt.span,
+                    )
+                })?),
             });
-        if valid {
-            Ok(())
-        } else {
-            Err(self.err(
-                "Std.Option ABI requires datatype 'a option = None | Some of 'a (tags 0/1)",
-                dt.span,
-            ))
         }
+        let matches = |con: &ConDecl,
+                       payload: &Option<Type>,
+                       expected: &AbiConstructor,
+                       expected_payload: &Option<Type>| {
+            self.interner.resolve(con.name) == expected.name && payload == expected_payload
+        };
+        let valid = dt.tyvars.len() == abi.parameters
+            && dt.constructors.len() == abi.constructors.len()
+            && dt
+                .constructors
+                .iter()
+                .zip(payloads)
+                .zip(abi.constructors.iter().zip(&expected_payloads))
+                .all(|((con, payload), (expected, expected_payload))| {
+                    matches(con, payload, expected, expected_payload)
+                });
+        if valid {
+            return Ok(());
+        }
+        let short = |name: &'static str| name.rsplit_once('.').map_or(name, |(_, own)| own);
+        let param = |i: usize| Type::Var(i as u32).to_string();
+        let params = match abi.parameters {
+            0 => String::new(),
+            1 => format!("{} ", param(0)),
+            n => format!("({}) ", (0..n).map(param).collect::<Vec<_>>().join(", ")),
+        };
+        let constructors: Vec<String> = abi
+            .constructors
+            .iter()
+            .map(|con| match con.payload {
+                AbiPayload::None => short(con.name).to_string(),
+                AbiPayload::Param(i) => format!("{} of {}", short(con.name), param(i)),
+                AbiPayload::Primitive(ty) => format!("{} of {ty}", short(con.name)),
+            })
+            .collect();
+        Err(self.err(
+            &format!(
+                "{} ABI requires datatype {params}{} = {}, constructors in this order",
+                abi.module,
+                short(abi.type_name),
+                constructors.join(" | ")
+            ),
+            dt.span,
+        ))
     }
 }
 
@@ -451,7 +519,7 @@ mod tests {
         ).tokenize().unwrap()).parse_program().unwrap());
         let mut ctx = InferCtx::new();
         ctx.interner = program.interner.clone();
-        let mut names = SourceNames::for_source(Some(7), false);
+        let mut names = SourceNames::for_source(Some(7), None);
         ctx.swap_source_names(&mut names);
         ctx.infer_program(&program).unwrap();
         let interface = ctx.export_source_interface(7, &program.decls).unwrap();

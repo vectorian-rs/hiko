@@ -134,7 +134,7 @@ I/O operations are exposed as ordinary builtins:
 ```sml
 val (status, headers, body) = http_get "https://api.example.com"
 val _ = sleep 1000
-val content = read_file "data.txt"
+val content = read_file "data.txt"   (* Ok text, or Err with a Filesystem.error *)
 ```
 
 The same source code works in both runtimes:

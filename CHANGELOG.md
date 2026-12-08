@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Typed Std Outcomes (#280, in progress)
+
+- **`Filesystem.read_text`** returns `(string, Filesystem.error) Result.result`:
+  `Err NotFound`, `Err PermissionDenied` (the OS refused, no sandbox policy)
+  or `Err (InvalidUtf8 offset)`. Sandbox denials, limits, budgets and
+  unclassified read errors still stop the script. **Breaking**: callers
+  match on the result.
+- **Native layouts**: `Std.Result` and each native error type are checked
+  against one Rust declaration, like `Option.option`; drift is a compile
+  error in the Std module.
+
 ### String Templates (#285)
 
 - **`$"..."`**: `$"{staging}/hour={hh}"` means `staging ^ "/hour=" ^ hh`.

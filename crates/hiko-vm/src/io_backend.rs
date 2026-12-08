@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use crate::heap::CapFsCandidate;
 use crate::io_limits::{HttpTimeouts, ReadLimit};
 use crate::sendable::SendableValue;
+use hiko_builtin_meta::FilesystemError;
 
 /// Opaque token identifying an I/O operation.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -61,9 +62,10 @@ pub enum IoRequest {
         max_response: ReadLimit,
         timeouts: HttpTimeouts,
     },
-    /// Read a file by ambient path. Returns file contents as a string.
+    /// Read a UTF-8 file by ambient path. Completes with a
+    /// `(string, Filesystem.error) Result.result`.
     ReadFile { path: String, max_bytes: ReadLimit },
-    /// Read a file through preopened directory capabilities.
+    /// The same read through preopened directory capabilities.
     #[cfg(feature = "builtin-filesystem")]
     CapReadFile {
         candidates: Vec<CapFsCandidate>,
@@ -77,10 +79,20 @@ pub enum IoRequest {
 /// Result of a completed I/O operation.
 #[derive(Debug, Clone)]
 pub enum IoResult {
-    /// Operation completed successfully with a value.
+    /// The value to resume the process with. A typed `Result.Err` is a value
+    /// too: its bytes are charged before the process sees it.
     Ok { value: SendableValue, io_bytes: u64 },
-    /// Operation failed with an error message.
+    /// The operation stops the process, with this message.
     Err(String),
+}
+
+impl From<Result<(SendableValue, u64), String>> for IoResult {
+    fn from(result: Result<(SendableValue, u64), String>) -> Self {
+        match result {
+            Ok((value, io_bytes)) => IoResult::Ok { value, io_bytes },
+            Err(message) => IoResult::Err(message),
+        }
+    }
 }
 
 /// Abstract I/O backend. Implementations handle the actual I/O
@@ -190,17 +202,9 @@ impl IoBackend for MockIoBackend {
                 let io_bytes = value.estimated_bytes() as u64;
                 IoResult::Ok { value, io_bytes }
             }
-            IoRequest::ReadFile { path, .. } => {
-                let value = SendableValue::String(format!("mock contents of {path}").into());
-                let io_bytes = value.estimated_bytes() as u64;
-                IoResult::Ok { value, io_bytes }
-            }
+            IoRequest::ReadFile { path, .. } => mock_read_text(&path),
             #[cfg(feature = "builtin-filesystem")]
-            IoRequest::CapReadFile { path, .. } => {
-                let value = SendableValue::String(format!("mock contents of {path}").into());
-                let io_bytes = value.estimated_bytes() as u64;
-                IoResult::Ok { value, io_bytes }
-            }
+            IoRequest::CapReadFile { path, .. } => mock_read_text(&path),
             IoRequest::Extension(job) => extension_result(&job),
             IoRequest::Exec(_) => IoResult::Ok {
                 value: SendableValue::Tuple(vec![
@@ -870,10 +874,7 @@ fn exec_result(job: &crate::vm::ExecJob, deadline: Option<Instant>) -> IoResult 
         Some(deadline) => job.run_until(deadline),
         None => job.run(),
     };
-    match result {
-        Ok((value, io_bytes)) => IoResult::Ok { value, io_bytes },
-        Err(message) => IoResult::Err(message),
-    }
+    result.into()
 }
 
 fn execute_io_request(request: IoRequest) -> IoResult {
@@ -891,10 +892,7 @@ fn execute_io_request(request: IoRequest) -> IoResult {
             url,
             max_response,
             timeouts,
-        } => match aio_http_get(&url, max_response, timeouts) {
-            Ok((value, io_bytes)) => IoResult::Ok { value, io_bytes },
-            Err(e) => IoResult::Err(e),
-        },
+        } => aio_http_get(&url, max_response, timeouts).into(),
         IoRequest::Http {
             method,
             url,
@@ -903,7 +901,7 @@ fn execute_io_request(request: IoRequest) -> IoResult {
             format,
             max_response,
             timeouts,
-        } => match aio_http(
+        } => aio_http(
             format.builtin_name(),
             &method,
             &url,
@@ -912,31 +910,17 @@ fn execute_io_request(request: IoRequest) -> IoResult {
             format,
             max_response,
             timeouts,
-        ) {
-            Ok((value, io_bytes)) => IoResult::Ok { value, io_bytes },
-            Err(e) => IoResult::Err(e),
-        },
+        )
+        .into(),
         IoRequest::ReadFile { path, max_bytes } => {
-            match read_file_to_string_limited(&path, max_bytes) {
-                Ok((contents, io_bytes)) => IoResult::Ok {
-                    io_bytes,
-                    value: SendableValue::String(contents.into()),
-                },
-                Err(e) => IoResult::Err(format!("read_file: {e}")),
-            }
+            read_text_file(&path, max_bytes).map(encode_text).into()
         }
         #[cfg(feature = "builtin-filesystem")]
         IoRequest::CapReadFile {
             candidates,
-            path,
             max_bytes,
-        } => match cap_read_to_string(&candidates, &path, max_bytes) {
-            Ok((contents, io_bytes)) => IoResult::Ok {
-                io_bytes,
-                value: SendableValue::String(contents.into()),
-            },
-            Err(e) => IoResult::Err(format!("read_file: {e}")),
-        },
+            ..
+        } => read_text_in(&candidates, max_bytes).map(encode_text).into(),
     }
 }
 
@@ -960,6 +944,7 @@ pub(crate) fn read_to_bytes_limited<R: Read>(
     Ok((buf, io_bytes))
 }
 
+#[cfg(any(test, feature = "builtin-http"))]
 pub(crate) fn read_to_string_limited<R: Read>(
     reader: R,
     limit: ReadLimit,
@@ -970,30 +955,94 @@ pub(crate) fn read_to_string_limited<R: Read>(
     Ok((text, io_bytes))
 }
 
-fn read_file_to_string_limited(path: &str, max_bytes: ReadLimit) -> Result<(String, u64), String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    read_to_string_limited(file, max_bytes, "file read")
+fn mock_read_text(path: &str) -> IoResult {
+    let text = format!("mock contents of {path}");
+    let io_bytes = SendableValue::String(text.as_str().into()).estimated_bytes() as u64;
+    IoResult::Ok {
+        value: encode_text((Ok(text), io_bytes)).0,
+        io_bytes,
+    }
 }
 
+/// A text read: the outer `Err` stops the script, the inner result is what
+/// the script sees. The count is the bytes read, which the caller charges
+/// before the script sees the outcome, `Err` included.
+pub(crate) type TextRead = Result<(Result<String, FilesystemError>, u64), String>;
+
+fn encode_text((text, io_bytes): (Result<String, FilesystemError>, u64)) -> (SendableValue, u64) {
+    let text = text.map(|text| SendableValue::String(text.into()));
+    (crate::outcome::encode(text), io_bytes)
+}
+
+/// Read a UTF-8 file outside any sandbox policy.
+pub(crate) fn read_text_file(path: &str, max_bytes: ReadLimit) -> TextRead {
+    match std::fs::File::open(path) {
+        Ok(file) => read_text_from(file, max_bytes),
+        Err(err) => Ok((Err(classify_ambient("read_file", err)?), 0)),
+    }
+}
+
+/// Read a UTF-8 file beneath the policy's allowed folders.
 #[cfg(feature = "builtin-filesystem")]
-fn cap_read_to_string(
+pub(crate) fn read_text_in(candidates: &[CapFsCandidate], max_bytes: ReadLimit) -> TextRead {
+    match open_beneath("read_file", candidates, crate::heap::open_for_read)? {
+        Ok(file) => read_text_from(file, max_bytes),
+        Err(error) => Ok((Err(error), 0)),
+    }
+}
+
+/// Classify an OS error with no sandbox policy in force: a missing path, or
+/// a refusal that carries an OS error code. Anything else stops the script.
+pub(crate) fn classify_ambient(
+    builtin: &str,
+    err: std::io::Error,
+) -> Result<FilesystemError, String> {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => Ok(FilesystemError::NotFound),
+        std::io::ErrorKind::PermissionDenied if err.raw_os_error().is_some() => {
+            Ok(FilesystemError::PermissionDenied)
+        }
+        _ => Err(format!("{builtin}: {err}")),
+    }
+}
+
+/// Run `open` beneath each allowed folder; the first folder where it
+/// succeeds decides. Otherwise the path is `NotFound` only if every folder
+/// reported it missing: under a policy, any other refusal may come from the
+/// sandbox, so it stops the script.
+#[cfg(feature = "builtin-filesystem")]
+pub(crate) fn open_beneath<T>(
+    builtin: &str,
     candidates: &[CapFsCandidate],
-    _path: &str,
-    max_bytes: ReadLimit,
-) -> Result<(String, u64), String> {
-    let mut last_err = None;
+    open: impl Fn(&cap_std::fs::Dir, &std::path::Path) -> std::io::Result<T>,
+) -> Result<Result<T, FilesystemError>, String> {
+    let mut refusal = None;
     for candidate in candidates {
-        match crate::heap::open_for_read(&candidate.dir, &candidate.relative_path) {
-            Ok(file) => match read_to_string_limited(file, max_bytes, "file read") {
-                Ok(contents) => return Ok(contents),
-                Err(err) => last_err = Some(std::io::Error::other(err)),
-            },
-            Err(err) => last_err = Some(err),
+        match open(&candidate.dir, &candidate.relative_path) {
+            Ok(value) => return Ok(Ok(value)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                refusal.get_or_insert(err);
+            }
         }
     }
-    Err(last_err
-        .map(|e| e.to_string())
-        .unwrap_or_else(|| "no allowed folder matched".into()))
+    match refusal {
+        Some(err) => Err(format!("{builtin}: {err}")),
+        None if candidates.is_empty() => Err(format!("{builtin}: no allowed folder matched")),
+        None => Ok(Err(FilesystemError::NotFound)),
+    }
+}
+
+/// Read failures and the read limit stop the script; invalid UTF-8 is data.
+fn read_text_from(file: impl Read, max_bytes: ReadLimit) -> TextRead {
+    let (bytes, io_bytes) = read_to_bytes_limited(file, max_bytes, "read_file")?;
+    let text = String::from_utf8(bytes).map_err(|err| {
+        // The offset is below the read limit, so it fits.
+        FilesystemError::InvalidUtf8(
+            i64::try_from(err.utf8_error().valid_up_to()).unwrap_or(i64::MAX),
+        )
+    });
+    Ok((text, io_bytes))
 }
 
 /// Async HTTP GET — runs on I/O pool thread.

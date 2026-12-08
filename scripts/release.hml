@@ -8,8 +8,10 @@
 
 import Std.List
 import Std.Filesystem
+import Std.Result
 import Std.Stdio
 import Std.String
+import Std.System
 
 (* All crate Cargo.toml paths relative to repo root *)
 val crate_paths = ["crates/hiko-syntax/Cargo.toml", "crates/hiko-types/Cargo.toml", "crates/hiko-compile/Cargo.toml", "crates/hiko-vm/Cargo.toml", "crates/hiko-cli/Cargo.toml"]
@@ -26,7 +28,18 @@ fun find_version xs = case xs of
           | _ => find_version rest
       end else find_version rest
 
-val current = Filesystem.run (fn () => Filesystem.read_text "crates/hiko-syntax/Cargo.toml") |> lines |> find_version
+(* A Cargo.toml that cannot be read stops the release. *)
+fun read path =
+  case Filesystem.run (fn () => Filesystem.read_text path) of
+      Result.Ok text => text
+    | Result.Err _ => let
+        val _ = Stdio.eprintln ("cannot read " ^ path)
+        val _ = System.exit 1
+      in
+        ""
+      end
+
+val current = read "crates/hiko-syntax/Cargo.toml" |> lines |> find_version
 
 val _ = Stdio.println ("Current version: " ^ current)
 
@@ -41,7 +54,7 @@ val new_str = "version = \"" ^ new_version ^ "\""
 fun replace_version content = String.replace old_str new_str content
 
 fun update_file path = let
-    val updated = Filesystem.run (fn () => Filesystem.read_text path) |> replace_version
+    val updated = read path |> replace_version
     val _ = Filesystem.run (fn () => Filesystem.write_text path updated)
   in
     Stdio.println ("  updated " ^ path)

@@ -1,27 +1,23 @@
-/// Existing Std.Option representation used by native return signatures.
-/// The identity is not source-spellable. Only a resolved Std.Option source
-/// whose declaration matches this layout may receive it.
-#[derive(Debug, Clone, Copy)]
-pub struct OptionAbi {
-    pub module: &'static str,
-    pub type_name: &'static str,
-    pub type_key: &'static str,
-    pub parameters: usize,
-    pub none_name: &'static str,
-    pub none_tag: u16,
-    pub some_name: &'static str,
-    pub some_tag: u16,
-    pub payload_parameter: usize,
-}
+use crate::{AbiConstructor, AbiPayload, DatatypeAbi};
 
-pub const OPTION_ABI: OptionAbi = OptionAbi {
+/// `Std.Option`, the representation native return signatures use. The
+/// identity is not source-spellable: only a resolved Std.Option source whose
+/// declaration matches this layout receives it.
+pub const OPTION_DATATYPE: DatatypeAbi = DatatypeAbi {
     module: "Std.Option",
     type_name: "Option.option",
     type_key: "$abi:Option.option",
     parameters: 1,
-    none_name: "Option.None",
-    none_tag: 0,
-    some_name: "Option.Some",
-    some_tag: 1,
-    payload_parameter: 0,
+    constructors: &[
+        AbiConstructor {
+            name: "Option.None",
+            payload: AbiPayload::None,
+        },
+        AbiConstructor {
+            name: "Option.Some",
+            payload: AbiPayload::Param(0),
+        },
+    ],
 };
+pub const OPTION_NONE_TAG: u16 = 0;
+pub const OPTION_SOME_TAG: u16 = 1;

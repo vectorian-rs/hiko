@@ -1,12 +1,19 @@
 #[cfg(test)]
 mod audit_tests;
 
+mod abi;
+pub use abi::{
+    AbiConstructor, AbiPayload, AbiScalar, AbiValue, DATATYPE_ABIS, DatatypeAbi, NativeError,
+    RESULT_ABI, RESULT_ERR_TAG, RESULT_OK_TAG, canonical_layout_module, datatype_abi,
+    datatype_abi_by_key,
+};
 mod bytes;
 mod convert;
 mod date;
 mod env;
 mod exec;
 mod filesystem;
+pub use filesystem::FilesystemError;
 mod hash;
 mod http;
 mod internal;
@@ -15,7 +22,7 @@ mod json_reader;
 pub use json_reader::BUILTINS as JSON_READER_BUILTINS;
 mod math;
 mod option;
-pub use option::{OPTION_ABI, OptionAbi};
+pub use option::{OPTION_DATATYPE, OPTION_NONE_TAG, OPTION_SOME_TAG};
 mod path;
 mod process;
 mod random;

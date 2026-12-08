@@ -63,7 +63,8 @@ pub struct SourceNames {
     /// same spelling must not replace the public declaration's interface.
     effect_declarations: HashMap<Span, (Type, Type)>,
     source_id: Option<u64>,
-    canonical_option: bool,
+    /// The verified Std module this source is, if it declares native layouts.
+    canonical_module: Option<String>,
     type_identities: HashMap<String, String>,
     value_origins: HashMap<String, u64>,
     type_origins: HashMap<String, u64>,
@@ -89,7 +90,7 @@ impl Default for SourceNames {
             effect_sigs: HashMap::new(),
             effect_declarations: HashMap::new(),
             source_id: None,
-            canonical_option: false,
+            canonical_module: None,
             type_identities: HashMap::new(),
             value_origins: HashMap::new(),
             type_origins: HashMap::new(),
@@ -382,8 +383,11 @@ impl<'a> BuiltinTypeParser<'a> {
                 ty = Type::pid(ty);
             } else if self.consume_word("BuiltinFiber.await_result") {
                 ty = Type::App("BuiltinFiber.await_result".into(), vec![ty]);
-            } else if self.consume_word(hiko_builtin_meta::OPTION_ABI.type_name) {
-                ty = Type::App(hiko_builtin_meta::OPTION_ABI.type_key.into(), vec![ty]);
+            } else if let Some(abi) = hiko_builtin_meta::DATATYPE_ABIS
+                .iter()
+                .find(|abi| abi.parameters == 1 && self.consume_word(abi.type_name))
+            {
+                ty = Type::App(abi.type_key.into(), vec![ty]);
             } else {
                 break;
             }
@@ -394,12 +398,26 @@ impl<'a> BuiltinTypeParser<'a> {
     fn parse_atom(&mut self) -> Result<Type, String> {
         self.skip_ws();
         if self.consume("(") {
-            let ty = self.parse_arrow()?;
+            let mut args = vec![self.parse_arrow()?];
+            while self.consume(",") {
+                args.push(self.parse_arrow()?);
+            }
             self.skip_ws();
             if !self.consume(")") {
                 return Err("expected ')'".into());
             }
-            return Ok(ty);
+            if args.len() == 1 {
+                return Ok(args.pop().unwrap());
+            }
+            // `(a, b) T`: only a native layout takes several arguments.
+            let name = self.ident()?;
+            let abi = hiko_builtin_meta::datatype_abi(&name, args.len()).ok_or_else(|| {
+                format!(
+                    "unknown type constructor '{name}' for {} arguments",
+                    args.len()
+                )
+            })?;
+            return Ok(Type::App(abi.type_key.into(), args));
         }
         if self.consume("'") {
             let name = self.ident()?;
@@ -419,7 +437,12 @@ impl<'a> BuiltinTypeParser<'a> {
         {
             return Ok(Type::Con(ident));
         }
-        Type::primitive(&ident).ok_or_else(|| format!("unknown type constructor '{ident}"))
+        if let Some(ty) = Type::primitive(&ident) {
+            return Ok(ty);
+        }
+        hiko_builtin_meta::datatype_abi(&ident, 0)
+            .map(|abi| Type::Con(abi.type_key.into()))
+            .ok_or_else(|| format!("unknown type constructor '{ident}"))
     }
 
     fn ident(&mut self) -> Result<String, String> {
@@ -1070,8 +1093,8 @@ impl InferCtx {
                             .and_then(|id| self.source_labels.get(&id))
                             .cloned()
                             .unwrap_or_else(|| format!("source {id}"))
-                    } else if name == hiko_builtin_meta::OPTION_ABI.type_key {
-                        hiko_builtin_meta::OPTION_ABI.module.to_string()
+                    } else if let Some(abi) = hiko_builtin_meta::datatype_abi_by_key(name) {
+                        abi.module.to_string()
                     } else {
                         "initial basis".to_string()
                     }
@@ -1670,13 +1693,11 @@ impl InferCtx {
         let dt_name = self.interner.resolve(dt.name).to_string();
         self.check_new_type_name(&dt_name, dt.span)?;
         let arity = dt.tyvars.len();
-        let identity =
-            if self.names.canonical_option && dt_name == hiko_builtin_meta::OPTION_ABI.type_name {
-                self.validate_option_layout(dt)?;
-                hiko_builtin_meta::OPTION_ABI.type_key.to_string()
-            } else {
-                self.names.identity(&dt_name)
-            };
+        let abi = self.names.canonical_abi(&dt_name);
+        let identity = match abi {
+            Some(abi) => abi.type_key.to_string(),
+            None => self.names.identity(&dt_name),
+        };
         self.names
             .type_identities
             .insert(dt_name.clone(), identity.clone());
@@ -1708,6 +1729,7 @@ impl InferCtx {
         let payload_row = self.annotation_row(&mut ann);
         all_vars.push(payload_row);
 
+        let mut payloads = Vec::with_capacity(dt.constructors.len());
         for con in &dt.constructors {
             let con_name = self.interner.resolve(con.name).to_string();
             if self.names.constructors.contains_key(&con_name) {
@@ -1716,12 +1738,14 @@ impl InferCtx {
             let mut vars = all_vars.clone();
             let con_ty = if let Some(ref payload_texpr) = con.payload {
                 let payload_ty = self.resolve_type_expr_strict(payload_texpr, &mut ann)?;
+                payloads.push(Some(payload_ty.clone()));
                 // A constructor performs nothing: its own row is open and
                 // quantified, separate from the rows inside the payload.
                 let row = self.fresh_id();
                 vars.push(row);
                 Type::arrow(payload_ty, result_ty.clone(), Type::open_row(row))
             } else {
+                payloads.push(None);
                 result_ty.clone()
             };
             let scheme = Scheme { vars, ty: con_ty };
@@ -1729,6 +1753,9 @@ impl InferCtx {
                 .constructors
                 .insert(con_name.clone(), scheme.clone());
             self.bind(con_name, scheme);
+        }
+        if let Some(abi) = abi {
+            self.validate_abi_layout(dt, abi, &payloads, &all_vars[..arity])?;
         }
         // Store metadata for exhaustiveness checking
         let con_info: Vec<(String, usize)> = dt

@@ -12,6 +12,12 @@ fn compile(source: &str) -> CompiledProgram {
     compiled
 }
 
+/// Compile with Std available: `Result.unwrap_or "err"` shows a
+/// `read_text` outcome as its text.
+fn compile_reading(source: &str) -> CompiledProgram {
+    crate::test_support::compile_source_hermetic(&format!("import Std.Result\n{source}"))
+}
+
 fn compile_file(path: &Path) -> CompiledProgram {
     crate::test_support::compile_file_hermetic(path)
 }
@@ -629,6 +635,9 @@ fn test_stdlib_fiber_both_and_all_fail_fast() {
     runtime.check_invariants().unwrap();
 }
 
+/// Reading a directory stops the child on Unix. Windows reports an access
+/// denial with an OS code instead, which is `Err PermissionDenied`.
+#[cfg(unix)]
 #[test]
 fn test_join_on_child_that_fails_during_io_returns_error() {
     let program = compile_file(&test_program_path("test_fiber_io_failure.hml"));
@@ -717,12 +726,12 @@ fn test_async_read_file() {
     // read_file should work asynchronously in threaded runtime
     let path = temp_path("async-read-file");
     let path_str = path.to_string_lossy();
-    let program = compile(&format!(
+    let program = compile_reading(&format!(
         "import __Builtin.Filesystem\n\
              import __Builtin.Stdio\n\
              val _ = BuiltinFilesystem.write_text (\"{path_str}\", \"hello async\")\n\
              val contents = BuiltinFilesystem.read_text \"{path_str}\"\n\
-             val _ = BuiltinStdio.println contents\n\
+             val _ = BuiltinStdio.println (Result.unwrap_or \"err\" contents)\n\
              val _ = BuiltinFilesystem.remove \"{path_str}\"",
     ));
     let runtime = ThreadedRuntime::new(1);
@@ -803,12 +812,12 @@ fn test_async_read_file_with_fs_root() {
     let data = root.join("data.txt");
     let data_str = data.to_string_lossy();
     let root_str = root.to_string_lossy();
-    let program = compile(&format!(
+    let program = compile_reading(&format!(
         "import __Builtin.Filesystem\n\
              import __Builtin.Stdio\n\
              val _ = BuiltinFilesystem.write_text (\"{data_str}\", \"rooted\")\n\
              val contents = BuiltinFilesystem.read_text \"data.txt\"\n\
-             val _ = BuiltinStdio.println contents\n\
+             val _ = BuiltinStdio.println (Result.unwrap_or \"err\" contents)\n\
              val _ = BuiltinFilesystem.remove \"{data_str}\"",
     ));
     // Set up the directory
@@ -843,7 +852,7 @@ fn test_child_process_keeps_parent_fs_root() {
     let run = |source: &str| {
         let runtime = ThreadedRuntime::new(2);
         let pid = runtime.new_pid();
-        let mut vm = VM::new(compile(source));
+        let mut vm = VM::new(compile_reading(source));
         vm.enable_output_capture();
         vm.set_async_io(true);
         vm.set_fs_root(root.to_string_lossy().to_string());
@@ -863,7 +872,7 @@ fn test_child_process_keeps_parent_fs_root() {
              import __Builtin.Filesystem\n\
              import __Builtin.Stdio\n\
              val child = BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"data.txt\")\n\
-             val _ = BuiltinStdio.println (BuiltinFiber.await child)");
+             val _ = BuiltinStdio.println (Result.unwrap_or \"err\" (BuiltinFiber.await child))");
     assert!(!failed);
     assert_eq!(output, vec!["rooted\n"]);
 
@@ -872,7 +881,7 @@ fn test_child_process_keeps_parent_fs_root() {
              import __Builtin.Filesystem\n\
              import __Builtin.Stdio\n\
              val child = BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"{}\")\n\
-             val _ = BuiltinStdio.println (BuiltinFiber.await child)",
+             val _ = BuiltinStdio.println (Result.unwrap_or \"err\" (BuiltinFiber.await child))",
         outside.to_string_lossy()
     ));
     assert!(failed, "reading outside the root must fail in a child");
@@ -1683,4 +1692,233 @@ fn test_spawn_limits_are_enforced() {
     runtime.run_to_completion().unwrap();
     let failure = format!("{:?}", runtime.failure(pid));
     assert!(failure.contains("max_spawns (5)"), "{failure}");
+}
+
+// --- read_text outcomes (#280 section 1) -------------------------------------
+
+/// Where a builtin runs: inline in the VM, or as an async I/O request.
+#[derive(Clone, Copy, Debug)]
+enum ReadPath {
+    Direct,
+    Async,
+}
+
+#[derive(Debug)]
+struct ReadRun {
+    output: Vec<String>,
+    failure: Option<String>,
+    io_bytes: u64,
+}
+
+/// `show path` prints the outcome of `Filesystem.read_text path`.
+const SHOW_READ: &str = "import Std.Filesystem\n\
+    import Std.Int\n\
+    import Std.Result\n\
+    import Std.Stdio\n\
+    fun show path =\n\
+      Stdio.println (\n\
+        case Filesystem.run (fn () => Filesystem.read_text path) of\n\
+            Result.Ok text => \"Ok \" ^ text\n\
+          | Result.Err Filesystem.NotFound => \"Err NotFound\"\n\
+          | Result.Err Filesystem.PermissionDenied => \"Err PermissionDenied\"\n\
+          | Result.Err (Filesystem.InvalidUtf8 offset) => \"Err InvalidUtf8 \" ^ Int.to_string offset)\n";
+
+/// Run `body` after [`SHOW_READ`] on one path, optionally under a
+/// filesystem root and an I/O budget.
+fn run_read(path: ReadPath, body: &str, root: Option<&Path>, max_io_bytes: Option<u64>) -> ReadRun {
+    let program = crate::test_support::compile_source_hermetic(&format!("{SHOW_READ}{body}"));
+    let mut vm = VM::new(program);
+    vm.enable_output_capture();
+    if let Some(root) = root {
+        vm.set_fs_root(root.to_string_lossy().to_string());
+    }
+    if let Some(max) = max_io_bytes {
+        vm.set_max_io_bytes(max);
+    }
+    match path {
+        ReadPath::Direct => {
+            let failure = vm.run().err().map(|e| e.message);
+            ReadRun {
+                output: vm.get_output().to_vec(),
+                failure,
+                io_bytes: vm.io_bytes_used(),
+            }
+        }
+        ReadPath::Async => {
+            let runtime = ThreadedRuntime::new(1);
+            let pid = runtime.spawn_root_vm(vm);
+            runtime.run_to_completion().unwrap();
+            let io_bytes = runtime
+                .table
+                .processes
+                .get(&pid)
+                .expect("root process")
+                .vm
+                .io_bytes_used();
+            ReadRun {
+                output: runtime.table.get_output(pid),
+                failure: runtime.failure(pid).map(|failure| failure.to_string()),
+                io_bytes,
+            }
+        }
+    }
+}
+
+/// Both paths, which must agree. The byte counts are compared only for a
+/// run that does not stop: the async path also charges a stop message.
+fn run_read_both(body: &str, root: Option<&Path>, max_io_bytes: Option<u64>) -> ReadRun {
+    let direct = run_read(ReadPath::Direct, body, root, max_io_bytes);
+    let threaded = run_read(ReadPath::Async, body, root, max_io_bytes);
+    let comparable = |run: &ReadRun| {
+        (
+            run.output.clone(),
+            run.failure.is_some(),
+            run.failure.is_none().then_some(run.io_bytes),
+        )
+    };
+    assert_eq!(
+        comparable(&direct),
+        comparable(&threaded),
+        "direct {direct:?}\nasync {threaded:?}"
+    );
+    direct
+}
+
+/// Bytes read plus bytes printed: output counts against the I/O budget too.
+fn read_and_printed(read: u64, output: &[String]) -> u64 {
+    read + output.iter().map(|line| line.len() as u64).sum::<u64>()
+}
+
+/// A directory with `ok.txt` ("hello") and `bad.txt` (invalid UTF-8 at 2).
+fn read_fixture(name: &str) -> PathBuf {
+    let root = temp_path(name);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("ok.txt"), "hello").unwrap();
+    std::fs::write(root.join("bad.txt"), b"ab\xffcd").unwrap();
+    root
+}
+
+#[test]
+fn read_text_outcomes_agree_on_both_paths_with_and_without_a_root() {
+    let root = read_fixture("read-outcomes");
+    let expected = vec![
+        "Ok hello\n".to_string(),
+        "Err NotFound\n".to_string(),
+        "Err InvalidUtf8 2\n".to_string(),
+    ];
+    // No policy: absolute paths go straight to the OS.
+    let p = |name: &str| root.join(name).to_string_lossy().to_string();
+    let body = format!(
+        "val _ = show {:?}\nval _ = show {:?}\nval _ = show {:?}\n",
+        p("ok.txt"),
+        p("missing.txt"),
+        p("bad.txt")
+    );
+    let run = run_read_both(&body, None, None);
+    let io_bytes = read_and_printed(10, &expected);
+    assert_eq!(
+        (run.output, run.failure, run.io_bytes),
+        (expected.clone(), None, io_bytes)
+    );
+    // Under a root: relative paths beneath it.
+    let body = "val _ = show \"ok.txt\"\nval _ = show \"missing.txt\"\nval _ = show \"bad.txt\"\n";
+    let run = run_read_both(body, Some(&root), None);
+    // The invalid file's 5 bytes are charged even though the script gets Err.
+    assert_eq!(
+        (run.output, run.failure, run.io_bytes),
+        (expected, None, io_bytes)
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The same malformed file, admitted and over budget, on both paths: the
+/// result and the charge.
+#[test]
+fn invalid_utf8_is_charged_on_both_paths() {
+    let root = read_fixture("read-charge");
+    let body = "val _ = show \"bad.txt\"\n";
+    let printed = "Err InvalidUtf8 2\n";
+    // Admitted: exactly enough budget for the 5 bytes read and the line printed.
+    let budget = 5 + printed.len() as u64;
+    let run = run_read_both(body, Some(&root), Some(budget));
+    assert_eq!(
+        (run.output, run.failure, run.io_bytes),
+        (vec![printed.to_string()], None, budget)
+    );
+    // Over budget: the read stops the script and the charge stays in budget.
+    for path in [ReadPath::Direct, ReadPath::Async] {
+        let run = run_read(path, body, Some(&root), Some(4));
+        assert!(
+            run.output.is_empty() && run.failure.is_some(),
+            "{path:?}: {run:?}"
+        );
+        assert!(run.io_bytes <= 4, "{path:?}: {run:?}");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn exhausted_io_budget_wins_over_invalid_utf8_on_both_paths() {
+    let root = read_fixture("read-budget");
+    for path in [ReadPath::Direct, ReadPath::Async] {
+        let run = run_read(path, "val _ = show \"bad.txt\"\n", Some(&root), Some(4));
+        assert!(run.output.is_empty(), "{path:?}: {run:?}");
+        // The budget caps the read itself, so no outcome is ever built. The
+        // async path also charges the stop message, which can be what trips.
+        let failure = run.failure.unwrap_or_default();
+        assert!(
+            failure.contains("max_io_bytes") || failure.contains("io limit exceeded"),
+            "{path:?}: {failure}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn sandbox_denials_stop_the_script_on_both_paths() {
+    let root = read_fixture("read-sandbox");
+    let outside = temp_path("read-sandbox-outside.txt");
+    std::fs::write(&outside, "secret").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("escape.txt")).unwrap();
+    for body in [
+        // Outside the root: refused before any I/O.
+        format!("val _ = show {:?}\n", outside.to_string_lossy()),
+        // Inside the root, but a symlink leads out: refused by cap-std.
+        "val _ = show \"escape.txt\"\n".to_string(),
+    ] {
+        for path in [ReadPath::Direct, ReadPath::Async] {
+            let run = run_read(path, &body, Some(&root), None);
+            assert!(run.output.is_empty(), "{path:?} {body}: {run:?}");
+            assert!(run.failure.is_some(), "{path:?} {body}: {run:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_file(outside);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_os_refusal_is_data_only_without_a_sandbox() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = read_fixture("read-refused");
+    let locked = root.join("locked.txt");
+    std::fs::write(&locked, "private").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&locked).is_ok() {
+        // Running as a superuser: the OS does not refuse.
+        let _ = std::fs::remove_dir_all(root);
+        return;
+    }
+    let run = run_read_both(
+        &format!("val _ = show {:?}\n", locked.to_string_lossy()),
+        None,
+        None,
+    );
+    assert_eq!(run.output, vec!["Err PermissionDenied\n".to_string()]);
+    // Under a policy the same refusal may come from the sandbox: it stops.
+    let run = run_read_both("val _ = show \"locked.txt\"\n", Some(&root), None);
+    assert!(run.output.is_empty() && run.failure.is_some(), "{run:?}");
+    let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600));
+    let _ = std::fs::remove_dir_all(root);
 }

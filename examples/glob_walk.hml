@@ -2,6 +2,7 @@
 import Std.List
 import Std.Filesystem
 import Std.Int
+import Std.Result
 import Std.Stdio
 import Std.String
 
@@ -31,13 +32,12 @@ val _ = Stdio.println "\n=== Cargo.toml files ==="
 
 val toml_files = Filesystem.run (fn () => Filesystem.glob_matches "crates/*/Cargo.toml")
 
-val _ = List.map (fn f => let
-  val content = Filesystem.run (fn () => Filesystem.read_text f)
-  val lines = String.split "\n" content
-  val name_line =
-    case List.filter (fn l => String.starts_with "name" l) lines of
-        l :: _ => l
-      | [] => "name = ?"
-in
-  Stdio.println (f ^ ": " ^ String.trim name_line)
-end) toml_files
+fun crate_name content =
+  case List.filter (fn l => String.starts_with "name" l) (String.split "\n" content) of
+      l :: _ => String.trim l
+    | [] => "name = ?"
+
+val _ = List.map (fn f =>
+  case Filesystem.run (fn () => Filesystem.read_text f) of
+      Result.Ok content => Stdio.println (f ^ ": " ^ crate_name content)
+    | Result.Err _ => Stdio.println (f ^ ": cannot read")) toml_files

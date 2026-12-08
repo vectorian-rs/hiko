@@ -16,13 +16,12 @@ import Std.Stdio
 import Std.String
 
 (* ── Result: recoverable errors around I/O ──────────────── *)
-(* Read a file, return Err with a nice message if empty *)
+(* Read a file; Err with a message if it cannot be read or is empty *)
 fun read_nonempty path =
-  let
-    val contents = Filesystem.run (fn () => Filesystem.read_text path)
-  in
-    if String.length contents = 0 then Result.Err ("file is empty: " ^ path) else Result.Ok contents
-  end
+  Filesystem.run (fn () => Filesystem.read_text path)
+    |> Result.map_err (fn _ => "cannot read: " ^ path)
+    |> Result.and_then (fn contents =>
+         if String.length contents = 0 then Result.Err ("file is empty: " ^ path) else Result.Ok contents)
 
 val _ = Stdio.println "--- Result errors wrapping I/O ---"
 
@@ -75,8 +74,10 @@ fun process_files () =
     val _ = perform Log "starting"
     val _ = Filesystem.run (fn () => Filesystem.write_text log_path "data")
     val _ = perform Log "wrote file"
-    val contents = Filesystem.run (fn () => Filesystem.read_text log_path)
-    val _ = perform Log ("read back: " ^ contents)
+    val _ =
+      case Filesystem.run (fn () => Filesystem.read_text log_path) of
+          Result.Ok contents => perform Log ("read back: " ^ contents)
+        | Result.Err _ => perform Log "cannot read it back"
     val _ = Filesystem.run (fn () => Filesystem.remove log_path)
     val _ = perform Log "cleaned up"
   in
