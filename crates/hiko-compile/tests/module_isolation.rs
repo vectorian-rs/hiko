@@ -346,6 +346,7 @@ fn selective_types_use_source_exports_not_transitive_names() {
             "structure Other = struct datatype Ticket = Ticket of Int end",
             &[][..],
         ),
+        ("Acme.Direct", "type Ticket = Int", &[][..]),
     ];
     compile(
         "import Acme.Left\nimport Acme.Right\nimport Acme.Types (type Ticket)
@@ -371,7 +372,7 @@ fn selective_types_use_source_exports_not_transitive_names() {
             "conflicts with an existing type",
         ),
         (
-            "type Ticket = Int\nimport Acme.Types (type Ticket)",
+            "import Acme.Direct\nimport Acme.Types (type Ticket)",
             "conflicts with an existing type",
         ),
         (
