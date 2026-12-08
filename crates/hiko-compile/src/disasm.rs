@@ -8,12 +8,11 @@ use std::fmt::Write;
 use hiko_syntax::span::Span;
 
 use crate::chunk::{Chunk, CompiledProgram, Constant};
-use crate::decode::decode_chunk;
-pub use crate::decode::{ClosureOperand, HandlerClause, Instr, Operands};
+use crate::decode::{HandlerClause, Instr, Operands, decode_chunk};
 use crate::op::Op;
 
 /// Decode `chunk` with the shared decoder, for the tools below.
-pub fn decode(chunk: &Chunk) -> Result<Vec<Instr>, String> {
+fn decode(chunk: &Chunk) -> Result<Vec<Instr>, String> {
     decode_chunk(chunk).map_err(|e| e.to_string())
 }
 
@@ -177,17 +176,20 @@ pub fn call_sites(program: &CompiledProgram) -> Result<Vec<CallSite>, String> {
 }
 
 fn jump_targets(instr: &Instr) -> Vec<usize> {
-    match &instr.operands {
-        Operands::Target(target) | Operands::TagTest { target, .. } => vec![*target],
-        Operands::Handler(clauses) => clauses
-            .iter()
-            .filter_map(|clause| match clause {
-                HandlerClause::Abort { target, .. } => Some(*target),
-                HandlerClause::Provider { .. } => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+    let aborts = instr
+        .operands
+        .handler_clauses()
+        .iter()
+        .filter_map(|clause| match clause {
+            HandlerClause::Abort { target, .. } => Some(*target),
+            HandlerClause::Provider { .. } => None,
+        });
+    instr
+        .operands
+        .jump_target()
+        .into_iter()
+        .chain(aborts)
+        .collect()
 }
 
 /// Ops that build a heap value, counted per chunk: `MakeTuple`, `MakeData`
@@ -281,7 +283,7 @@ fn write_chunk(
                 for closure in closures {
                     write!(out, " [{}", function(closure.proto)).unwrap();
                     for (source, index) in &closure.captures {
-                        write!(out, " {source}:{index}").unwrap();
+                        write!(out, " {}:{index}", *source as u8).unwrap();
                     }
                     write!(out, "]").unwrap();
                 }
