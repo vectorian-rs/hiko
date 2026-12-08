@@ -3656,7 +3656,11 @@ impl Compiler {
         self.emit_u16(closure.proto_idx);
         self.emit_u8(closure.n_captures);
         for uv in &closure.upvalues {
-            self.emit_u8(u8::from(uv.is_local));
+            self.emit_u8(if uv.is_local {
+                REC_CAPTURE_LOCAL
+            } else {
+                REC_CAPTURE_UPVALUE
+            });
             self.emit_u16(uv.index);
         }
     }

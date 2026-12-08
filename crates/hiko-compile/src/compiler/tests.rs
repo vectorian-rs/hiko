@@ -2764,14 +2764,15 @@ fn tuple_with_more_than_255_elements_is_rejected() {
     }
 }
 
-/// Flags of the clauses of the first `InstallHandler` in a function
-/// chunk: `HANDLER_CLAUSE_PROVIDER` for a provider clause, 0 for an abort.
+/// Flags of the clauses of the first `InstallHandler` in function `r`:
+/// `HANDLER_CLAUSE_PROVIDER` for a provider clause, 0 for an abort.
 fn handler_clause_flags(source: &str) -> Vec<u8> {
     use crate::decode::{HandlerClause, Operands, decode_chunk};
     let (program, _) = Compiler::compile(parse_program(source)).expect("compile");
     program
         .functions
         .iter()
+        .filter(|f| f.name.as_deref() == Some("r"))
         .flat_map(|f| decode_chunk(&f.chunk).expect("decodes"))
         .find_map(|instr| match instr.operands {
             Operands::Handler(clauses) => Some(
@@ -2785,7 +2786,7 @@ fn handler_clause_flags(source: &str) -> Vec<u8> {
             ),
             _ => None,
         })
-        .expect("a function chunk with InstallHandler")
+        .expect("function r with an InstallHandler")
 }
 
 #[test]

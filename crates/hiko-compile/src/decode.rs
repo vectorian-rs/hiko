@@ -311,7 +311,11 @@ pub fn instructions(chunk: &Chunk) -> impl Iterator<Item = Result<Instr, DecodeE
 
 /// Decode every instruction of `chunk`, stopping at the first encoding error.
 pub fn decode_chunk(chunk: &Chunk) -> Result<Vec<Instr>, DecodeError> {
-    instructions(chunk).collect()
+    let mut instrs = Vec::with_capacity(chunk.code.len() / 2);
+    for instr in instructions(chunk) {
+        instrs.push(instr?);
+    }
+    Ok(instrs)
 }
 
 fn operands(r: &mut Reader, op: Op) -> Result<Operands, DecodeCause> {

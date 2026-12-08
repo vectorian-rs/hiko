@@ -180,12 +180,12 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<VerifiedInst, St
         (Op::Unit | Op::True | Op::False, _) => exact(0, 1),
         (Op::GetLocal | Op::GetLocal0 | Op::GetLocal1 | Op::GetLocal2 | Op::GetLocal3, _) => {
             let slot = instr.local_slot().ok_or_else(|| operand_shape(op, start))?;
-            check_local_slot("GetLocal", start, slot, n_locals)?;
+            check_local_slot(op, start, slot, n_locals)?;
             exact(slot + 1, 1)
         }
         (Op::SetLocal | Op::SetLocal0 | Op::SetLocal1 | Op::SetLocal2 | Op::SetLocal3, _) => {
             let slot = instr.local_slot().ok_or_else(|| operand_shape(op, start))?;
-            check_local_slot("SetLocal", start, slot, n_locals)?;
+            check_local_slot(op, start, slot, n_locals)?;
             exact(slot + 2, -1)
         }
         (Op::GetUpvalue, &Operands::Index(idx)) => {
@@ -268,7 +268,7 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<VerifiedInst, St
         }
         (Op::GetLocalField0 | Op::GetLocalField1, &Operands::Index(slot)) => {
             let slot = usize::from(slot);
-            check_local_slot(format_args!("{op:?}"), start, slot, n_locals)?;
+            check_local_slot(op, start, slot, n_locals)?;
             exact(slot + 1, 1)
         }
         (Op::MakeTuple, &Operands::Byte(arity)) | (Op::MakeData, &Operands::Data { arity, .. }) => {
@@ -284,7 +284,7 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<VerifiedInst, St
             },
         ) => {
             let slot = usize::from(slot);
-            check_local_slot("JumpIfLocalNotTag", start, slot, n_locals)?;
+            check_local_slot(op, start, slot, n_locals)?;
             exact(slot + 1, 0)
         }
         (
@@ -432,15 +432,10 @@ fn operand_shape(op: Op, start: usize) -> String {
 }
 
 /// Reject a local slot outside the chunk's declared locals.
-fn check_local_slot(
-    what: impl std::fmt::Display,
-    start: usize,
-    slot: usize,
-    n_locals: usize,
-) -> Result<(), String> {
+fn check_local_slot(op: Op, start: usize, slot: usize, n_locals: usize) -> Result<(), String> {
     if slot >= n_locals {
         return Err(format!(
-            "{what} at offset {start} uses local slot {slot}, but chunk only has {n_locals} local(s)"
+            "{op:?} at offset {start} uses local slot {slot}, but chunk only has {n_locals} local(s)"
         ));
     }
     Ok(())
