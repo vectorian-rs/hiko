@@ -6,12 +6,11 @@ use super::Ctx;
 use super::lifecycle::{
     Terminations, cancel_pid, drain_terminations, park, resume, terminate_process,
 };
-use super::process_table::{NotTaken, ProcessTable};
+use super::process_table::NotTaken;
 use crate::process::{
     AwaitKind, BlockReason, ChildOutcome, Pid, Process, ProcessFailure, ProcessStatus,
 };
 use crate::runtime_ops::{ChildState, dedup_pids, deliver_await_outcome};
-use crate::sync::DashMap;
 
 pub(super) fn handle_await(
     cx: Ctx<'_>,
@@ -26,8 +25,8 @@ pub(super) fn handle_await(
         ChildState::Live => {
             block_on_child(cx, parent, child_pid, await_kind, &mut terminations);
         }
-        ChildState::Terminated => match cx.table.tombstones.remove(&child_pid) {
-            Some((_, record)) => {
+        ChildState::Terminated => match cx.table.take_tombstone(child_pid) {
+            Some(record) => {
                 consume_child(
                     cx,
                     parent,
@@ -106,14 +105,10 @@ fn block_on_child(
         child: child_pid,
         kind: await_kind,
     });
-    cx.table
-        .waiters
-        .entry(child_pid)
-        .or_default()
-        .push(parent_pid);
+    cx.table.add_join_waiter(child_pid, parent_pid);
     park(cx, parent, terminations);
 
-    if !cx.table.live.contains(&child_pid) {
+    if !cx.table.is_live(child_pid) {
         wake_join_waiters(cx, child_pid, terminations);
     }
 }
@@ -151,16 +146,14 @@ pub(super) fn handle_await_all(
     // Admission invalidity wins. Otherwise scan once for the leftmost ready
     // failure, without first charging/retaining successful peers.
     if group.cause.is_none() {
-        let failed = group.inbox.members.iter().copied().find(|pid| {
-            !cx.table.live.contains(pid)
-                && cx
-                    .table
-                    .tombstones
-                    .get(pid)
-                    .is_some_and(|record| matches!(record.outcome, ChildOutcome::Err(_)))
-        });
+        let failed = group
+            .inbox
+            .members
+            .iter()
+            .copied()
+            .find(|&pid| !cx.table.is_live(pid) && cx.table.has_failed_tombstone(pid));
         if let Some(pid) = failed
-            && let Some((_, record)) = cx.table.tombstones.remove(&pid)
+            && let Some(record) = cx.table.take_tombstone(pid)
         {
             parent.children.remove(&pid);
             group.complete(pid, record.outcome, &mut parent.vm.heap);
@@ -168,7 +161,7 @@ pub(super) fn handle_await_all(
     }
     let inbox = group.inbox.clone();
     for pid in group.pending_pids() {
-        cx.table.group_waiters.insert(pid, inbox.clone());
+        cx.table.add_group_waiter(pid, inbox.clone());
     }
     parent.status = ProcessStatus::Blocked(BlockReason::JoinGroup(id));
     parent.join_group = Some(group);
@@ -178,8 +171,8 @@ pub(super) fn handle_await_all(
     // advanced once below. Concurrent notifications queue while the parent is
     // owned; later parks recheck only the inbox.
     for &pid in &inbox.members {
-        if !cx.table.live.contains(&pid)
-            && let Some((_, waiter)) = cx.table.group_waiters.remove(&pid)
+        if !cx.table.is_live(pid)
+            && let Some(waiter) = cx.table.take_group_waiter(pid)
         {
             waiter.publish(pid);
         }
@@ -189,7 +182,7 @@ pub(super) fn handle_await_all(
 }
 
 pub(super) fn notify_group(cx: Ctx<'_>, child: Pid, terminations: &mut Terminations) {
-    let Some((_, inbox)) = cx.table.group_waiters.remove(&child) else {
+    let Some(inbox) = cx.table.take_group_waiter(child) else {
         return;
     };
     inbox.publish(child);
@@ -224,9 +217,8 @@ pub(super) fn advance_group(
             }
             let outcome = cx
                 .table
-                .tombstones
-                .remove(&child)
-                .map(|(_, r)| r.outcome)
+                .take_tombstone(child)
+                .map(|r| r.outcome)
                 .unwrap_or_else(|| {
                     ChildOutcome::Err(ProcessFailure::runtime(
                         "fiber_await_all: missing completion",
@@ -297,19 +289,13 @@ pub(super) fn handle_wait_any(cx: Ctx<'_>, mut parent: Process, child_pids: Vec<
 
     // Every listed child is live. Register with each, park, then recheck.
     parent.status = ProcessStatus::Blocked(BlockReason::WaitAny(child_pids.clone()));
-    for &child_pid in &child_pids {
-        cx.table
-            .any_waiters
-            .entry(child_pid)
-            .or_default()
-            .push(parent_pid);
-    }
+    cx.table.add_any_waiter(parent_pid, &child_pids);
     let mut terminations = Terminations::new();
     park(cx, parent, &mut terminations);
 
     if let Some(&finished) = child_pids
         .iter()
-        .find(|child_pid| !cx.table.live.contains(child_pid))
+        .find(|&&child_pid| !cx.table.is_live(child_pid))
     {
         wake_any_waiters(cx, finished, &mut terminations);
     }
@@ -319,12 +305,7 @@ pub(super) fn handle_wait_any(cx: Ctx<'_>, mut parent: Process, child_pids: Vec<
 // --- Waking ----------------------------------------------------------------------
 
 pub(super) fn wake_any_waiters(cx: Ctx<'_>, finished_pid: Pid, terminations: &mut Terminations) {
-    let Some(waiter_pids) = cx
-        .table
-        .any_waiters
-        .get(&finished_pid)
-        .map(|waiters| waiters.clone())
-    else {
+    let Some(waiter_pids) = cx.table.any_waiters_of(finished_pid) else {
         return;
     };
 
@@ -335,7 +316,7 @@ pub(super) fn wake_any_waiters(cx: Ctx<'_>, finished_pid: Pid, terminations: &mu
             Ok(waiter) => waiter,
             Err(NotTaken::InFlight) => continue,
             Err(NotTaken::Stale) => {
-                remove_stale_waiter(cx.table, &cx.table.any_waiters, finished_pid, waiter_pid);
+                cx.table.remove_stale_any_waiter(finished_pid, waiter_pid);
                 continue;
             }
         };
@@ -351,13 +332,13 @@ pub(super) fn wake_any_waiters(cx: Ctx<'_>, finished_pid: Pid, terminations: &mu
         let Some(winner) = child_pids
             .iter()
             .copied()
-            .find(|child_pid| !cx.table.live.contains(child_pid))
+            .find(|&child_pid| !cx.table.is_live(child_pid))
         else {
             park(cx, waiter, terminations);
             continue;
         };
 
-        remove_any_waiter_registration(cx.table, waiter_pid, &child_pids);
+        cx.table.remove_any_waiter(waiter_pid, &child_pids);
         match crate::runtime_ops::deliver_pid_to_parent(&mut waiter.vm, winner) {
             Ok(()) => resume(cx, waiter),
             Err(failure) => terminations.push((waiter, ChildOutcome::Err(failure))),
@@ -366,18 +347,13 @@ pub(super) fn wake_any_waiters(cx: Ctx<'_>, finished_pid: Pid, terminations: &mu
 }
 
 pub(super) fn wake_join_waiters(cx: Ctx<'_>, finished_pid: Pid, terminations: &mut Terminations) {
-    let Some(waiter_pids) = cx
-        .table
-        .waiters
-        .get(&finished_pid)
-        .map(|waiters| waiters.clone())
-    else {
+    let Some(waiter_pids) = cx.table.join_waiters_of(finished_pid) else {
         return;
     };
 
-    if !cx.table.tombstones.contains_key(&finished_pid) {
+    if !cx.table.has_tombstone(finished_pid) {
         // Reaped: its parent is gone, so nobody can still be waiting.
-        cx.table.waiters.remove(&finished_pid);
+        cx.table.clear_join_waiters(finished_pid);
         return;
     }
 
@@ -389,19 +365,19 @@ pub(super) fn wake_join_waiters(cx: Ctx<'_>, finished_pid: Pid, terminations: &m
             Ok(waiter) => waiter,
             Err(NotTaken::InFlight) => continue,
             Err(NotTaken::Stale) => {
-                remove_stale_waiter(cx.table, &cx.table.waiters, finished_pid, waiter_pid);
+                cx.table.remove_stale_join_waiter(finished_pid, waiter_pid);
                 continue;
             }
         };
         let ProcessStatus::Blocked(BlockReason::Await { kind, .. }) = waiter.status else {
             unreachable!("take_waiter returned a process not blocked in await");
         };
-        remove_waiter(&cx.table.waiters, finished_pid, waiter_pid);
+        cx.table.remove_join_waiter(finished_pid, waiter_pid);
 
         // Only the parent may await a child, so this waiter is the parent and
         // delivery consumes the tombstone.
-        match cx.table.tombstones.remove(&finished_pid) {
-            Some((_, record)) => {
+        match cx.table.take_tombstone(finished_pid) {
+            Some(record) => {
                 consume_child(cx, waiter, finished_pid, record.outcome, kind, terminations);
             }
             None => {
@@ -411,47 +387,4 @@ pub(super) fn wake_join_waiters(cx: Ctx<'_>, finished_pid: Pid, terminations: &m
             }
         }
     }
-}
-
-// --- Registration helpers ----------------------------------------------------------
-
-pub(super) fn remove_any_waiter_registration(
-    table: &ProcessTable,
-    waiter_pid: Pid,
-    child_pids: &[Pid],
-) {
-    for &child_pid in child_pids {
-        remove_waiter(&table.any_waiters, child_pid, waiter_pid);
-    }
-}
-
-/// Drop a registration that `take_waiter` found stale. A live waiter may
-/// already be registered for a different child (a late waker raced with its
-/// delivery and it has since blocked again), so only its entry for
-/// `finished_pid` goes. A terminated waiter can hold no valid registration.
-fn remove_stale_waiter(
-    table: &ProcessTable,
-    waiters: &DashMap<Pid, Vec<Pid>>,
-    finished_pid: Pid,
-    waiter_pid: Pid,
-) {
-    if table.live.contains(&waiter_pid) {
-        remove_waiter(waiters, finished_pid, waiter_pid);
-    } else {
-        remove_waiter_globally(waiters, waiter_pid);
-    }
-}
-
-fn remove_waiter_globally(waiters: &DashMap<Pid, Vec<Pid>>, waiter_pid: Pid) {
-    let child_pids: Vec<Pid> = waiters.iter().map(|entry| *entry.key()).collect();
-    for child_pid in child_pids {
-        remove_waiter(waiters, child_pid, waiter_pid);
-    }
-}
-
-pub(super) fn remove_waiter(waiters: &DashMap<Pid, Vec<Pid>>, child_pid: Pid, waiter_pid: Pid) {
-    waiters.remove_if_mut(&child_pid, |_, waiter_pids| {
-        waiter_pids.retain(|pid| *pid != waiter_pid);
-        waiter_pids.is_empty()
-    });
 }

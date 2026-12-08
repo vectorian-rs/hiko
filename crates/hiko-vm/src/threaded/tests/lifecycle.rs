@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use super::super::ThreadedRuntime;
 use super::{compile, compile_file, test_program_path};
+use crate::threaded::ThreadedRuntime;
 
 #[test]
 fn test_cancel_marks_blocked_child_cancelled() {
@@ -21,8 +21,8 @@ fn test_cancel_marks_blocked_child_cancelled() {
     let output = runtime.table.get_output(pid);
     assert_eq!(output, vec!["cancelled\n"]);
     // The cancelled child was tombstoned, then reaped when the root exited.
-    assert_eq!(runtime.table.processes.len(), 1);
-    assert!(runtime.table.tombstones.is_empty());
+    assert_eq!(runtime.table.processes().len(), 1);
+    assert!(runtime.table.tombstones().is_empty());
     runtime.check_invariants().unwrap();
 }
 
@@ -75,13 +75,13 @@ fn test_fiber_first_does_not_leak_children() {
     runtime.run_to_completion().unwrap();
     let status = runtime
         .table
-        .processes
+        .processes()
         .get(&pid)
         .map(|process| format!("{:?}", process.status))
         .unwrap_or_else(|| "<missing>".into());
     assert_eq!(status, "Done");
     // After completion, only the root process should remain in the table.
-    let remaining = runtime.table.processes.len();
+    let remaining = runtime.table.processes().len();
     assert_eq!(
         remaining, 1,
         "expected only root process in table, found {remaining} processes"
@@ -96,7 +96,7 @@ fn test_threaded_root_process_may_finish_with_non_sendable_value() {
     runtime.run_to_completion().unwrap();
     let status = runtime
         .table
-        .processes
+        .processes()
         .get(&pid)
         .map(|p| format!("{:?}", p.status))
         .expect("root process should exist");
@@ -130,12 +130,12 @@ fn test_multiworker_fiber_first_no_leak() {
     runtime.run_to_completion().unwrap();
     let status = runtime
         .table
-        .processes
+        .processes()
         .get(&pid)
         .map(|process| format!("{:?}", process.status))
         .unwrap_or_else(|| "<missing>".into());
     assert_eq!(status, "Done");
-    let remaining = runtime.table.processes.len();
+    let remaining = runtime.table.processes().len();
     assert_eq!(
         remaining, 1,
         "expected only root process in table, found {remaining} processes"
@@ -175,7 +175,7 @@ fn test_scope_cancels_unawaited_child() {
     let output = runtime.table.get_output(pid);
     assert_eq!(output, vec!["parent done\n"]);
     // Only root should remain in processes (child was scope-cancelled and tombstoned)
-    assert_eq!(runtime.table.processes.len(), 1);
+    assert_eq!(runtime.table.processes().len(), 1);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn test_scope_cancels_multiple_unawaited_children() {
     runtime.run_to_completion().unwrap();
     let output = runtime.table.get_output(pid);
     assert_eq!(output, vec!["done\n"]);
-    assert_eq!(runtime.table.processes.len(), 1);
+    assert_eq!(runtime.table.processes().len(), 1);
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn test_scope_cascades_cancellation() {
     runtime.run_to_completion().unwrap();
     let output = runtime.table.get_output(pid);
     assert_eq!(output, vec!["root done\n"]);
-    assert_eq!(runtime.table.processes.len(), 1);
+    assert_eq!(runtime.table.processes().len(), 1);
 }
 
 #[test]
@@ -236,5 +236,5 @@ fn test_multiworker_scope_cleanup() {
     runtime.run_to_completion().unwrap();
     let output = runtime.table.get_output(pid);
     assert_eq!(output, vec!["done\n"]);
-    assert_eq!(runtime.table.processes.len(), 1);
+    assert_eq!(runtime.table.processes().len(), 1);
 }

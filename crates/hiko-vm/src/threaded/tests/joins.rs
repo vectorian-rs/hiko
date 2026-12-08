@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use super::super::joins::{advance_group, notify_group, wake_any_waiters, wake_join_waiters};
-use super::super::lifecycle::park;
-use super::super::{ProcessTable, ThreadedRuntime};
 use super::{compile, compile_file, test_program_path, with_ctx};
 use crate::process::{
     AwaitKind, BlockReason, ChildOutcome, ChildRecord, Pid, Process, ProcessFailure, ProcessStatus,
 };
 use crate::runtime_ops::ChildState;
+use crate::threaded::joins::{advance_group, notify_group, wake_any_waiters, wake_join_waiters};
+use crate::threaded::lifecycle::park;
+use crate::threaded::{ProcessTable, ThreadedRuntime};
 use crate::value::Value;
 use crate::vm::VM;
 
@@ -51,10 +51,12 @@ fn bulk_group_notifications_before_and_after_park_resume_exactly_once() {
     for early in 0..=2 {
         let table = ProcessTable::new();
         let (parent, inbox, budget) = group_parent();
-        table.live.insert(parent.pid); // owned/in flight, not parked yet
+        table.live().insert(parent.pid); // owned/in flight, not parked yet
         for &child in &inbox.members {
-            table.tombstones.insert(child, ready_unit_child(parent.pid));
-            table.group_waiters.insert(child, inbox.clone());
+            table
+                .tombstones()
+                .insert(child, ready_unit_child(parent.pid));
+            table.group_waiters().insert(child, inbox.clone());
         }
         with_ctx(&table, |cx, terminations| {
             for &child in &inbox.members[..early] {
@@ -66,7 +68,7 @@ fn bulk_group_notifications_before_and_after_park_resume_exactly_once() {
             for &child in &inbox.members[early..] {
                 notify_group(cx, child, terminations);
             }
-            let parent = table.processes.get(&Pid(10)).unwrap();
+            let parent = table.processes().get(&Pid(10)).unwrap();
             assert!(parent.is_runnable());
             assert!(parent.join_group.is_none());
             assert!(parent.children.is_empty());
@@ -75,8 +77,8 @@ fn bulk_group_notifications_before_and_after_park_resume_exactly_once() {
             advance_group(cx, inbox.clone(), terminations); // stale generation/inbox wake
             assert_eq!(cx.scheduler.try_dequeue(), None);
         });
-        assert!(table.group_waiters.is_empty());
-        assert!(table.tombstones.is_empty());
+        assert!(table.group_waiters().is_empty());
+        assert!(table.tombstones().is_empty());
         assert_eq!(budget.used(), 0);
     }
 }
@@ -85,11 +87,13 @@ fn bulk_group_notifications_before_and_after_park_resume_exactly_once() {
 fn bulk_group_cancellation_between_registration_and_park_releases_everything() {
     let table = ProcessTable::new();
     let (parent, inbox, budget) = group_parent();
-    table.live.insert(parent.pid);
-    table.pending_cancels.insert(parent.pid);
+    table.live().insert(parent.pid);
+    table.pending_cancels().insert(parent.pid);
     for &child in &inbox.members {
-        table.tombstones.insert(child, ready_unit_child(parent.pid));
-        table.group_waiters.insert(child, inbox.clone());
+        table
+            .tombstones()
+            .insert(child, ready_unit_child(parent.pid));
+        table.group_waiters().insert(child, inbox.clone());
     }
     with_ctx(&table, |cx, terminations| {
         park(cx, parent, terminations);
@@ -98,12 +102,12 @@ fn bulk_group_cancellation_between_registration_and_park_releases_everything() {
         advance_group(cx, inbox, terminations);
     });
     assert!(matches!(
-        table.processes.get(&Pid(10)).unwrap().status,
+        table.processes().get(&Pid(10)).unwrap().status,
         ProcessStatus::Failed(ProcessFailure::Cancelled)
     ));
-    assert!(table.group_waiters.is_empty());
-    assert!(table.tombstones.is_empty());
-    assert!(table.live.is_empty());
+    assert!(table.group_waiters().is_empty());
+    assert!(table.tombstones().is_empty());
+    assert!(table.live().is_empty());
     assert_eq!(budget.used(), 0);
 }
 
@@ -112,7 +116,7 @@ fn test_threaded_invariants_reject_stale_wait_any_registration() {
     let runtime = ThreadedRuntime::new(1);
     let waiter = runtime.spawn_root(compile("val _ = ()"));
     let child = Pid(999);
-    runtime.table.any_waiters.insert(child, vec![waiter]);
+    runtime.table.any_waiters().insert(child, vec![waiter]);
 
     let err = runtime.check_invariants().unwrap_err();
     assert!(err.contains("any_waiters contains unknown child"));
@@ -124,15 +128,15 @@ fn test_wake_any_waiters_removes_missing_waiter_registrations() {
     let waiter = Pid(10);
     let child1 = Pid(11);
     let child2 = Pid(12);
-    table.any_waiters.insert(child1, vec![waiter]);
-    table.any_waiters.insert(child2, vec![waiter]);
+    table.any_waiters().insert(child1, vec![waiter]);
+    table.any_waiters().insert(child2, vec![waiter]);
 
     with_ctx(&table, |cx, t| wake_any_waiters(cx, child1, t));
 
-    assert!(!table.any_waiters.contains_key(&child1));
+    assert!(!table.any_waiters().contains_key(&child1));
     assert!(
         !table
-            .any_waiters
+            .any_waiters()
             .get(&child2)
             .is_some_and(|waiters| waiters.contains(&waiter))
     );
@@ -145,17 +149,17 @@ fn test_wake_any_waiters_drops_only_finished_entry_of_non_blocked_live_waiter() 
     let child1 = Pid(11);
     let child2 = Pid(12);
     table.insert(Process::new(waiter, VM::new(compile("val _ = ()")), None));
-    table.any_waiters.insert(child1, vec![waiter]);
-    table.any_waiters.insert(child2, vec![waiter]);
+    table.any_waiters().insert(child1, vec![waiter]);
+    table.any_waiters().insert(child2, vec![waiter]);
 
     with_ctx(&table, |cx, t| wake_any_waiters(cx, child1, t));
 
-    assert!(!table.any_waiters.contains_key(&child1));
+    assert!(!table.any_waiters().contains_key(&child1));
     // The waiter is live, so it may register for other children at any
     // moment; only the entry for the finished child is removed.
     assert!(
         table
-            .any_waiters
+            .any_waiters()
             .get(&child2)
             .is_some_and(|waiters| waiters.contains(&waiter))
     );
@@ -167,16 +171,16 @@ fn test_wake_join_waiters_removes_missing_waiter_registrations() {
     let waiter = Pid(10);
     let child1 = Pid(11);
     let child2 = Pid(12);
-    table.waiters.insert(child1, vec![waiter]);
-    table.waiters.insert(child2, vec![waiter]);
-    table.tombstones.insert(child1, ready_unit_child(waiter));
+    table.waiters().insert(child1, vec![waiter]);
+    table.waiters().insert(child2, vec![waiter]);
+    table.tombstones().insert(child1, ready_unit_child(waiter));
 
     with_ctx(&table, |cx, t| wake_join_waiters(cx, child1, t));
 
-    assert!(!table.waiters.contains_key(&child1));
+    assert!(!table.waiters().contains_key(&child1));
     assert!(
         !table
-            .waiters
+            .waiters()
             .get(&child2)
             .is_some_and(|waiters| waiters.contains(&waiter))
     );
@@ -198,16 +202,18 @@ fn test_late_join_wake_keeps_registration_for_current_child() {
         kind: AwaitKind::Raw,
     });
     table.insert(process);
-    table.live.insert(current_child);
-    table.waiters.insert(old_child, vec![waiter]);
-    table.waiters.insert(current_child, vec![waiter]);
-    table.tombstones.insert(old_child, ready_unit_child(waiter));
+    table.live().insert(current_child);
+    table.waiters().insert(old_child, vec![waiter]);
+    table.waiters().insert(current_child, vec![waiter]);
+    table
+        .tombstones()
+        .insert(old_child, ready_unit_child(waiter));
 
     with_ctx(&table, |cx, t| wake_join_waiters(cx, old_child, t));
 
-    assert!(!table.waiters.contains_key(&old_child));
+    assert!(!table.waiters().contains_key(&old_child));
     assert_eq!(
-        table.waiters.get(&current_child).map(|w| w.clone()),
+        table.waiters().get(&current_child).map(|w| w.clone()),
         Some(vec![waiter])
     );
 }
@@ -222,15 +228,15 @@ fn test_late_wait_any_wake_keeps_registration_for_current_children() {
     let mut process = Process::new(waiter, VM::new(compile("val _ = ()")), None);
     process.status = ProcessStatus::Blocked(BlockReason::WaitAny(vec![current_child]));
     table.insert(process);
-    table.live.insert(current_child);
-    table.any_waiters.insert(old_child, vec![waiter]);
-    table.any_waiters.insert(current_child, vec![waiter]);
+    table.live().insert(current_child);
+    table.any_waiters().insert(old_child, vec![waiter]);
+    table.any_waiters().insert(current_child, vec![waiter]);
 
     with_ctx(&table, |cx, t| wake_any_waiters(cx, old_child, t));
 
-    assert!(!table.any_waiters.contains_key(&old_child));
+    assert!(!table.any_waiters().contains_key(&old_child));
     assert_eq!(
-        table.any_waiters.get(&current_child).map(|w| w.clone()),
+        table.any_waiters().get(&current_child).map(|w| w.clone()),
         Some(vec![waiter])
     );
 }
@@ -242,18 +248,18 @@ fn test_wake_join_waiters_drops_only_finished_entry_of_non_blocked_live_waiter()
     let child1 = Pid(11);
     let child2 = Pid(12);
     table.insert(Process::new(waiter, VM::new(compile("val _ = ()")), None));
-    table.waiters.insert(child1, vec![waiter]);
-    table.waiters.insert(child2, vec![waiter]);
-    table.tombstones.insert(child1, ready_unit_child(waiter));
+    table.waiters().insert(child1, vec![waiter]);
+    table.waiters().insert(child2, vec![waiter]);
+    table.tombstones().insert(child1, ready_unit_child(waiter));
 
     with_ctx(&table, |cx, t| wake_join_waiters(cx, child1, t));
 
-    assert!(!table.waiters.contains_key(&child1));
+    assert!(!table.waiters().contains_key(&child1));
     // The waiter is live, so it may register for other children at any
     // moment; only the entry for the finished child is removed.
     assert!(
         table
-            .waiters
+            .waiters()
             .get(&child2)
             .is_some_and(|waiters| waiters.contains(&waiter))
     );
@@ -331,7 +337,7 @@ fn test_double_await_fails() {
         result.is_err()
             || runtime
                 .table
-                .processes
+                .processes()
                 .iter()
                 .any(|p| matches!(p.status, ProcessStatus::Failed(_)))
     );
@@ -351,8 +357,8 @@ fn test_threaded_reaps_finished_child_after_await() {
     let pid = runtime.spawn_root(program);
     runtime.run_to_completion().unwrap();
 
-    assert_eq!(runtime.table.processes.len(), 1);
-    assert!(runtime.table.processes.contains_key(&pid));
+    assert_eq!(runtime.table.processes().len(), 1);
+    assert!(runtime.table.processes().contains_key(&pid));
 }
 
 #[test]
@@ -367,10 +373,10 @@ fn test_threaded_reaps_failed_child_after_await() {
     let pid = runtime.spawn_root(program);
     runtime.run_to_completion().unwrap();
 
-    assert_eq!(runtime.table.processes.len(), 1);
+    assert_eq!(runtime.table.processes().len(), 1);
     let status = runtime
         .table
-        .processes
+        .processes()
         .get(&pid)
         .map(|p| format!("{:?}", p.status))
         .expect("root process should exist");

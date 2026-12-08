@@ -1,5 +1,5 @@
-use super::super::ThreadedRuntime;
 use super::{compile, compile_file, test_program_path};
+use crate::threaded::ThreadedRuntime;
 
 #[test]
 fn test_threaded_single_process() {
@@ -104,7 +104,7 @@ fn test_stdlib_fiber_module() {
     let output = runtime.table.get_output(pid);
     let status = runtime
         .table
-        .processes
+        .processes()
         .get(&pid)
         .map(|process| format!("{:?}", process.status))
         .unwrap_or_else(|| "<missing>".into());

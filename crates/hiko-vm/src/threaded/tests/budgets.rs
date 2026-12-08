@@ -1,6 +1,6 @@
-use super::super::ThreadedRuntime;
 use super::{compile, compile_file, test_program_path};
 use crate::process::{Process, ProcessFailure};
+use crate::threaded::ThreadedRuntime;
 use crate::vm::VM;
 use hiko_compile::chunk::CompiledProgram;
 
@@ -19,7 +19,7 @@ fn test_child_fuel_exhaustion_exhausts_the_tree() {
     let output = runtime.table.get_output(pid);
     let status = runtime
         .table
-        .processes
+        .processes()
         .get(&pid)
         .map(|process| format!("{:?}", process.status))
         .unwrap_or_else(|| "<missing>".into());
@@ -44,7 +44,7 @@ fn test_stdlib_fiber_reports_child_heap_limit() {
     let output = runtime.table.get_output(pid);
     let status = runtime
         .table
-        .processes
+        .processes()
         .get(&pid)
         .map(|process| format!("{:?}", process.status))
         .unwrap_or_else(|| "<missing>".into());
@@ -90,7 +90,7 @@ fn test_children_share_the_tree_fuel_budget() {
 
     assert_eq!(runtime.failure(pid), Some(ProcessFailure::FuelExhausted));
     assert_eq!(budget.used(), FUEL, "the tree spent exactly its budget");
-    assert_eq!(runtime.table.processes.len(), 1);
+    assert_eq!(runtime.table.processes().len(), 1);
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn test_spawn_limits_are_enforced() {
     runtime.run_to_completion().unwrap();
     let failure = format!("{:?}", runtime.failure(pid));
     assert!(failure.contains("max_live_processes (3)"), "{failure}");
-    assert_eq!(runtime.table.processes.len(), 1, "children are cancelled");
+    assert_eq!(runtime.table.processes().len(), 1, "children are cancelled");
 
     // Children that finish free their slot, but max_spawns counts every
     // spawn.

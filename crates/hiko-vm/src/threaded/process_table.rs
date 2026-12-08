@@ -1,12 +1,16 @@
-//! Process ownership in the table and consistency checks for its indexes.
+//! The process table: process ownership, the wake and cleanup indexes, and
+//! their consistency checks. Callers change the indexes only through these
+//! methods; the ordering of steps across them stays with the callers.
 
+use std::ops::DerefMut;
 use std::sync::Arc;
 
 use crate::io_backend::IoToken;
-use crate::process::{BlockReason, ChildRecord, Pid, Process, ProcessStatus, Scope, ScopeId};
-use crate::runtime_ops::ChildState;
-#[cfg(test)]
-use crate::sync::atomic::AtomicUsize;
+use crate::process::{
+    BlockReason, ChildOutcome, ChildRecord, Pid, Process, ProcessFailure, ProcessStatus, Scope,
+    ScopeId,
+};
+use crate::runtime_ops::{ChildState, GroupInbox};
 use crate::sync::atomic::{AtomicU64, Ordering};
 use crate::sync::{DashMap, DashSet};
 
@@ -14,28 +18,28 @@ use crate::sync::{DashMap, DashSet};
 pub(super) struct ProcessTable {
     /// Runnable and blocked processes, plus terminated root processes.
     /// A process that a worker is executing is temporarily absent.
-    pub(super) processes: DashMap<Pid, Process>,
+    processes: DashMap<Pid, Process>,
     /// Every process that has not terminated, including executing ones.
-    pub(super) live: DashSet<Pid>,
+    live: DashSet<Pid>,
     /// Outcomes of terminated children that their parent has not consumed.
-    pub(super) tombstones: DashMap<Pid, ChildRecord>,
+    tombstones: DashMap<Pid, ChildRecord>,
     /// Live processes with a cancellation request that their owner has not
     /// observed yet, because the process was out of the table.
-    pub(super) pending_cancels: DashSet<Pid>,
+    pending_cancels: DashSet<Pid>,
     /// child pid -> processes blocked in `await` on it.
-    pub(super) waiters: DashMap<Pid, Vec<Pid>>,
+    waiters: DashMap<Pid, Vec<Pid>>,
     /// child pid -> processes blocked in `wait_any` on a list containing it.
-    pub(super) any_waiters: DashMap<Pid, Vec<Pid>>,
+    any_waiters: DashMap<Pid, Vec<Pid>>,
     /// One wake registration per positively-owned group/cleanup member.
-    pub(super) group_waiters: DashMap<Pid, Arc<crate::runtime_ops::GroupInbox>>,
+    group_waiters: DashMap<Pid, Arc<GroupInbox>>,
     /// I/O token -> process blocked on it.
-    pub(super) io_waiters: DashMap<IoToken, Pid>,
+    io_waiters: DashMap<IoToken, Pid>,
     #[allow(dead_code)] // scaffolding for structured concurrency
     scopes: DashMap<ScopeId, Scope>,
     next_pid: AtomicU64,
     /// Largest tombstone count ever observed after a tombstone insert.
     #[cfg(test)]
-    pub(super) max_tombstones: AtomicUsize,
+    max_tombstones: crate::sync::atomic::AtomicUsize,
 }
 
 impl ProcessTable {
@@ -52,7 +56,7 @@ impl ProcessTable {
             scopes: DashMap::new(),
             next_pid: AtomicU64::new(1),
             #[cfg(test)]
-            max_tombstones: AtomicUsize::new(0),
+            max_tombstones: crate::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -133,6 +137,178 @@ impl ProcessTable {
             ChildState::Reaped
         } else {
             ChildState::Unknown
+        }
+    }
+
+    /// Return an owned process to the table.
+    pub(super) fn put(&self, process: Process) {
+        self.processes.insert(process.pid, process);
+    }
+
+    /// A process in the table, for in-place changes that keep its status.
+    pub(super) fn process_mut(&self, pid: Pid) -> Option<impl DerefMut<Target = Process> + '_> {
+        self.processes.get_mut(&pid)
+    }
+
+    pub(super) fn failure(&self, pid: Pid) -> Option<ProcessFailure> {
+        self.processes
+            .get(&pid)
+            .and_then(|process| match &process.status {
+                ProcessStatus::Failed(failure) => Some(failure.clone()),
+                _ => None,
+            })
+    }
+
+    pub(super) fn is_live(&self, pid: Pid) -> bool {
+        self.live.contains(&pid)
+    }
+
+    /// Stop being live, dropping any cancellation request left unobserved.
+    pub(super) fn retire(&self, pid: Pid) {
+        self.live.remove(&pid);
+        self.pending_cancels.remove(&pid);
+    }
+
+    // --- Cancellation requests ---------------------------------------------------
+
+    /// Leave a cancellation request for the owner of an out-of-table process.
+    pub(super) fn request_cancel(&self, pid: Pid) {
+        self.pending_cancels.insert(pid);
+    }
+
+    /// Consume the cancellation request for `pid`, if any.
+    pub(super) fn take_cancel_request(&self, pid: Pid) -> bool {
+        self.pending_cancels.remove(&pid).is_some()
+    }
+
+    // --- Tombstones --------------------------------------------------------------
+
+    /// Publish a terminated child's outcome, reaping it at once if its parent
+    /// is no longer live.
+    pub(super) fn record_tombstone(&self, pid: Pid, record: ChildRecord) {
+        let parent = record.parent;
+        self.tombstones.insert(pid, record);
+        #[cfg(test)]
+        self.max_tombstones
+            .fetch_max(self.tombstones.len(), Ordering::SeqCst);
+        if !self.live.contains(&parent) {
+            self.tombstones.remove(&pid);
+        }
+    }
+
+    pub(super) fn take_tombstone(&self, pid: Pid) -> Option<ChildRecord> {
+        self.tombstones.remove(&pid).map(|(_, record)| record)
+    }
+
+    pub(super) fn has_tombstone(&self, pid: Pid) -> bool {
+        self.tombstones.contains_key(&pid)
+    }
+
+    pub(super) fn has_failed_tombstone(&self, pid: Pid) -> bool {
+        self.tombstones
+            .get(&pid)
+            .is_some_and(|record| matches!(record.outcome, ChildOutcome::Err(_)))
+    }
+
+    // --- Await waiters -----------------------------------------------------------
+
+    pub(super) fn add_join_waiter(&self, child: Pid, waiter: Pid) {
+        self.waiters.entry(child).or_default().push(waiter);
+    }
+
+    pub(super) fn join_waiters_of(&self, child: Pid) -> Option<Vec<Pid>> {
+        self.waiters.get(&child).map(|waiters| waiters.clone())
+    }
+
+    pub(super) fn remove_join_waiter(&self, child: Pid, waiter: Pid) {
+        remove_waiter(&self.waiters, child, waiter);
+    }
+
+    pub(super) fn clear_join_waiters(&self, child: Pid) {
+        self.waiters.remove(&child);
+    }
+
+    pub(super) fn remove_stale_join_waiter(&self, finished: Pid, waiter: Pid) {
+        self.remove_stale_waiter(&self.waiters, finished, waiter);
+    }
+
+    // --- wait_any waiters --------------------------------------------------------
+
+    pub(super) fn add_any_waiter(&self, waiter: Pid, children: &[Pid]) {
+        for &child in children {
+            self.any_waiters.entry(child).or_default().push(waiter);
+        }
+    }
+
+    pub(super) fn any_waiters_of(&self, child: Pid) -> Option<Vec<Pid>> {
+        self.any_waiters.get(&child).map(|waiters| waiters.clone())
+    }
+
+    pub(super) fn remove_any_waiter(&self, waiter: Pid, children: &[Pid]) {
+        for &child in children {
+            remove_waiter(&self.any_waiters, child, waiter);
+        }
+    }
+
+    pub(super) fn remove_stale_any_waiter(&self, finished: Pid, waiter: Pid) {
+        self.remove_stale_waiter(&self.any_waiters, finished, waiter);
+    }
+
+    /// Drop a registration that `take_waiter` found stale. A live waiter may
+    /// already be registered for a different child (a late waker raced with its
+    /// delivery and it has since blocked again), so only its entry for
+    /// `finished` goes. A terminated waiter can hold no valid registration.
+    fn remove_stale_waiter(&self, waiters: &DashMap<Pid, Vec<Pid>>, finished: Pid, waiter: Pid) {
+        if self.live.contains(&waiter) {
+            remove_waiter(waiters, finished, waiter);
+        } else {
+            remove_waiter_globally(waiters, waiter);
+        }
+    }
+
+    // --- Group waiters -----------------------------------------------------------
+
+    pub(super) fn add_group_waiter(&self, child: Pid, inbox: Arc<GroupInbox>) {
+        self.group_waiters.insert(child, inbox);
+    }
+
+    pub(super) fn take_group_waiter(&self, child: Pid) -> Option<Arc<GroupInbox>> {
+        self.group_waiters.remove(&child).map(|(_, inbox)| inbox)
+    }
+
+    pub(super) fn remove_group_waiters(&self, children: impl IntoIterator<Item = Pid>) {
+        for child in children {
+            self.group_waiters.remove(&child);
+        }
+    }
+
+    // --- I/O waiters -------------------------------------------------------------
+
+    pub(super) fn add_io_waiter(&self, token: IoToken, pid: Pid) {
+        self.io_waiters.insert(token, pid);
+    }
+
+    pub(super) fn has_io_waiter(&self, token: IoToken) -> bool {
+        self.io_waiters.contains_key(&token)
+    }
+
+    pub(super) fn has_io_waiters(&self) -> bool {
+        !self.io_waiters.is_empty()
+    }
+
+    pub(super) fn take_io_waiter(&self, token: IoToken) -> Option<Pid> {
+        self.io_waiters.remove(&token).map(|(_, pid)| pid)
+    }
+
+    pub(super) fn remove_io_waiters_of(&self, pid: Pid) {
+        let tokens: Vec<IoToken> = self
+            .io_waiters
+            .iter()
+            .filter(|entry| *entry.value() == pid)
+            .map(|entry| *entry.key())
+            .collect();
+        for token in tokens {
+            self.io_waiters.remove(&token);
         }
     }
 
@@ -316,10 +492,66 @@ impl ProcessTable {
     }
 }
 
+/// Raw indexes for white-box tests, which set up and inspect table state
+/// directly.
+#[cfg(test)]
+impl ProcessTable {
+    pub(super) fn processes(&self) -> &DashMap<Pid, Process> {
+        &self.processes
+    }
+
+    pub(super) fn live(&self) -> &DashSet<Pid> {
+        &self.live
+    }
+
+    pub(super) fn tombstones(&self) -> &DashMap<Pid, ChildRecord> {
+        &self.tombstones
+    }
+
+    pub(super) fn pending_cancels(&self) -> &DashSet<Pid> {
+        &self.pending_cancels
+    }
+
+    pub(super) fn waiters(&self) -> &DashMap<Pid, Vec<Pid>> {
+        &self.waiters
+    }
+
+    pub(super) fn any_waiters(&self) -> &DashMap<Pid, Vec<Pid>> {
+        &self.any_waiters
+    }
+
+    pub(super) fn group_waiters(&self) -> &DashMap<Pid, Arc<GroupInbox>> {
+        &self.group_waiters
+    }
+
+    pub(super) fn io_waiters(&self) -> &DashMap<IoToken, Pid> {
+        &self.io_waiters
+    }
+
+    /// The largest number of tombstones held at any point so far.
+    pub(super) fn max_tombstones(&self) -> usize {
+        self.max_tombstones.load(Ordering::SeqCst)
+    }
+}
+
 /// Why `take_waiter` did not return the waiter.
 pub(super) enum NotTaken {
     /// Out of the table but live: about to park, or owned by another party.
     InFlight,
     /// Not waiting for this event: the registration is stale.
     Stale,
+}
+
+fn remove_waiter_globally(waiters: &DashMap<Pid, Vec<Pid>>, waiter_pid: Pid) {
+    let child_pids: Vec<Pid> = waiters.iter().map(|entry| *entry.key()).collect();
+    for child_pid in child_pids {
+        remove_waiter(waiters, child_pid, waiter_pid);
+    }
+}
+
+fn remove_waiter(waiters: &DashMap<Pid, Vec<Pid>>, child_pid: Pid, waiter_pid: Pid) {
+    waiters.remove_if_mut(&child_pid, |_, waiter_pids| {
+        waiter_pids.retain(|pid| *pid != waiter_pid);
+        waiter_pids.is_empty()
+    });
 }

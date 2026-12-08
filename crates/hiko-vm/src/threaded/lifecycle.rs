@@ -1,16 +1,12 @@
 //! Park, resume, terminate, and cancel owned processes.
 
 use super::Ctx;
-use super::joins::{
-    notify_group, remove_any_waiter_registration, remove_waiter, wake_any_waiters,
-    wake_join_waiters,
-};
+use super::io::cancel_io_wait;
+use super::joins::{notify_group, wake_any_waiters, wake_join_waiters};
 use crate::process::{
     BlockReason, ChildOutcome, ChildRecord, Pid, Process, ProcessFailure, ProcessStatus,
 };
 use crate::runtime_ops::ChildState;
-#[cfg(test)]
-use crate::sync::atomic::Ordering;
 use crate::value::Value;
 
 /// Processes waiting to be terminated. Transitions push here instead of
@@ -44,7 +40,7 @@ pub(super) fn fail_deadlocked(cx: Ctx<'_>, stuck: &[Pid]) {
 pub(super) fn resume(cx: Ctx<'_>, mut process: Process) {
     let pid = process.pid;
     process.status = ProcessStatus::Runnable;
-    cx.table.processes.insert(pid, process);
+    cx.table.put(process);
     cx.scheduler.enqueue(pid);
 }
 
@@ -53,8 +49,8 @@ pub(super) fn resume(cx: Ctx<'_>, mut process: Process) {
 pub(super) fn park(cx: Ctx<'_>, process: Process, terminations: &mut Terminations) {
     debug_assert!(matches!(process.status, ProcessStatus::Blocked(_)));
     let pid = process.pid;
-    cx.table.processes.insert(pid, process);
-    if cx.table.pending_cancels.remove(&pid).is_some() {
+    cx.table.put(process);
+    if cx.table.take_cancel_request(pid) {
         try_cancel_in_table(cx, pid, terminations);
     }
 }
@@ -94,9 +90,7 @@ fn finish_process(
     let pid = process.pid;
     let children = std::mem::take(&mut process.children);
     if let Some(group) = process.join_group.take() {
-        for child in group.pending_pids() {
-            cx.table.group_waiters.remove(&child);
-        }
+        cx.table.remove_group_waiters(group.pending_pids());
     }
     cx.scheduler.remove(pid);
 
@@ -105,37 +99,28 @@ fn finish_process(
             // Free the VM, heap and stack before publishing the tombstone.
             drop(process);
             cx.table
-                .tombstones
-                .insert(pid, ChildRecord { parent, outcome });
-            #[cfg(test)]
-            cx.table
-                .max_tombstones
-                .fetch_max(cx.table.tombstones.len(), Ordering::SeqCst);
-            if !cx.table.live.contains(&parent) {
-                cx.table.tombstones.remove(&pid);
-            }
+                .record_tombstone(pid, ChildRecord { parent, outcome });
         }
         None => {
             process.status = match outcome {
                 ChildOutcome::Ok(_) => ProcessStatus::Done,
                 ChildOutcome::Err(failure) => ProcessStatus::Failed(failure),
             };
-            cx.table.processes.insert(pid, process);
+            cx.table.put(process);
         }
     }
 
-    cx.table.live.remove(&pid);
-    cx.table.pending_cancels.remove(&pid);
+    cx.table.retire(pid);
 
     // Scope exit: children must not outlive their parent. A child that is
     // terminating concurrently may already have its tombstone even though it
     // is still live, so always remove the tombstone after cancelling; a child
     // that records its tombstone later sees this process gone and reaps it.
     for child in children {
-        if cx.table.live.contains(&child) {
+        if cx.table.is_live(child) {
             cancel_pid(cx, child, terminations);
         }
-        cx.table.tombstones.remove(&child);
+        cx.table.take_tombstone(child);
     }
 
     notify_group(cx, pid, terminations);
@@ -149,10 +134,10 @@ pub(super) fn cancel_pid(cx: Ctx<'_>, pid: Pid, terminations: &mut Terminations)
         return;
     }
     // Out of the table: leave a request for its owner.
-    cx.table.pending_cancels.insert(pid);
-    if !cx.table.live.contains(&pid) {
+    cx.table.request_cancel(pid);
+    if !cx.table.is_live(pid) {
         // It terminated meanwhile; don't leave a stale request behind.
-        cx.table.pending_cancels.remove(&pid);
+        cx.table.take_cancel_request(pid);
         return;
     }
     // The owner may have parked it before seeing the request.
@@ -169,7 +154,7 @@ fn try_cancel_in_table(cx: Ctx<'_>, pid: Pid, terminations: &mut Terminations) -
             terminations.push((process, ChildOutcome::Err(ProcessFailure::Cancelled)));
             return true;
         }
-        let Some(mut process) = cx.table.processes.get_mut(&pid) else {
+        let Some(mut process) = cx.table.process_mut(pid) else {
             return false;
         };
         match process.status {
@@ -191,21 +176,14 @@ fn clear_blocked_registration(cx: Ctx<'_>, process: &Process) {
         return;
     };
     match reason {
-        BlockReason::Await { child, .. } => remove_waiter(&cx.table.waiters, *child, pid),
-        BlockReason::WaitAny(child_pids) => {
-            remove_any_waiter_registration(cx.table, pid, child_pids)
-        }
+        BlockReason::Await { child, .. } => cx.table.remove_join_waiter(*child, pid),
+        BlockReason::WaitAny(child_pids) => cx.table.remove_any_waiter(pid, child_pids),
         BlockReason::JoinGroup(_) => {
             if let Some(group) = &process.join_group {
-                for child in group.pending_pids() {
-                    cx.table.group_waiters.remove(&child);
-                }
+                cx.table.remove_group_waiters(group.pending_pids());
             }
         }
-        BlockReason::Io(token) => {
-            cx.table.io_waiters.remove(token);
-            cx.io.cancel(*token);
-        }
+        BlockReason::Io(token) => cancel_io_wait(cx, *token),
     }
 }
 

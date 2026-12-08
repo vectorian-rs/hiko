@@ -3,7 +3,7 @@
 //! Normal builds re-export the `std` and `dashmap` types, so this module adds
 //! nothing at run time. Builds with `RUSTFLAGS="--cfg loom"` use Loom's
 //! primitives instead, so Loom can explore the thread interleavings of the
-//! real runtime code (see `threaded_loom.rs`).
+//! real runtime code (see `threaded/loom_tests.rs`).
 
 #[cfg(not(loom))]
 pub(crate) use dashmap::{DashMap, DashSet};

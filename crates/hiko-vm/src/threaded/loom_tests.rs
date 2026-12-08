@@ -12,9 +12,9 @@
 //! RUSTFLAGS="--cfg loom" cargo test -p hiko-vm --release loom
 //! ```
 
+use super::io::handle_io_completion;
 use super::joins::{handle_await, handle_wait_any};
 use super::lifecycle::{Terminations, handle_cancel, park, terminate_process};
-use super::worker::handle_io_completion;
 use super::{Ctx, ProcessTable};
 use crate::io_backend::{IoBackend, IoResult, IoToken};
 use crate::process::{
@@ -116,7 +116,7 @@ impl World {
         if let Some(parent) = parent {
             process.root = parent;
         }
-        self.table.live.insert(pid);
+        self.table.live().insert(pid);
         process
     }
 
@@ -133,12 +133,12 @@ impl World {
     }
 
     fn top_of_stack(&self, pid: Pid) -> String {
-        let process = self.table.processes.get(&pid).expect("process in table");
+        let process = self.table.processes().get(&pid).expect("process in table");
         format!("{:?}", process.vm.stack.last())
     }
 
     fn assert_runnable(&self, pid: Pid) {
-        let process = self.table.processes.get(&pid).expect("process in table");
+        let process = self.table.processes().get(&pid).expect("process in table");
         assert!(
             matches!(process.status, ProcessStatus::Runnable),
             "{pid:?} is {:?}",
@@ -185,9 +185,9 @@ fn loom_await_vs_child_completion() {
                     format!("{:?}", Some(Value::Int(7)))
                 );
             }
-            assert!(world.table.tombstones.is_empty());
-            assert!(world.table.waiters.is_empty());
-            assert!(!world.table.live.contains(&child_pid));
+            assert!(world.table.tombstones().is_empty());
+            assert!(world.table.waiters().is_empty());
+            assert!(!world.table.live().contains(&child_pid));
             world.check();
         });
     }
@@ -223,8 +223,8 @@ fn loom_wait_any_two_children_complete_at_once() {
                 .any(|pid| winner == format!("{:?}", Some(Value::Pid(pid.0)))),
             "{winner:?}"
         );
-        assert!(world.table.any_waiters.is_empty());
-        assert_eq!(world.table.tombstones.len(), 2);
+        assert!(world.table.any_waiters().is_empty());
+        assert_eq!(world.table.tombstones().len(), 2);
         world.check();
     });
 }
@@ -248,10 +248,10 @@ fn loom_cancel_vs_completion() {
 
         world.assert_runnable(parent_pid);
         assert_eq!(world.queued(), vec![parent_pid]);
-        assert!(!world.table.live.contains(&child_pid));
-        assert!(!world.table.processes.contains_key(&child_pid));
-        assert!(world.table.tombstones.contains_key(&child_pid));
-        assert!(world.table.pending_cancels.is_empty());
+        assert!(!world.table.live().contains(&child_pid));
+        assert!(!world.table.processes().contains_key(&child_pid));
+        assert!(world.table.tombstones().contains_key(&child_pid));
+        assert!(world.table.pending_cancels().is_empty());
         world.check();
     });
 }
@@ -271,7 +271,7 @@ fn loom_cancel_vs_io_completion() {
         let (parent_pid, child_pid) = (parent.pid, child.pid);
         parent.children.insert(child_pid);
         let token = IoToken(1);
-        world.table.io_waiters.insert(token, child_pid);
+        world.table.io_waiters().insert(token, child_pid);
         world.park_blocked(child, BlockReason::Io(token));
 
         let w = world.clone();
@@ -286,19 +286,19 @@ fn loom_cancel_vs_io_completion() {
         monitor.join().unwrap();
 
         world.assert_runnable(parent_pid);
-        assert!(world.table.io_waiters.is_empty());
+        assert!(world.table.io_waiters().is_empty());
         let cancelled_with_backend = world.io.cancelled.lock().unwrap().contains(&token);
-        if world.table.live.contains(&child_pid) {
+        if world.table.live().contains(&child_pid) {
             // The completion won.
             let child = world
                 .table
-                .processes
+                .processes()
                 .get(&child_pid)
                 .expect("child in table");
             assert!(matches!(child.status, ProcessStatus::Runnable));
             assert!(
                 child.vm.cancellation_requested()
-                    || world.table.pending_cancels.contains(&child_pid),
+                    || world.table.pending_cancels().contains(&child_pid),
                 "cancellation lost"
             );
             assert!(!cancelled_with_backend);
@@ -308,8 +308,8 @@ fn loom_cancel_vs_io_completion() {
             assert_eq!(queued, vec![parent_pid, child_pid]);
         } else {
             // The cancel won.
-            assert!(!world.table.processes.contains_key(&child_pid));
-            let record = world.table.tombstones.get(&child_pid).expect("tombstone");
+            assert!(!world.table.processes().contains_key(&child_pid));
+            let record = world.table.tombstones().get(&child_pid).expect("tombstone");
             assert!(matches!(
                 record.outcome,
                 ChildOutcome::Err(ProcessFailure::Cancelled)
@@ -317,7 +317,7 @@ fn loom_cancel_vs_io_completion() {
             drop(record);
             assert!(cancelled_with_backend);
             assert_eq!(world.queued(), vec![parent_pid]);
-            assert!(world.table.pending_cancels.is_empty());
+            assert!(world.table.pending_cancels().is_empty());
         }
         world.check();
     });
@@ -338,7 +338,7 @@ fn loom_tombstone_removal_vs_late_await() {
         parent.children.insert(child_pid);
         world
             .table
-            .waiters
+            .waiters()
             .entry(child_pid)
             .or_default()
             .push(parent_pid);
@@ -356,21 +356,21 @@ fn loom_tombstone_removal_vs_late_await() {
         child_thread.join().unwrap();
 
         world.assert_runnable(grandparent_pid);
-        assert!(!world.table.live.contains(&child_pid));
-        assert!(world.table.waiters.is_empty());
-        if world.table.live.contains(&parent_pid) {
+        assert!(!world.table.live().contains(&child_pid));
+        assert!(world.table.waiters().is_empty());
+        if world.table.live().contains(&parent_pid) {
             // The child's result reached the parent first, consuming the
             // tombstone. The cancel then marked the parent's VM, or, if the
             // parent was out of the table being woken, left a request for
             // the worker that dequeues it.
             let parent = world
                 .table
-                .processes
+                .processes()
                 .get(&parent_pid)
                 .expect("parent in table");
             assert!(
                 parent.vm.cancellation_requested()
-                    || world.table.pending_cancels.contains(&parent_pid),
+                    || world.table.pending_cancels().contains(&parent_pid),
                 "cancellation lost"
             );
             drop(parent);
@@ -378,12 +378,12 @@ fn loom_tombstone_removal_vs_late_await() {
                 world.top_of_stack(parent_pid),
                 format!("{:?}", Some(Value::Int(7)))
             );
-            assert!(!world.table.tombstones.contains_key(&child_pid));
+            assert!(!world.table.tombstones().contains_key(&child_pid));
         } else {
             // The parent was cancelled while blocked: its tombstone is kept
             // for the grandparent, the child's was reaped.
-            assert!(world.table.tombstones.contains_key(&parent_pid));
-            assert!(!world.table.tombstones.contains_key(&child_pid));
+            assert!(world.table.tombstones().contains_key(&parent_pid));
+            assert!(!world.table.tombstones().contains_key(&child_pid));
         }
         world.check();
     });

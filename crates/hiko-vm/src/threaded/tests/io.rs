@@ -2,13 +2,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::super::worker::handle_io_completion;
-use super::super::{ProcessTable, ThreadedRuntime};
 use super::{compile, with_ctx};
 #[cfg(feature = "builtin-http")]
 use crate::io_backend::ThreadPoolIoBackend;
 use crate::io_backend::{IoBackend, IoResult, IoToken};
 use crate::process::{Pid, Process, ProcessFailure, ProcessStatus};
+use crate::threaded::io::handle_io_completion;
+use crate::threaded::{ProcessTable, ThreadedRuntime};
 use crate::vm::VM;
 #[cfg(feature = "builtin-http")]
 use hiko_compile::chunk::CompiledProgram;
@@ -37,15 +37,15 @@ fn test_io_completion_removes_missing_waiter_registrations() {
     let pid = Pid(10);
     let token1 = IoToken(1);
     let token2 = IoToken(2);
-    table.io_waiters.insert(token1, pid);
-    table.io_waiters.insert(token2, pid);
+    table.io_waiters().insert(token1, pid);
+    table.io_waiters().insert(token2, pid);
 
     with_ctx(&table, |cx, _| {
         handle_io_completion(cx, token1, ok_unit_io_result())
     });
 
-    assert!(!table.io_waiters.contains_key(&token1));
-    assert!(!table.io_waiters.contains_key(&token2));
+    assert!(!table.io_waiters().contains_key(&token1));
+    assert!(!table.io_waiters().contains_key(&token2));
 }
 
 #[test]
@@ -55,18 +55,18 @@ fn test_io_completion_removes_non_blocked_waiter_registrations() {
     let token1 = IoToken(1);
     let token2 = IoToken(2);
     table.insert(Process::new(pid, VM::new(compile("val _ = ()")), None));
-    table.io_waiters.insert(token1, pid);
-    table.io_waiters.insert(token2, pid);
+    table.io_waiters().insert(token1, pid);
+    table.io_waiters().insert(token2, pid);
 
     with_ctx(&table, |cx, _| {
         handle_io_completion(cx, token1, ok_unit_io_result())
     });
 
-    assert!(!table.io_waiters.contains_key(&token1));
-    assert!(!table.io_waiters.contains_key(&token2));
+    assert!(!table.io_waiters().contains_key(&token1));
+    assert!(!table.io_waiters().contains_key(&token2));
     assert!(matches!(
         table
-            .processes
+            .processes()
             .get(&pid)
             .map(|process| process.is_runnable()),
         Some(true)
@@ -114,14 +114,14 @@ fn test_threaded_io_register_failure_fails_process() {
 
     runtime.run_to_completion().unwrap();
 
-    let process = runtime.table.processes.get(&pid).unwrap();
+    let process = runtime.table.processes().get(&pid).unwrap();
     match &process.status {
         ProcessStatus::Failed(ProcessFailure::RuntimeError(message)) => {
             assert!(message.contains("backend offline"));
         }
         other => panic!("expected backend failure, got {other:?}"),
     }
-    assert!(runtime.table.io_waiters.is_empty());
+    assert!(runtime.table.io_waiters().is_empty());
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn test_async_read_file_respects_io_limit() {
 
     let process = runtime
         .table
-        .processes
+        .processes()
         .get(&pid)
         .expect("root process missing");
     match &process.status {
@@ -260,7 +260,7 @@ fn test_child_process_keeps_parent_fs_root() {
         let failed = result.is_err()
             || runtime
                 .table
-                .processes
+                .processes()
                 .iter()
                 .any(|p| matches!(p.status, ProcessStatus::Failed(_)));
         (runtime.table.get_output(pid), failed)

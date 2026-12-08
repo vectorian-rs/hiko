@@ -11,9 +11,10 @@
 //!
 //! State changes happen only on an owned process. A blocked process is put back
 //! with `lifecycle::park`, a runnable one with `lifecycle::resume`.
-//! A terminating process goes through `lifecycle::terminate_process`. It
-//! records the outcome (a tombstone for a child, a terminal status for a root),
-//! cancels its children, reaps their unconsumed tombstones, and wakes its waiters.
+//! A terminating process goes to `lifecycle::terminate_process`, the only place
+//! that makes a process terminal. It records the outcome (a tombstone for a
+//! child, a terminal status for a root), cancels its children, reaps their
+//! unconsumed tombstones, and wakes its waiters.
 //!
 //! # Wake protocol
 //!
@@ -31,6 +32,7 @@
 //! `pending_cancels`. The owner observes it when it next parks the process
 //! (see `lifecycle::park`) or when a worker next dequeues it.
 
+mod io;
 mod joins;
 mod lifecycle;
 mod process_table;
@@ -40,11 +42,12 @@ use std::sync::Arc;
 
 use hiko_compile::chunk::CompiledProgram;
 
+use self::io::handle_io_completion;
 use self::lifecycle::fail_deadlocked;
 use self::process_table::ProcessTable;
-use self::worker::{handle_io_completion, worker_loop};
+use self::worker::worker_loop;
 use crate::io_backend::{IoBackend, ThreadPoolIoBackend};
-use crate::process::{Pid, Process, ProcessFailure, ProcessStatus};
+use crate::process::{Pid, Process, ProcessFailure};
 use crate::scheduler::{FifoScheduler, Scheduler};
 use crate::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use crate::vm::VM;
@@ -120,13 +123,7 @@ impl ThreadedRuntime {
     }
 
     pub fn failure(&self, pid: Pid) -> Option<ProcessFailure> {
-        self.table
-            .processes
-            .get(&pid)
-            .and_then(|process| match &process.status {
-                ProcessStatus::Failed(failure) => Some(failure.clone()),
-                _ => None,
-            })
+        self.table.failure(pid)
     }
 
     #[cfg(test)]
@@ -181,7 +178,7 @@ impl ThreadedRuntime {
             if idle_before
                 && self.table.is_all_done_or_blocked()
                 && self.slices_started.load(Ordering::SeqCst) == slices_before
-                && self.table.io_waiters.is_empty()
+                && !self.table.has_io_waiters()
             {
                 let stuck = self.table.permanently_blocked();
                 if stuck.is_empty() {
@@ -215,21 +212,21 @@ impl ThreadedRuntime {
                 leftovers.push(format!("{name}={len}"));
             }
         };
-        note("extra_processes", table.processes.len().saturating_sub(1));
-        note("live", table.live.len());
-        note("tombstones", table.tombstones.len());
-        note("pending_cancels", table.pending_cancels.len());
-        note("waiters", table.waiters.len());
-        note("any_waiters", table.any_waiters.len());
-        note("group_waiters", table.group_waiters.len());
-        note("io_waiters", table.io_waiters.len());
+        note("extra_processes", table.processes().len().saturating_sub(1));
+        note("live", table.live().len());
+        note("tombstones", table.tombstones().len());
+        note("pending_cancels", table.pending_cancels().len());
+        note("waiters", table.waiters().len());
+        note("any_waiters", table.any_waiters().len());
+        note("group_waiters", table.group_waiters().len());
+        note("io_waiters", table.io_waiters().len());
         if let Err(message) = table.check_invariants() {
             leftovers.push(message);
         }
         crate::lifecycle_tests::Report {
             output: table.get_output(pid),
             status: table
-                .processes
+                .processes()
                 .get(&pid)
                 .map(|process| format!("{:?}", process.status))
                 .unwrap_or_else(|| "<missing>".into()),
@@ -239,12 +236,11 @@ impl ThreadedRuntime {
 
     /// The largest number of tombstones held at any point so far.
     pub(crate) fn max_tombstones(&self) -> usize {
-        self.table.max_tombstones.load(Ordering::SeqCst)
+        self.table.max_tombstones()
     }
 }
 
 #[cfg(all(test, loom))]
-#[path = "threaded_loom.rs"]
 mod loom_tests;
 
 #[cfg(test)]
