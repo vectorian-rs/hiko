@@ -490,7 +490,7 @@ impl InferCtx {
             Ok(())
         } else {
             Err(self.err(
-                "Std.Option ABI requires datatype 'a option = None | Some of 'a (tags 0/1)",
+                "Std.Option ABI requires datatype Option(a) = None | Some of a (tags 0/1)",
                 dt.span,
             ))
         }

@@ -2376,7 +2376,7 @@ impl InferCtx {
             Type::Var(_) => format!(
                 "cannot tell whether this {} operator is on {}: nothing in this \
                  declaration decides its operand type; add a type annotation, such as \
-                 (x : int)",
+                 (x : Int)",
                 p.op.name(),
                 p.op.allowed_text()
             ),

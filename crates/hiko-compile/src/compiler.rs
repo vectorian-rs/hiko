@@ -3343,7 +3343,7 @@ impl Compiler {
     fn compile_datatype(&mut self, dt: &DatatypeDecl) -> Result<(), CompileError> {
         for (i, con) in dt.constructors.iter().enumerate() {
             let con_name = self.interner.resolve(con.name).to_string();
-            let tag = checked_u16(i, "datatype Constructors")?;
+            let tag = checked_u16(i, "datatype constructors")?;
             let has_payload = con.payload.is_some();
             self.constructor_tags.insert(con_name.clone(), tag);
             self.constructor_arities

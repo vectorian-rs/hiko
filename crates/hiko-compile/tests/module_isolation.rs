@@ -371,6 +371,10 @@ fn selective_types_use_source_exports_not_transitive_names() {
             "conflicts with an existing type",
         ),
         (
+            "type Ticket = Int\nimport Acme.Types (type Ticket)",
+            "conflicts with an existing type",
+        ),
+        (
             "import Acme.Types (type Ticket)\nimport Acme.Other\nval x : Ticket = Other.Ticket 1",
             "type mismatch",
         ),
@@ -481,13 +485,13 @@ fn extension_bridges_require_explicit_member_ownership_and_do_not_flow_to_librar
         "structure Api = struct type Token = AlphaHandle fun value () = alpha_native () end",
     )];
     let surface = || ExtensionSurface {
-        types: vec!["AlphaHandle", "BetaHandle"],
+        types: vec!["alpha_handle", "beta_handle"],
         builtins: vec![
             (
                 "alpha_native",
                 hiko_builtin_meta::BuiltinTypeSignature {
                     vars: &[],
-                    ty: "unit -> int",
+                    ty: "unit -> alpha_handle",
                 },
             ),
             (
@@ -506,18 +510,24 @@ fn extension_bridges_require_explicit_member_ownership_and_do_not_flow_to_librar
         }],
         provenance: vec![ExtensionProvenance {
             extension: "alpha",
-            types: vec!["AlphaHandle"],
+            types: vec!["alpha_handle"],
             builtins: vec!["alpha_native"],
         }],
     };
     // Entry retains its configured host basis, and the proven owner gets only
     // its own native members. No raw basis is exported by Alpha.Api.
     compile_with_surface(
-        "import Alpha.Api\nval own = Api.value ()\nval host = beta_native ()",
+        "import Alpha.Api (type Token)\nval own : Token = Api.value ()\nval host = beta_native ()",
         &[],
         surface(),
     )
     .unwrap();
+    let error =
+        compile_with_surface("import Alpha.Api (type AlphaHandle)", &[], surface()).unwrap_err();
+    assert!(
+        error.contains("does not export type 'AlphaHandle'"),
+        "{error}"
+    );
     let mut missing = surface();
     missing.provenance.clear();
     assert!(compile_with_surface("import Alpha.Api", &[], missing).is_err());
