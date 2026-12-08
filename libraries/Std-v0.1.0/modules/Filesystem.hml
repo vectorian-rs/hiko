@@ -2,27 +2,27 @@ import __Builtin.Filesystem
 import __Builtin.Path
 
 structure Filesystem = struct
-  effect ReadText of string
+  effect ReadText of String
 
-  effect ReadBytes of string
+  effect ReadBytes of String
 
-  effect WriteText of string * string
+  effect WriteText of String * String
 
-  effect Exists of string
+  effect Exists of String
 
-  effect ListEntries of string
+  effect ListEntries of String
 
-  effect Remove of string
+  effect Remove of String
 
-  effect CreateDirectory of string
+  effect CreateDirectory of String
 
-  effect IsDirectory of string
+  effect IsDirectory of String
 
-  effect IsRegularFile of string
+  effect IsRegularFile of String
 
-  effect GlobMatches of string
+  effect GlobMatches of String
 
-  effect Walk of string
+  effect Walk of String
 
   fun read_text path = perform ReadText path
 

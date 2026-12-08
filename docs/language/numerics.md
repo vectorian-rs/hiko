@@ -8,16 +8,16 @@ width-specific numeric module policy.
 Hiko has three core numeric primitives:
 
 ```text
-int   = i64
-word  = u64
-float = f64
+Int   = i64
+Word  = u64
+Float = f64
 ```
 
 | Hiko type | VM/Rust representation | Notes                    |
 | --------- | ---------------------- | ------------------------ |
-| `int`     | `i64`                  | Signed 64-bit integer    |
-| `word`    | `u64`                  | Unsigned 64-bit integer  |
-| `float`   | `f64`                  | IEEE-754 binary64 double |
+| `Int`     | `i64`                  | Signed 64-bit integer    |
+| `Word`    | `u64`                  | Unsigned 64-bit integer  |
+| `Float`   | `f64`                  | IEEE-754 binary64 double |
 
 These representations are part of the language/runtime contract. Conversion
 rules and future width-specific modules may rely on them.
@@ -30,10 +30,10 @@ conversion mechanism.
 
 | Operators | Operand types | Result |
 | --- | --- | --- |
-| `+ - * / mod` | `int`, `float` or `word` (both operands the same) | the operand type |
-| `< > <= >=` | `int`, `float` or `word` (both operands the same) | `bool` |
-| `~` | `int` or `float` | the operand type |
-| `= <>` | an equality type: `int`, `float`, `word`, `bool`, `char`, `string`, `unit`, `bytes`, `pid`, or tuples of these | `bool` |
+| `+ - * / mod` | `Int`, `Float` or `Word` (both operands the same) | the operand type |
+| `< > <= >=` | `Int`, `Float` or `Word` (both operands the same) | `Bool` |
+| `~` | `Int` or `Float` | the operand type |
+| `= <>` | an equality type: `Int`, `Float`, `Word`, `Bool`, `Char`, `String`, `Unit`, `Bytes`, `Pid(a)`, or tuples of these | `Bool` |
 
 The compiler decides each operator's operand type from the program and emits
 the typed instruction (`AddInt`, `AddFloat`, `AddWord`, ...). There is no
@@ -48,17 +48,17 @@ an annotation. A `local ... in ... end` block is one declaration, and so is a
 can decide an earlier member's operator. A module brought in by `use` or
 `import` is checked on its own, even inside `local`: the importer's code never
 decides the module's operators. Hiko never picks a default type, unlike Standard ML, which
-defaults to `int`. Literals are not overloaded: `1` is always `int`, `1.0`
-always `float`, `0w1` always `word`.
+defaults to `int`. Literals are not overloaded: `1` is always `Int`, `1.0`
+always `Float`, `0w1` always `Word`.
 
 ```sml
 fun f (a, b) = let val d = a - b in d * sqrt d end  (* float: sqrt decides *)
 fun square x = x * x                                (* error: nothing decides *)
-fun square (x : int) = x * x                        (* int *)
+fun square (x : Int) = x * x                        (* int *)
 ```
 
 Width-specific numeric types must not add new meanings to core operators. For
-example, `Int32.t` values must use `Int32.add`, not `+`.
+example, `Int32.T` values must use `Int32.add`, not `+`.
 
 ## Option A: Width-Specific Stdlib Modules
 
@@ -68,10 +68,10 @@ docs, issues, or reviews.
 
 Hiko's width-specific numeric design is OCaml-style module APIs:
 
-- keep `int`, `word`, and `float` as the only core numeric primitives
+- keep `Int`, `Word`, and `Float` as the only core numeric primitives
 - expose fixed-width domains through stdlib modules such as `Int32`, `Word32`,
   and `Float32`
-- expose opaque `type t` values from those modules
+- expose opaque `type T` values from those modules
 - use concrete functions such as `Int32.add`, `Word32.wrapping_add`, and
   `Float32.mul`
 - do not add new operators or numeric inference rules for these module types
@@ -86,9 +86,9 @@ These modules reuse existing immediate VM values:
 
 | Module type | Runtime representation | Required invariant                     |
 | ----------- | ---------------------- | -------------------------------------- |
-| `Int32.t`   | `Value::Int(i64)`      | Stored value fits `i32`                |
-| `Word32.t`  | `Value::Word(u64)`     | Stored value fits `u32`                |
-| `Float32.t` | `Value::Float(f64)`    | Stored value was rounded through `f32` |
+| `Int32.T`   | `Value::Int(i64)`      | Stored value fits `i32`                |
+| `Word32.T`  | `Value::Word(u64)`     | Stored value fits `u32`                |
+| `Float32.T` | `Value::Float(f64)`    | Stored value was rounded through `f32` |
 
 Rust builtins validate inputs and canonicalize outputs at every boundary. This
 keeps the implementation allocation-free without adding `Value::I32`,
@@ -119,7 +119,7 @@ Modules may also expose explicit alternatives:
 - `wrapping_of_int` / `wrapping_of_word` performs an explicitly named lossy
   conversion
 
-Core `word_to_int` is not a widening conversion: `word` is `u64`, and not every
+Core `word_to_int` is not a widening conversion: `Word` is `u64`, and not every
 `u64` value fits in `i64`. Its semantics should be documented separately from
 the width-specific widening guarantees.
 
@@ -134,7 +134,7 @@ Signed width modules should be checked by default and expose explicit variants:
 - `Int32.div` and `rem` check divide-by-zero and signed overflow such as
   `i32::MIN / -1`
 
-Unsigned width modules should follow `word`-style arithmetic:
+Unsigned width modules should follow `Word`-style arithmetic:
 
 - `Word32.add`, `sub`, and `mul` wrap by default
 - `Word32.checked_add` and `saturating_add` make alternate behavior explicit
@@ -146,7 +146,7 @@ Float width modules should follow IEEE-754 behavior for their width:
 
 - `Float32.of_float` rounds through `f32`
 - overflow, underflow, subnormals, infinity, NaN, and signed zero are valid
-  `Float32.t` values
+  `Float32.T` values
 - arithmetic must operate in `f32` precision and then store the canonical widened
   `f64` value
 
@@ -164,7 +164,7 @@ The incorrect implementation shape is:
 Value::Float(lhs_f64 + rhs_f64)
 ```
 
-The latter silently accumulates `f64` precision and violates `Float32.t`
+The latter silently accumulates `f64` precision and violates `Float32.T`
 semantics.
 
 ## Verification Expectations

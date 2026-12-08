@@ -8,7 +8,7 @@ import Std.Int
 import Std.Stdio
 import Std.Testing
 
-effect Ret of int
+effect Ret of Int
 
 fun callec f =
   handle f ()

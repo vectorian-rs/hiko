@@ -42,7 +42,7 @@ fun spawn_all (lists, acc) =
       [] => acc
     | l :: ls => spawn_all (ls, Fiber.spawn (fn () => Filesystem.run (fn () => hash_all (l, 0))) :: acc)
 
-fun await_all (pids, acc : int) =
+fun await_all (pids, acc : Int) =
   case pids of
       [] => acc
     | pid :: rest => await_all (rest, acc + Fiber.join_or_fail pid)

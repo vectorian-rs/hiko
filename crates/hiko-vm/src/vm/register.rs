@@ -1032,7 +1032,7 @@ mod tests {
         // `let` rebinding and reads of a local that is overwritten later.
         let src = "import __Builtin.Stdio
             import __Builtin.Int
-            fun f (a : int, b) =
+            fun f (a : Int, b) =
               let val c = a + b
                   val d = c * 2
                   val c = d - a

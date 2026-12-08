@@ -209,12 +209,12 @@ impl InferCtx {
             && self
                 .names
                 .type_identities
-                .get(hiko_builtin_meta::OPTION_ABI.type_name)
+                .get(hiko_builtin_meta::OPTION_SOURCE_TYPE)
                 .map(String::as_str)
                 != Some(hiko_builtin_meta::OPTION_ABI.type_key)
         {
             return Err(self.err(
-                "Std.Option must declare the canonical Option.option datatype",
+                "Std.Option must declare the canonical Option.Option datatype",
                 span,
             ));
         }
@@ -312,25 +312,8 @@ impl InferCtx {
             if self.names.type_origins.get(name) == Some(&interface.source_id) {
                 continue;
             }
-            self.charge_at(context, 5 * (1 + name.len()))?;
-            let identity = ty
-                .identity
-                .as_ref()
-                .map(|id| self.copy_interface_name(id, context))
-                .transpose()?;
-            let alias = ty
-                .alias
-                .as_ref()
-                .map(|a| self.copy_interface_alias(a, context))
-                .transpose()?;
-            types.push((
-                name.clone(),
-                ExportedType {
-                    arity: ty.arity,
-                    identity,
-                    alias,
-                },
-            ));
+            let ty = self.copy_exported_type(ty, name, context)?;
+            types.push((name.clone(), ty));
         }
         for (name, (arg, result, _)) in &interface.effects {
             if self.names.effect_origins.get(name) == Some(&interface.source_id) {
@@ -362,19 +345,93 @@ impl InferCtx {
             }
         }
         for (name, ty) in types {
-            if let Some(id) = ty.identity {
-                self.names.type_identities.insert(name.clone(), id);
-            }
-            if let Some(alias) = ty.alias {
-                self.names.type_aliases.insert(name.clone(), alias);
-            }
-            self.names.type_arities.insert(name.clone(), ty.arity);
-            self.names.type_origins.insert(name, interface.source_id);
+            self.install_exported_type(name, ty, interface.source_id);
         }
         for (name, pair) in effects {
             self.names.effect_sigs.insert(name.clone(), pair);
             self.names.effect_origins.insert(name, interface.source_id);
         }
+        Ok(())
+    }
+
+    fn copy_exported_type(
+        &self,
+        ty: &ExportedType,
+        name: &str,
+        context: WorkContext,
+    ) -> Result<ExportedType, TypeError> {
+        self.charge_at(context, 5 * (1 + name.len()))?;
+        Ok(ExportedType {
+            arity: ty.arity,
+            identity: ty
+                .identity
+                .as_ref()
+                .map(|id| self.copy_interface_name(id, context))
+                .transpose()?,
+            alias: ty
+                .alias
+                .as_ref()
+                .map(|alias| self.copy_interface_alias(alias, context))
+                .transpose()?,
+        })
+    }
+
+    fn install_exported_type(&mut self, name: String, ty: ExportedType, source_id: u64) {
+        if let Some(id) = ty.identity {
+            self.names.type_identities.insert(name.clone(), id);
+        }
+        if let Some(alias) = ty.alias {
+            self.names.type_aliases.insert(name.clone(), alias);
+        }
+        self.names.type_arities.insert(name.clone(), ty.arity);
+        self.names.type_origins.insert(name, source_id);
+    }
+
+    /// Select from this interface alone and preserve the original type identity.
+    pub fn bind_source_type(
+        &mut self,
+        interface: &SourceInterface,
+        module: &str,
+        name: &str,
+        span: Span,
+    ) -> Result<(), TypeError> {
+        let context = Self::interface_context(span);
+        self.charge_at(context, 1 + name.len())?;
+        let (exported, ty) = if let Some((key, ty)) = interface.types.get_key_value(name) {
+            (key, ty)
+        } else {
+            let mut selected = None;
+            for (key, ty) in &interface.types {
+                self.charge_at(context, 1 + key.len())?;
+                if key.rsplit('.').next() == Some(name) {
+                    if selected.is_some() {
+                        return Err(self.err(
+                            &format!("import '{module}' has ambiguous type export '{name}'; use a qualified name"),
+                            span,
+                        ));
+                    }
+                    selected = Some((key, ty));
+                }
+            }
+            selected.ok_or_else(|| {
+                self.err(
+                    &format!("import '{module}' does not export type '{name}'"),
+                    span,
+                )
+            })?
+        };
+        // Top-level types were already installed by the ordinary import.
+        if exported == name && self.names.type_origins.get(name) == Some(&interface.source_id) {
+            return Ok(());
+        }
+        if Type::is_source_primitive(name) || self.names.type_arities.contains_key(name) {
+            return Err(self.err(
+                &format!("exposed type '{name}' from '{module}' conflicts with an existing type"),
+                span,
+            ));
+        }
+        let ty = self.copy_exported_type(ty, name, context)?;
+        self.install_exported_type(name.to_owned(), ty, interface.source_id);
         Ok(())
     }
 
@@ -447,7 +504,7 @@ mod tests {
 
     fn prepared() -> (InferCtx, SourceInterface) {
         let program = desugar_program(Parser::new(Lexer::new(
-            "datatype t = Empty | Box of int\nval first = 42\nval second = 99\neffect Ask of unit", 0
+            "datatype T = Empty | Box of Int\nval first = 42\nval second = 99\neffect Ask of Unit", 0
         ).tokenize().unwrap()).parse_program().unwrap());
         let mut ctx = InferCtx::new();
         ctx.interner = program.interner.clone();

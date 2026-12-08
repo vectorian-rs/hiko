@@ -29,7 +29,7 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   // _error_sentinel is never used: it is valid only during error recovery.
-  externals: $ => [$.record_label, $._hole_open, $._error_sentinel],
+  externals: $ => [$.record_label, $._hole_open, $.type_variable, $._error_sentinel],
 
   supertypes: $ => [
     $._declaration,
@@ -99,8 +99,8 @@ module.exports = grammar({
 
     datatype_declaration: $ => seq(
       "datatype",
+      field("name", $.upper_identifier),
       optional(field("type_parameters", $.type_parameters)),
-      field("name", $.name),
       "=",
       optional("|"),
       $.constructor_declaration,
@@ -114,8 +114,8 @@ module.exports = grammar({
 
     type_alias_declaration: $ => seq(
       "type",
+      field("name", $.upper_identifier),
       optional(field("type_parameters", $.type_parameters)),
-      field("name", $.name),
       "=",
       field("value", $._type_expression),
     ),
@@ -147,7 +147,10 @@ module.exports = grammar({
     exposed_import_name: $ => choice(
       $.identifier,
       $.upper_identifier,
+      $.exposed_import_type,
     ),
+
+    exposed_import_type: $ => seq("type", field("name", $.upper_identifier)),
 
     signature_declaration: $ => seq(
       "signature",
@@ -161,8 +164,8 @@ module.exports = grammar({
     signature_specification: $ => choice(
       seq(
         "type",
+        field("name", $.upper_identifier),
         optional(field("type_parameters", $.type_parameters)),
-        field("name", $.name),
       ),
       seq(
         "val",
@@ -575,26 +578,26 @@ module.exports = grammar({
       prec.left(PREC.type_tuple, seq(
         field("left", $.tuple_type),
         "*",
-        field("right", $.type_application),
+        field("right", $._type_atom),
       )),
+      $._type_atom,
+    ),
+
+    _type_atom: $ => choice(
+      $.parenthesized_type,
+      $.record_type,
+      $.type_variable,
+      $.type_name,
       $.type_application,
     ),
 
-    type_application: $ => choice(
-      prec.left(PREC.type_application, seq(
-        field("argument", choice($.type_argument, $.type_application)),
-        field("constructor", $._type_name),
-      )),
-      $.type_argument,
-    ),
-
-    type_argument: $ => choice(
-      $.parenthesized_type,
-      $.type_tuple_arguments,
-      $.record_type,
-      $.type_variable,
-      $._type_name,
-    ),
+    type_application: $ => prec(PREC.type_application, seq(
+      field("constructor", $.type_name),
+      "(",
+      field("argument", $._type_expression),
+      repeat(seq(",", field("argument", $._type_expression))),
+      ")",
+    )),
 
     record_type: $ => record($.type_field),
     type_field: $ => seq(
@@ -607,33 +610,21 @@ module.exports = grammar({
       ")",
     ),
 
-    type_tuple_arguments: $ => seq(
+    type_parameters: $ => seq(
       "(",
-      field("first", $._type_expression),
-      ",",
-      field("second", $._type_expression),
-      repeat(seq(",", field("rest", $._type_expression))),
+      field("parameter", $.type_variable),
+      repeat(seq(",", field("parameter", $.type_variable))),
       ")",
     ),
 
-    type_parameters: $ => choice(
-      seq(field("parameter", $.type_variable)),
-      seq(
-        "(",
-        field("parameter", $.type_variable),
-        repeat(seq(",", field("parameter", $.type_variable))),
-        ")",
-      ),
+    type_name: $ => choice(
+      $.upper_identifier,
+      $.qualified_type_name,
     ),
 
-    _type_name: $ => choice(
-      $.name,
-      $.qualified_name,
-    ),
-
-    qualified_name: $ => seq(
-      field("head", $.upper_identifier),
-      repeat1(seq(".", field("tail", $.name))),
+    qualified_type_name: $ => seq(
+      $.upper_identifier,
+      repeat1(seq(".", $.upper_identifier)),
     ),
 
     qualified_constructor: $ => seq(
@@ -644,11 +635,6 @@ module.exports = grammar({
     handler_variable: $ => choice(
       $.identifier,
       $.wildcard,
-    ),
-
-    name: $ => choice(
-      $.identifier,
-      $.upper_identifier,
     ),
 
     _import_package_name: $ => choice(
@@ -663,7 +649,6 @@ module.exports = grammar({
     identifier: _ => /[a-z][a-zA-Z0-9_]*/,
     internal_package_identifier: _ => /__[A-Za-z][a-zA-Z0-9_]*/,
     upper_identifier: _ => /[A-Z][a-zA-Z0-9_]*/,
-    type_variable: _ => token(seq("'", /[a-z][a-zA-Z0-9_]*/)),
     integer_literal: _ => /\d+/,
     float_literal: _ => token(seq(/\d+/, ".", /\d+/)),
     string_literal: _ => token(seq(

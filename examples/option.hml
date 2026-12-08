@@ -2,9 +2,9 @@
 import Std.Int
 import Std.Stdio
 
-datatype 'a option =
+datatype Option(a) =
     None
-  | Some of 'a
+  | Some of a
 
 fun map_option f opt =
   case opt of

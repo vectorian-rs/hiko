@@ -135,6 +135,12 @@ pub struct Decl {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportSelector {
+    Value(Symbol, Span),
+    Type(Symbol, Span),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeclKind {
     /// `val p = e`
@@ -143,16 +149,16 @@ pub enum DeclKind {
     ValRec(Symbol, Expr),
     /// `fun f x1 x2 ... = e` (simple, possibly mutual via `and`)
     Fun(Vec<FunBinding>),
-    /// `datatype ('a, 'b) T = C1 of t | C2 | ...`
+    /// `datatype T(a, b) = C1 of a | C2 | ...`
     Datatype(DatatypeDecl),
-    /// `type ('a, 'b) T = t`
+    /// `type T(a, b) = a * b`
     TypeAlias(TypeAliasDecl),
     /// `local d1 in d2 end`
     Local(Vec<Decl>, Vec<Decl>),
     /// `import Foo.Bar`
     Import(Symbol),
-    /// `import Foo.Bar (Name1, Name2, ...)`
-    ImportWithNames(Symbol, Vec<Symbol>),
+    /// `import Foo.Bar (type Name1, Name2, ...)`
+    ImportWithNames(Symbol, Vec<ImportSelector>),
     /// `signature NAME = sig val x : t ... end`
     Signature(SignatureDecl),
     /// `structure Name [: SIG] = struct ... end`

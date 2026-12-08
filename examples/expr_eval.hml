@@ -2,10 +2,10 @@
 import Std.Int
 import Std.Stdio
 
-datatype expr =
-    Num of int
-  | Add of expr * expr
-  | Mul of expr * expr
+datatype Expr =
+    Num of Int
+  | Add of Expr * Expr
+  | Mul of Expr * Expr
 
 fun eval e =
   case e of

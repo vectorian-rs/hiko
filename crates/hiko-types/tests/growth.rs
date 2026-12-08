@@ -82,8 +82,8 @@ fn many_local_functions_in_one_declaration() {
 #[test]
 fn many_constructors_and_matches() {
     assert_linear("datatype and matches", |n| {
-        let ctors: Vec<String> = (0..n).map(|i| format!("C{i} of int")).collect();
-        let mut s = format!("datatype t = {}\n", ctors.join(" | "));
+        let ctors: Vec<String> = (0..n).map(|i| format!("C{i} of Int")).collect();
+        let mut s = format!("datatype T = {}\n", ctors.join(" | "));
         for i in 0..n {
             s.push_str(&format!("fun g{i} v = case v of C{i} x => x | _ => 0\n"));
         }
@@ -94,9 +94,9 @@ fn many_constructors_and_matches() {
 #[test]
 fn many_nullary_alias_copies() {
     assert_linear("nullary alias copies", |n| {
-        let mut source = String::from("type atom = int * int\n");
+        let mut source = String::from("type Atom = Int * Int\n");
         for i in 0..n {
-            source.push_str(&format!("type a{i} = atom\n"));
+            source.push_str(&format!("type A{i} = Atom\n"));
         }
         source
     });
@@ -105,9 +105,9 @@ fn many_nullary_alias_copies() {
 #[test]
 fn many_parameterized_alias_copies() {
     assert_linear("parameterized alias copies", |n| {
-        let mut source = String::from("type 'a dup = 'a * 'a\n");
+        let mut source = String::from("type Dup(a) = a * a\n");
         for i in 0..n {
-            source.push_str(&format!("type a{i} = int dup\n"));
+            source.push_str(&format!("type A{i} = Dup(Int)\n"));
         }
         source
     });

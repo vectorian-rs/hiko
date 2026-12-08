@@ -57,7 +57,7 @@ val _ = Filesystem.run (fn () => Filesystem.remove empty_path)
 (* ── Effect: a log provider around I/O ─────────────────── *)
 (* The code that logs does not decide where the log goes. The provider
  * answers each Log request and resumes at once. *)
-effect Log of string
+effect Log of String
 
 fun with_console_log f =
   handle

@@ -62,7 +62,7 @@ Builtins live in modules: `import Std.Stdio` provides `Stdio.println`.
 fun double x = x * 2
 
 (* Multi-argument (curried) *)
-fun add (a : int) b = a + b
+fun add (a : Int) b = a + b
 
 (* Anonymous functions *)
 val inc = fn x => x + 1
@@ -78,13 +78,29 @@ and odd 0 = false
   | odd n = even (n - 1)
 ```
 
+### Types and Selective Imports
+
+Named types start uppercase, type variables start lowercase, and type
+applications use parentheses. Imports can select a type and its constructors
+independently:
+
+```sml
+import Std.Result (type Result, Ok)
+import Std.Option (type Option)
+
+val answer : Result(Int, String) = Ok 42
+val count : Option(Int) = Option.Some 42
+```
+
+`type Result` makes the type name unqualified. `Err` is still `Result.Err`.
+
 ### Algebraic Data Types
 
 ```sml
-datatype 'a option = None | Some of 'a
+datatype Option(a) = None | Some of a
 
-datatype shape = Circle of float
-               | Rect of float * float
+datatype Shape = Circle of Float
+               | Rect of Float * Float
 
 fun area s = case s of
     Circle r => 3.14159 *. r *. r
@@ -109,7 +125,7 @@ enough. A generator returns the next item and a function for the rest, so it
 can be infinite and runs in constant stack (see `examples/generator.hml`):
 
 ```sml
-datatype 'a stream = Done | Next of 'a * (unit -> 'a stream)
+datatype Stream(a) = Done | Next of a * (Unit -> Stream(a))
 
 fun range lo hi () = if lo > hi then Done else Next (lo, range (lo + 1) hi)
 
@@ -131,7 +147,7 @@ supported: a **provider** answers a request and resumes at once, and an
 use `Std.Result`. See [docs/language/effects.md](docs/language/effects.md):
 
 ```sml
-effect Log of string
+effect Log of String
 
 (* Provider: the caller decides where log messages go *)
 fun with_console_log f =
@@ -139,7 +155,7 @@ fun with_console_log f =
   with return x => x
      | Log msg k => let val _ = Stdio.println msg in resume k () end
 
-effect Found of int
+effect Found of Int
 
 fun scan xs =
   case xs of
@@ -160,10 +176,10 @@ Hindley-Milner with the value restriction:
 ```sml
 (* Types are inferred *)
 fun compose f g = fn x => f (g x)
-(* compose : ('a -> 'b) -> ('c -> 'a) -> 'c -> 'b *)
+(* compose : (a -> b) -> (c -> a) -> c -> b *)
 
 (* Type annotations supported *)
-val x : int = 42
+val x : Int = 42
 
 (* Monomorphic operators, SML-97 style *)
 val sum = 1 + 2          (* int arithmetic: + - * / mod *)
@@ -215,7 +231,7 @@ cutover and name their replacement when used.
 | `String.trim` | `string -> string` | Trim whitespace |
 | `Filesystem.read_text` / `Filesystem.write_text` | effectful, under `Filesystem.run` | Read/write file contents |
 | `Client.get` (`Http.Client`) | `string -> int * (string * string) list * string` | HTTP GET returning `(status, headers, body)` |
-| `Testing.check` / `Testing.equal` | `bool -> string -> unit` / `'a -> 'a -> string -> unit` | Runtime assertions |
+| `Testing.check` / `Testing.equal` | `Bool -> String -> Unit` / `a -> a -> String -> Unit` | Runtime assertions |
 
 ## Architecture
 

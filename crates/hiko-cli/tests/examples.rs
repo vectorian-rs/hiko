@@ -264,7 +264,7 @@ mod thin_modules {
             "runtime-alias-shadow",
             &[],
             "import __Builtin.Numeric\n\
-             val numeric_int32_add = fn (x : int) => x\n\
+             val numeric_int32_add = fn (x : Int) => x\n\
              val answer = BuiltinNumeric.int32_add (2, 3)\n\
              val _ = if answer = 5 then () else let val fail = 1 / 0 in () end",
             "",
@@ -572,7 +572,7 @@ mod thin_modules {
     #[test]
     fn bulk_only_fiber_import_and_calls_do_not_grant_individual_leaves() {
         let policy = "[capabilities.fiber.spawn]\nenabled = true\n[capabilities.fiber.join_all]\nenabled = true\n";
-        let source = "import Std.Fiber\nimport Std.Result\nval result = case Fiber.all [fn () => 10, fn () => 20] of Result.Ok [10, 20] => 42 | _ => 1 / 0\nval both : (int * string, Fiber.error) Result.result = Fiber.both (fn () => 3, fn () => \"different type\")\n";
+        let source = "import Std.Fiber\nimport Std.Result\nval result = case Fiber.all [fn () => 10, fn () => 20] of Result.Ok [10, 20] => 42 | _ => 1 / 0\nval both : Result.Result(Int * String, Fiber.Error) = Fiber.both (fn () => 3, fn () => \"different type\")\n";
         let project = Project::new(
             "fiber-bulk-only",
             &["Fiber", "Either", "Result"],

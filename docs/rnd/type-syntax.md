@@ -1,10 +1,10 @@
 # Canonical type syntax
 
-**Proposal, not implemented.** [#287](https://github.com/vectorian-rs/hiko/issues/287)
-specifies a future source-syntax cutover. The [current grammar](../language/hiko.ebnf)
-still uses lowercase built-in names, ticked variables and postfix application.
-The examples below show proposed syntax. Records and dot access are separate
-work ([#286](https://github.com/vectorian-rs/hiko/issues/286)).
+**Design record.** [#287](https://github.com/vectorian-rs/hiko/issues/287)
+proposed the spelling implemented by [#305](https://github.com/vectorian-rs/hiko/issues/305).
+For the maintained rules, including selective type imports, see the
+[language definition](../language/definition.md#type-syntax),
+[grammar](../language/hiko.ebnf), and [imports](../language/imports.md).
 
 ## Names and grammar
 

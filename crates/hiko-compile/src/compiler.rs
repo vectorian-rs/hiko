@@ -3114,7 +3114,7 @@ impl Compiler {
     fn infer_named_import_with_names(
         &mut self,
         module_name: Symbol,
-        names: &[Symbol],
+        names: &[ImportSelector],
     ) -> Result<(), CompileError> {
         let module_name_str = self.interner.resolve(module_name).to_string();
 
@@ -3127,23 +3127,41 @@ impl Compiler {
         // Exposures select entries from this imported signature, even when
         // another source uses the same structure spelling in the caller.
         let mut seen_exposed = HashSet::new();
-        for sym in names {
-            let name = self.interner.resolve(*sym).to_string();
-            if !seen_exposed.insert(name.clone()) {
+        for selector in names {
+            let (symbol, span, is_type) = match *selector {
+                ImportSelector::Type(name, span) => (name, span, true),
+                ImportSelector::Value(name, span) => (name, span, false),
+            };
+            let name = self.interner.resolve(symbol);
+            if !seen_exposed.insert((symbol, is_type)) {
+                if is_type {
+                    return Err(TypeError {
+                        message: format!(
+                            "duplicate exposed type '{name}' in import '{module_name_str}'"
+                        ),
+                        span,
+                    }
+                    .into());
+                }
                 return Err(CompileError::codegen(format!(
                     "duplicate exposed import name '{}' in import '{}'",
                     name, module_name_str
                 )));
             }
-            let exported = self.exposed_import_name(&interface, &module_name_str, &name)?;
-            if self.infer_ctx.has_constructor(&name) || self.infer_ctx.has_value(&name) {
+            if is_type {
+                self.infer_ctx
+                    .bind_source_type(&interface, &module_name_str, name, span)?;
+                continue;
+            }
+            let exported = self.exposed_import_name(&interface, &module_name_str, name)?;
+            if self.infer_ctx.has_constructor(name) || self.infer_ctx.has_value(name) {
                 return Err(CompileError::codegen(format!(
                     "exposed import name '{}' from '{}' conflicts with an existing binding; use the qualified name instead",
                     name, module_name_str
                 )));
             }
             self.infer_ctx
-                .bind_source_alias(&interface, exported, &name)?;
+                .bind_source_alias(&interface, exported, name)?;
         }
         Ok(())
     }
@@ -3211,7 +3229,7 @@ impl Compiler {
     fn compile_named_import_with_names(
         &mut self,
         module_name: Symbol,
-        names: &[Symbol],
+        names: &[ImportSelector],
     ) -> Result<(), CompileError> {
         // First compile the module normally
         let module_name_str = self.interner.resolve(module_name).to_string();
@@ -3224,8 +3242,11 @@ impl Compiler {
             .codegen_interface
             .clone()
             .ok_or_else(|| CompileError::codegen("missing codegen interface for exposed import"))?;
-        for sym in names {
-            let name = self.interner.resolve(*sym).to_string();
+        for &selector in names {
+            let ImportSelector::Value(symbol, _) = selector else {
+                continue;
+            };
+            let name = self.interner.resolve(symbol).to_string();
             let exported = self.exposed_import_name(&interface, &module_name_str, &name)?;
             let storage = codegen.bindings.get(exported).ok_or_else(|| {
                 CompileError::codegen(format!("missing storage for exported binding '{exported}'"))
@@ -3322,7 +3343,7 @@ impl Compiler {
     fn compile_datatype(&mut self, dt: &DatatypeDecl) -> Result<(), CompileError> {
         for (i, con) in dt.constructors.iter().enumerate() {
             let con_name = self.interner.resolve(con.name).to_string();
-            let tag = checked_u16(i, "datatype constructors")?;
+            let tag = checked_u16(i, "datatype Constructors")?;
             let has_payload = con.payload.is_some();
             self.constructor_tags.insert(con_name.clone(), tag);
             self.constructor_arities

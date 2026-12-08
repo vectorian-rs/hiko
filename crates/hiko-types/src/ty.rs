@@ -21,8 +21,8 @@ pub enum Type {
 
 /// Primitive types as `(surface name, internal constructor name)`.
 ///
-/// Source programs spell primitives in lowercase; the type checker
-/// represents them as `Type::Con` with the capitalized internal name.
+/// Host signatures use the legacy lowercase names. Hiko source and
+/// `Type::Con` both use the canonical names.
 pub const PRIMITIVE_TYPES: &[(&str, &str)] = &[
     ("int", "Int"),
     ("float", "Float"),
@@ -78,7 +78,7 @@ impl Type {
         Type::App("list".into(), vec![elem])
     }
 
-    /// Resolve a primitive type by its surface (lowercase) name.
+    /// Resolve a primitive type in the host signature dialect.
     pub fn primitive(surface_name: &str) -> Option<Type> {
         PRIMITIVE_TYPES
             .iter()
@@ -86,12 +86,10 @@ impl Type {
             .map(|(_, internal)| Type::Con((*internal).into()))
     }
 
-    /// The surface name of a primitive, given its internal constructor name.
-    pub fn primitive_surface_name(internal_name: &str) -> Option<&'static str> {
+    pub(crate) fn is_source_primitive(name: &str) -> bool {
         PRIMITIVE_TYPES
             .iter()
-            .find(|(_, internal)| *internal == internal_name)
-            .map(|(surface, _)| *surface)
+            .any(|(_, canonical)| *canonical == name)
     }
 
     pub fn arrow(from: Type, to: Type, row: Type) -> Type {
@@ -148,7 +146,14 @@ impl Type {
         } else {
             name
         };
-        Type::primitive_surface_name(surface).unwrap_or(surface)
+        match surface {
+            "list" => "List",
+            "pid" => "Pid",
+            "Option.option" => hiko_builtin_meta::OPTION_SOURCE_TYPE,
+            _ => hiko_builtin_meta::runtime_source_type_name(
+                surface.strip_prefix('\'').unwrap_or(surface),
+            ),
+        }
     }
 
     /// Qualify only colliding display names in a mismatch. These owned,
@@ -259,7 +264,7 @@ impl fmt::Display for Type {
                 } else {
                     String::new()
                 };
-                write!(f, "'{c}{suffix}")
+                write!(f, "{c}{suffix}")
             }
             // Rows are not printed yet (effect typing, stage 1).
             Type::Arrow(a, b, _) => match a.as_ref() {
@@ -297,23 +302,14 @@ impl fmt::Display for Type {
                 Ok(())
             }
             Type::App(name, args) => {
-                if args.len() == 1 {
-                    match &args[0] {
-                        Type::Arrow(..) | Type::Tuple(_) | Type::App(_, _) => {
-                            write!(f, "({}) {}", args[0], Type::display_name(name))
-                        }
-                        _ => write!(f, "{} {}", args[0], Type::display_name(name)),
+                write!(f, "{}(", Type::display_name(name))?;
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
                     }
-                } else {
-                    write!(f, "(")?;
-                    for (i, a) in args.iter().enumerate() {
-                        if i > 0 {
-                            write!(f, ", ")?;
-                        }
-                        write!(f, "{a}")?;
-                    }
-                    write!(f, ") {}", Type::display_name(name))
+                    write!(f, "{a}")?;
                 }
+                write!(f, ")")
             }
         }
     }
@@ -352,11 +348,14 @@ mod diagnostic_tests {
         let (expected, found) = Type::display_mismatch(Type::int(), Type::string(), |_| {
             panic!("unambiguous names need no origin")
         });
-        assert_eq!((expected.as_str(), found.as_str()), ("int", "string"));
+        assert_eq!((expected.as_str(), found.as_str()), ("Int", "String"));
         let same = Type::Con("$source1:Box.t".into());
         let (expected, found) = Type::display_mismatch(same.clone(), Type::list(same), |_| {
             panic!("the same nominal identity is not ambiguous")
         });
-        assert_eq!((expected.as_str(), found.as_str()), ("Box.t", "Box.t list"));
+        assert_eq!(
+            (expected.as_str(), found.as_str()),
+            ("Box.t", "List(Box.t)")
+        );
     }
 }

@@ -6,10 +6,10 @@ import Std.List
    The statuses follow the monitoring convention, OK, WARN, CRIT and
    UNKNOWN, and so do their exit codes: 0, 1, 2 and 3. *)
 structure Health = struct
-  datatype status = Healthy | Warning | Critical | Unknown
+  datatype Status = Healthy | Warning | Critical | Unknown
 
   (* name, status, since, detail *)
-  type check = string * status * string * string
+  type Check = String * Status * String * String
 
   fun status_name status =
     case status of

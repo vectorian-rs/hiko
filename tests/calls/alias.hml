@@ -1,5 +1,5 @@
 (* Saturated call through a top-level val alias *)
-fun add (a : int) b = a + b
+fun add (a : Int) b = a + b
 val plus = add
 fun sum (n, acc) = if n = 0 then acc else sum (n - 1, plus acc 1)
 

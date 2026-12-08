@@ -1322,7 +1322,7 @@ mod tests {
     fn test_rebinding_a_builtin_name_does_not_change_earlier_calls() {
         let vm = run("import __Builtin.Int
              fun f n = BuiltinInt.to_string n
-             fun int_to_string (n : int) = \"shadowed\"
+             fun int_to_string (n : Int) = \"shadowed\"
              val a = f 7
              val b = int_to_string 7
              val result = if a = \"7\" andalso b = \"shadowed\" then 1 else 0");
@@ -1339,7 +1339,7 @@ mod tests {
 
     #[test]
     fn test_case_as_binary_operand_reads_its_own_scrutinee() {
-        let vm = run("datatype l = End | Link of int
+        let vm = run("datatype L = End | Link of Int
              fun g x = 1 + (case x of End => 0 | Link n => n)
              val result = g (Link 3)");
         assert_eq!(global_int(&vm, "result"), 4);
@@ -1347,7 +1347,7 @@ mod tests {
 
     #[test]
     fn test_case_as_call_argument_reads_its_own_scrutinee() {
-        let vm = run("datatype l = End | Link of int
+        let vm = run("datatype L = End | Link of Int
              fun id x = x
              val f = id
              fun g x = f (case x of End => 0 | Link n => n)
@@ -1357,7 +1357,7 @@ mod tests {
 
     #[test]
     fn test_case_and_let_nested_in_operands() {
-        let vm = run("datatype l = End | Link of int
+        let vm = run("datatype L = End | Link of Int
              fun g x = (1, (case x of End => 0 | Link n => n), 3)
              val (a, b, c) = g (Link 5)
              fun h x = 10 + (let val y = x * 2 in y end)
@@ -1528,8 +1528,8 @@ mod tests {
         // The continuation occupies a stack slot while the argument is
         // compiled, so the argument's scrutinee or `let` binding must not
         // reuse that slot.
-        let vm = run("effect Ask of unit
-             datatype ab = A | B
+        let vm = run("effect Ask of Unit
+             datatype Ab = A | B
              fun h x = handle (perform Ask ()) + 10
                with return v => v
                   | Ask _ k => resume k (case x of A => 1 | B => 2)
@@ -1547,7 +1547,7 @@ mod tests {
     fn test_case_fail_paths_with_and_without_temporaries() {
         // `Link 5` fails at the tag check (no temporaries) or at the nested
         // literal check (one temporary); both must reach the next clause.
-        let vm = run("datatype l = End | Link of int
+        let vm = run("datatype L = End | Link of Int
              fun f x = case x of Link 5 => 1 | _ => 2
              val a = f End
              val b = f (Link 4)
@@ -1562,7 +1562,7 @@ mod tests {
 
     #[test]
     fn test_closure() {
-        let vm = run("fun make_adder (n : int) = fn x => n + x
+        let vm = run("fun make_adder (n : Int) = fn x => n + x
              val add5 = make_adder 5
              val result = add5 10");
         assert_eq!(global_int(&vm, "result"), 15);
@@ -1676,7 +1676,7 @@ mod tests {
 
     #[test]
     fn test_option() {
-        let vm = run("datatype 'a option = None | Some of 'a
+        let vm = run("datatype Option(a) = None | Some of a
              val x = case Some 42 of None => 0 | Some n => n");
         assert_eq!(global_int(&vm, "x"), 42);
     }
@@ -1744,7 +1744,7 @@ mod tests {
     #[test]
     fn test_effect_handle_no_perform() {
         // Body returns normally, goes through return clause
-        let vm = run("effect Ask of unit
+        let vm = run("effect Ask of Unit
              val result = handle 42 with return x => x + 1");
         assert_eq!(global_int(&vm, "result"), 43);
     }
@@ -1752,7 +1752,7 @@ mod tests {
     #[test]
     fn test_effect_perform_simple() {
         // Perform an effect, handler returns a value without resuming
-        let vm = run("effect Ask of unit
+        let vm = run("effect Ask of Unit
              val result = handle perform Ask ()
                with return x => x
                   | Ask _ k => 99");
@@ -1762,7 +1762,7 @@ mod tests {
     #[test]
     fn test_effect_perform_with_resume() {
         // Perform + resume: the continuation returns the resumed value
-        let vm = run("effect Ask of unit
+        let vm = run("effect Ask of Unit
              val result = handle 1 + perform Ask ()
                with return x => x
                   | Ask _ k => resume k 41");
@@ -1772,7 +1772,7 @@ mod tests {
     #[test]
     fn test_effect_perform_payload() {
         // Effect carries a payload
-        let vm = run("effect Double of int
+        let vm = run("effect Double of Int
              val result = handle perform Double 21
                with return x => x
                   | Double n k => resume k (n * 2)");
@@ -1783,7 +1783,7 @@ mod tests {
     fn test_effect_resume_direct_in_function() {
         // resume k v directly in a handler clause inside a function —
         // this was crashing due to stack corruption before the fix.
-        let vm = run("effect Fetch of string\n\
+        let vm = run("effect Fetch of String\n\
              fun with_mock f =\n\
                handle f ()\n\
                with return x => x\n\
@@ -1796,7 +1796,7 @@ mod tests {
     #[test]
     fn test_effect_provider_handles_every_request() {
         // A provider stays installed, so it answers every perform in the body.
-        let vm = run("effect Ask of int\n\
+        let vm = run("effect Ask of Int\n\
              fun with_handler f =\n\
                handle f ()\n\
                with return x => x\n\
@@ -1813,7 +1813,7 @@ mod tests {
     #[test]
     fn test_effect_no_resume() {
         // Handler does not resume, so it aborts the computation
-        let vm = run("effect Abort of int
+        let vm = run("effect Abort of Int
              fun f () = let val _ = perform Abort 42 in 0 end
              val result = handle f ()
                with return x => x
@@ -1823,7 +1823,7 @@ mod tests {
 
     #[test]
     fn test_unhandled_effect_is_controlled_runtime_error() {
-        let mut vm = compile_vm("effect Fail of string val result = perform Fail \"boom\"");
+        let mut vm = compile_vm("effect Fail of String val result = perform Fail \"boom\"");
         let err = vm.run().expect_err("unhandled effect should fail");
         assert!(
             err.message.contains("unhandled effect"),
@@ -1932,7 +1932,7 @@ mod tests {
     #[test]
     fn test_compare_and_branch_takes_both_branches() {
         let vm = run(
-            "fun c (a : int, b) = (if a < b then 1 else 0) + (if a > b then 2 else 0)
+            "fun c (a : Int, b) = (if a < b then 1 else 0) + (if a > b then 2 else 0)
                 + (if a <= b then 4 else 0) + (if a >= b then 8 else 0)
                 + (if a = b then 16 else 0) + (if a <> b then 32 else 0)
              val lt = c (1, 2)
@@ -2018,8 +2018,8 @@ mod tests {
     #[test]
     fn test_effect_nested_handlers() {
         // Nested handle blocks with different effects
-        let vm = run("effect A of unit
-             effect B of unit
+        let vm = run("effect A of Unit
+             effect B of Unit
              val result = handle
                handle 1 + perform A () + perform B ()
                with return x => x
@@ -2032,7 +2032,7 @@ mod tests {
     #[test]
     fn test_effect_code_after_handle_runs_once() {
         // Code after a non-tail handle in the same frame runs exactly once.
-        let vm = run("effect Ask of unit
+        let vm = run("effect Ask of Unit
              fun fb () = (handle (perform Ask () + 1)
                with return x => x | Ask _ k => resume k 10) + 1000
              val in_fn = fb ()
@@ -2054,7 +2054,7 @@ mod tests {
         // between must still treat the payload as live, or the clause sees a
         // freed (and possibly reused) heap slot.
         let src = "import __Builtin.Int
-             effect Ask of string
+             effect Ask of String
              fun f () = perform Ask (BuiltinInt.to_string 12345)
              val result = handle f ()
                with return x => x | Ask s k => s";
@@ -2091,7 +2091,7 @@ mod tests {
     /// several clauses, and when a later binding shadows it.
     #[test]
     fn test_flat_tuple_function_other_calls() {
-        let vm = run("fun add (a : int, b) = a + b
+        let vm = run("fun add (a : Int, b) = a + b
              val pair = (1, 2)
              val from_value = add pair
              val f = add
@@ -2103,7 +2103,7 @@ mod tests {
              val first = pick (0, 7)
              val second = pick (3, 7)
              val before = add (1, 1)
-             val add = fn (a : int, b) => a * b
+             val add = fn (a : Int, b) => a * b
              val after = add (2, 5)");
         for (name, expected) in [
             ("from_value", 3),
@@ -2152,8 +2152,8 @@ mod tests {
         // no collection runs.
         let count = |requests: i64, step: &str| {
             let vm = run(&format!(
-                "effect Ask of int
-                 fun loop i (acc : int) = if i = 0 then acc else loop (i - 1) (acc + {step})
+                "effect Ask of Int
+                 fun loop i (acc : Int) = if i = 0 then acc else loop (i - 1) (acc + {step})
                  val result = handle loop {requests} 0 with return x => x | Ask n k => resume k n"
             ));
             assert_eq!(global_int(&vm, "result"), requests);
@@ -2166,7 +2166,7 @@ mod tests {
 
     #[test]
     fn test_abortive_clause_early_exit_from_deep_recursion() {
-        let vm = run("effect Fail of int
+        let vm = run("effect Fail of Int
              fun dive n = if n = 0 then perform Fail 7 else 1 + dive (n - 1)
              fun tail_handle d = handle dive d with return x => x | Fail n _ => n
              fun non_tail a d =
@@ -2185,8 +2185,8 @@ mod tests {
 
     #[test]
     fn test_nested_handlers_inner_resumes_outer_aborts() {
-        let vm = run("effect Ask of int
-             effect Fail of int
+        let vm = run("effect Ask of Int
+             effect Fail of Int
              fun body () =
                let val a = perform Ask 1
                    val _ = perform Fail (a + 5)
@@ -2204,8 +2204,8 @@ mod tests {
     fn test_nested_handlers_inner_aborts_outer_resumes() {
         // The inner handle aborts with 105, then the outer clause answers
         // the Ask in the enclosing expression with 10.
-        let vm = run("effect Ask of int
-             effect Fail of int
+        let vm = run("effect Ask of Int
+             effect Fail of Int
              val result = handle
                (handle 1 + perform Fail 5 with return x => x | Fail n _ => n + 100)
                  + perform Ask 1
@@ -2218,8 +2218,8 @@ mod tests {
     fn test_abort_to_handler_installed_after_provider_returns() {
         // The outer clause answers Ask. The body then installs an inner
         // handler and aborts to it.
-        let vm = run("effect Ask of int
-             effect Fail of int
+        let vm = run("effect Ask of Int
+             effect Fail of Int
              fun body () =
                let val a = perform Ask 1
                in 1 + (handle 1 + perform Fail a with return x => x | Fail n _ => n + 100) end
@@ -2234,8 +2234,8 @@ mod tests {
         // The inner provider's clause performs Fail, which aborts to the
         // outer handler. The handlers hidden while the clause ran are
         // discarded with it, and later handles work normally.
-        let vm = run("effect Ask of int
-             effect Fail of int
+        let vm = run("effect Ask of Int
+             effect Fail of Int
              fun body () =
                let val a = perform Ask 1
                in a + 1000 end
@@ -2254,7 +2254,7 @@ mod tests {
     fn test_provider_clause_runs_outside_its_handler() {
         // While a provider clause runs, its own handler is hidden: a perform
         // of the same effect inside the clause reaches the outer handler.
-        let vm = run("effect Ask of int
+        let vm = run("effect Ask of Int
              val result = handle
                (handle perform Ask 1
                 with return x => x | Ask n k => resume k (perform Ask (n + 1) * 10))
@@ -2266,7 +2266,7 @@ mod tests {
 
     #[test]
     fn test_provider_clause_reads_locals_of_the_handling_function() {
-        let vm = run("effect Ask of unit
+        let vm = run("effect Ask of Unit
              fun with_limit limit f = handle f () with return x => x | Ask _ k => resume k limit
              val result = with_limit 7 (fn () => perform Ask () + perform Ask ())");
         assert_eq!(global_int(&vm, "result"), 14);
@@ -2277,7 +2277,7 @@ mod tests {
         // The clause closure and the string it captures must stay alive
         // while the handler is installed, under constant collection.
         let src = "import __Builtin.Int
-             effect Ask of unit
+             effect Ask of Unit
              fun with_name name f = handle f () with return x => x | Ask _ k => resume k (name ^ \"!\")
              fun body () =
                let val a = perform Ask ()
@@ -2310,7 +2310,7 @@ mod tests {
         // just before Perform (the payload) and in the clause (the concat).
         // The payload must stay rooted while the stack is unwound.
         let src = "import __Builtin.Int
-             effect Fail of string
+             effect Fail of String
              fun dive n =
                if n = 0 then perform Fail (BuiltinInt.to_string 12345)
                else let val s = BuiltinInt.to_string n in dive (n - 1) end
@@ -2339,7 +2339,7 @@ mod tests {
     fn test_abortive_clause_charges_fuel() {
         // An endless loop of aborting performs must still run out of fuel.
         let mut vm = compile_vm(
-            "effect Fail of int
+            "effect Fail of Int
              fun loop i =
                let val r = handle perform Fail i with return x => x | Fail n _ => n
                in loop (r + 1) end
@@ -2358,8 +2358,8 @@ mod tests {
     fn test_provider_keeps_inner_abortive_handler() {
         // #112: `Fail` is handled inside the handler that answers `Ask`;
         // after the provider returns, the inner handler is still installed.
-        let vm = run("effect Ask of int
-             effect Fail of int
+        let vm = run("effect Ask of Int
+             effect Fail of Int
              fun body () = let val a = perform Ask 1 val _ = perform Fail (a + 5) in 1000 end
              val result = handle
                1 + (handle body () with return x => x | Fail n _ => n + 100)
@@ -2369,9 +2369,9 @@ mod tests {
 
     #[test]
     fn test_provider_keeps_two_inner_providers() {
-        let vm = run("effect Ask of int
-             effect A of int
-             effect B of int
+        let vm = run("effect Ask of Int
+             effect A of Int
+             effect B of Int
              fun body () =
                let val x = perform Ask 1 val a = perform A x val b = perform B a in a + b end
              val result = handle
@@ -2386,8 +2386,8 @@ mod tests {
     fn test_provider_loop_runs_in_constant_stack() {
         // #29: each request returns to the perform site, so a million
         // requests stay far below the call-frame limit.
-        let vm = run("effect Ask of int\n\
-             fun loop n (acc : int) =\n\
+        let vm = run("effect Ask of Int\n\
+             fun loop n (acc : Int) =\n\
                if n = 0 then acc\n\
                else let val x = perform Ask n\n\
                     in loop (n - 1) (acc + x) end\n\
@@ -2403,8 +2403,8 @@ mod tests {
     fn test_effect_resume_non_tail_pending_application() {
         // A perform inside a larger expression must restore the pending
         // application state exactly; this used to corrupt the callee slot.
-        let vm = run("effect Ask of int\n\
-             fun loop n (acc : int) =\n\
+        let vm = run("effect Ask of Int\n\
+             fun loop n (acc : Int) =\n\
                if n = 0 then acc\n\
                else step n acc\n\
              and step n acc =\n\

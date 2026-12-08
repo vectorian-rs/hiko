@@ -325,9 +325,9 @@ mod tests {
 
     #[test]
     fn formats_records_without_moving_fields_or_comments() {
-        let source = "(* Header *)\ntype T={z:int,a:string}\nval r={z = 1, (* stays here *) a = \"λ\"}\nval x=(get_bucket r).a (* end *)\n";
+        let source = "(* Header *)\ntype T={z : Int, a : String}\nval r={z = 1, (* stays here *) a = \"λ\"}\nval x=(get_bucket r).a (* end *)\n";
         let result = fmt(source);
-        assert!(result.contains("type T = {z : int, a : string}"));
+        assert!(result.contains("type T = {z : Int, a : String}"));
         assert!(result.contains("{z = 1, (* stays here *) a = \"λ\"}"));
         assert!(result.contains("(get_bucket r).a  (* end *)"));
         assert_eq!(fmt(&result), result);
@@ -355,6 +355,20 @@ val outside = $"}}"
         let source = "fun f x =\n  case x of\n      [] => 0\n    | y :: ys => (* branch *) y\n";
         let err = format_source(source, 0).expect_err("expression comment should be rejected");
         assert!(matches!(err, super::FormatError::UnsupportedComment { .. }));
+    }
+
+    #[test]
+    fn canonical_types_and_type_selectors_round_trip() {
+        let source = "import Std.Result(type Result,Ok)\n\
+                      type Box(a)=Result(List({item : a, (* comment *) valid : Bool}),String)\n\
+                      type Apply=Int*Bool->Int->String\n";
+        let formatted = fmt(source);
+        assert!(formatted.contains("import Std.Result (type Result, Ok)"));
+        assert!(formatted.contains(
+            "type Box(a) = Result(List({item : a, (* comment *) valid : Bool}), String)"
+        ));
+        assert!(formatted.contains("type Apply = Int * Bool -> Int -> String"));
+        assert_eq!(fmt(&formatted), formatted);
     }
 
     #[test]
@@ -410,10 +424,10 @@ val outside = $"}}"
 
     #[test]
     fn formats_datatype_branches_with_comments_via_ast() {
-        let source = "structure Json = struct\n(* Constructor tags are fixed. *)\ndatatype json = JNull | JBool of bool | JArray of json list | JObject of (string * json) list\nend\n";
+        let source = "structure Json = struct\n(* Constructor tags are fixed. *)\ndatatype Json = JNull | JBool of Bool | JArray of List(Json) | JObject of List((String * Json))\nend\n";
         assert_eq!(
             fmt(source),
-            "structure Json = struct\n  (* Constructor tags are fixed. *)\n  datatype json =\n      JNull\n    | JBool of bool\n    | JArray of json list\n    | JObject of (string * json) list\nend\n"
+            "structure Json = struct\n  (* Constructor tags are fixed. *)\n  datatype Json =\n      JNull\n    | JBool of Bool\n    | JArray of List(Json)\n    | JObject of List((String * Json))\nend\n"
         );
     }
 
@@ -428,10 +442,11 @@ val outside = $"}}"
 
     #[test]
     fn formats_signature_types_with_spaces() {
-        let source = "signature EXEC = sig\nval run:string->string list->int*string*string\nend\n";
+        let source =
+            "signature EXEC = sig\nval run:String -> List(String) -> Int * String * String\nend\n";
         assert_eq!(
             fmt(source),
-            "signature EXEC = sig\n  val run : string -> string list -> int * string * string\nend\n"
+            "signature EXEC = sig\n  val run : String -> List(String) -> Int * String * String\nend\n"
         );
     }
 

@@ -903,10 +903,10 @@ fn seven_allocating_families_preserve_results_at_adjacent_limits() {
         "import __Builtin.Int
          val result = if (BuiltinInt.to_string 12 ^ BuiltinInt.to_string 34) = \"1234\" then 7 else 0",
         "fun first t = case t of (a,b,c,d,e,f) => a val result = first (7,2,3,4,5,6)",
-        "datatype t = Box of int * int * int * int * int * int
+        "datatype T = Box of Int * Int * Int * Int * Int * Int
          fun first (Box (a,b,c,d,e,f)) = a val result = first (Box (7,2,3,4,5,6))",
         "val result = case [7] of x :: _ => x | _ => 0",
-        "fun mk (n : int) = fn x => n + x val f = mk 3 val result = f 4",
+        "fun mk (n : Int) = fn x => n + x val f = mk 3 val result = f 4",
         GROUP,
     ];
     for source in sources {

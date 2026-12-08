@@ -34,6 +34,14 @@ identifiers are type variables, as in `val id : a -> a = fn x => x`.
 arguments must have arity zero. Atoms bind tighter than products, and `->`
 binds last and associates to the right. `List({ name : String })` is valid.
 
+Type aliases and datatype payloads can use only variables bound by their
+declaration head. Signature `val` specs and ordinary annotations infer free
+variables independently; annotations do not bypass the value restriction.
+Effect payloads are closed. Legacy ticked variables and postfix applications
+are rejected. In type positions alone, lowercase primitive spellings and
+`list`, `pid`, `option`, and `result` are reserved so typos don't become
+unintended variables.
+
 A type import such as `import Std.Result (type Result, Ok)` exposes `Result`
 in type positions and `Ok` in value and pattern positions. It does not
 expose `Err` unqualified. See [imports](imports.md) and the [grammar](hiko.ebnf).

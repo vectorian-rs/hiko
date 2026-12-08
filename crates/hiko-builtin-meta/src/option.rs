@@ -14,6 +14,10 @@ pub struct OptionAbi {
     pub payload_parameter: usize,
 }
 
+/// Source declaration qualified by its Std module. Keep `OptionAbi::type_name`
+/// for the existing host signature dialect.
+pub const OPTION_SOURCE_TYPE: &str = "Option.Option";
+
 pub const OPTION_ABI: OptionAbi = OptionAbi {
     module: "Std.Option",
     type_name: "Option.option",

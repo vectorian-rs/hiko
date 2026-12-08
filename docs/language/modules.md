@@ -27,20 +27,20 @@ This is deliberate. Hiko currently treats modules as a **single top-level namesp
 
 Imported nominal types, effect tags and binding storage belong to their
 resolved owner/source/declaration, not just their structure/member spelling.
-Two packages' private `Box.t` types coexist without becoming interchangeable.
+Two packages' private `Box.T` types coexist without becoming interchangeable.
 Repeated imports, diamonds and `Proj`/published-name aliases of the same source
 reuse its identity and initialization. Diagnostics retain source spellings;
 when distinct types in one mismatch share a spelling, their resolved source
-origins disambiguate them (for example `Box.t (Acme.Box)` versus
-`Box.t (Other.Box)`). Private compiler IDs are not source-level names.
+origins disambiguate them (for example `Box.T (Acme.Box)` versus
+`Box.T (Other.Box)`). Private compiler IDs are not source-level names.
 
-Native signatures returning `Option.option` use a compiler-owned ABI identity.
+Native signatures returning the Hiko `Option.Option` type use a compiler-owned ABI identity.
 Only the catalog-resolved `Std.Option`, after validation of its one parameter
 and `None` tag 0 / `Some` tag 1 with that parameter as payload, gets this identity.
-An unrelated source defining `Option.option` does not. Import `Std.Option`
-explicitly to name or pattern-match its constructors; native signatures do not
-implicitly import it. Its existing source, public API and representation stay
-unchanged, and it receives no raw-builtin privilege.
+An unrelated source defining `Option.Option` does not. Import `Std.Option`
+explicitly to use the constructors or name `Option.Option`. Use
+`import Std.Option (type Option)` for `Option(a)`; the re-spelling does not
+change its representation or grant raw-builtin privilege.
 
 ## What The Current Model Is For
 
@@ -48,7 +48,7 @@ A constructor can be re-exported with an explicit alias, for example
 `val JInt = BuiltinJson.JInt` inside a structure. The right side must name an
 existing constructor and the alias must be new. The alias keeps the original
 nominal type, constructor tag and pattern behavior; it does not introduce a
-second datatype. A separate `type json = BuiltinJson.json` re-exports the type.
+second datatype. A separate `type Json = BuiltinJson.Json` re-exports the type.
 
 The module system is there to solve two practical problems:
 
@@ -59,7 +59,7 @@ That is enough for APIs like:
 
 ```sml
 signature LIST = sig
-  val fold : ('a * 'b -> 'b) -> 'b -> 'a list -> 'b
+  val fold : (a * b -> b) -> b -> List(a) -> b
 end
 
 structure List : LIST = struct
@@ -74,13 +74,13 @@ and for opaque abstractions like:
 
 ```sml
 signature BOX = sig
-  type t
-  val make : int -> t
-  val get : t -> int
+  type T
+  val make : Int -> T
+  val get : T -> Int
 end
 
 structure Box :> BOX = struct
-  datatype t = Box of int
+  datatype T = Box of Int
   fun make x = Box x
   fun get (Box x) = x
 end
@@ -88,9 +88,9 @@ end
 
 Outside the structure:
 
-- `Box.t` exists
+- `Box.T` exists
 - `Box.make` and `Box.get` are usable
-- the concrete representation of `Box.t` is hidden
+- the concrete representation of `Box.T` is hidden
 
 ## Syntax
 
@@ -98,7 +98,7 @@ Outside the structure:
 
 ```sml
 signature LIST = sig
-  val fold : ('a * 'b -> 'b) -> 'b -> 'a list -> 'b
+  val fold : (a * b -> b) -> b -> List(a) -> b
 end
 ```
 
@@ -128,7 +128,7 @@ but its type definitions stay visible. See [Ascription Semantics](#ascription-se
 
 ```sml
 structure Box :> BOX = struct
-  datatype t = Box of int
+  datatype T = Box of Int
   fun make x = Box x
   fun get (Box x) = x
 end
@@ -138,7 +138,7 @@ end
 
 ```sml
 val sum = List.fold (fn (x, acc) => x + acc) 0 [1, 2, 3]
-val b : Box.t = Box.make 1
+val b : Box.T = Box.make 1
 ```
 
 ## Semantics
@@ -164,7 +164,7 @@ Both `:` and `:>` do this. They differ, as in SML, in what a `type t` in the
 signature means outside the structure:
 
 - **opaque** (`:>`): `t` is **abstract**; its definition is hidden.
-- **transparent** (`:`): `t` stands for the structure's own definition, so
+- **transparent** (`:`): `T` stands for the structure's own definition, so
   equalities such as `t = int` stay visible.
 
 Elaboration is in `signature_assertions` in
@@ -172,12 +172,12 @@ Elaboration is in `signature_assertions` in
 
 ```sml
 signature COUNTER = sig
-  type t
-  val zero : t
+  type T
+  val zero : T
 end
 
 structure C : COUNTER = struct
-  type t = int
+  type T = Int
   val zero = 0
 end
 

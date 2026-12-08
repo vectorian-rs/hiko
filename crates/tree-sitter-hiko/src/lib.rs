@@ -47,10 +47,56 @@ mod tests {
     }
 
     #[test]
+    fn type_grammar_matches_the_compiler() {
+        use hiko_syntax::{lexer::Lexer, parser::Parser as HikoParser};
+
+        let mut editor = Parser::new();
+        editor.set_language(&LANGUAGE.into()).unwrap();
+        for (src, valid) in [
+            (
+                "import Std.Result (type Result, Ok)\nval n : Result(Int, String) = Ok 42",
+                true,
+            ),
+            (
+                "type Box(a) = M.Box(List({int : a})) * Int -> a -> List(a)",
+                true,
+            ),
+            ("type T = List(Int * String)", true),
+            ("type T = List(a -> b)", true),
+            ("type X(a7) = a7", true),
+            ("type T = int", false),
+            ("type T = List(Int) list", false),
+            ("type T = 'a", false),
+            ("type T = _a", false),
+            ("type T = if", false),
+            ("type T = a(Int)", false),
+            ("type T = List()", false),
+            ("type T = (Int, Bool)", false),
+            ("type T = M.lower", false),
+            ("type T() = Int", false),
+            ("type T(result) = Int", false),
+            ("import Std.Option (type option)", false),
+        ] {
+            let compiler = Lexer::new(src, 0)
+                .tokenize()
+                .is_ok_and(|tokens| HikoParser::new(tokens).parse_program().is_ok());
+            let tree = editor.parse(src, None).unwrap();
+            let root = tree.root_node();
+            assert_eq!(compiler, valid, "compiler: {src}");
+            assert_eq!(
+                !root.has_error(),
+                valid,
+                "editor: {src}: {}",
+                root.to_sexp()
+            );
+        }
+    }
+
+    #[test]
     fn let_projections_are_postfix_operands() {
         let mut parser = Parser::new();
         parser.set_language(&LANGUAGE.into()).unwrap();
-        let input = "effect E of int\n\
+        let input = "effect E of Int\n\
                      val a = perform E let val r = {x = 1} in r end.x\n\
                      val b = f not let val r = {x = true} in r end.x\n\
                      val c = resume let val r = {k = cont} in r end.k let val r = {x = 1} in r end.x";
@@ -84,7 +130,7 @@ mod tests {
 
         let tree = parser
             .parse(
-                "structure Option = struct datatype 'a option = None | Some of 'a end",
+                "structure Option = struct datatype Option(a) = None | Some of a end",
                 None,
             )
             .expect("source should parse");

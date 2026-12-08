@@ -1299,7 +1299,7 @@ mod tests {
     #[test]
     fn structure_exports_names_bound_under_constructor_patterns() {
         let program = desugar(
-            "datatype t = Box of int \
+            "datatype T = Box of Int \
              structure S = struct val Box x = Box 1 val y = x end",
         );
         let bound = program
@@ -1324,8 +1324,8 @@ mod tests {
     #[test]
     fn signature_abstract_types_follow_spec_order() {
         let program = desugar(
-            "signature S = sig type d type a type c type b end \
-             structure M :> S = struct type a = int type b = int type c = int type d = int end",
+            "signature S = sig type D type A type C type B end \
+             structure M :> S = struct type A = Int type B = Int type C = Int type D = Int end",
         );
         let names: Vec<_> = program
             .decls
@@ -1335,7 +1335,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(names, ["M.d", "M.a", "M.c", "M.b"]);
+        assert_eq!(names, ["M.D", "M.A", "M.C", "M.B"]);
     }
 
     #[test]

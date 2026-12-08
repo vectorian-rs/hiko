@@ -99,34 +99,34 @@ fn rt_fun_mutual() {
 
 #[test]
 fn rt_datatype_simple() {
-    assert_roundtrip("datatype shape = Circle of float | Rect of float * float");
+    assert_roundtrip("datatype Shape = Circle of Float | Rect of Float * Float");
 }
 
 #[test]
 fn rt_datatype_param() {
-    assert_roundtrip("datatype 'a option = None | Some of 'a");
+    assert_roundtrip("datatype Option(a) = None | Some of a");
 }
 
 #[test]
 fn rt_datatype_multi_param() {
-    assert_roundtrip("datatype ('a, 'b) either = Left of 'a | Right of 'b");
+    assert_roundtrip("datatype Either(a, b) = Left of a | Right of b");
 }
 
 // ── Type aliases ─────────────────────────────────────────────────────
 
 #[test]
 fn rt_type_alias() {
-    assert_roundtrip("type point = float * float");
+    assert_roundtrip("type Point = Float * Float");
 }
 
 #[test]
 fn rt_type_arrow() {
-    assert_roundtrip("type f = int -> bool");
+    assert_roundtrip("type F = Int -> Bool");
 }
 
 #[test]
 fn rt_type_app() {
-    assert_roundtrip("type xs = int list");
+    assert_roundtrip("type Xs = List(Int)");
 }
 
 // ── Expressions ──────────────────────────────────────────────────────
@@ -367,7 +367,7 @@ fn rt_pattern_as() {
 
 #[test]
 fn rt_pattern_annotated() {
-    assert_roundtrip("val (x : int) = 42");
+    assert_roundtrip("val (x : Int) = 42");
 }
 
 #[test]
@@ -394,12 +394,12 @@ fn rt_local_multi() {
 
 #[test]
 fn rt_type_alias_param() {
-    assert_roundtrip("type 'a box = 'a");
+    assert_roundtrip("type Box(a) = a");
 }
 
 #[test]
 fn rt_type_alias_multi_param() {
-    assert_roundtrip("type ('a, 'b) pair = 'a * 'b");
+    assert_roundtrip("type Pair(a, b) = a * b");
 }
 
 // ── Imports ──────────────────────────────────────────────────────────
@@ -416,14 +416,12 @@ fn rt_import_nested() {
 
 #[test]
 fn rt_signature_simple() {
-    assert_roundtrip(
-        "signature LIST = sig\n  val fold : ('a * 'b -> 'b) -> 'b -> 'a list -> 'b\nend",
-    );
+    assert_roundtrip("signature LIST = sig\n  val fold : (a * b -> b) -> b -> List(a) -> b\nend");
 }
 
 #[test]
 fn rt_signature_with_type_spec() {
-    assert_roundtrip("signature BOX = sig\n  type 'a t\n  val empty : 'a t\nend");
+    assert_roundtrip("signature BOX = sig\n  type T(a)\n  val empty : T(a)\nend");
 }
 
 #[test]
@@ -448,7 +446,7 @@ fn rt_qualified_access() {
 
 #[test]
 fn rt_qualified_type_access() {
-    assert_roundtrip("val x = (y : Queue.t)");
+    assert_roundtrip("val x = (y : Queue.T)");
 }
 
 // ── Application with unary operators ─────────────────────────────────
@@ -504,34 +502,34 @@ fn rt_constructor_unary_neg() {
 
 #[test]
 fn rt_type_nested_arrow() {
-    assert_roundtrip("type f = int -> bool -> string");
+    assert_roundtrip("type F = Int -> Bool -> String");
 }
 
 #[test]
 fn rt_type_arrow_parens() {
-    assert_roundtrip("type f = (int -> bool) -> string");
+    assert_roundtrip("type F = (Int -> Bool) -> String");
 }
 
 #[test]
 fn rt_type_nested_app() {
-    assert_roundtrip("type xs = int list list");
+    assert_roundtrip("type Xs = List(List(Int))");
 }
 
 #[test]
 fn rt_type_tuple_in_arrow() {
-    assert_roundtrip("type f = int * bool -> string");
+    assert_roundtrip("type F = Int * Bool -> String");
 }
 
 #[test]
 fn rt_type_tyvar() {
-    assert_roundtrip("type t = 'a");
+    assert_roundtrip("type T = a");
 }
 
 // ── Expressions ──────────────────────────────────────────────────────
 
 #[test]
 fn rt_annotation() {
-    assert_roundtrip("val x = (42 : int)");
+    assert_roundtrip("val x = (42 : Int)");
 }
 
 #[test]
@@ -560,7 +558,7 @@ fn rt_if_nested() {
 
 #[test]
 fn rt_option_map() {
-    let src = "datatype 'a option = None | Some of 'a\nfun map_option f opt = case opt of\n    None => None\n  | Some x => Some (f x)";
+    let src = "datatype Option(a) = None | Some of a\nfun map_option f opt = case opt of\n    None => None\n  | Some x => Some (f x)";
     assert_roundtrip(src);
 }
 
@@ -583,6 +581,6 @@ fn rt_compose() {
 
 #[test]
 fn rt_multi_decl_program() {
-    let src = "datatype 'a option = None | Some of 'a\nfun id x = x\nval result = id (Some 42)";
+    let src = "datatype Option(a) = None | Some of a\nfun id x = x\nval result = id (Some 42)";
     assert_roundtrip(src);
 }

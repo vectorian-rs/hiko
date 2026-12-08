@@ -9,13 +9,13 @@ import Std.Int
 import Std.Stdio
 import Std.Testing
 
-datatype 'a stream =
+datatype Stream(a) =
     Done
-  | Next of 'a * (unit -> 'a stream)
+  | Next of a * (Unit -> Stream(a))
 
 fun range lo hi () = if lo > hi then Done else Next (lo, range (lo + 1) hi)
 
-fun fib_from (a : int) b () = Next (a, fib_from b (a + b))
+fun fib_from (a : Int) b () = Next (a, fib_from b (a + b))
 
 (* Take at most n items *)
 fun take n s = if n = 0 then [] else case s () of

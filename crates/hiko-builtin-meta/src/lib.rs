@@ -15,7 +15,7 @@ mod json_reader;
 pub use json_reader::BUILTINS as JSON_READER_BUILTINS;
 mod math;
 mod option;
-pub use option::{OPTION_ABI, OptionAbi};
+pub use option::{OPTION_ABI, OPTION_SOURCE_TYPE, OptionAbi};
 mod path;
 mod process;
 mod random;
@@ -133,7 +133,8 @@ impl BuiltinMeta {
 
 pub use internal::{
     INTERNAL_BUILTIN_PACKAGE, InternalBuiltinModule, PROCESS_RUNTIME_TYPES,
-    internal_builtin_module, is_internal_builtin_package, runtime_type_arities, runtime_type_owner,
+    internal_builtin_module, is_internal_builtin_package, runtime_source_type_name,
+    runtime_type_arities, runtime_type_owner,
 };
 pub use signatures::{
     BuiltinTypeSignature, PROCESS_AWAIT_RESULT_CONSTRUCTORS, PROCESS_AWAIT_RESULT_ERR_TAG,

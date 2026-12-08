@@ -119,12 +119,10 @@ impl Parser {
             .ok_or_else(|| self.err(&format!("expected {desc}")))
     }
 
-    /// Take an identifier/tyvar payload from the current token, intern it, and advance.
+    /// Take an identifier, intern it, and advance.
     fn take_symbol(&mut self) -> Symbol {
         let s = match &mut self.tokens[self.pos].kind {
-            TokenKind::Ident(s) | TokenKind::UpperIdent(s) | TokenKind::TyVar(s) => {
-                std::mem::take(s)
-            }
+            TokenKind::Ident(s) | TokenKind::UpperIdent(s) => std::mem::take(s),
             _ => String::new(),
         };
         self.advance();
@@ -182,10 +180,13 @@ impl Parser {
         }
     }
 
-    fn expect_exposed_import_name(&mut self) -> Result<(Symbol, Span), ParseError> {
-        if matches!(self.peek(), TokenKind::Ident(_) | TokenKind::UpperIdent(_)) {
+    fn parse_import_selector(&mut self) -> Result<ImportSelector, ParseError> {
+        if self.eat(&TokenKind::Type).is_some() {
+            let (name, span) = self.expect_type_name()?;
+            Ok(ImportSelector::Type(name, span))
+        } else if matches!(self.peek(), TokenKind::Ident(_) | TokenKind::UpperIdent(_)) {
             let span = self.span();
-            Ok((self.take_symbol(), span))
+            Ok(ImportSelector::Value(self.take_symbol(), span))
         } else {
             Err(self.err("expected exposed import name"))
         }
@@ -205,21 +206,48 @@ impl Parser {
         }
     }
 
-    fn expect_name(&mut self) -> Result<(Symbol, Span), ParseError> {
-        if matches!(self.peek(), TokenKind::Ident(_) | TokenKind::UpperIdent(_)) {
+    fn expect_type_name(&mut self) -> Result<(Symbol, Span), ParseError> {
+        if matches!(self.peek(), TokenKind::UpperIdent(_)) {
             let span = self.span();
             Ok((self.take_symbol(), span))
         } else {
-            Err(self.err("expected name"))
+            Err(self.err("expected an uppercase type name"))
         }
     }
 
-    fn expect_tyvar(&mut self) -> Result<Symbol, ParseError> {
-        if matches!(self.peek(), TokenKind::TyVar(_)) {
-            Ok(self.take_symbol())
-        } else {
-            Err(self.err("expected type variable"))
+    fn expect_tyvar(&mut self, binder: bool) -> Result<Symbol, ParseError> {
+        let TokenKind::Ident(name) = self.peek() else {
+            return Err(self.err("expected a lowercase type variable"));
+        };
+        if !name.as_bytes()[0].is_ascii_lowercase() {
+            return Err(self.err("expected a lowercase type variable"));
         }
+        if matches!(
+            name.as_str(),
+            "int"
+                | "float"
+                | "word"
+                | "bool"
+                | "string"
+                | "char"
+                | "unit"
+                | "bytes"
+                | "rng"
+                | "list"
+                | "pid"
+                | "option"
+                | "result"
+        ) {
+            let message = if binder {
+                format!("'{name}' is reserved in types; choose another parameter name")
+            } else {
+                let mut canonical = name.clone();
+                canonical[..1].make_ascii_uppercase();
+                format!("use {canonical} instead of {name}")
+            };
+            return Err(self.err(&message));
+        }
+        Ok(self.take_symbol())
     }
 
     fn err(&self, message: &str) -> ParseError {
@@ -555,8 +583,7 @@ impl Parser {
         let start = self.span();
         self.advance(); // consume `datatype`
 
-        let tyvars = self.parse_tyvar_params()?;
-        let (name, _) = self.expect_name()?;
+        let (name, tyvars, _) = self.parse_type_head()?;
         self.expect(&TokenKind::Eq, "=")?;
 
         self.eat(&TokenKind::Bar); // optional leading |
@@ -599,8 +626,7 @@ impl Parser {
     fn parse_type_alias_decl(&mut self) -> Result<Decl, ParseError> {
         let start = self.span();
         self.advance(); // consume `type`
-        let tyvars = self.parse_tyvar_params()?;
-        let (name, _) = self.expect_name()?;
+        let (name, tyvars, _) = self.parse_type_head()?;
         self.expect(&TokenKind::Eq, "=")?;
         let ty = self.parse_type_expr()?;
         let span = start.merge(ty.span);
@@ -666,12 +692,9 @@ impl Parser {
             if matches!(self.peek(), TokenKind::RParen) {
                 return Err(self.err("import exposure list cannot be empty"));
             }
-            let (first, _) = self.expect_exposed_import_name()?;
-            names.push(first);
-            while matches!(self.peek(), TokenKind::Comma) {
-                self.advance(); // consume `,`
-                let (n, _) = self.expect_exposed_import_name()?;
-                names.push(n);
+            names.push(self.parse_import_selector()?);
+            while self.eat(&TokenKind::Comma).is_some() {
+                names.push(self.parse_import_selector()?);
             }
             end = self.expect(&TokenKind::RParen, ")")?;
             return Ok(Decl {
@@ -712,8 +735,7 @@ impl Parser {
         match self.peek() {
             TokenKind::Type => {
                 self.advance();
-                let tyvars = self.parse_tyvar_params()?;
-                let (name, end) = self.expect_name()?;
+                let (name, tyvars, end) = self.parse_type_head()?;
                 Ok(SignatureSpec::Type {
                     tyvars,
                     name,
@@ -780,19 +802,26 @@ impl Parser {
         })
     }
 
-    fn parse_tyvar_params(&mut self) -> Result<Vec<Symbol>, ParseError> {
-        if matches!(self.peek(), TokenKind::TyVar(_)) {
-            return Ok(vec![self.take_symbol()]);
-        }
+    fn parse_type_head(&mut self) -> Result<(Symbol, Vec<Symbol>, Span), ParseError> {
+        let (name, start) = self.expect_type_name()?;
         if self.eat(&TokenKind::LParen).is_none() {
-            return Ok(vec![]);
+            return Ok((name, Vec::new(), start));
         }
-        let mut vars = vec![self.expect_tyvar()?];
+        let mut vars = vec![self.expect_tyvar(true)?];
+        let mut seen = HashSet::from([vars[0]]);
         while self.eat(&TokenKind::Comma).is_some() {
-            vars.push(self.expect_tyvar()?);
+            let span = self.span();
+            let var = self.expect_tyvar(true)?;
+            if !seen.insert(var) {
+                return Err(ParseError {
+                    message: format!("duplicate type parameter '{}'", self.interner.resolve(var)),
+                    span,
+                });
+            }
+            vars.push(var);
         }
-        self.expect(&TokenKind::RParen, ")")?;
-        Ok(vars)
+        let end = self.expect(&TokenKind::RParen, ")")?;
+        Ok((name, vars, start.merge(end)))
     }
 
     // ── Expressions (lowest to highest precedence) ───────────────────
@@ -1124,7 +1153,7 @@ impl Parser {
     /// `(expr : string)`, spanned like `expr`.
     fn as_string(&mut self, expr: Expr) -> Expr {
         let string = TypeExpr {
-            kind: TypeExprKind::Named(self.interner.intern("string")),
+            kind: TypeExprKind::Named(self.interner.intern("String")),
             span: expr.span,
         };
         Expr {
@@ -1742,11 +1771,11 @@ impl Parser {
     }
 
     fn parse_tuple_type(&mut self) -> Result<TypeExpr, ParseError> {
-        let first = self.parse_app_type()?;
+        let first = self.parse_atom_type()?;
         if matches!(self.peek(), TokenKind::Star) {
             let mut elems = vec![first];
             while self.eat(&TokenKind::Star).is_some() {
-                elems.push(self.parse_app_type()?);
+                elems.push(self.parse_atom_type()?);
             }
             let span = elems[0].span.merge(elems.last().unwrap().span);
             Ok(TypeExpr {
@@ -1758,95 +1787,58 @@ impl Parser {
         }
     }
 
-    fn parse_app_type(&mut self) -> Result<TypeExpr, ParseError> {
-        let mut chain = self.begin_chain(true);
-        let mut ty = self.parse_atom_type()?;
-        self.end_operand(&mut chain);
-        while matches!(self.peek(), TokenKind::Ident(_) | TokenKind::UpperIdent(_))
-            || self.can_start_qualified_path()
-        {
-            self.chain_link(&mut chain)?;
-            let (name, end) = if self.can_start_qualified_path() {
-                let (name, _, span) = self.parse_qualified_symbol()?;
-                (name, span)
-            } else {
-                let end = self.span();
-                let name = self.take_symbol();
-                (name, end)
-            };
-            let (args, base_span) = match ty.kind {
-                TypeExprKind::Tuple(elems) => (elems, ty.span),
-                _ => {
-                    let span = ty.span;
-                    (vec![ty], span)
-                }
-            };
-            let span = base_span.merge(end);
-            ty = TypeExpr {
-                kind: TypeExprKind::App(name, args),
-                span,
-            };
+    fn parse_type_args(&mut self) -> Result<Vec<TypeExpr>, ParseError> {
+        let mut args = vec![self.parse_type_expr()?];
+        while self.eat(&TokenKind::Comma).is_some() {
+            args.push(self.parse_type_expr()?);
         }
-        self.end_chain(chain)?;
-        // A bare `Tuple` here is a `(t1, t2, ...)` argument list that was never
-        // applied to a type constructor; `t1 * t2` tuples are built above us.
-        if matches!(ty.kind, TypeExprKind::Tuple(_)) {
-            return Err(ParseError {
-                message: "expected type constructor after type argument list".into(),
-                span: ty.span,
-            });
-        }
-        Ok(ty)
+        Ok(args)
     }
 
     fn parse_atom_type(&mut self) -> Result<TypeExpr, ParseError> {
         let start = self.span();
         match self.peek() {
-            TokenKind::TyVar(_) => {
-                let name = self.take_symbol();
+            TokenKind::Ident(_) => {
+                let name = self.expect_tyvar(false)?;
                 Ok(TypeExpr {
                     kind: TypeExprKind::Var(name),
                     span: start,
                 })
             }
-            _ if self.can_start_qualified_path() => {
-                let (name, _, span) = self.parse_qualified_symbol()?;
+            TokenKind::UpperIdent(_) => {
+                let (first, mut end) = self.expect_type_name()?;
+                let name = if self.at(&TokenKind::Dot) {
+                    let mut path = self.interner.resolve(first).to_owned();
+                    while self.eat(&TokenKind::Dot).is_some() {
+                        let (part, span) = self.expect_type_name()?;
+                        path.push('.');
+                        path.push_str(self.interner.resolve(part));
+                        end = span;
+                    }
+                    self.interner.intern(&path)
+                } else {
+                    first
+                };
+                let kind = if self.eat(&TokenKind::LParen).is_some() {
+                    let args = self.parse_type_args()?;
+                    end = self.expect(&TokenKind::RParen, ")")?;
+                    TypeExprKind::App(name, args)
+                } else {
+                    TypeExprKind::Named(name)
+                };
                 Ok(TypeExpr {
-                    kind: TypeExprKind::Named(name),
-                    span,
-                })
-            }
-            TokenKind::Ident(_) | TokenKind::UpperIdent(_) => {
-                let name = self.take_symbol();
-                Ok(TypeExpr {
-                    kind: TypeExprKind::Named(name),
-                    span: start,
+                    kind,
+                    span: start.merge(end),
                 })
             }
             TokenKind::LParen => {
                 self.advance();
-                let first = self.parse_type_expr()?;
-                if self.eat(&TokenKind::Comma).is_some() {
-                    // Multi-arg: (ty1, ty2, ...) stored as Tuple, converted to App in parse_app_type
-                    let mut elems = vec![first];
-                    elems.push(self.parse_type_expr()?);
-                    while self.eat(&TokenKind::Comma).is_some() {
-                        elems.push(self.parse_type_expr()?);
-                    }
-                    let end = self.expect(&TokenKind::RParen, ")")?;
-                    let span = start.merge(end);
-                    Ok(TypeExpr {
-                        kind: TypeExprKind::Tuple(elems),
-                        span,
-                    })
-                } else {
-                    let end = self.expect(&TokenKind::RParen, ")")?;
-                    let span = start.merge(end);
-                    Ok(TypeExpr {
-                        kind: TypeExprKind::Paren(Box::new(first)),
-                        span,
-                    })
-                }
+                let inner = self.parse_type_expr()?;
+                let end = self.expect(&TokenKind::RParen, ")")?;
+                Ok(TypeExpr {
+                    kind: TypeExprKind::Paren(Box::new(inner)),
+                    span: start.merge(end),
+                })
             }
             TokenKind::LBrace => {
                 let (fields, span) =
@@ -2107,7 +2099,7 @@ mod tests {
     #[test]
     fn let_projections_are_postfix_operands() {
         let program = parse(
-            "effect E of int\n\
+            "effect E of Int\n\
              val a = perform E let val r = {x = 1} in r end.x\n\
              val b = f not let val r = {x = true} in r end.x\n\
              val c = resume let val r = {k = cont} in r end.k let val r = {x = 1} in r end.x",
@@ -2129,7 +2121,7 @@ mod tests {
         for input in [
             "val x = {name = 1, name = 2}",
             "fun f {name = _, name = _} = 1",
-            "type T = {name : int, name : int}",
+            "type T = {name : Int, name : Int}",
         ] {
             let error = Parser::new(Lexer::new(input, 0).tokenize().unwrap())
                 .parse_program()
@@ -2155,7 +2147,7 @@ mod tests {
         for (prefix, separator, value, suffix) in [
             ("val r = ", " = ", "0", ""),
             ("fun f ", " = ", "_", " = 0"),
-            ("type T = ", " : ", "int", ""),
+            ("type T = ", " : ", "Int", ""),
         ] {
             let input = |n: usize| {
                 let fields = (0..n)
@@ -2297,9 +2289,9 @@ mod tests {
 
     #[test]
     fn test_datatype_simple() {
-        let prog = parse("datatype shape = Circle of float | Rect of float * float");
+        let prog = parse("datatype Shape = Circle of Float | Rect of Float * Float");
         if let DeclKind::Datatype(dt) = &prog.decls[0].kind {
-            assert_eq!(prog.interner.resolve(dt.name), "shape");
+            assert_eq!(prog.interner.resolve(dt.name), "Shape");
             assert_eq!(dt.tyvars.len(), 0);
             assert_eq!(dt.constructors.len(), 2);
         } else {
@@ -2309,14 +2301,14 @@ mod tests {
 
     #[test]
     fn test_datatype_parameterized() {
-        let prog = parse("datatype 'a option = None | Some of 'a");
+        let prog = parse("datatype Option(a) = None | Some of a");
         if let DeclKind::Datatype(dt) = &prog.decls[0].kind {
             let tyvars: Vec<&str> = dt
                 .tyvars
                 .iter()
                 .map(|s| prog.interner.resolve(*s))
                 .collect();
-            assert_eq!(tyvars, vec!["'a"]);
+            assert_eq!(tyvars, vec!["a"]);
             assert_eq!(dt.constructors.len(), 2);
         } else {
             panic!("expected datatype");
@@ -2325,14 +2317,14 @@ mod tests {
 
     #[test]
     fn test_datatype_multi_param() {
-        let prog = parse("datatype ('a, 'b) either = Left of 'a | Right of 'b");
+        let prog = parse("datatype Either(a, b) = Left of a | Right of b");
         if let DeclKind::Datatype(dt) = &prog.decls[0].kind {
             let tyvars: Vec<&str> = dt
                 .tyvars
                 .iter()
                 .map(|s| prog.interner.resolve(*s))
                 .collect();
-            assert_eq!(tyvars, vec!["'a", "'b"]);
+            assert_eq!(tyvars, vec!["a", "b"]);
         } else {
             panic!("expected datatype");
         }
@@ -2340,7 +2332,7 @@ mod tests {
 
     #[test]
     fn test_type_alias() {
-        let prog = parse("type point = float * float");
+        let prog = parse("type Point = Float * Float");
         assert!(matches!(&prog.decls[0].kind, DeclKind::TypeAlias(_)));
     }
 
@@ -2371,15 +2363,64 @@ mod tests {
 
     #[test]
     fn test_import_decl_with_exposed_names() {
-        let prog = parse("import Std.Result (Ok, Err, map)");
+        let prog = parse("import Std.Result (type Result, Ok, map)");
         match &prog.decls[0].kind {
             DeclKind::ImportWithNames(name, names) => {
                 assert_eq!(prog.interner.resolve(*name), "Std.Result");
-                let names: Vec<&str> = names.iter().map(|s| prog.interner.resolve(*s)).collect();
-                assert_eq!(names, vec!["Ok", "Err", "map"]);
+                let [
+                    ImportSelector::Type(ty, span),
+                    ImportSelector::Value(ok, _),
+                    ImportSelector::Value(map, _),
+                ] = names[..]
+                else {
+                    panic!("expected a type, constructor and value selector");
+                };
+                assert_eq!(prog.interner.resolve(ty), "Result");
+                assert_eq!(prog.interner.resolve(ok), "Ok");
+                assert_eq!(prog.interner.resolve(map), "map");
+                assert_eq!(span, Span::new(0, 24, 30));
             }
             other => panic!("expected import-with-names, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn canonical_type_syntax_rejects_malformed_forms() {
+        for (src, token, message) in [
+            (
+                "type Box() = Int",
+                ")",
+                "expected a lowercase type variable",
+            ),
+            ("type Box(a, a) = Int", "a", "duplicate type parameter 'a'"),
+            (
+                "type Box(result) = Int",
+                "result",
+                "choose another parameter name",
+            ),
+            ("type Box = word", "word", "use Word instead of word"),
+            ("type Box = List()", ")", "expected type"),
+            ("type Box = a(Int)", "(", "expected declaration"),
+            ("type Box = Int list", "list", "expected declaration"),
+            ("type Box = M.box", "box", "expected an uppercase type name"),
+            (
+                "import Std.Option (type option)",
+                "option",
+                "expected an uppercase type name",
+            ),
+            ("import Std.Option (type Option.Option)", ".", "expected )"),
+        ] {
+            let tokens = Lexer::new(src, 7).tokenize().unwrap();
+            let err = Parser::new(tokens).parse_program().unwrap_err();
+            assert!(err.message.contains(message), "{src}: {err:?}");
+            assert_eq!(err.span.file_id, 7);
+            assert_eq!(
+                &src[err.span.start as usize..err.span.end as usize],
+                token,
+                "{src}"
+            );
+        }
+        parse("val string = 42\nval r : {int : Int} = {int = string}");
     }
 
     #[test]
@@ -2464,7 +2505,7 @@ mod tests {
 
     #[test]
     fn test_signature_decl() {
-        let prog = parse("signature LIST = sig val fold : int -> int end");
+        let prog = parse("signature LIST = sig val fold : Int -> Int end");
         if let DeclKind::Signature(sig) = &prog.decls[0].kind {
             assert_eq!(prog.interner.resolve(sig.name), "LIST");
             assert_eq!(sig.specs.len(), 1);
@@ -2475,14 +2516,14 @@ mod tests {
 
     #[test]
     fn test_signature_decl_with_type_spec() {
-        let prog = parse("signature BOX = sig type 'a t val empty : 'a t end");
+        let prog = parse("signature BOX = sig type T(a) val empty : T(a) end");
         if let DeclKind::Signature(sig) = &prog.decls[0].kind {
             assert_eq!(prog.interner.resolve(sig.name), "BOX");
             assert_eq!(sig.specs.len(), 2);
             match &sig.specs[0] {
                 SignatureSpec::Type { tyvars, name, .. } => {
                     assert_eq!(tyvars.len(), 1);
-                    assert_eq!(prog.interner.resolve(*name), "t");
+                    assert_eq!(prog.interner.resolve(*name), "T");
                 }
                 _ => panic!("expected type spec"),
             }
@@ -2580,13 +2621,13 @@ mod tests {
 
     #[test]
     fn test_qualified_type_expr() {
-        let prog = parse("val x = (y : Queue.t)");
+        let prog = parse("val x = (y : Queue.T)");
         if let DeclKind::Val(_, expr) = &prog.decls[0].kind {
             match &expr.kind {
                 ExprKind::Paren(inner) => match &inner.kind {
                     ExprKind::Ann(_, ty) => match &ty.kind {
                         TypeExprKind::Named(sym) => {
-                            assert_eq!(prog.interner.resolve(*sym), "Queue.t");
+                            assert_eq!(prog.interner.resolve(*sym), "Queue.T");
                         }
                         _ => panic!("expected qualified named type"),
                     },
@@ -2693,13 +2734,13 @@ mod tests {
 
     #[test]
     fn test_type_annotation() {
-        let prog = parse("val x = (42 : int)");
+        let prog = parse("val x = (42 : Int)");
         assert!(matches!(&prog.decls[0].kind, DeclKind::Val(_, _)));
     }
 
     #[test]
     fn test_arrow_type() {
-        let prog = parse("type f = int -> bool");
+        let prog = parse("type F = Int -> Bool");
         if let DeclKind::TypeAlias(ref ta) = prog.decls[0].kind {
             assert!(matches!(&ta.ty.kind, TypeExprKind::Arrow(_, _)));
         }
@@ -2707,10 +2748,10 @@ mod tests {
 
     #[test]
     fn test_type_app() {
-        let prog = parse("type xs = int list");
+        let prog = parse("type Xs = List(Int)");
         if let DeclKind::TypeAlias(ref ta) = prog.decls[0].kind {
             if let TypeExprKind::App(sym, _) = &ta.ty.kind {
-                assert_eq!(prog.interner.resolve(*sym), "list");
+                assert_eq!(prog.interner.resolve(*sym), "List");
             } else {
                 panic!("expected App");
             }
@@ -2720,14 +2761,11 @@ mod tests {
     #[test]
     fn test_type_arg_list_requires_constructor() {
         assert_eq!(
-            parse_err("val x : (int, string) = (1, \"a\")"),
-            "expected type constructor after type argument list"
+            parse_err("val x : (Int, String) = (1, \"a\")"),
+            "expected )"
         );
-        assert_eq!(
-            parse_err("type t = (int, string) -> int"),
-            "expected type constructor after type argument list"
-        );
-        let prog = parse("type t = (int, string) either * (int * string)");
+        assert_eq!(parse_err("type T = (Int, String) -> Int"), "expected )");
+        let prog = parse("type T = Either(Int, String) * (Int * String)");
         let DeclKind::TypeAlias(ref ta) = prog.decls[0].kind else {
             panic!("expected type alias");
         };
@@ -2870,14 +2908,14 @@ mod tests {
     #[test]
     fn test_open_ended_forms_are_not_applied() {
         for src in [
-            "val f = fn x => x : int (2)",
-            "val f = if a then b else c : int 2",
-            "val f = case a of _ => b : int [1]",
-            "val f = handle a with return x => x : int ~1",
-            "val f = fn x => x : int + 1",
+            "val f = fn x => x : Int [2]",
+            "val f = if a then b else c : Int 2",
+            "val f = case a of _ => b : Int [1]",
+            "val f = handle a with return x => x : Int ~1",
+            "val f = fn x => x : Int + 1",
             "val f = if a then b else c < d < e",
-            "val f = 1 + fn x => x : int - 2",
-            "val f = g ~if a then b else c : int 1",
+            "val f = 1 + fn x => x : Int - 2",
+            "val f = g ~if a then b else c : Int 1",
         ] {
             assert_eq!(
                 parse_err(src),
@@ -2885,7 +2923,7 @@ mod tests {
                 "{src}"
             );
         }
-        parse("val f = (fn x => x : int) (2)");
+        parse("val f = (fn x => x : Int) (2)");
         parse("val f = let in g end 2");
     }
 
@@ -2904,7 +2942,7 @@ mod tests {
     fn test_complex_program() {
         // A realistic multi-declaration program
         let src = r#"
-            datatype 'a option = None | Some of 'a
+            datatype Option(a) = None | Some of a
 
             fun map_option f opt =
               case opt of
@@ -3069,10 +3107,10 @@ mod tests {
             }),
             ("type application", |m, k| {
                 format!(
-                    "type t = {}int{}{}",
+                    "type T = {}{}Int{}",
+                    "List(".repeat(m),
                     "(".repeat(k),
-                    ")".repeat(k),
-                    " list".repeat(m)
+                    ")".repeat(m + k)
                 )
             }),
         ];
@@ -3131,7 +3169,7 @@ mod tests {
         for (src, expected) in [
             (r#"val s = $"""#, r#""""#),
             (r#"val s = $"abc""#, r#""abc""#),
-            (r#"val s = $"{x}""#, "((x : string) : string)"),
+            (r#"val s = $"{x}""#, "((x : String) : String)"),
             (r#"val s = $"a{x}""#, r#"["a" x]"#),
             (r#"val s = $"{x}{x}""#, "[x x]"),
             (r#"val s = $"{x}{y}{z}""#, "[x [y z]]"),
@@ -3181,8 +3219,8 @@ mod tests {
                 format!("val {}y = 1", "x as ".repeat(n)),
                 format!("val ({}[]) = 1", "x :: ".repeat(n)),
                 format!("val [{}y] = 1", "x, ".repeat(n)),
-                format!("type t = int{}", " -> int".repeat(n)),
-                format!("type t = int{}", " list".repeat(n)),
+                format!("type T = Int{}", " -> Int".repeat(n)),
+                format!("type T = {}Int{}", "List(".repeat(n), ")".repeat(n)),
                 // Each chain is under the limit, but nesting them is not;
                 // this must fail without building (and dropping) a tree
                 // tens of thousands of levels deep.

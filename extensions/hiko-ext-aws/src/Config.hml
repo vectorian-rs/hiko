@@ -19,7 +19,7 @@
  *)
 structure Config = struct
   (*! An AWS configuration. *)
-  type config = aws_config
+  type Config = AwsConfig
 
   (*! Credentials from the named SSO profile's cached token, and the
    * profile's region. A profile that is not a direct SSO profile is an

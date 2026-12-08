@@ -3,7 +3,7 @@
 import Std.Int
 import Std.Stdio
 
-datatype tree = Leaf | Node of tree * tree
+datatype Tree = Leaf | Node of Tree * Tree
 
 fun make d = if d = 0 then Node (Leaf, Leaf) else Node (make (d - 1), make (d - 1))
 

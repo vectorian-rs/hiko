@@ -3,6 +3,6 @@ version = "0.1.0"
 dependencies = ["Aws", "Std"]
 
 [modules]
-Health = "blake3:b170a67c852fee1e5358338e502ca016708b9532f9fd5dbe47e3472b65bdc1c4"
+Health = "blake3:8b44795602ae6ba7a96cb94bb4f363648fb2d20d1f89d15621c6cfebf393c8ae"
 Report = "blake3:74f7f2723cd8c4076cf1ec793992e49df07c43f7019b9e8371d148c481d3a46d"
 CloudWatchAlarms = "blake3:a2960fc340ec8d16210fca2d5e6d3d805018f3bb8e65a08dbaf666efdb594dcd"

@@ -2,7 +2,7 @@
 Closed records and postfix projection
 ==================
 
-type BucketInfo = {name : string, region : string}
+type BucketInfo = {name : String, region : String}
 val {region = r, name = n} = {region = "west", (* field *) name = "events"}
 val x = f S3 . default_bucket . name
 val y = (get_bucket x).name
@@ -13,29 +13,22 @@ val empty : {} = {}
 
 (source_file
   (type_alias_declaration
-    (name
-      (upper_identifier))
+    (upper_identifier)
     (arrow_type
       (tuple_type
-        (type_application
-          (type_argument
-            (record_type
-              (type_field
-                (record_label)
-                (arrow_type
-                  (tuple_type
-                    (type_application
-                      (type_argument
-                        (name
-                          (identifier)))))))
-              (type_field
-                (record_label)
-                (arrow_type
-                  (tuple_type
-                    (type_application
-                      (type_argument
-                        (name
-                          (identifier)))))))))))))
+        (record_type
+          (type_field
+            (record_label)
+            (arrow_type
+              (tuple_type
+                (type_name
+                  (upper_identifier)))))
+          (type_field
+            (record_label)
+            (arrow_type
+              (tuple_type
+                (type_name
+                  (upper_identifier)))))))))
   (value_declaration
     (annotated_pattern
       (as_pattern
@@ -197,9 +190,7 @@ val empty : {} = {}
               (identifier)))))
       (arrow_type
         (tuple_type
-          (type_application
-            (type_argument
-              (record_type))))))
+          (record_type))))
     (annotated_expression
       (pipe_expression
         (orelse_expression

@@ -74,7 +74,7 @@ fn bench_pattern_matching(c: &mut Criterion) {
     let mut group = c.benchmark_group("pattern_matching");
     for n in [100, 500, 1000] {
         let src = format!(
-            "datatype 'a option = None | Some of 'a\n\
+            "datatype Option(a) = None | Some of a\n\
              fun map_option f opt = case opt of\n\
                  None => None\n\
                | Some x => Some (f x)\n\
@@ -108,7 +108,7 @@ fn bench_effect_early_exit(c: &mut Criterion) {
     for (name, base_case) in [("abort_x1000", "perform Fail 1"), ("return_x1000", "1")] {
         for depth in [10, 1000] {
             let src = format!(
-                "effect Fail of int\n\
+                "effect Fail of Int\n\
                  fun dive n = if n = 0 then {base_case} else 1 + dive (n - 1)\n\
                  fun attempt d = handle dive d with return x => x | Fail v _ => v\n\
                  fun loop i acc = if i = 0 then acc else loop (i - 1) (acc + attempt {depth})\n\

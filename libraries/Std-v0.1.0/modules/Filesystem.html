@@ -63,19 +63,19 @@
     <section class="panel">
       <h2>Public surface</h2>
       <ul class="siglist">
-        <li><code>read_text : string -> string</code> inside <code>run</code></li>
-        <li><code>read_bytes : string -> bytes</code> inside <code>run</code></li>
-        <li><code>write_text : string -> string -> unit</code> inside <code>run</code></li>
-        <li><code>exists : string -> bool</code> inside <code>run</code></li>
-        <li><code>list_entries : string -> string list</code> inside <code>run</code></li>
-        <li><code>remove : string -> unit</code> inside <code>run</code></li>
-        <li><code>create_directory : string -> unit</code> inside <code>run</code></li>
-        <li><code>is_directory : string -> bool</code> inside <code>run</code></li>
-        <li><code>is_regular_file : string -> bool</code> inside <code>run</code></li>
-        <li><code>glob_matches : string -> string list</code> inside <code>run</code></li>
-        <li><code>walk : string -> string list</code> inside <code>run</code></li>
-        <li><code>join : string * string -> string</code> pure</li>
-        <li><code>run : (unit -> 'a) -> 'a</code></li>
+        <li><code>read_text : String -&gt; String</code> inside <code>run</code></li>
+        <li><code>read_bytes : String -&gt; Bytes</code> inside <code>run</code></li>
+        <li><code>write_text : String -&gt; String -&gt; Unit</code> inside <code>run</code></li>
+        <li><code>exists : String -&gt; Bool</code> inside <code>run</code></li>
+        <li><code>list_entries : String -&gt; List(String)</code> inside <code>run</code></li>
+        <li><code>remove : String -&gt; Unit</code> inside <code>run</code></li>
+        <li><code>create_directory : String -&gt; Unit</code> inside <code>run</code></li>
+        <li><code>is_directory : String -&gt; Bool</code> inside <code>run</code></li>
+        <li><code>is_regular_file : String -&gt; Bool</code> inside <code>run</code></li>
+        <li><code>glob_matches : String -&gt; List(String)</code> inside <code>run</code></li>
+        <li><code>walk : String -&gt; List(String)</code> inside <code>run</code></li>
+        <li><code>join : String * String -&gt; String</code> pure</li>
+        <li><code>run : (Unit -&gt; a) -&gt; a</code></li>
       </ul>
     </section>
 
