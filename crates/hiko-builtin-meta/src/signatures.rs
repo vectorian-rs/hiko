@@ -79,7 +79,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "floor" | "ceil" => "float -> int",
 
         // Filesystem and path
-        "read_file" => "string -> string",
+        "read_file" => "string -> (string, Filesystem.error) Result.result",
         "read_file_bytes" => "string -> bytes",
         "write_file" => "string * string -> unit",
         "file_exists" | "is_dir" | "is_file" => "string -> bool",

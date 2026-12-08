@@ -86,29 +86,27 @@ fn cap_read_limited(
     ))
 }
 
-fn cap_read_to_string_limited(
-    builtin: &str,
-    path: &str,
-    heap: &Heap,
-    max_bytes: crate::io_limits::ReadLimit,
-) -> Result<(String, u64), String> {
-    let (bytes, io_bytes) = cap_read_limited(builtin, path, heap, max_bytes)?;
-    let text = String::from_utf8(bytes).map_err(|e| format!("{builtin}: {e}"))?;
-    Ok((text, io_bytes))
-}
-
+/// `string -> (string, Filesystem.error) Result.result`. The same read as
+/// the async path; the bytes read are charged before the outcome, so an
+/// exhausted budget stops the script even when the text is invalid.
 pub(super) fn read_file(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let path = string_arg(args, heap, "read_file")?;
     let max_bytes = heap.file_read_limit();
-    let (contents, io_bytes) = if heap.has_cap_fs_policy() {
-        cap_read_to_string_limited("read_file", &path, heap, max_bytes)?
+    let (text, io_bytes) = if heap.has_cap_fs_policy() {
+        let candidates = heap
+            .cap_candidates_for("read_file", &path)
+            .map_err(|e| format!("read_file: {e}"))?;
+        crate::io_backend::read_text_in(&candidates, max_bytes)?
     } else {
-        let file = std::fs::File::open(&*path).map_err(|e| format!("read_file: {e}"))?;
-        crate::io_backend::read_to_string_limited(file, max_bytes, "read_file")?
+        crate::io_backend::read_text_file(&path, max_bytes)?
     };
     heap.charge_io_bytes(io_bytes)
         .map_err(|e| format!("read_file: {e}"))?;
-    heap_alloc(heap, HeapObject::String(contents.into()))
+    let text = match text {
+        Ok(text) => Ok(heap_alloc(heap, HeapObject::String(text.into()))?),
+        Err(error) => Err(error),
+    };
+    crate::outcome::alloc(heap, text)
 }
 
 pub(super) fn read_file_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, String> {

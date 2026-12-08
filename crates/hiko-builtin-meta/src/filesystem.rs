@@ -68,3 +68,17 @@ pub const BUILTINS: &[BuiltinMeta] = &[
         "Std.Filesystem.walk",
     ),
 ];
+
+crate::native_error! {
+    /// `Std.Filesystem.error`: the failures a caller can handle. Anything else
+    /// stops the script.
+    pub enum FilesystemError for "Std.Filesystem" Filesystem.error {
+        /// The path does not exist.
+        NotFound,
+        /// The operating system refused access, with no sandbox policy.
+        PermissionDenied,
+        /// The file is not valid UTF-8; the payload is the byte offset of the
+        /// first invalid sequence.
+        InvalidUtf8(i64),
+    }
+}

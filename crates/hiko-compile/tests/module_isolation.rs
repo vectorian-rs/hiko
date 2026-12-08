@@ -310,8 +310,69 @@ fn canonical_option_requires_the_exact_validated_representation_without_raw_priv
             .expect_err("invalid canonical Option layout accepted");
         assert!(error.contains("Std.Option"), "{error}");
     }
+    // The exact layout keeps its protected identity: a lookalike declared by
+    // the importer is a different type.
+    const OPTION: &str =
+        "structure Option = struct datatype 'a option = None | Some of 'a val none = None end";
+    compile(
+        "import Std.Option\nval x : int Option.option = Option.none",
+        &[("Std.Option", OPTION, &[])],
+    )
+    .unwrap();
+    let error = compile(
+        "import Std.Option\ndatatype 'a option = None | Some of 'a\nval x : int option = Option.none",
+        &[("Std.Option", OPTION, &[])],
+    )
+    .expect_err("lookalike option accepted as the protected one");
+    assert!(error.contains("type mismatch"), "{error}");
     let source = "structure Option = struct datatype 'a option = None | Some of 'a val stolen = panic \"bypass\" end";
     assert!(compile("import Std.Option", &[("Std.Option", source, &[])]).is_err());
+}
+
+#[test]
+fn native_error_layouts_reject_drift_and_lookalikes() {
+    const EXACT: &str = "structure Filesystem = struct datatype error = NotFound | PermissionDenied | InvalidUtf8 of int val missing = NotFound end";
+    compile("import Std.Filesystem", &[("Std.Filesystem", EXACT, &[])]).unwrap();
+    // Each drift from the Rust layout is a compile error in the Std module.
+    for source in [
+        "structure Filesystem = struct datatype error = PermissionDenied | NotFound | InvalidUtf8 of int end",
+        "structure Filesystem = struct datatype error = NotFound | PermissionDenied | InvalidUtf8 of string end",
+        "structure Filesystem = struct datatype error = NotFound | PermissionDenied | InvalidUtf8 end",
+        "structure Filesystem = struct datatype error = NotFound | PermissionDenied end",
+        "structure Filesystem = struct datatype error = NotFound | Denied | InvalidUtf8 of int end",
+        "structure Filesystem = struct datatype 'a error = NotFound | PermissionDenied | InvalidUtf8 of int end",
+        "structure Filesystem = struct val missing = 0 end",
+    ] {
+        let error = compile("import Std.Filesystem", &[("Std.Filesystem", source, &[])])
+            .expect_err("drifted native layout accepted");
+        assert!(error.contains("Std.Filesystem"), "{error}");
+    }
+    for source in [
+        "structure Result = struct datatype ('a, 'e) result = Err of 'e | Ok of 'a end",
+        "structure Result = struct datatype ('a, 'e) result = Ok of 'e | Err of 'a end",
+        "structure Result = struct datatype 'a result = Ok of 'a | Err of string end",
+    ] {
+        let error = compile("import Std.Result", &[("Std.Result", source, &[])])
+            .expect_err("drifted Result layout accepted");
+        assert!(error.contains("Std.Result"), "{error}");
+    }
+    // A same-spelled datatype elsewhere keeps its own identity: it is not
+    // checked, and it cannot stand in for the native one.
+    compile(
+        "import Acme.Filesystem",
+        &[(
+            "Acme.Filesystem",
+            "structure Filesystem = struct datatype error = Whatever end",
+            &[],
+        )],
+    )
+    .unwrap();
+    let error = compile(
+        "import Std.Filesystem\ndatatype error = NotFound | PermissionDenied | InvalidUtf8 of int\nval e : error = Filesystem.missing",
+        &[("Std.Filesystem", EXACT, &[])],
+    )
+    .expect_err("lookalike datatype accepted as the native error");
+    assert!(error.contains("type mismatch"), "{error}");
 }
 
 #[test]

@@ -2,6 +2,14 @@ import __Builtin.Filesystem
 import __Builtin.Path
 
 structure Filesystem = struct
+  (* A file operation failure the caller can handle. Every other failure,
+     such as a sandbox denial, a read limit or an exhausted budget, stops
+     the script. *)
+  datatype error =
+      NotFound
+    | PermissionDenied
+    | InvalidUtf8 of int
+
   effect ReadText of string
 
   effect ReadBytes of string
@@ -24,6 +32,10 @@ structure Filesystem = struct
 
   effect Walk of string
 
+  (* Read a UTF-8 text file. Err NotFound: no such file. Err PermissionDenied:
+     the operating system refused, with no sandbox policy in force.
+     Err (InvalidUtf8 offset): the byte offset of the first invalid sequence;
+     the bytes read still count against the I/O budget. *)
   fun read_text path = perform ReadText path
 
   fun read_bytes path = perform ReadBytes path

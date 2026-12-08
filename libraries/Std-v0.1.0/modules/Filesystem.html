@@ -63,7 +63,8 @@
     <section class="panel">
       <h2>Public surface</h2>
       <ul class="siglist">
-        <li><code>read_text : string -> string</code> inside <code>run</code></li>
+        <li><code>read_text : string -> (string, error) Result.result</code> inside <code>run</code></li>
+        <li><code>datatype error = NotFound | PermissionDenied | InvalidUtf8 of int</code>: a failure the caller can handle; any other failure stops the script</li>
         <li><code>read_bytes : string -> bytes</code> inside <code>run</code></li>
         <li><code>write_text : string -> string -> unit</code> inside <code>run</code></li>
         <li><code>exists : string -> bool</code> inside <code>run</code></li>
@@ -82,19 +83,21 @@
     <section class="panel">
       <h2>Read/write example</h2>
       <pre class="code-block"><code><span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Filesystem</span>
+<span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Result</span>
 
 <span class="tok-keyword">val</span> <span class="tok-variable">summary</span> =
   <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">run</span> (<span class="tok-keyword">fn</span> () =&gt;
-    <span class="tok-keyword">let</span>
-      <span class="tok-keyword">val</span> <span class="tok-variable">exists_before</span> = <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">exists</span> <span class="tok-string">&quot;sample.txt&quot;</span>
-      <span class="tok-keyword">val</span> <span class="tok-variable">text</span> = <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">read_text</span> <span class="tok-string">&quot;sample.txt&quot;</span>
-      <span class="tok-keyword">val</span> <span class="tok-variable">bytes</span> = <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">read_bytes</span> <span class="tok-string">&quot;sample.txt&quot;</span>
-      <span class="tok-keyword">val</span> <span class="tok-variable">digest</span> = <span class="tok-variable">blake3</span> <span class="tok-variable">bytes</span>
-      <span class="tok-keyword">val</span> _ = <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">write_text</span> <span class="tok-string">&quot;copy.txt&quot;</span> <span class="tok-variable">text</span>
-      <span class="tok-keyword">val</span> <span class="tok-variable">exists_after</span> = <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">exists</span> <span class="tok-string">&quot;copy.txt&quot;</span>
-    <span class="tok-keyword">in</span>
-      <span class="tok-keyword">if</span> <span class="tok-variable">exists_before</span> andalso <span class="tok-variable">exists_after</span> <span class="tok-keyword">then</span> <span class="tok-variable">digest</span> <span class="tok-keyword">else</span> <span class="tok-string">&quot;missing&quot;</span>
-    <span class="tok-keyword">end</span>)
+    <span class="tok-keyword">case</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">read_text</span> <span class="tok-string">&quot;sample.txt&quot;</span> <span class="tok-keyword">of</span>
+        <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-constructor">NotFound</span> =&gt; <span class="tok-string">&quot;missing&quot;</span>
+      | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> _ =&gt; <span class="tok-string">&quot;unreadable&quot;</span>
+      | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Ok</span> <span class="tok-variable">text</span> =&gt;
+          <span class="tok-keyword">let</span>
+            <span class="tok-keyword">val</span> <span class="tok-variable">bytes</span> = <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">read_bytes</span> <span class="tok-string">&quot;sample.txt&quot;</span>
+            <span class="tok-keyword">val</span> <span class="tok-variable">digest</span> = <span class="tok-variable">blake3</span> <span class="tok-variable">bytes</span>
+            <span class="tok-keyword">val</span> _ = <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">write_text</span> <span class="tok-string">&quot;copy.txt&quot;</span> <span class="tok-variable">text</span>
+          <span class="tok-keyword">in</span>
+            <span class="tok-keyword">if</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">exists</span> <span class="tok-string">&quot;copy.txt&quot;</span> <span class="tok-keyword">then</span> <span class="tok-variable">digest</span> <span class="tok-keyword">else</span> <span class="tok-string">&quot;missing&quot;</span>
+          <span class="tok-keyword">end</span>)
 
 <span class="tok-keyword">val</span> _ = <span class="tok-variable">println</span> <span class="tok-variable">summary</span></code></pre>
     </section>

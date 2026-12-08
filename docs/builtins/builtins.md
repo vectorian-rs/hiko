@@ -30,7 +30,9 @@ written `a * b`: `substring : string * int * int -> string` is called as
 `crates/hiko-builtin-meta/src/signatures.rs`; this page covers the common
 builtins and is not exhaustive.
 
-Builtins that return text from outside the program fail on invalid UTF-8; see
+`read_file` returns a typed `InvalidUtf8` error for a file that is not UTF-8
+(see [typed outcomes](#typed-outcomes)). Other builtins that return text from
+outside the program still fail on invalid UTF-8; see
 [Text from outside the program](../language/error-handling.md#text-from-outside-the-program).
 
 ## I/O
@@ -90,7 +92,7 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 
 | Builtin           | Type                      | Description                               |
 | ----------------- | ------------------------- | ----------------------------------------- |
-| `read_file`       | `string -> string`        | Read entire file as string                |
+| `read_file`       | `string -> (string, Filesystem.error) Result.result` | Read entire UTF-8 file; see [typed outcomes](#typed-outcomes) |
 | `read_file_bytes` | `string -> bytes`         | Read entire file as raw bytes             |
 | `write_file`      | `string * string -> unit` | Write string to file (creates/overwrites) |
 | `file_exists`     | `string -> bool`          | Does path exist                           |
@@ -119,6 +121,28 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 | `http_bytes`   | `string * string * (string * string) list * string -> int * (string * string) list * bytes`  | HTTP with raw bytes body                                           |
 
 In the threaded runtime, `http_get` and `read_file` suspend the process instead of blocking the worker thread.
+
+### Typed outcomes
+
+A builtin that returns `Result.result` has two channels (#280):
+
+- `Result.Err` carries a failure the caller can handle. For `read_file`:
+  `NotFound`; `PermissionDenied`, only when the operating system refused
+  and no sandbox policy applies; and `InvalidUtf8` with the byte offset of
+  the first invalid sequence.
+- Every other failure stops the script, as before: a sandbox or policy
+  denial, a refusal of unknown origin, the read limit, the I/O budget, and
+  any read error that is not classified.
+
+The bytes read are charged before the outcome is used, so an exhausted
+budget stops the script even when the text turns out to be invalid. Both
+runtimes build the same outcome.
+
+Each error type is declared once in Rust (`native_error!` in
+`hiko-builtin-meta`). The owning Std module declares the matching
+`datatype`, and the compiler checks it against the Rust layout: names, order
+and payloads, as it does for `Option.option`. A datatype with the same
+spelling anywhere else is a different type.
 
 ## JSON
 

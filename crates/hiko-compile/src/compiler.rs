@@ -1371,7 +1371,7 @@ impl Compiler {
         };
         c.infer_ctx.interner = c.interner.clone();
         c.infer_ctx
-            .swap_source_names(&mut SourceNames::for_source(Some(0), false));
+            .swap_source_names(&mut SourceNames::for_source(Some(0), None));
         c
     }
 
@@ -3043,20 +3043,24 @@ impl Compiler {
             _ => display_name.clone(),
         };
         self.infer_ctx.set_source_label(source_id, source_label);
-        let canonical_option = is_remote
-            && display_name == hiko_builtin_meta::OPTION_ABI.module
-            && key
-                .owner
-                .as_ref()
-                .and_then(PackageOwner::locked_identity)
-                .is_some_and(|(name, _, _)| name == "Std");
+        // Only the module of the locked package that owns a native layout may
+        // declare it.
+        let package = key
+            .owner
+            .as_ref()
+            .and_then(PackageOwner::locked_identity)
+            .map(|(name, _, _)| name);
+        let canonical_module = is_remote
+            .then(|| hiko_builtin_meta::canonical_layout_module(&display_name, package))
+            .flatten()
+            .map(str::to_string);
         let mut importer_names = SourceNames::for_source(
             if builtin_module.is_some() {
                 None
             } else {
                 Some(source_id)
             },
-            canonical_option,
+            canonical_module,
         );
         self.infer_ctx.swap_source_names(&mut importer_names);
         let importer = self.infer_ctx.suspend_declaration();

@@ -4,10 +4,22 @@ import Std.Fiber
 import Std.Filesystem
 import Std.Int
 import Std.Stdio
+import Std.Result
 import Std.String
+import Std.Testing
+
+(* A failed read stops the benchmark: timing the error path would be wrong. *)
+fun read_length path =
+  case Filesystem.run (fn () => Filesystem.read_text path) of
+      Result.Ok text => String.length text
+    | Result.Err _ => let
+        val _ = Testing.equal path "a readable file" "benchmark input must be readable"
+      in
+        0
+      end
 
 fun spawn_all (n, acc) =
-  if n = 0 then acc else spawn_all (n - 1, Fiber.spawn (fn () => String.length (Filesystem.run (fn () => Filesystem.read_text "README.md"))) :: acc)
+  if n = 0 then acc else spawn_all (n - 1, Fiber.spawn (fn () => read_length "README.md") :: acc)
 
 fun await_all (pids, acc : int) =
   case pids of

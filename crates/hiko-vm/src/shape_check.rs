@@ -33,8 +33,12 @@ pub enum Shape {
     Tuple(Vec<Shape>),
     /// List with element shape.
     List(Box<Shape>),
-    /// Option.option wrapping a shape.
-    Option(Box<Shape>),
+    /// A native datatype layout, such as `Option.option`, `Result.result`
+    /// or a Std error type, applied to its type arguments.
+    Data {
+        abi: &'static hiko_builtin_meta::DatatypeAbi,
+        args: Vec<Shape>,
+    },
 }
 
 /// A parsed return type: the part of the signature after the last `->`.
@@ -115,8 +119,14 @@ impl ShapeParser {
             } else if self.consume_word("BuiltinFiber.await_result") {
                 // A datatype declared in Hiko source: not checked here.
                 ty = Shape::Var;
-            } else if self.consume_word("Option.option") {
-                ty = Shape::Option(Box::new(ty));
+            } else if let Some(abi) = hiko_builtin_meta::DATATYPE_ABIS
+                .iter()
+                .find(|abi| abi.parameters == 1 && self.consume_word(abi.type_name))
+            {
+                ty = Shape::Data {
+                    abi,
+                    args: vec![ty],
+                };
             } else {
                 break;
             }
@@ -128,13 +138,25 @@ impl ShapeParser {
         self.skip_ws();
         if self.peek_char() == Some('(') {
             self.advance();
-            let ty = self.parse_tuple_or_star()?;
+            let mut args = vec![self.parse_tuple_or_star()?];
             self.skip_ws();
+            while self.peek_char() == Some(',') {
+                self.advance();
+                args.push(self.parse_tuple_or_star()?);
+                self.skip_ws();
+            }
             if self.peek_char() != Some(')') {
                 return Err(format!("expected ')' at position {}", self.pos));
             }
             self.advance();
-            return Ok(ty);
+            if args.len() == 1 {
+                return Ok(args.pop().unwrap());
+            }
+            // `(a, b) T`: only a native layout takes several arguments.
+            let name = self.read_ident()?;
+            let abi = hiko_builtin_meta::datatype_abi(&name, args.len())
+                .ok_or_else(|| format!("unknown type '{name}' for {} arguments", args.len()))?;
+            return Ok(Shape::Data { abi, args });
         }
         if self.peek_char() == Some('\'') {
             self.advance();
@@ -155,7 +177,9 @@ impl ShapeParser {
             "rng" => Ok(Shape::Rng),
             "BuiltinJsonReader.reader" => Ok(Shape::JsonReader),
             "BuiltinJson.json" => Ok(Shape::Var),
-            other => Err(format!("unknown type '{}'", other)),
+            other => hiko_builtin_meta::datatype_abi(other, 0)
+                .map(|abi| Shape::Data { abi, args: vec![] })
+                .ok_or_else(|| format!("unknown type '{}'", other)),
         }
     }
 
@@ -294,35 +318,51 @@ pub fn check_shape(value: &SendableValue, shape: &Shape) -> Result<(), String> {
             }
             _ => Err(format!("expected list, got {}", value_kind(value))),
         },
-        Shape::Option(inner_shape) => match value {
+        Shape::Data { abi, args } => match value {
             SendableValue::Data { tag, fields } => {
-                // Option None = tag 0, 0 fields; Option Some = tag 1, 1 field
-                match *tag {
-                    tag if tag == hiko_builtin_meta::OPTION_ABI.none_tag => {
-                        if fields.is_empty() {
-                            Ok(())
-                        } else {
-                            Err(format!(
-                                "Option.None expected 0 fields, got {}",
-                                fields.len()
-                            ))
-                        }
+                let shape = data_payload_shape(abi, args, *tag, fields.len())?;
+                match (fields.first(), shape) {
+                    (Some(payload), Some(shape)) => {
+                        check_shape(payload, &shape).map_err(|e| format!("{}: {e}", abi.type_name))
                     }
-                    tag if tag == hiko_builtin_meta::OPTION_ABI.some_tag => {
-                        if fields.len() != 1 {
-                            return Err(format!(
-                                "Option.Some expected 1 field, got {}",
-                                fields.len()
-                            ));
-                        }
-                        check_shape(&fields[0], inner_shape)
-                            .map_err(|e| format!("Option.Some: {}", e))
-                    }
-                    _ => Err(format!("Option expected tag 0 or 1, got {}", tag)),
+                    _ => Ok(()),
                 }
             }
-            _ => Err(format!("expected Option (Data), got {}", value_kind(value))),
+            _ => Err(format!(
+                "expected {} (Data), got {}",
+                abi.type_name,
+                value_kind(value)
+            )),
         },
+    }
+}
+
+/// The payload shape of constructor `tag` of a native layout, if it has
+/// one, after checking the tag and the field count.
+fn data_payload_shape(
+    abi: &hiko_builtin_meta::DatatypeAbi,
+    args: &[Shape],
+    tag: u16,
+    fields: usize,
+) -> Result<Option<Shape>, String> {
+    use hiko_builtin_meta::AbiPayload;
+    let constructor = abi
+        .constructors
+        .get(usize::from(tag))
+        .ok_or_else(|| format!("{} has no constructor with tag {tag}", abi.type_name))?;
+    let shape = match constructor.payload {
+        AbiPayload::None => None,
+        AbiPayload::Param(i) => Some(args[i].clone()),
+        AbiPayload::Primitive(name) => Some(ShapeParser::new(name).parse()?),
+    };
+    let expected = usize::from(shape.is_some());
+    if fields == expected {
+        Ok(shape)
+    } else {
+        Err(format!(
+            "{} expected {expected} field(s), got {fields}",
+            constructor.name
+        ))
     }
 }
 
@@ -442,32 +482,29 @@ pub fn check_value_shape(value: Value, heap: &Heap, shape: &Shape) -> Result<(),
             )),
         },
         Shape::List(elem_shape) => check_value_list_shape(value, heap, elem_shape),
-        Shape::Option(inner_shape) => match value {
-            Value::Heap(r) => match heap.get(r).map_err(|e| e.to_string())? {
-                HeapObject::Data { tag, fields }
-                    if *tag == hiko_builtin_meta::OPTION_ABI.none_tag && fields.is_empty() =>
-                {
-                    Ok(())
-                }
-                HeapObject::Data { tag, fields }
-                    if *tag == hiko_builtin_meta::OPTION_ABI.some_tag && fields.len() == 1 =>
-                {
-                    check_value_shape(fields[0], heap, inner_shape)
-                        .map_err(|e| format!("Option.Some: {}", e))
-                }
-                HeapObject::Data { tag, .. } => {
-                    Err(format!("Option expected tag 0 or 1, got {tag}"))
-                }
-                _ => Err(format!(
-                    "expected Option, got {}",
+        Shape::Data { abi, args } => {
+            let expected = || {
+                format!(
+                    "expected {}, got {}",
+                    abi.type_name,
                     vm_value_kind(value, heap)
-                )),
-            },
-            _ => Err(format!(
-                "expected Option, got {}",
-                vm_value_kind(value, heap)
-            )),
-        },
+                )
+            };
+            let Value::Heap(r) = value else {
+                return Err(expected());
+            };
+            let HeapObject::Data { tag, fields } = heap.get(r).map_err(|e| e.to_string())? else {
+                return Err(expected());
+            };
+            match (
+                fields.first(),
+                data_payload_shape(abi, args, *tag, fields.len())?,
+            ) {
+                (Some(payload), Some(shape)) => check_value_shape(*payload, heap, &shape)
+                    .map_err(|e| format!("{}: {e}", abi.type_name)),
+                _ => Ok(()),
+            }
+        }
     }
 }
 
@@ -628,10 +665,47 @@ mod tests {
         );
     }
 
+    fn option(shape: Shape) -> Shape {
+        Shape::Data {
+            abi: &hiko_builtin_meta::OPTION_DATATYPE,
+            args: vec![shape],
+        }
+    }
+
     #[test]
     fn parse_option() {
         let rt = parse_return_type("unit -> string Option.option").unwrap();
-        assert_eq!(rt.shape, Shape::Option(Box::new(Shape::String)));
+        assert_eq!(rt.shape, option(Shape::String));
+    }
+
+    #[test]
+    fn parse_result_with_a_native_error() {
+        let rt = parse_return_type("string -> (string, Filesystem.error) Result.result").unwrap();
+        let error = Shape::Data {
+            abi: &<hiko_builtin_meta::FilesystemError as hiko_builtin_meta::NativeError>::ABI,
+            args: vec![],
+        };
+        assert_eq!(
+            rt.shape,
+            Shape::Data {
+                abi: &hiko_builtin_meta::RESULT_ABI,
+                args: vec![Shape::String, error],
+            }
+        );
+    }
+
+    #[test]
+    fn check_result_err_checks_the_error_case() {
+        let shape = parse_return_type("string -> (string, Filesystem.error) Result.result")
+            .unwrap()
+            .shape;
+        let err = |fields| SendableValue::Data {
+            tag: hiko_builtin_meta::RESULT_ERR_TAG,
+            fields: vec![SendableValue::Data { tag: 2, fields }],
+        };
+        assert!(check_shape(&err(vec![SendableValue::Int(3)]), &shape).is_ok());
+        assert!(check_shape(&err(vec![]), &shape).is_err());
+        assert!(check_shape(&err(vec![SendableValue::Unit]), &shape).is_err());
     }
 
     #[test]
@@ -736,7 +810,7 @@ mod tests {
             tag: 1,
             fields: vec![SendableValue::String(Arc::from("hello"))],
         };
-        let shape = Shape::Option(Box::new(Shape::String));
+        let shape = option(Shape::String);
         assert!(check_shape(&value, &shape).is_ok());
     }
 
@@ -746,17 +820,17 @@ mod tests {
             tag: 0,
             fields: vec![],
         };
-        let shape = Shape::Option(Box::new(Shape::String));
+        let shape = option(Shape::String);
         assert!(check_shape(&value, &shape).is_ok());
     }
 
     #[test]
     fn check_option_none_rejects_a_payload() {
         let value = SendableValue::Data {
-            tag: hiko_builtin_meta::OPTION_ABI.none_tag,
+            tag: hiko_builtin_meta::OPTION_NONE_TAG,
             fields: vec![SendableValue::Int(42)],
         };
-        assert!(check_shape(&value, &Shape::Option(Box::new(Shape::Int))).is_err());
+        assert!(check_shape(&value, &option(Shape::Int)).is_err());
     }
 
     #[test]
@@ -957,6 +1031,10 @@ mod tests {
         let a = heap_string(heap, "/tmp");
         let b = heap_string(heap, "file.txt");
         vec![heap_tuple(heap, vec![a, b])]
+    }
+
+    fn read_file_missing_arg(heap: &mut Heap) -> Vec<Value> {
+        vec![heap_string(heap, &temp_path("read-file-missing.txt"))]
     }
 
     fn read_file_arg(heap: &mut Heap) -> Vec<Value> {
@@ -1370,6 +1448,10 @@ mod tests {
                 args: read_file_arg,
             },
             BuiltinShapeCase {
+                name: "read_file",
+                args: read_file_missing_arg,
+            },
+            BuiltinShapeCase {
                 name: "read_file_bytes",
                 args: read_file_bytes_arg,
             },
@@ -1653,6 +1735,11 @@ mod tests {
     #[test]
     fn sampled_builtin_runtime_shapes_match_signatures() {
         let entries: HashMap<_, _> = builtin_entries().into_iter().collect();
+        // A builtin that returns `Result.result` needs an `Ok` and an `Err`
+        // sample, so both branches it encodes are checked against its
+        // signature.
+        let mut results = HashSet::new();
+        let mut sampled_tags = HashSet::new();
         for case in sample_cases() {
             let Some(func) = entries.get(case.name).copied() else {
                 continue;
@@ -1672,7 +1759,31 @@ mod tests {
                     case.name, sig.ty
                 )
             });
+            if matches!(&shape, Shape::Data { abi, .. } if **abi == hiko_builtin_meta::RESULT_ABI) {
+                results.insert(case.name);
+                if let Value::Heap(r) = value
+                    && let Ok(HeapObject::Data { tag, .. }) = heap.get(r)
+                {
+                    sampled_tags.insert((case.name, *tag));
+                }
+            }
         }
+        let missing: Vec<_> = results
+            .iter()
+            .flat_map(|name| {
+                [
+                    hiko_builtin_meta::RESULT_OK_TAG,
+                    hiko_builtin_meta::RESULT_ERR_TAG,
+                ]
+                .into_iter()
+                .filter(|tag| !sampled_tags.contains(&(*name, *tag)))
+                .map(move |tag| (*name, tag))
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "Result builtins need Ok (tag 0) and Err (tag 1) samples: {missing:?}"
+        );
     }
 
     #[test]

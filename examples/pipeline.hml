@@ -7,6 +7,7 @@ import Std.List
 import Std.Filesystem
 import Std.Int
 import Std.Regex
+import Std.Result
 import Std.Stdio
 import Std.String
 
@@ -19,7 +20,11 @@ fun count_matches xs = List.length xs
 (* Count all function definitions across all Rust files *)
 val rs_files = Filesystem.run (fn () => Filesystem.glob_matches "crates/**/*.rs")
 
-fun count_fns file = Filesystem.run (fn () => Filesystem.read_text file) |> lines |> List.filter is_function_line |> count_matches
+(* A file that cannot be read counts as zero functions. *)
+fun count_fns file =
+  Filesystem.run (fn () => Filesystem.read_text file)
+    |> Result.map (fn text => text |> lines |> List.filter is_function_line |> count_matches)
+    |> Result.unwrap_or 0
 
 val counts = rs_files |> List.map (fn f => (f, count_fns f))
 
