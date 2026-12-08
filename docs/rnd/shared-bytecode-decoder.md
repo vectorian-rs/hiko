@@ -1,8 +1,8 @@
 # Shared bytecode decoder
 
-**Proposal only.** Implementation depends on [#293](https://github.com/vectorian-rs/hiko/pull/293)
-landing. Refresh the baseline against `main` and obtain approval on the
-implementation issue before changing code.
+**Implemented under [#306](https://github.com/vectorian-rs/hiko/issues/306).** The current
+contract is in [verification](../verification/verification.md#what-it-currently-checks);
+this page records the proposal.
 
 ## Why
 
