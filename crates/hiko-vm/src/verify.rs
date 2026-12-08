@@ -36,7 +36,9 @@ impl std::error::Error for VerificationError {}
 pub(crate) struct VerifiedInst {
     pub(crate) instr: Instr,
     pub(crate) stack: StackRule,
-    /// Where control goes next, not counting handler clauses.
+    /// Where control goes next, not counting handler clauses. A terminal
+    /// `Panic` keeps its next instruction here only so the boundary check
+    /// covers it.
     pub(crate) successors: Vec<usize>,
 }
 
@@ -111,7 +113,7 @@ struct ChunkContext<'a> {
 /// stack effects along every path.
 fn check_chunk(cx: &ChunkContext) -> Result<Vec<VerifiedInst>, String> {
     #[cfg(test)]
-    DECODES.with(|count| count.set(count.get() + 1));
+    CHUNK_CHECKS.with(|count| count.set(count.get() + 1));
     let mut verified = Vec::with_capacity(cx.chunk.code.len() / 2);
     let mut starts = BTreeSet::new();
     for instr in hiko_compile::decode::instructions(cx.chunk) {
@@ -142,8 +144,9 @@ fn check_chunk(cx: &ChunkContext) -> Result<Vec<VerifiedInst>, String> {
 
 #[cfg(test)]
 thread_local! {
-    /// Chunks decoded on this thread: program load must decode each once.
-    pub(crate) static DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Chunks checked on this thread. `check_chunk` is the shared decoder's
+    /// only caller on the load path, so this also counts decodes.
+    pub(crate) static CHUNK_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Where an `InstallHandler`'s abort clauses enter.
@@ -578,7 +581,7 @@ fn apply_delta(inst: &VerifiedInst, depth: usize, delta: isize) -> Result<usize,
 
 #[cfg(test)]
 mod tests {
-    use super::{DECODES, verify_program};
+    use super::{CHUNK_CHECKS, verify_program};
     use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, EffectMeta, FunctionProto};
     use hiko_compile::op::{HANDLER_CLAUSE_PROVIDER, Op, REC_CAPTURE_GROUP, REC_CAPTURE_UPVALUE};
     use std::sync::Arc;
@@ -1337,18 +1340,54 @@ mod tests {
         }
     }
 
-    /// Loading decodes each chunk once, with or without `register-vm`: the
-    /// translator reuses the verifier's instructions.
+    /// Loading checks each chunk once, with or without `register-vm`: the
+    /// translator reuses the verifier's instructions instead of decoding
+    /// again. (`check_chunk` is the load path's only decoder call.)
     #[test]
-    fn loading_decodes_each_chunk_once() {
+    fn loading_checks_each_chunk_once() {
         let source = "fun add (a : int) b = a + b\n\
                       fun twice f x = f (f x)\n\
                       val r = twice (add 1) 2";
         let program = crate::test_support::compile_source_hermetic(source);
         let chunks = 1 + program.functions.len();
         assert!(chunks > 2, "{chunks}");
-        DECODES.with(|count| count.set(0));
+        CHUNK_CHECKS.with(|count| count.set(0));
         let _vm = crate::vm::VM::new(program);
-        assert_eq!(DECODES.with(std::cell::Cell::get), chunks);
+        assert_eq!(CHUNK_CHECKS.with(std::cell::Cell::get), chunks);
+    }
+
+    /// Malformed encodings fail verification with the instruction, the bad
+    /// byte and the cause.
+    #[test]
+    fn rejects_malformed_encodings_with_offset_and_cause() {
+        let mut closure = rec_closures_program(vec![
+            Op::MakeClosure as u8,
+            0,
+            0,
+            1,
+            2,
+            0,
+            0,
+            Op::Pop as u8,
+            Op::Halt as u8,
+        ]);
+        closure.main_n_locals = 2;
+        for (program, expected) in [
+            (
+                closure,
+                "MakeClosure at offset 0 capture #0 has unknown source 2 at byte 4",
+            ),
+            (
+                empty_program(vec![Op::Const as u8, 0]),
+                "Const: truncated bytecode at offset 0, expected u16 operand at byte 1",
+            ),
+            (
+                empty_program(vec![Op::InstallHandler as u8, 1, 0, 0, 0]),
+                "InstallHandler: truncated bytecode at offset 0, expected u8 operand at byte 5",
+            ),
+        ] {
+            let err = verify_program(&program).expect_err(expected);
+            assert!(err.message().contains(expected), "{}", err.message());
+        }
     }
 }

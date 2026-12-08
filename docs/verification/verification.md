@@ -46,8 +46,9 @@ construction calls it before executing compiled programs. It reads
 instructions through the shared decoder in
 [`crates/hiko-compile/src/decode.rs`](../../crates/hiko-compile/src/decode.rs),
 which `hiko disasm` also uses. With `register-vm`, the translator takes each
-chunk's verified instructions as the chunk passes, so loading decodes every
-chunk once.
+chunk's verified instructions as the chunk passes instead of decoding again.
+`loading_checks_each_chunk_once` (`cargo test -p hiko-vm --lib`, with and
+without `--features register-vm`) asserts one check per chunk at load.
 
 ### What it currently checks
 
