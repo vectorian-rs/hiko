@@ -1,230 +1,20 @@
-//! Bytecode decoding for tools: `hiko disasm` and the CLI's static scans.
+//! Bytecode listings and static scans for tools: `hiko disasm` and the CLI.
 //!
-//! The decoder checks only that operands are present. The VM verifier checks
-//! that they are valid.
+//! Instructions come from the shared decoder in [`crate::decode`], which
+//! checks the encoding. The VM verifier checks that operands are valid.
 
 use std::fmt::Write;
 
 use hiko_syntax::span::Span;
 
 use crate::chunk::{Chunk, CompiledProgram, Constant};
-use crate::op::{HANDLER_CLAUSE_PROVIDER, Op};
+use crate::decode::decode_chunk;
+pub use crate::decode::{ClosureOperand, HandlerClause, Instr, Operands};
+use crate::op::Op;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Instr {
-    pub offset: usize,
-    pub op: Op,
-    pub operands: Operands,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Operands {
-    None,
-    /// A field index, tuple size or argument count.
-    Byte(u8),
-    /// A constant, local, capture, global, function or effect index.
-    Index(u16),
-    /// The absolute target of a relative jump.
-    Target(usize),
-    Data {
-        tag: u16,
-        arity: u8,
-    },
-    /// `JumpIfNotTag`, or `JumpIfLocalNotTag` with its local slot.
-    TagTest {
-        slot: Option<u16>,
-        tag: u16,
-        target: usize,
-    },
-    /// `MakeClosure` has one closure, `MakeRecClosures` one or more.
-    Closures(Vec<ClosureOperand>),
-    Handler(Vec<HandlerClause>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClosureOperand {
-    pub proto: u16,
-    /// (source, index): `MakeClosure` uses 1 for a local and 0 for a capture;
-    /// `MakeRecClosures` uses the `REC_CAPTURE_*` constants.
-    pub captures: Vec<(u8, u16)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HandlerClause {
-    Provider { tag: u16, slot: u16 },
-    Abort { tag: u16, target: usize },
-}
-
-struct Reader<'a> {
-    code: &'a [u8],
-    ip: usize,
-}
-
-impl Reader<'_> {
-    fn u8(&mut self) -> Result<u8, String> {
-        let byte = *self.code.get(self.ip).ok_or("unexpected end of bytecode")?;
-        self.ip += 1;
-        Ok(byte)
-    }
-
-    fn u16(&mut self) -> Result<u16, String> {
-        Ok(u16::from_le_bytes([self.u8()?, self.u8()?]))
-    }
-
-    /// A relative `i16` offset, resolved against the position after it.
-    fn target(&mut self) -> Result<usize, String> {
-        let offset = self.u16()? as i16;
-        self.ip
-            .checked_add_signed(offset as isize)
-            .ok_or_else(|| "jump target before the start of the chunk".to_string())
-    }
-
-    fn closure(&mut self) -> Result<ClosureOperand, String> {
-        let proto = self.u16()?;
-        let n = self.u8()?;
-        let captures = (0..n)
-            .map(|_| Ok((self.u8()?, self.u16()?)))
-            .collect::<Result<_, String>>()?;
-        Ok(ClosureOperand { proto, captures })
-    }
-}
-
-/// Decode every instruction of `chunk`, in order.
+/// Decode `chunk` with the shared decoder, for the tools below.
 pub fn decode(chunk: &Chunk) -> Result<Vec<Instr>, String> {
-    let mut reader = Reader {
-        code: &chunk.code,
-        ip: 0,
-    };
-    let mut instrs = Vec::new();
-    while reader.ip < reader.code.len() {
-        let offset = reader.ip;
-        let op = Op::try_from(reader.u8()?)
-            .map_err(|byte| format!("invalid opcode {byte} at offset {offset}"))?;
-        let operands = decode_operands(&mut reader, op)?;
-        instrs.push(Instr {
-            offset,
-            op,
-            operands,
-        });
-    }
-    Ok(instrs)
-}
-
-fn decode_operands(r: &mut Reader, op: Op) -> Result<Operands, String> {
-    Ok(match op {
-        Op::Const
-        | Op::GetLocal
-        | Op::GetLocalField0
-        | Op::GetLocalField1
-        | Op::SetLocal
-        | Op::GetUpvalue
-        | Op::GetGlobal
-        | Op::SetGlobal
-        | Op::CallDirect
-        | Op::TailCallDirect
-        | Op::Panic
-        | Op::Perform => Operands::Index(r.u16()?),
-        Op::Jump
-        | Op::JumpIfFalse
-        | Op::JumpIfNotEq
-        | Op::JumpIfEq
-        | Op::JumpIfNotLtInt
-        | Op::JumpIfNotGtInt
-        | Op::JumpIfNotLeInt
-        | Op::JumpIfNotGeInt => Operands::Target(r.target()?),
-        Op::GetField | Op::Call | Op::TailCall | Op::MakeTuple => Operands::Byte(r.u8()?),
-        Op::MakeData => Operands::Data {
-            tag: r.u16()?,
-            arity: r.u8()?,
-        },
-        Op::JumpIfNotTag => Operands::TagTest {
-            slot: None,
-            tag: r.u16()?,
-            target: r.target()?,
-        },
-        Op::JumpIfLocalNotTag => Operands::TagTest {
-            slot: Some(r.u16()?),
-            tag: r.u16()?,
-            target: r.target()?,
-        },
-        Op::MakeClosure => Operands::Closures(vec![r.closure()?]),
-        Op::MakeRecClosures => {
-            let n = r.u8()?;
-            Operands::Closures((0..n).map(|_| r.closure()).collect::<Result<_, _>>()?)
-        }
-        Op::InstallHandler => {
-            let n = r.u16()?;
-            let clauses = (0..n)
-                .map(|_| {
-                    let tag = r.u16()?;
-                    Ok(if r.u8()? & HANDLER_CLAUSE_PROVIDER != 0 {
-                        HandlerClause::Provider {
-                            tag,
-                            slot: r.u16()?,
-                        }
-                    } else {
-                        HandlerClause::Abort {
-                            tag,
-                            target: r.target()?,
-                        }
-                    })
-                })
-                .collect::<Result<_, String>>()?;
-            Operands::Handler(clauses)
-        }
-        Op::Unit
-        | Op::True
-        | Op::False
-        | Op::Pop
-        | Op::AddInt
-        | Op::SubInt
-        | Op::MulInt
-        | Op::DivInt
-        | Op::ModInt
-        | Op::Neg
-        | Op::AddFloat
-        | Op::SubFloat
-        | Op::MulFloat
-        | Op::DivFloat
-        | Op::NegFloat
-        | Op::Eq
-        | Op::Ne
-        | Op::LtInt
-        | Op::GtInt
-        | Op::LeInt
-        | Op::GeInt
-        | Op::AddWord
-        | Op::SubWord
-        | Op::LtFloat
-        | Op::GtFloat
-        | Op::LeFloat
-        | Op::GeFloat
-        | Op::MulWord
-        | Op::DivWord
-        | Op::ModWord
-        | Op::LtWord
-        | Op::GtWord
-        | Op::LeWord
-        | Op::GeWord
-        | Op::ConcatString
-        | Op::Not
-        | Op::Return
-        | Op::Halt
-        | Op::RemoveHandler
-        | Op::GetLocal0
-        | Op::GetLocal1
-        | Op::GetLocal2
-        | Op::GetLocal3
-        | Op::SetLocal0
-        | Op::SetLocal1
-        | Op::SetLocal2
-        | Op::SetLocal3
-        | Op::GetField0
-        | Op::GetField1
-        | Op::MakeCons
-        | Op::CallSelf
-        | Op::TailCallSelf => Operands::None,
-    })
+    decode_chunk(chunk).map_err(|e| e.to_string())
 }
 
 /// The main chunk (`None`), then every function's chunk by proto index.
@@ -568,6 +358,14 @@ val a = area (Box (2, 3)) < 7
             let instrs = decode(chunk).unwrap();
             let offsets: Vec<usize> = instrs.iter().map(|i| i.offset).collect();
             assert_eq!(offsets, chunk.op_starts);
+            // Each instruction ends where the next starts; the last at the end.
+            let ends: Vec<usize> = instrs.iter().map(|i| i.end).collect();
+            let next: Vec<usize> = offsets[1..]
+                .iter()
+                .copied()
+                .chain([chunk.code.len()])
+                .collect();
+            assert_eq!(ends, next);
             seen.extend(instrs.iter().map(|i| i.op as u8));
         }
         for op in [

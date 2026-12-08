@@ -1,9 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
-use hiko_compile::op::{
-    HANDLER_CLAUSE_PROVIDER, Op, REC_CAPTURE_GROUP, REC_CAPTURE_LOCAL, REC_CAPTURE_UPVALUE,
-};
+use hiko_compile::decode::{HandlerClause, Instr, Operands};
+use hiko_compile::op::{Op, REC_CAPTURE_GROUP, REC_CAPTURE_LOCAL, REC_CAPTURE_UPVALUE};
 
 #[derive(Debug, Clone)]
 pub struct VerificationError {
@@ -30,12 +29,15 @@ impl std::fmt::Display for VerificationError {
 
 impl std::error::Error for VerificationError {}
 
-/// One decoded instruction. The register VM's translator reuses this
-/// decoding, so operand widths and stack effects live in one place.
+/// One verified instruction: the shared decoder's typed operands plus the
+/// verifier's stack rule and control flow. The register VM's translator
+/// consumes these, so it never reads operand bytes itself.
 #[derive(Debug, Clone)]
 pub(crate) struct DecodedInst {
     pub(crate) start: usize,
     pub(crate) op: Op,
+    #[cfg_attr(not(feature = "register-vm"), allow(dead_code))]
+    pub(crate) operands: Operands,
     pub(crate) stack: StackRule,
     pub(crate) successors: Vec<usize>,
     /// Where a jump goes when it is taken; read by the register VM's
@@ -55,12 +57,23 @@ pub(crate) enum StackRule {
 }
 
 pub fn verify_program(program: &CompiledProgram) -> Result<(), VerificationError> {
+    verify_program_each(program, |_, _, _| {})
+}
+
+/// Verify every chunk, main first and then each function by index, and hand
+/// each chunk's verified instructions to `visit` as soon as it passes. They
+/// are dropped after `visit`, so load holds one chunk's decoding at a time.
+/// If a later chunk fails, nothing `visit` built may be used.
+pub(crate) fn verify_program_each(
+    program: &CompiledProgram,
+    mut visit: impl FnMut(&Chunk, Option<&FunctionProto>, &[DecodedInst]),
+) -> Result<(), VerificationError> {
     let effect_tags = program
         .effects
         .iter()
         .map(|effect| effect.tag)
         .collect::<BTreeSet<_>>();
-    verify_chunk(
+    let main = verify_chunk(
         &program.main,
         program.main_n_locals as usize,
         None,
@@ -69,9 +82,11 @@ pub fn verify_program(program: &CompiledProgram) -> Result<(), VerificationError
         program.globals.len(),
     )
     .map_err(|err| VerificationError::new(format!("main chunk: {err}")))?;
+    visit(&program.main, None, &main);
+    drop(main);
 
     for (proto_idx, proto) in program.functions.iter().enumerate() {
-        verify_chunk(
+        let decoded = verify_chunk(
             &proto.chunk,
             proto.n_locals as usize,
             Some(proto),
@@ -87,6 +102,7 @@ pub fn verify_program(program: &CompiledProgram) -> Result<(), VerificationError
                 .unwrap_or_else(|| format!("function {proto_idx}"));
             VerificationError::new(format!("{name}: {err}"))
         })?;
+        visit(&proto.chunk, Some(proto), &decoded);
     }
 
     Ok(())
@@ -99,11 +115,11 @@ fn verify_chunk(
     functions: &[FunctionProto],
     effect_tags: &BTreeSet<u16>,
     n_globals: usize,
-) -> Result<(), String> {
+) -> Result<Vec<DecodedInst>, String> {
     let decoded = decode_chunk(chunk, n_locals, proto, functions, effect_tags, n_globals)?;
     let initial_depth = proto.map_or(0usize, |p| p.arity as usize);
     verify_stack_effects(&decoded, initial_depth)?;
-    Ok(())
+    Ok(decoded)
 }
 
 pub(crate) fn decode_chunk(
@@ -114,30 +130,22 @@ pub(crate) fn decode_chunk(
     effect_tags: &BTreeSet<u16>,
     n_globals: usize,
 ) -> Result<Vec<DecodedInst>, String> {
-    let mut decoded = Vec::with_capacity(chunk.code.len() / 2);
-    let mut starts = BTreeSet::new();
-    let mut ip = 0usize;
-
-    while ip < chunk.code.len() {
-        starts.insert(ip);
-        let start = ip;
-        let op_byte = chunk.code[ip];
-        ip += 1;
-        let op =
-            Op::try_from(op_byte).map_err(|b| format!("invalid opcode {b} at offset {start}"))?;
-        let inst = decode_instruction(
-            chunk,
-            n_locals,
-            proto,
-            functions,
-            effect_tags,
-            n_globals,
-            start,
-            op,
-            &mut ip,
-        )?;
-        decoded.push(inst);
-    }
+    #[cfg(test)]
+    DECODES.with(|count| count.set(count.get() + 1));
+    let instrs = hiko_compile::decode::decode_chunk(chunk).map_err(|e| e.to_string())?;
+    let starts: BTreeSet<usize> = instrs.iter().map(|instr| instr.offset).collect();
+    let cx = ChunkContext {
+        chunk,
+        n_locals,
+        proto,
+        functions,
+        effect_tags,
+        n_globals,
+    };
+    let decoded = instrs
+        .into_iter()
+        .map(|instr| check_instruction(&cx, instr))
+        .collect::<Result<Vec<_>, _>>()?;
 
     for inst in &decoded {
         for target in inst.successors.iter().chain(&inst.handler_clause_targets) {
@@ -152,164 +160,104 @@ pub(crate) fn decode_chunk(
     Ok(decoded)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn decode_instruction(
-    chunk: &Chunk,
+#[cfg(test)]
+thread_local! {
+    /// Chunks decoded on this thread: program load must decode each once.
+    pub(crate) static DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What an instruction's references are checked against.
+struct ChunkContext<'a> {
+    chunk: &'a Chunk,
     n_locals: usize,
-    proto: Option<&FunctionProto>,
-    functions: &[FunctionProto],
-    effect_tags: &BTreeSet<u16>,
+    proto: Option<&'a FunctionProto>,
+    functions: &'a [FunctionProto],
+    effect_tags: &'a BTreeSet<u16>,
     n_globals: usize,
-    start: usize,
-    op: Op,
-    ip: &mut usize,
-) -> Result<DecodedInst, String> {
-    let read_u8 = |chunk: &Chunk, ip: &mut usize, what: &str| -> Result<u8, String> {
-        if *ip >= chunk.code.len() {
-            return Err(format!(
-                "{what}: truncated bytecode at offset {start}, expected u8 operand"
-            ));
-        }
-        let value = chunk.code[*ip];
-        *ip += 1;
-        Ok(value)
+}
+
+/// Check one decoded instruction's references and give its stack rule and
+/// successors. The decoder has already checked the encoding.
+fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, String> {
+    let Instr {
+        offset: start,
+        end,
+        op,
+        operands,
+    } = instr;
+    let n_locals = cx.n_locals;
+    let current_captures = cx.proto.map_or(0usize, |p| p.n_captures as usize);
+    let function = |what: &str, proto_idx: u16| {
+        cx.functions.get(usize::from(proto_idx)).ok_or_else(|| {
+            format!(
+                "{what} at offset {start} references function proto {proto_idx}, but only {} function(s) exist",
+                cx.functions.len()
+            )
+        })
     };
-    let read_u16 = |chunk: &Chunk, ip: &mut usize, what: &str| -> Result<u16, String> {
-        if *ip + 1 >= chunk.code.len() {
-            return Err(format!(
-                "{what}: truncated bytecode at offset {start}, expected u16 operand"
-            ));
-        }
-        let value = u16::from_le_bytes([chunk.code[*ip], chunk.code[*ip + 1]]);
-        *ip += 2;
-        Ok(value)
-    };
-    let read_i16 = |chunk: &Chunk, ip: &mut usize, what: &str| -> Result<i16, String> {
-        read_u16(chunk, ip, what).map(|value| value as i16)
-    };
-    let read_relative_target =
-        |base_after_operand: usize, offset: i16, what: &str| -> Result<usize, String> {
-            let target = base_after_operand as isize + offset as isize;
-            if target < 0 || target as usize > chunk.code.len() {
-                return Err(format!(
-                    "{what}: relative jump from offset {start} lands outside chunk at {target}"
-                ));
-            }
-            Ok(target as usize)
-        };
 
     let mut successors = Vec::new();
     let mut jump_target = None;
     let mut handler_clause_targets = Vec::new();
     let mut provider_slots = Vec::new();
-    let stack = match op {
-        Op::Halt => StackRule::Terminal { min_depth: 0 },
-        Op::Const => {
-            let idx = read_u16(chunk, ip, "Const")? as usize;
-            if idx >= chunk.constants.len() {
+    let exact = |min_depth: usize, delta: isize| StackRule::Exact { min_depth, delta };
+    let stack = match (op, &operands) {
+        (Op::Halt, _) => StackRule::Terminal { min_depth: 0 },
+        (Op::Const, &Operands::Index(idx)) => {
+            let idx = usize::from(idx);
+            if idx >= cx.chunk.constants.len() {
                 return Err(format!(
                     "Const at offset {start} uses constant index {idx}, but constant pool length is {}",
-                    chunk.constants.len()
+                    cx.chunk.constants.len()
                 ));
             }
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 0,
-                delta: 1,
-            }
+            successors.push(end);
+            exact(0, 1)
         }
-        Op::Unit | Op::True | Op::False => {
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 0,
-                delta: 1,
-            }
+        (Op::Unit | Op::True | Op::False, _) => {
+            successors.push(end);
+            exact(0, 1)
         }
-        Op::GetLocal => {
-            let slot = read_u16(chunk, ip, "GetLocal")? as usize;
+        (Op::GetLocal | Op::GetLocal0 | Op::GetLocal1 | Op::GetLocal2 | Op::GetLocal3, _) => {
+            let slot = local_slot(op, &operands);
             check_local_slot("GetLocal", start, slot, n_locals)?;
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: slot + 1,
-                delta: 1,
-            }
+            successors.push(end);
+            exact(slot + 1, 1)
         }
-        Op::GetLocal0 | Op::GetLocal1 | Op::GetLocal2 | Op::GetLocal3 => {
-            let slot = match op {
-                Op::GetLocal0 => 0,
-                Op::GetLocal1 => 1,
-                Op::GetLocal2 => 2,
-                Op::GetLocal3 => 3,
-                _ => unreachable!(),
-            };
-            check_local_slot("GetLocal", start, slot, n_locals)?;
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: slot + 1,
-                delta: 1,
-            }
-        }
-        Op::SetLocal => {
-            let slot = read_u16(chunk, ip, "SetLocal")? as usize;
+        (Op::SetLocal | Op::SetLocal0 | Op::SetLocal1 | Op::SetLocal2 | Op::SetLocal3, _) => {
+            let slot = local_slot(op, &operands);
             check_local_slot("SetLocal", start, slot, n_locals)?;
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: slot + 2,
-                delta: -1,
-            }
+            successors.push(end);
+            exact(slot + 2, -1)
         }
-        Op::SetLocal0 | Op::SetLocal1 | Op::SetLocal2 | Op::SetLocal3 => {
-            let slot = match op {
-                Op::SetLocal0 => 0,
-                Op::SetLocal1 => 1,
-                Op::SetLocal2 => 2,
-                Op::SetLocal3 => 3,
-                _ => unreachable!(),
-            };
-            check_local_slot("SetLocal", start, slot, n_locals)?;
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: slot + 2,
-                delta: -1,
-            }
-        }
-        Op::GetUpvalue => {
-            let idx = read_u16(chunk, ip, "GetUpvalue")? as usize;
-            let captures = proto.map_or(0usize, |p| p.n_captures as usize);
-            if idx >= captures {
+        (Op::GetUpvalue, &Operands::Index(idx)) => {
+            let idx = usize::from(idx);
+            if idx >= current_captures {
                 return Err(format!(
-                    "GetUpvalue at offset {start} uses capture index {idx}, but function only declares {captures} capture(s)"
+                    "GetUpvalue at offset {start} uses capture index {idx}, but function only declares {current_captures} capture(s)"
                 ));
             }
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 0,
-                delta: 1,
-            }
+            successors.push(end);
+            exact(0, 1)
         }
-        Op::GetGlobal | Op::SetGlobal => {
-            let slot = read_u16(chunk, ip, "global slot")? as usize;
-            if slot >= n_globals {
+        (Op::GetGlobal | Op::SetGlobal, &Operands::Index(slot)) => {
+            let slot = usize::from(slot);
+            if slot >= cx.n_globals {
                 return Err(format!(
-                    "{op:?} at offset {start} uses global slot {slot}, but the program has {n_globals} global(s)"
+                    "{op:?} at offset {start} uses global slot {slot}, but the program has {} global(s)",
+                    cx.n_globals
                 ));
             }
-            successors.push(*ip);
+            successors.push(end);
             if op == Op::GetGlobal {
-                StackRule::Exact {
-                    min_depth: 0,
-                    delta: 1,
-                }
+                exact(0, 1)
             } else {
-                StackRule::Exact {
-                    min_depth: 1,
-                    delta: -1,
-                }
+                exact(1, -1)
             }
         }
-        Op::Panic => {
-            let idx = read_u16(chunk, ip, "string constant")? as usize;
-            match chunk.constants.get(idx) {
+        (Op::Panic, &Operands::Index(idx)) => {
+            let idx = usize::from(idx);
+            match cx.chunk.constants.get(idx) {
                 Some(Constant::String(_)) => {}
                 Some(_) => {
                     return Err(format!(
@@ -319,181 +267,125 @@ fn decode_instruction(
                 None => {
                     return Err(format!(
                         "{op:?} at offset {start} uses constant index {idx}, but constant pool length is {}",
-                        chunk.constants.len()
+                        cx.chunk.constants.len()
                     ));
                 }
             }
-            successors.push(*ip);
+            successors.push(end);
             StackRule::Terminal { min_depth: 0 }
         }
-        Op::Pop => {
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 1,
-                delta: -1,
-            }
+        (Op::Pop, _) => {
+            successors.push(end);
+            exact(1, -1)
         }
-        Op::AddInt
-        | Op::SubInt
-        | Op::MulInt
-        | Op::DivInt
-        | Op::ModInt
-        | Op::AddFloat
-        | Op::SubFloat
-        | Op::MulFloat
-        | Op::DivFloat
-        | Op::AddWord
-        | Op::SubWord
-        | Op::MulWord
-        | Op::DivWord
-        | Op::ModWord
-        | Op::Eq
-        | Op::Ne
-        | Op::LtInt
-        | Op::GtInt
-        | Op::LeInt
-        | Op::GeInt
-        | Op::LtFloat
-        | Op::GtFloat
-        | Op::LeFloat
-        | Op::GeFloat
-        | Op::LtWord
-        | Op::GtWord
-        | Op::LeWord
-        | Op::GeWord
-        | Op::ConcatString => {
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 2,
-                delta: -1,
-            }
+        (
+            Op::AddInt
+            | Op::SubInt
+            | Op::MulInt
+            | Op::DivInt
+            | Op::ModInt
+            | Op::AddFloat
+            | Op::SubFloat
+            | Op::MulFloat
+            | Op::DivFloat
+            | Op::AddWord
+            | Op::SubWord
+            | Op::MulWord
+            | Op::DivWord
+            | Op::ModWord
+            | Op::Eq
+            | Op::Ne
+            | Op::LtInt
+            | Op::GtInt
+            | Op::LeInt
+            | Op::GeInt
+            | Op::LtFloat
+            | Op::GtFloat
+            | Op::LeFloat
+            | Op::GeFloat
+            | Op::LtWord
+            | Op::GtWord
+            | Op::LeWord
+            | Op::GeWord
+            | Op::ConcatString
+            | Op::MakeCons,
+            _,
+        ) => {
+            successors.push(end);
+            exact(2, -1)
         }
-        Op::Neg | Op::NegFloat | Op::Not | Op::GetField | Op::GetField0 | Op::GetField1 => {
-            if matches!(op, Op::GetField) {
-                read_u8(chunk, ip, "GetField")?;
-            }
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 1,
-                delta: 0,
-            }
+        (Op::Neg | Op::NegFloat | Op::Not | Op::GetField | Op::GetField0 | Op::GetField1, _) => {
+            successors.push(end);
+            exact(1, 0)
         }
-        Op::GetLocalField0 | Op::GetLocalField1 => {
-            let slot = read_u16(chunk, ip, "GetLocalField")? as usize;
+        (Op::GetLocalField0 | Op::GetLocalField1, &Operands::Index(slot)) => {
+            let slot = usize::from(slot);
             check_local_slot(&format!("{op:?}"), start, slot, n_locals)?;
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: slot + 1,
-                delta: 1,
-            }
+            successors.push(end);
+            exact(slot + 1, 1)
         }
-        Op::MakeTuple => {
-            let arity = read_u8(chunk, ip, "MakeTuple")? as usize;
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: arity,
-                delta: 1 - arity as isize,
-            }
+        (Op::MakeTuple, &Operands::Byte(arity)) | (Op::MakeData, &Operands::Data { arity, .. }) => {
+            let arity = usize::from(arity);
+            successors.push(end);
+            exact(arity, 1 - arity as isize)
         }
-        Op::MakeData => {
-            let _tag = read_u16(chunk, ip, "MakeData")?;
-            let arity = read_u8(chunk, ip, "MakeData")? as usize;
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: arity,
-                delta: 1 - arity as isize,
-            }
-        }
-        Op::MakeCons => {
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 2,
-                delta: -1,
-            }
-        }
-        Op::Jump => {
-            let offset = read_i16(chunk, ip, "Jump")?;
-            let target = read_relative_target(*ip, offset, "Jump")?;
+        (Op::Jump, &Operands::Target(target)) => {
             jump_target = Some(target);
             successors.push(target);
-            StackRule::Exact {
-                min_depth: 0,
-                delta: 0,
-            }
+            exact(0, 0)
         }
-        Op::JumpIfNotTag => {
-            read_u16(chunk, ip, "JumpIfNotTag")?;
-            let offset = read_i16(chunk, ip, "JumpIfNotTag")?;
-            let target = read_relative_target(*ip, offset, "JumpIfNotTag")?;
+        (Op::JumpIfNotTag, &Operands::TagTest { target, .. }) => {
             jump_target = Some(target);
-            successors.push(target);
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 1,
-                delta: -1,
-            }
+            successors.extend([target, end]);
+            exact(1, -1)
         }
-        Op::JumpIfLocalNotTag => {
-            let slot = read_u16(chunk, ip, "JumpIfLocalNotTag")? as usize;
+        (
+            Op::JumpIfLocalNotTag,
+            &Operands::TagTest {
+                slot: Some(slot),
+                target,
+                ..
+            },
+        ) => {
+            let slot = usize::from(slot);
             check_local_slot("JumpIfLocalNotTag", start, slot, n_locals)?;
-            read_u16(chunk, ip, "JumpIfLocalNotTag")?;
-            let offset = read_i16(chunk, ip, "JumpIfLocalNotTag")?;
-            let target = read_relative_target(*ip, offset, "JumpIfLocalNotTag")?;
             jump_target = Some(target);
-            successors.push(target);
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: slot + 1,
-                delta: 0,
-            }
+            successors.extend([target, end]);
+            exact(slot + 1, 0)
         }
-        Op::JumpIfNotEq
-        | Op::JumpIfEq
-        | Op::JumpIfNotLtInt
-        | Op::JumpIfNotGtInt
-        | Op::JumpIfNotLeInt
-        | Op::JumpIfNotGeInt => {
-            let offset = read_i16(chunk, ip, "compare-and-branch")?;
-            let target = read_relative_target(*ip, offset, "compare-and-branch")?;
+        (
+            Op::JumpIfNotEq
+            | Op::JumpIfEq
+            | Op::JumpIfNotLtInt
+            | Op::JumpIfNotGtInt
+            | Op::JumpIfNotLeInt
+            | Op::JumpIfNotGeInt,
+            &Operands::Target(target),
+        ) => {
             jump_target = Some(target);
-            successors.push(target);
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 2,
-                delta: -2,
-            }
+            successors.extend([target, end]);
+            exact(2, -2)
         }
-        Op::JumpIfFalse => {
-            let offset = read_i16(chunk, ip, "JumpIfFalse")?;
-            let target = read_relative_target(*ip, offset, "JumpIfFalse")?;
+        (Op::JumpIfFalse, &Operands::Target(target)) => {
             jump_target = Some(target);
-            successors.push(target);
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 1,
-                delta: -1,
-            }
+            successors.extend([target, end]);
+            exact(1, -1)
         }
-        Op::MakeClosure => {
-            let target_proto_idx = read_u16(chunk, ip, "MakeClosure")? as usize;
-            let target_proto = functions.get(target_proto_idx).ok_or_else(|| {
-                format!(
-                    "MakeClosure at offset {start} references function proto {target_proto_idx}, but only {} function(s) exist",
-                    functions.len()
-                )
-            })?;
-            let n_captures = read_u8(chunk, ip, "MakeClosure")? as usize;
+        (Op::MakeClosure, Operands::Closures(closures)) => {
+            let [closure] = closures.as_slice() else {
+                return Err(operand_shape(op, start));
+            };
+            let target_proto = function("MakeClosure", closure.proto)?;
+            let n_captures = closure.captures.len();
             if n_captures != target_proto.n_captures as usize {
                 return Err(format!(
                     "MakeClosure at offset {start} captures {n_captures} value(s), but target function expects {} capture(s)",
                     target_proto.n_captures
                 ));
             }
-            let current_captures = proto.map_or(0usize, |p| p.n_captures as usize);
-            for capture_idx in 0..n_captures {
-                let is_local = read_u8(chunk, ip, "MakeClosure capture")? != 0;
-                let index = read_u16(chunk, ip, "MakeClosure capture")? as usize;
-                if is_local {
+            for (capture_idx, &(source, index)) in closure.captures.iter().enumerate() {
+                let index = usize::from(index);
+                if source != 0 {
                     if index >= n_locals {
                         return Err(format!(
                             "MakeClosure at offset {start} capture #{capture_idx} references local slot {index}, but current chunk only has {n_locals} local(s)"
@@ -505,47 +397,38 @@ fn decode_instruction(
                     ));
                 }
             }
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 0,
-                delta: 1,
-            }
+            successors.push(end);
+            exact(0, 1)
         }
-        Op::MakeRecClosures => {
-            let n_closures = read_u8(chunk, ip, "MakeRecClosures")? as usize;
+        (Op::MakeRecClosures, Operands::Closures(closures)) => {
+            let n_closures = closures.len();
             if n_closures == 0 {
                 return Err(format!(
                     "MakeRecClosures at offset {start} creates no closures"
                 ));
             }
-            let current_captures = proto.map_or(0usize, |p| p.n_captures as usize);
-            for member in 0..n_closures {
-                let target_proto_idx = read_u16(chunk, ip, "MakeRecClosures")? as usize;
-                let target_proto = functions.get(target_proto_idx).ok_or_else(|| {
+            for (member, closure) in closures.iter().enumerate() {
+                let target_proto = cx.functions.get(usize::from(closure.proto)).ok_or_else(|| {
                     format!(
-                        "MakeRecClosures at offset {start} member #{member} references function proto {target_proto_idx}, but only {} function(s) exist",
-                        functions.len()
+                        "MakeRecClosures at offset {start} member #{member} references function proto {}, but only {} function(s) exist",
+                        closure.proto,
+                        cx.functions.len()
                     )
                 })?;
-                let n_captures = read_u8(chunk, ip, "MakeRecClosures")? as usize;
+                let n_captures = closure.captures.len();
                 if n_captures != target_proto.n_captures as usize {
                     return Err(format!(
                         "MakeRecClosures at offset {start} member #{member} captures {n_captures} value(s), but target function expects {} capture(s)",
                         target_proto.n_captures
                     ));
                 }
-                for capture_idx in 0..n_captures {
-                    let source = read_u8(chunk, ip, "MakeRecClosures capture")?;
-                    let index = read_u16(chunk, ip, "MakeRecClosures capture")? as usize;
+                for (capture_idx, &(source, index)) in closure.captures.iter().enumerate() {
+                    let index = usize::from(index);
                     let (what, limit) = match source {
                         REC_CAPTURE_UPVALUE => ("upvalue", current_captures),
                         REC_CAPTURE_LOCAL => ("local slot", n_locals),
                         REC_CAPTURE_GROUP => ("group member", n_closures),
-                        _ => {
-                            return Err(format!(
-                                "MakeRecClosures at offset {start} member #{member} capture #{capture_idx} has unknown source {source}"
-                            ));
-                        }
+                        _ => return Err(operand_shape(op, start)),
                     };
                     if index >= limit {
                         return Err(format!(
@@ -554,117 +437,95 @@ fn decode_instruction(
                     }
                 }
             }
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 0,
-                delta: n_closures as isize,
-            }
+            successors.push(end);
+            exact(0, n_closures as isize)
         }
-        Op::Call => {
-            let arity = read_u8(chunk, ip, "Call")? as usize;
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: arity + 1,
-                delta: -(arity as isize),
-            }
+        (Op::Call, &Operands::Byte(arity)) => {
+            let arity = usize::from(arity);
+            successors.push(end);
+            exact(arity + 1, -(arity as isize))
         }
-        Op::TailCall => {
-            let arity = read_u8(chunk, ip, "TailCall")? as usize;
-            StackRule::Terminal {
-                min_depth: arity + 1,
-            }
-        }
-        Op::Return => StackRule::Terminal { min_depth: 1 },
-        Op::CallSelf | Op::TailCallSelf => {
-            let Some(proto) = proto else {
+        (Op::TailCall, &Operands::Byte(arity)) => StackRule::Terminal {
+            min_depth: usize::from(arity) + 1,
+        },
+        (Op::Return, _) => StackRule::Terminal { min_depth: 1 },
+        (Op::CallSelf | Op::TailCallSelf, _) => {
+            let Some(proto) = cx.proto else {
                 return Err(format!("{op:?} at offset {start} outside a function"));
             };
             let arity = proto.arity as usize;
-            if matches!(op, Op::CallSelf) {
-                successors.push(*ip);
-                StackRule::Exact {
-                    min_depth: arity,
-                    delta: 1 - arity as isize,
-                }
+            if op == Op::CallSelf {
+                successors.push(end);
+                exact(arity, 1 - arity as isize)
             } else {
                 StackRule::Terminal { min_depth: arity }
             }
         }
-        Op::CallDirect | Op::TailCallDirect => {
-            let target_proto_idx = read_u16(chunk, ip, "direct call")? as usize;
-            let target_proto = functions.get(target_proto_idx).ok_or_else(|| {
-                format!(
-                    "{op:?} at offset {start} references function proto {target_proto_idx}, but only {} function(s) exist",
-                    functions.len()
-                )
-            })?;
-            let arity = target_proto.arity as usize;
-            if matches!(op, Op::CallDirect) {
-                successors.push(*ip);
-                StackRule::Exact {
-                    min_depth: arity,
-                    delta: 1 - arity as isize,
-                }
+        (Op::CallDirect | Op::TailCallDirect, &Operands::Index(proto_idx)) => {
+            let arity = function(&format!("{op:?}"), proto_idx)?.arity as usize;
+            if op == Op::CallDirect {
+                successors.push(end);
+                exact(arity, 1 - arity as isize)
             } else {
                 StackRule::Terminal { min_depth: arity }
             }
         }
-        Op::InstallHandler => {
-            let n_clauses = read_u16(chunk, ip, "InstallHandler")? as usize;
-            for _ in 0..n_clauses {
-                let effect_tag = read_u16(chunk, ip, "InstallHandler clause")?;
-                validate_effect_tag(effect_tag, effect_tags, "InstallHandler clause")?;
-                let flags = read_u8(chunk, ip, "InstallHandler clause")?;
-                match flags {
-                    HANDLER_CLAUSE_PROVIDER => {
-                        let slot = read_u16(chunk, ip, "InstallHandler clause")?;
-                        provider_slots.push(slot as usize);
+        (Op::InstallHandler, Operands::Handler(clauses)) => {
+            for clause in clauses {
+                match *clause {
+                    HandlerClause::Provider { tag, slot } => {
+                        validate_effect_tag(tag, cx.effect_tags, "InstallHandler clause")?;
+                        provider_slots.push(usize::from(slot));
                     }
-                    0 => {
-                        let offset = read_i16(chunk, ip, "InstallHandler clause")?;
-                        let target = read_relative_target(*ip, offset, "InstallHandler clause")?;
+                    HandlerClause::Abort { tag, target } => {
+                        validate_effect_tag(tag, cx.effect_tags, "InstallHandler clause")?;
                         handler_clause_targets.push(target);
                     }
-                    _ => {
-                        return Err(format!(
-                            "InstallHandler at offset {start} has clause with invalid flags {flags:#04x}"
-                        ));
-                    }
                 }
             }
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 0,
-                delta: 0,
-            }
+            successors.push(end);
+            exact(0, 0)
         }
-        Op::RemoveHandler => {
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 0,
-                delta: 0,
-            }
+        (Op::RemoveHandler, _) => {
+            successors.push(end);
+            exact(0, 0)
         }
-        Op::Perform => {
-            let effect_tag = read_u16(chunk, ip, "Perform")?;
-            validate_effect_tag(effect_tag, effect_tags, "Perform")?;
-            successors.push(*ip);
-            StackRule::Exact {
-                min_depth: 1,
-                delta: 0,
-            }
+        (Op::Perform, &Operands::Index(tag)) => {
+            validate_effect_tag(tag, cx.effect_tags, "Perform")?;
+            successors.push(end);
+            exact(1, 0)
         }
+        _ => return Err(operand_shape(op, start)),
     };
 
     Ok(DecodedInst {
         start,
         op,
+        operands,
         stack,
         successors,
         jump_target,
         handler_clause_targets,
         provider_slots,
     })
+}
+
+/// The decoder gives each opcode one operand shape; anything else is a bug.
+fn operand_shape(op: Op, start: usize) -> String {
+    format!("{op:?} at offset {start} has operands the decoder does not produce for it")
+}
+
+/// The local slot `GetLocal*` and `SetLocal*` name: in the opcode, or as
+/// their operand.
+fn local_slot(op: Op, operands: &Operands) -> usize {
+    match (op, operands) {
+        (Op::GetLocal0 | Op::SetLocal0, _) => 0,
+        (Op::GetLocal1 | Op::SetLocal1, _) => 1,
+        (Op::GetLocal2 | Op::SetLocal2, _) => 2,
+        (Op::GetLocal3 | Op::SetLocal3, _) => 3,
+        (_, &Operands::Index(slot)) => usize::from(slot),
+        _ => usize::MAX,
+    }
 }
 
 /// Reject a local slot outside the chunk's declared locals.
@@ -790,7 +651,7 @@ fn apply_delta(inst: &DecodedInst, depth: usize, delta: isize) -> Result<usize, 
 
 #[cfg(test)]
 mod tests {
-    use super::verify_program;
+    use super::{DECODES, verify_program};
     use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, EffectMeta, FunctionProto};
     use hiko_compile::op::{HANDLER_CLAUSE_PROVIDER, Op, REC_CAPTURE_GROUP, REC_CAPTURE_UPVALUE};
     use std::sync::Arc;
@@ -1547,5 +1408,26 @@ mod tests {
             let err = verify_program(&program).expect_err("CallSelf in main");
             assert!(err.to_string().contains("outside a function"), "{err}");
         }
+    }
+
+    /// Loading decodes each chunk once, with or without `register-vm`: the
+    /// translator reuses the verifier's instructions.
+    #[test]
+    fn loading_decodes_each_chunk_once() {
+        let source = "fun add (a : int) b = a + b\n\
+                      fun twice f x = f (f x)\n\
+                      val r = twice (add 1) 2";
+        let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
+            .tokenize()
+            .unwrap();
+        let program = hiko_syntax::parser::Parser::new(tokens)
+            .parse_program()
+            .unwrap();
+        let (program, _) = hiko_compile::compiler::Compiler::compile(program).unwrap();
+        let chunks = 1 + program.functions.len();
+        assert!(chunks > 2, "{chunks}");
+        DECODES.with(|count| count.set(0));
+        let _vm = crate::vm::VM::new(program);
+        assert_eq!(DECODES.with(std::cell::Cell::get), chunks);
     }
 }

@@ -15,9 +15,8 @@
 //! targets, before calls, and before a local that something still refers to
 //! is overwritten.
 
-use std::collections::BTreeSet;
-
-use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
+use hiko_compile::chunk::{Chunk, CompiledProgram, Constant};
+use hiko_compile::decode::Operands;
 use hiko_compile::op::Op;
 
 use crate::verify::{DecodedInst, StackRule};
@@ -151,28 +150,17 @@ pub(super) struct RegisterCode {
 }
 
 impl RegisterCode {
-    pub(super) fn translate(program: &CompiledProgram) -> Self {
-        let effect_tags: BTreeSet<u16> = program.effects.iter().map(|e| e.tag).collect();
-        let translate = |chunk: &Chunk, n_locals: u16, proto: Option<&FunctionProto>| {
-            let decoded = crate::verify::decode_chunk(
-                chunk,
-                n_locals as usize,
-                proto,
-                &program.functions,
-                &effect_tags,
-                program.globals.len(),
-            )
-            .ok()?;
-            translate(chunk, &decoded, proto.map_or(0, |p| p.arity))
-        };
-        let main = translate(&program.main, program.main_n_locals, None);
-        let protos = program
-            .functions
-            .iter()
-            .map(|p| translate(&p.chunk, p.n_locals, Some(p)));
-        RegisterCode {
-            functions: std::iter::once(main).chain(protos).collect(),
-        }
+    /// Verify `program` and translate each chunk from the verifier's own
+    /// instructions as soon as it passes: one decode per chunk. A program
+    /// that fails verification gets no register code.
+    pub(super) fn verify_and_translate(
+        program: &CompiledProgram,
+    ) -> Result<Self, crate::verify::VerificationError> {
+        let mut functions = Vec::with_capacity(program.functions.len() + 1);
+        crate::verify::verify_program_each(program, |chunk, proto, decoded| {
+            functions.push(translate(chunk, decoded, proto.map_or(0, |p| p.arity)));
+        })?;
+        Ok(RegisterCode { functions })
     }
 
     #[inline(always)]
@@ -359,10 +347,12 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
         }
         reachable_prev = true;
 
-        // The u16 operand right after the opcode, for ops that have one.
+        // The index operand, for ops that have one.
         let operand = || -> Option<u16> {
-            let bytes = chunk.code.get(inst.start + 1..inst.start + 3)?;
-            Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+            match inst.operands {
+                Operands::Index(index) => Some(index),
+                _ => None,
+            }
         };
         let local = || -> Option<usize> {
             Some(match inst.op {
@@ -861,7 +851,7 @@ mod tests {
     /// highest arity.
     fn translates(src: &str, name: &str) -> bool {
         let program = compile(src);
-        let code = RegisterCode::translate(&program);
+        let code = RegisterCode::verify_and_translate(&program).expect("verifies");
         let (idx, _) = program
             .functions
             .iter()
