@@ -106,6 +106,9 @@ pub enum HandlerClause {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     pub offset: usize,
+    /// Where the bad operand (or opcode) byte starts, so a multi-clause or
+    /// multi-capture instruction shows which part is wrong.
+    pub byte: usize,
     /// The opcode; `None` only for `InvalidOpcode`.
     pub op: Option<Op>,
     pub cause: DecodeCause,
@@ -131,7 +134,7 @@ pub enum DecodeCause {
 
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let offset = self.offset;
+        let (offset, byte) = (self.offset, self.byte);
         let op = self.op.map(|op| format!("{op:?}")).unwrap_or_default();
         match &self.cause {
             DecodeCause::InvalidOpcode(byte) => {
@@ -139,15 +142,15 @@ impl fmt::Display for DecodeError {
             }
             DecodeCause::Truncated(width) => write!(
                 f,
-                "{op}: truncated bytecode at offset {offset}, expected {width} operand"
+                "{op}: truncated bytecode at offset {offset}, expected {width} operand at byte {byte}"
             ),
             DecodeCause::JumpOutsideChunk(target) => write!(
                 f,
-                "{op}: relative jump from offset {offset} lands outside chunk at {target}"
+                "{op}: relative jump from offset {offset} lands outside chunk at {target} (operand at byte {byte})"
             ),
             DecodeCause::InvalidHandlerFlags(flags) => write!(
                 f,
-                "{op} at offset {offset} has clause with invalid flags {flags:#04x}"
+                "{op} at offset {offset} has clause with invalid flags {flags:#04x} at byte {byte}"
             ),
             DecodeCause::UnknownCaptureSource {
                 member,
@@ -158,7 +161,10 @@ impl fmt::Display for DecodeError {
                 if let Some(member) = member {
                     write!(f, " member #{member}")?;
                 }
-                write!(f, " capture #{capture} has unknown source {source}")
+                write!(
+                    f,
+                    " capture #{capture} has unknown source {source} at byte {byte}"
+                )
             }
         }
     }
@@ -169,16 +175,20 @@ impl std::error::Error for DecodeError {}
 struct Reader<'a> {
     code: &'a [u8],
     ip: usize,
+    /// Where the last operand read began, for errors.
+    operand: usize,
 }
 
 impl Reader<'_> {
     fn u8(&mut self) -> Result<u8, DecodeCause> {
+        self.operand = self.ip;
         let byte = *self.code.get(self.ip).ok_or(DecodeCause::Truncated("u8"))?;
         self.ip += 1;
         Ok(byte)
     }
 
     fn u16(&mut self) -> Result<u16, DecodeCause> {
+        self.operand = self.ip;
         let bytes = self
             .code
             .get(self.ip..self.ip + 2)
@@ -242,10 +252,16 @@ impl Reader<'_> {
     /// The instruction at `ip`, with the error context only on failure.
     fn instr(&mut self) -> Result<Instr, DecodeError> {
         let offset = self.ip;
-        let fail = |op, cause| DecodeError { offset, op, cause };
-        let byte = self.u8().map_err(|cause| fail(None, cause))?;
-        let op = Op::try_from(byte).map_err(|byte| fail(None, DecodeCause::InvalidOpcode(byte)))?;
-        let operands = operands(self, op).map_err(|cause| fail(Some(op), cause))?;
+        let fail = |reader: &Self, op, cause| DecodeError {
+            offset,
+            byte: reader.operand,
+            op,
+            cause,
+        };
+        let byte = self.u8().map_err(|cause| fail(self, None, cause))?;
+        let op = Op::try_from(byte)
+            .map_err(|byte| fail(self, None, DecodeCause::InvalidOpcode(byte)))?;
+        let operands = operands(self, op).map_err(|cause| fail(self, Some(op), cause))?;
         Ok(Instr {
             offset,
             end: self.ip,
@@ -269,6 +285,7 @@ pub fn instructions(chunk: &Chunk) -> Instructions<'_> {
         reader: Reader {
             code: &chunk.code,
             ip: 0,
+            operand: 0,
         },
         failed: false,
     }
@@ -561,10 +578,29 @@ mod tests {
             }
         );
         let err = decode(vec![Op::Halt as u8, Op::Const as u8, 0]).unwrap_err();
-        assert_eq!((err.offset, err.op), (1, Some(Op::Const)));
+        assert_eq!((err.offset, err.byte, err.op), (1, 2, Some(Op::Const)));
         assert_eq!(
             err.to_string(),
-            "Const: truncated bytecode at offset 1, expected u16 operand"
+            "Const: truncated bytecode at offset 1, expected u16 operand at byte 2"
+        );
+        // The second clause's flags byte is the bad one.
+        let err = decode(vec![
+            Op::InstallHandler as u8,
+            2,
+            0,
+            0,
+            0,
+            HANDLER_CLAUSE_PROVIDER,
+            0,
+            0,
+            0,
+            0,
+            9,
+        ])
+        .unwrap_err();
+        assert_eq!(
+            (err.byte, err.cause),
+            (10, DecodeCause::InvalidHandlerFlags(9))
         );
     }
 
