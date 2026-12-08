@@ -7,12 +7,6 @@ fn parse_program(source: &str) -> Program {
 }
 
 fn import_budget_source(prefix: &str) -> String {
-    let prefix = match prefix {
-        "one" => "One",
-        "two" => "Two",
-        "module" => "Module",
-        _ => panic!("unknown test module prefix"),
-    };
     let mut source = format!("type {prefix}dup(a) = a * a\ntype {prefix}a0 = Int\n");
     for i in 1..=8 {
         source.push_str(&format!(
@@ -125,8 +119,8 @@ fn project_modules_share_the_callers_type_work_budget() {
     let root = unique_temp_dir("cumulative-proj-budget");
     write_file(&root.join("hiko.toml"), "[project]\nname = 'budget'\n");
     let entry = root.join("main.hml");
-    write_file(&root.join("src/One.hml"), &import_budget_source("one"));
-    write_file(&root.join("src/Two.hml"), &import_budget_source("two"));
+    write_file(&root.join("src/One.hml"), &import_budget_source("One"));
+    write_file(&root.join("src/Two.hml"), &import_budget_source("Two"));
     // Every caller declaration references imported aliases, so each one
     // costs expansion work and the budget error lands in the caller.
     let mut source = String::from("import Proj.One\nimport Proj.Two\n");
@@ -142,7 +136,7 @@ fn project_modules_share_the_callers_type_work_budget() {
 #[cfg(feature = "loader-integrity-blake3")]
 #[test]
 fn named_import_shares_the_callers_type_work_budget() {
-    let module = import_budget_source("module");
+    let module = import_budget_source("Module");
     let (root, entry) = write_local_package_project(&module, &blake3_hex(module.as_bytes()));
     let mut source = String::from("import Test.Answer\n");
     source.push_str("type Callerb0 = Moduledup(Modulea8)\n");
@@ -1294,7 +1288,7 @@ fn compile_rejects_global_runtime_only_builtins() {
 fn compile_rejects_global_json_converters() {
     for (call, replacement) in [
         ("json_parse \"[]\"", "Json.parse"),
-        ("json_to_string (fn (x : int) => x)", "Json.to_string"),
+        ("json_to_string (fn (x : Int) => x)", "Json.to_string"),
     ] {
         for import in ["", "import __Builtin.Json\n"] {
             let message = compile_error(&format!("{import}val x = {call}"));

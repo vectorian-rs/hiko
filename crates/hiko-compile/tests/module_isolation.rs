@@ -381,6 +381,27 @@ fn selective_types_use_source_exports_not_transitive_names() {
 }
 
 #[test]
+fn selective_types_preserve_opaque_ascription() {
+    let modules = [(
+        "Acme.Box",
+        "signature BOX = sig type Ticket val make : Int -> Ticket end
+         structure Box :> BOX = struct type Ticket = Int fun make n = n end",
+        &[][..],
+    )];
+    compile(
+        "import Acme.Box (type Ticket)\nval ticket : Ticket = Box.make 1",
+        &modules,
+    )
+    .unwrap();
+    let error = compile(
+        "import Acme.Box (type Ticket)\nval ticket : Ticket = 1",
+        &modules,
+    )
+    .unwrap_err();
+    assert!(error.contains("type mismatch"), "{error}");
+}
+
+#[test]
 fn selective_types_prefer_direct_exports_and_report_ambiguity() {
     let nested = "structure A = struct type Tag = Int end
                   structure B = struct type Tag = String end";

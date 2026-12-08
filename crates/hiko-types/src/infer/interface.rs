@@ -504,7 +504,8 @@ mod tests {
 
     fn prepared() -> (InferCtx, SourceInterface) {
         let program = desugar_program(Parser::new(Lexer::new(
-            "datatype T = Empty | Box of Int\nval first = 42\nval second = 99\neffect Ask of Unit", 0
+            "datatype T = Empty | Box of Int\nval first = 42\nval second = 99\neffect Ask of Unit\n\
+             structure Labels = struct type Pair(a) = a * a end", 0
         ).tokenize().unwrap()).parse_program().unwrap());
         let mut ctx = InferCtx::new();
         ctx.interner = program.interner.clone();
@@ -540,6 +541,33 @@ mod tests {
     }
 
     #[test]
+    fn type_selection_charges_search_and_copy_before_publishing() {
+        let span = Span::new(1, 21, 25);
+        let (mut probe, interface) = prepared();
+        probe.install_source_interface(&interface, span).unwrap();
+        let start = probe.type_work();
+        probe
+            .bind_source_type(&interface, "Acme.Labels", "Pair", span)
+            .unwrap();
+        let complete = probe.type_work();
+        assert!(complete > start);
+        for limit in start..complete {
+            let (mut ctx, interface) = prepared();
+            ctx.install_source_interface(&interface, span).unwrap();
+            ctx.set_max_type_work(limit);
+            let error = ctx
+                .bind_source_type(&interface, "Acme.Labels", "Pair", span)
+                .unwrap_err();
+            assert_eq!(error.span, span);
+            assert!(ctx.work_exhausted());
+            assert!(!ctx.names.type_arities.contains_key("Pair"));
+            assert!(!ctx.names.type_aliases.contains_key("Pair"));
+        }
+        assert_eq!(probe.names.type_arities["Pair"], 1);
+        assert_eq!(probe.names.type_origins["Pair"], interface.source_id);
+    }
+
+    #[test]
     fn interface_installation_is_atomic_at_every_budget_boundary_and_exhaustion_sticks() {
         let (mut ctx, interface) = prepared();
         let start = ctx.type_work();
@@ -559,7 +587,7 @@ mod tests {
             assert!(!ctx.has_value("first"));
             assert!(!ctx.has_value("second"));
             assert!(!ctx.has_constructor("Box"));
-            assert!(!ctx.names.type_arities.contains_key("t"));
+            assert!(!ctx.names.type_arities.contains_key("T"));
             assert!(!ctx.names.effect_sigs.contains_key("Ask"));
             ctx.set_max_type_work(u64::MAX);
             assert!(

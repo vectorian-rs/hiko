@@ -1281,7 +1281,11 @@ fn test_failed_builtin_inference_restores_json_privacy_and_ownership() {
     assert!(ctx.infer_builtin_module(module, &program.decls).is_err());
     assert!(ctx.lookup_type("json_parse").is_none());
     assert!(ctx.lookup_type("json_to_string").is_none());
-    assert_eq!(ctx.names.type_arities.get("BuiltinJson.json"), Some(&0));
+    assert_eq!(ctx.names.type_arities.get("BuiltinJson.Json"), Some(&0));
+    assert_eq!(
+        ctx.names.type_identities["BuiltinJson.Json"],
+        "BuiltinJson.json"
+    );
 }
 
 #[test]
