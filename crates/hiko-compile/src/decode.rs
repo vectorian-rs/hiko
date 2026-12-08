@@ -21,6 +21,21 @@ pub struct Instr {
     pub operands: Operands,
 }
 
+impl Instr {
+    /// The local slot a `GetLocal*` or `SetLocal*` reads or writes: in the
+    /// opcode, or as its operand.
+    pub fn local_slot(&self) -> Option<usize> {
+        match (self.op, &self.operands) {
+            (Op::GetLocal0 | Op::SetLocal0, _) => Some(0),
+            (Op::GetLocal1 | Op::SetLocal1, _) => Some(1),
+            (Op::GetLocal2 | Op::SetLocal2, _) => Some(2),
+            (Op::GetLocal3 | Op::SetLocal3, _) => Some(3),
+            (Op::GetLocal | Op::SetLocal, &Operands::Index(slot)) => Some(usize::from(slot)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operands {
     None,
@@ -40,17 +55,45 @@ pub enum Operands {
         tag: u16,
         target: usize,
     },
-    /// `MakeClosure` has one closure, `MakeRecClosures` one or more.
+    /// `MakeClosure` has one closure. `MakeRecClosures` may encode any
+    /// number; the verifier rejects zero.
     Closures(Vec<ClosureOperand>),
     Handler(Vec<HandlerClause>),
+}
+
+impl Operands {
+    /// Where a jump or tag test goes when taken.
+    pub fn jump_target(&self) -> Option<usize> {
+        match *self {
+            Operands::Target(target) | Operands::TagTest { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
+    /// An `InstallHandler`'s clauses; empty for any other instruction.
+    pub fn handler_clauses(&self) -> &[HandlerClause] {
+        match self {
+            Operands::Handler(clauses) => clauses,
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosureOperand {
     pub proto: u16,
-    /// (source, index): `MakeClosure` uses 1 for a local and 0 for a capture;
-    /// `MakeRecClosures` uses the `REC_CAPTURE_*` constants.
-    pub captures: Vec<(u8, u16)>,
+    pub captures: Vec<(CaptureSource, u16)>,
+}
+
+/// Where a closure capture comes from. `MakeClosure` encodes `Upvalue` (0)
+/// and `Local` (1); `MakeRecClosures` also encodes `Group` (2), a closure of
+/// the group it creates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CaptureSource {
+    Upvalue = REC_CAPTURE_UPVALUE,
+    Local = REC_CAPTURE_LOCAL,
+    Group = REC_CAPTURE_GROUP,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +106,7 @@ pub enum HandlerClause {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     pub offset: usize,
-    /// The opcode, once it is known.
+    /// The opcode; `None` only for `InvalidOpcode`.
     pub op: Option<Op>,
     pub cause: DecodeCause,
 }
@@ -89,9 +132,7 @@ pub enum DecodeCause {
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let offset = self.offset;
-        let op = self
-            .op
-            .map_or_else(|| "bytecode".to_string(), |op| format!("{op:?}"));
+        let op = self.op.map(|op| format!("{op:?}")).unwrap_or_default();
         match &self.cause {
             DecodeCause::InvalidOpcode(byte) => {
                 write!(f, "invalid opcode {byte} at offset {offset}")
@@ -128,74 +169,62 @@ impl std::error::Error for DecodeError {}
 struct Reader<'a> {
     code: &'a [u8],
     ip: usize,
-    /// The instruction being decoded, for errors.
-    offset: usize,
-    op: Option<Op>,
 }
 
 impl Reader<'_> {
-    fn fail(&self, cause: DecodeCause) -> DecodeError {
-        DecodeError {
-            offset: self.offset,
-            op: self.op,
-            cause,
-        }
-    }
-
-    fn u8(&mut self) -> Result<u8, DecodeError> {
-        let byte = *self
-            .code
-            .get(self.ip)
-            .ok_or_else(|| self.fail(DecodeCause::Truncated("u8")))?;
+    fn u8(&mut self) -> Result<u8, DecodeCause> {
+        let byte = *self.code.get(self.ip).ok_or(DecodeCause::Truncated("u8"))?;
         self.ip += 1;
         Ok(byte)
     }
 
-    fn u16(&mut self) -> Result<u16, DecodeError> {
+    fn u16(&mut self) -> Result<u16, DecodeCause> {
         let bytes = self
             .code
             .get(self.ip..self.ip + 2)
-            .ok_or_else(|| self.fail(DecodeCause::Truncated("u16")))?;
+            .ok_or(DecodeCause::Truncated("u16"))?;
         self.ip += 2;
         Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
     }
 
     /// A relative `i16` offset, resolved against the position after it. The
     /// target may be the chunk's end, which is never an instruction start.
-    fn target(&mut self) -> Result<usize, DecodeError> {
+    fn target(&mut self) -> Result<usize, DecodeCause> {
         let offset = self.u16()? as i16;
         let target = self.ip as isize + offset as isize;
         if target < 0 || target as usize > self.code.len() {
-            return Err(self.fail(DecodeCause::JumpOutsideChunk(target)));
+            return Err(DecodeCause::JumpOutsideChunk(target));
         }
         Ok(target as usize)
     }
 
     /// One closure: its function, then `(source, index)` per capture. `valid`
-    /// says which sources the opcode encodes.
+    /// lists the sources the opcode encodes.
     fn closure(
         &mut self,
         member: Option<usize>,
-        valid: &[u8],
-    ) -> Result<ClosureOperand, DecodeError> {
+        valid: &[CaptureSource],
+    ) -> Result<ClosureOperand, DecodeCause> {
         let proto = self.u16()?;
         let n = self.u8()?;
         let mut captures = Vec::with_capacity(usize::from(n));
         for capture in 0..usize::from(n) {
-            let source = self.u8()?;
-            if !valid.contains(&source) {
-                return Err(self.fail(DecodeCause::UnknownCaptureSource {
+            let byte = self.u8()?;
+            let source = valid
+                .iter()
+                .copied()
+                .find(|source| *source as u8 == byte)
+                .ok_or(DecodeCause::UnknownCaptureSource {
                     member,
                     capture,
-                    source,
-                }));
-            }
+                    source: byte,
+                })?;
             captures.push((source, self.u16()?));
         }
         Ok(ClosureOperand { proto, captures })
     }
 
-    fn handler_clause(&mut self) -> Result<HandlerClause, DecodeError> {
+    fn handler_clause(&mut self) -> Result<HandlerClause, DecodeCause> {
         let tag = self.u16()?;
         match self.u8()? {
             HANDLER_CLAUSE_PROVIDER => Ok(HandlerClause::Provider {
@@ -206,44 +235,73 @@ impl Reader<'_> {
                 tag,
                 target: self.target()?,
             }),
-            flags => Err(self.fail(DecodeCause::InvalidHandlerFlags(flags))),
+            flags => Err(DecodeCause::InvalidHandlerFlags(flags)),
         }
+    }
+
+    /// The instruction at `ip`, with the error context only on failure.
+    fn instr(&mut self) -> Result<Instr, DecodeError> {
+        let offset = self.ip;
+        let fail = |op, cause| DecodeError { offset, op, cause };
+        let byte = self.u8().map_err(|cause| fail(None, cause))?;
+        let op = Op::try_from(byte).map_err(|byte| fail(None, DecodeCause::InvalidOpcode(byte)))?;
+        let operands = operands(self, op).map_err(|cause| fail(Some(op), cause))?;
+        Ok(Instr {
+            offset,
+            end: self.ip,
+            op,
+            operands,
+        })
     }
 }
 
-/// `MakeClosure` capture sources: 0 for a capture, 1 for a local.
-const CLOSURE_SOURCES: &[u8] = &[0, 1];
-const REC_CLOSURE_SOURCES: &[u8] = &[REC_CAPTURE_UPVALUE, REC_CAPTURE_LOCAL, REC_CAPTURE_GROUP];
+const CLOSURE_SOURCES: &[CaptureSource] = &[CaptureSource::Upvalue, CaptureSource::Local];
+const REC_CLOSURE_SOURCES: &[CaptureSource] = &[
+    CaptureSource::Upvalue,
+    CaptureSource::Local,
+    CaptureSource::Group,
+];
 
-/// Decode every instruction of `chunk`, in order, stopping at the first
-/// encoding error.
+/// The instructions of `chunk`, in order, decoded one at a time; iteration
+/// ends after the first encoding error.
+pub fn instructions(chunk: &Chunk) -> Instructions<'_> {
+    Instructions {
+        reader: Reader {
+            code: &chunk.code,
+            ip: 0,
+        },
+        failed: false,
+    }
+}
+
+pub struct Instructions<'a> {
+    reader: Reader<'a>,
+    failed: bool,
+}
+
+impl Iterator for Instructions<'_> {
+    type Item = Result<Instr, DecodeError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.failed || self.reader.ip >= self.reader.code.len() {
+            return None;
+        }
+        let instr = self.reader.instr();
+        self.failed = instr.is_err();
+        Some(instr)
+    }
+}
+
+/// Decode every instruction of `chunk`, stopping at the first encoding error.
 pub fn decode_chunk(chunk: &Chunk) -> Result<Vec<Instr>, DecodeError> {
-    let mut reader = Reader {
-        code: &chunk.code,
-        ip: 0,
-        offset: 0,
-        op: None,
-    };
     let mut instrs = Vec::with_capacity(chunk.code.len() / 2);
-    while reader.ip < reader.code.len() {
-        reader.offset = reader.ip;
-        reader.op = None;
-        let byte = reader.u8()?;
-        let op =
-            Op::try_from(byte).map_err(|byte| reader.fail(DecodeCause::InvalidOpcode(byte)))?;
-        reader.op = Some(op);
-        let operands = operands(&mut reader, op)?;
-        instrs.push(Instr {
-            offset: reader.offset,
-            end: reader.ip,
-            op,
-            operands,
-        });
+    for instr in instructions(chunk) {
+        instrs.push(instr?);
     }
     Ok(instrs)
 }
 
-fn operands(r: &mut Reader, op: Op) -> Result<Operands, DecodeError> {
+fn operands(r: &mut Reader, op: Op) -> Result<Operands, DecodeCause> {
     Ok(match op {
         Op::Const
         | Op::GetLocal
@@ -431,7 +489,7 @@ mod tests {
             instrs[0].operands,
             Operands::Closures(vec![ClosureOperand {
                 proto: 3,
-                captures: vec![(1, 2), (0, 0)],
+                captures: vec![(CaptureSource::Local, 2), (CaptureSource::Upvalue, 0)],
             }])
         );
         assert_eq!(
@@ -439,7 +497,7 @@ mod tests {
             Operands::Closures(vec![
                 ClosureOperand {
                     proto: 1,
-                    captures: vec![(REC_CAPTURE_GROUP, 1)],
+                    captures: vec![(CaptureSource::Group, 1)],
                 },
                 ClosureOperand {
                     proto: 2,

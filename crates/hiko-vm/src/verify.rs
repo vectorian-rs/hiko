@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
-use hiko_compile::decode::{HandlerClause, Instr, Operands};
-use hiko_compile::op::{Op, REC_CAPTURE_GROUP, REC_CAPTURE_LOCAL, REC_CAPTURE_UPVALUE};
+use hiko_compile::decode::{CaptureSource, HandlerClause, Instr, Operands};
+use hiko_compile::op::Op;
 
 #[derive(Debug, Clone)]
 pub struct VerificationError {
@@ -29,25 +29,15 @@ impl std::fmt::Display for VerificationError {
 
 impl std::error::Error for VerificationError {}
 
-/// One verified instruction: the shared decoder's typed operands plus the
-/// verifier's stack rule and control flow. The register VM's translator
+/// One verified instruction: the shared decoder's instruction plus the
+/// verifier's stack rule and successors. The register VM's translator
 /// consumes these, so it never reads operand bytes itself.
 #[derive(Debug, Clone)]
-pub(crate) struct DecodedInst {
-    pub(crate) start: usize,
-    pub(crate) op: Op,
-    #[cfg_attr(not(feature = "register-vm"), allow(dead_code))]
-    pub(crate) operands: Operands,
+pub(crate) struct VerifiedInst {
+    pub(crate) instr: Instr,
     pub(crate) stack: StackRule,
+    /// Where control goes next, not counting handler clauses.
     pub(crate) successors: Vec<usize>,
-    /// Where a jump goes when it is taken; read by the register VM's
-    /// translator.
-    #[cfg_attr(not(feature = "register-vm"), allow(dead_code))]
-    pub(crate) jump_target: Option<usize>,
-    handler_clause_targets: Vec<usize>,
-    /// Local slots holding provider clause closures; each must be below the
-    /// stack depth at the `InstallHandler`.
-    provider_slots: Vec<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,113 +47,54 @@ pub(crate) enum StackRule {
 }
 
 pub fn verify_program(program: &CompiledProgram) -> Result<(), VerificationError> {
-    verify_program_each(program, |_, _, _| {})
+    verify_program_map(program, |_, _, _| ()).map(drop)
 }
 
-/// Verify every chunk, main first and then each function by index, and hand
-/// each chunk's verified instructions to `visit` as soon as it passes. They
-/// are dropped after `visit`, so load holds one chunk's decoding at a time.
-/// If a later chunk fails, nothing `visit` built may be used.
-pub(crate) fn verify_program_each(
+/// Verify every chunk, main first and then each function by index, mapping
+/// each chunk's verified instructions through `f` as soon as the chunk
+/// passes. The instructions are dropped after `f`, so load holds one chunk's
+/// decoding at a time, and a failure returns none of `f`'s results.
+pub(crate) fn verify_program_map<T>(
     program: &CompiledProgram,
-    mut visit: impl FnMut(&Chunk, Option<&FunctionProto>, &[DecodedInst]),
-) -> Result<(), VerificationError> {
+    mut f: impl FnMut(&Chunk, Option<&FunctionProto>, &[VerifiedInst]) -> T,
+) -> Result<Vec<T>, VerificationError> {
     let effect_tags = program
         .effects
         .iter()
         .map(|effect| effect.tag)
         .collect::<BTreeSet<_>>();
-    let main = verify_chunk(
-        &program.main,
-        program.main_n_locals as usize,
-        None,
-        &program.functions,
-        &effect_tags,
-        program.globals.len(),
-    )
-    .map_err(|err| VerificationError::new(format!("main chunk: {err}")))?;
-    visit(&program.main, None, &main);
-    drop(main);
-
-    for (proto_idx, proto) in program.functions.iter().enumerate() {
-        let decoded = verify_chunk(
-            &proto.chunk,
-            proto.n_locals as usize,
-            Some(proto),
-            &program.functions,
-            &effect_tags,
-            program.globals.len(),
-        )
-        .map_err(|err| {
-            let name = proto
-                .name
-                .as_deref()
-                .map(|name| format!("function {proto_idx} ('{name}')"))
-                .unwrap_or_else(|| format!("function {proto_idx}"));
+    let chunks = std::iter::once((None, &*program.main, program.main_n_locals)).chain(
+        program
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(idx, proto)| (Some((idx, proto)), &proto.chunk, proto.n_locals)),
+    );
+    let mut mapped = Vec::with_capacity(program.functions.len() + 1);
+    for (function, chunk, n_locals) in chunks {
+        let proto = function.map(|(_, proto)| proto);
+        let cx = ChunkContext {
+            chunk,
+            n_locals: n_locals as usize,
+            proto,
+            functions: &program.functions,
+            effect_tags: &effect_tags,
+            n_globals: program.globals.len(),
+        };
+        let verified = check_chunk(&cx).map_err(|err| {
+            let name = match function {
+                None => "main chunk".to_string(),
+                Some((idx, proto)) => proto
+                    .name
+                    .as_deref()
+                    .map(|name| format!("function {idx} ('{name}')"))
+                    .unwrap_or_else(|| format!("function {idx}")),
+            };
             VerificationError::new(format!("{name}: {err}"))
         })?;
-        visit(&proto.chunk, Some(proto), &decoded);
+        mapped.push(f(chunk, proto, &verified));
     }
-
-    Ok(())
-}
-
-fn verify_chunk(
-    chunk: &Chunk,
-    n_locals: usize,
-    proto: Option<&FunctionProto>,
-    functions: &[FunctionProto],
-    effect_tags: &BTreeSet<u16>,
-    n_globals: usize,
-) -> Result<Vec<DecodedInst>, String> {
-    let decoded = decode_chunk(chunk, n_locals, proto, functions, effect_tags, n_globals)?;
-    let initial_depth = proto.map_or(0usize, |p| p.arity as usize);
-    verify_stack_effects(&decoded, initial_depth)?;
-    Ok(decoded)
-}
-
-pub(crate) fn decode_chunk(
-    chunk: &Chunk,
-    n_locals: usize,
-    proto: Option<&FunctionProto>,
-    functions: &[FunctionProto],
-    effect_tags: &BTreeSet<u16>,
-    n_globals: usize,
-) -> Result<Vec<DecodedInst>, String> {
-    #[cfg(test)]
-    DECODES.with(|count| count.set(count.get() + 1));
-    let instrs = hiko_compile::decode::decode_chunk(chunk).map_err(|e| e.to_string())?;
-    let starts: BTreeSet<usize> = instrs.iter().map(|instr| instr.offset).collect();
-    let cx = ChunkContext {
-        chunk,
-        n_locals,
-        proto,
-        functions,
-        effect_tags,
-        n_globals,
-    };
-    let decoded = instrs
-        .into_iter()
-        .map(|instr| check_instruction(&cx, instr))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    for inst in &decoded {
-        for target in inst.successors.iter().chain(&inst.handler_clause_targets) {
-            if !starts.contains(target) {
-                return Err(format!(
-                    "control-flow target {target} does not point to an instruction boundary"
-                ));
-            }
-        }
-    }
-
-    Ok(decoded)
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Chunks decoded on this thread: program load must decode each once.
-    pub(crate) static DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    Ok(mapped)
 }
 
 /// What an instruction's references are checked against.
@@ -176,32 +107,74 @@ struct ChunkContext<'a> {
     n_globals: usize,
 }
 
+/// Decode and check one chunk: references, instruction boundaries, then
+/// stack effects along every path.
+fn check_chunk(cx: &ChunkContext) -> Result<Vec<VerifiedInst>, String> {
+    #[cfg(test)]
+    DECODES.with(|count| count.set(count.get() + 1));
+    let mut verified = Vec::with_capacity(cx.chunk.code.len() / 2);
+    let mut starts = BTreeSet::new();
+    for instr in hiko_compile::decode::instructions(cx.chunk) {
+        let instr = instr.map_err(|e| e.to_string())?;
+        starts.insert(instr.offset);
+        verified.push(check_instruction(cx, instr)?);
+    }
+
+    for inst in &verified {
+        for target in inst
+            .successors
+            .iter()
+            .copied()
+            .chain(abort_targets(&inst.instr))
+        {
+            if !starts.contains(&target) {
+                return Err(format!(
+                    "control-flow target {target} does not point to an instruction boundary"
+                ));
+            }
+        }
+    }
+
+    let initial_depth = cx.proto.map_or(0usize, |p| p.arity as usize);
+    verify_stack_effects(&verified, initial_depth)?;
+    Ok(verified)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Chunks decoded on this thread: program load must decode each once.
+    pub(crate) static DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Where an `InstallHandler`'s abort clauses enter.
+fn abort_targets(instr: &Instr) -> impl Iterator<Item = usize> + '_ {
+    instr
+        .operands
+        .handler_clauses()
+        .iter()
+        .filter_map(|clause| match clause {
+            HandlerClause::Abort { target, .. } => Some(*target),
+            HandlerClause::Provider { .. } => None,
+        })
+}
+
 /// Check one decoded instruction's references and give its stack rule and
 /// successors. The decoder has already checked the encoding.
-fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, String> {
-    let Instr {
-        offset: start,
-        end,
-        op,
-        operands,
-    } = instr;
+fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<VerifiedInst, String> {
+    let (start, op) = (instr.offset, instr.op);
     let n_locals = cx.n_locals;
     let current_captures = cx.proto.map_or(0usize, |p| p.n_captures as usize);
-    let function = |what: &str, proto_idx: u16| {
+    let function = |proto_idx: u16| {
         cx.functions.get(usize::from(proto_idx)).ok_or_else(|| {
             format!(
-                "{what} at offset {start} references function proto {proto_idx}, but only {} function(s) exist",
+                "{op:?} at offset {start} references function proto {proto_idx}, but only {} function(s) exist",
                 cx.functions.len()
             )
         })
     };
-
-    let mut successors = Vec::new();
-    let mut jump_target = None;
-    let mut handler_clause_targets = Vec::new();
-    let mut provider_slots = Vec::new();
     let exact = |min_depth: usize, delta: isize| StackRule::Exact { min_depth, delta };
-    let stack = match (op, &operands) {
+
+    let stack = match (op, &instr.operands) {
         (Op::Halt, _) => StackRule::Terminal { min_depth: 0 },
         (Op::Const, &Operands::Index(idx)) => {
             let idx = usize::from(idx);
@@ -211,23 +184,17 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
                     cx.chunk.constants.len()
                 ));
             }
-            successors.push(end);
             exact(0, 1)
         }
-        (Op::Unit | Op::True | Op::False, _) => {
-            successors.push(end);
-            exact(0, 1)
-        }
+        (Op::Unit | Op::True | Op::False, _) => exact(0, 1),
         (Op::GetLocal | Op::GetLocal0 | Op::GetLocal1 | Op::GetLocal2 | Op::GetLocal3, _) => {
-            let slot = local_slot(op, &operands);
+            let slot = instr.local_slot().ok_or_else(|| operand_shape(op, start))?;
             check_local_slot("GetLocal", start, slot, n_locals)?;
-            successors.push(end);
             exact(slot + 1, 1)
         }
         (Op::SetLocal | Op::SetLocal0 | Op::SetLocal1 | Op::SetLocal2 | Op::SetLocal3, _) => {
-            let slot = local_slot(op, &operands);
+            let slot = instr.local_slot().ok_or_else(|| operand_shape(op, start))?;
             check_local_slot("SetLocal", start, slot, n_locals)?;
-            successors.push(end);
             exact(slot + 2, -1)
         }
         (Op::GetUpvalue, &Operands::Index(idx)) => {
@@ -237,7 +204,6 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
                     "GetUpvalue at offset {start} uses capture index {idx}, but function only declares {current_captures} capture(s)"
                 ));
             }
-            successors.push(end);
             exact(0, 1)
         }
         (Op::GetGlobal | Op::SetGlobal, &Operands::Index(slot)) => {
@@ -248,7 +214,6 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
                     cx.n_globals
                 ));
             }
-            successors.push(end);
             if op == Op::GetGlobal {
                 exact(0, 1)
             } else {
@@ -271,13 +236,9 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
                     ));
                 }
             }
-            successors.push(end);
             StackRule::Terminal { min_depth: 0 }
         }
-        (Op::Pop, _) => {
-            successors.push(end);
-            exact(1, -1)
-        }
+        (Op::Pop, _) => exact(1, -1),
         (
             Op::AddInt
             | Op::SubInt
@@ -310,47 +271,34 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
             | Op::ConcatString
             | Op::MakeCons,
             _,
-        ) => {
-            successors.push(end);
-            exact(2, -1)
-        }
+        ) => exact(2, -1),
         (Op::Neg | Op::NegFloat | Op::Not | Op::GetField | Op::GetField0 | Op::GetField1, _) => {
-            successors.push(end);
             exact(1, 0)
         }
         (Op::GetLocalField0 | Op::GetLocalField1, &Operands::Index(slot)) => {
             let slot = usize::from(slot);
-            check_local_slot(&format!("{op:?}"), start, slot, n_locals)?;
-            successors.push(end);
+            let what = if op == Op::GetLocalField0 {
+                "GetLocalField0"
+            } else {
+                "GetLocalField1"
+            };
+            check_local_slot(what, start, slot, n_locals)?;
             exact(slot + 1, 1)
         }
         (Op::MakeTuple, &Operands::Byte(arity)) | (Op::MakeData, &Operands::Data { arity, .. }) => {
             let arity = usize::from(arity);
-            successors.push(end);
             exact(arity, 1 - arity as isize)
         }
-        (Op::Jump, &Operands::Target(target)) => {
-            jump_target = Some(target);
-            successors.push(target);
-            exact(0, 0)
-        }
-        (Op::JumpIfNotTag, &Operands::TagTest { target, .. }) => {
-            jump_target = Some(target);
-            successors.extend([target, end]);
-            exact(1, -1)
-        }
+        (Op::Jump, &Operands::Target(_)) => exact(0, 0),
+        (Op::JumpIfNotTag, &Operands::TagTest { .. }) => exact(1, -1),
         (
             Op::JumpIfLocalNotTag,
             &Operands::TagTest {
-                slot: Some(slot),
-                target,
-                ..
+                slot: Some(slot), ..
             },
         ) => {
             let slot = usize::from(slot);
             check_local_slot("JumpIfLocalNotTag", start, slot, n_locals)?;
-            jump_target = Some(target);
-            successors.extend([target, end]);
             exact(slot + 1, 0)
         }
         (
@@ -360,22 +308,14 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
             | Op::JumpIfNotGtInt
             | Op::JumpIfNotLeInt
             | Op::JumpIfNotGeInt,
-            &Operands::Target(target),
-        ) => {
-            jump_target = Some(target);
-            successors.extend([target, end]);
-            exact(2, -2)
-        }
-        (Op::JumpIfFalse, &Operands::Target(target)) => {
-            jump_target = Some(target);
-            successors.extend([target, end]);
-            exact(1, -1)
-        }
+            &Operands::Target(_),
+        ) => exact(2, -2),
+        (Op::JumpIfFalse, &Operands::Target(_)) => exact(1, -1),
         (Op::MakeClosure, Operands::Closures(closures)) => {
             let [closure] = closures.as_slice() else {
                 return Err(operand_shape(op, start));
             };
-            let target_proto = function("MakeClosure", closure.proto)?;
+            let target_proto = function(closure.proto)?;
             let n_captures = closure.captures.len();
             if n_captures != target_proto.n_captures as usize {
                 return Err(format!(
@@ -385,7 +325,7 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
             }
             for (capture_idx, &(source, index)) in closure.captures.iter().enumerate() {
                 let index = usize::from(index);
-                if source != 0 {
+                if source == CaptureSource::Local {
                     if index >= n_locals {
                         return Err(format!(
                             "MakeClosure at offset {start} capture #{capture_idx} references local slot {index}, but current chunk only has {n_locals} local(s)"
@@ -397,7 +337,6 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
                     ));
                 }
             }
-            successors.push(end);
             exact(0, 1)
         }
         (Op::MakeRecClosures, Operands::Closures(closures)) => {
@@ -425,10 +364,9 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
                 for (capture_idx, &(source, index)) in closure.captures.iter().enumerate() {
                     let index = usize::from(index);
                     let (what, limit) = match source {
-                        REC_CAPTURE_UPVALUE => ("upvalue", current_captures),
-                        REC_CAPTURE_LOCAL => ("local slot", n_locals),
-                        REC_CAPTURE_GROUP => ("group member", n_closures),
-                        _ => return Err(operand_shape(op, start)),
+                        CaptureSource::Upvalue => ("upvalue", current_captures),
+                        CaptureSource::Local => ("local slot", n_locals),
+                        CaptureSource::Group => ("group member", n_closures),
                     };
                     if index >= limit {
                         return Err(format!(
@@ -437,12 +375,10 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
                     }
                 }
             }
-            successors.push(end);
             exact(0, n_closures as isize)
         }
         (Op::Call, &Operands::Byte(arity)) => {
             let arity = usize::from(arity);
-            successors.push(end);
             exact(arity + 1, -(arity as isize))
         }
         (Op::TailCall, &Operands::Byte(arity)) => StackRule::Terminal {
@@ -455,16 +391,14 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
             };
             let arity = proto.arity as usize;
             if op == Op::CallSelf {
-                successors.push(end);
                 exact(arity, 1 - arity as isize)
             } else {
                 StackRule::Terminal { min_depth: arity }
             }
         }
         (Op::CallDirect | Op::TailCallDirect, &Operands::Index(proto_idx)) => {
-            let arity = function(&format!("{op:?}"), proto_idx)?.arity as usize;
+            let arity = function(proto_idx)?.arity as usize;
             if op == Op::CallDirect {
-                successors.push(end);
                 exact(arity, 1 - arity as isize)
             } else {
                 StackRule::Terminal { min_depth: arity }
@@ -472,60 +406,43 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<DecodedInst, Str
         }
         (Op::InstallHandler, Operands::Handler(clauses)) => {
             for clause in clauses {
-                match *clause {
-                    HandlerClause::Provider { tag, slot } => {
-                        validate_effect_tag(tag, cx.effect_tags, "InstallHandler clause")?;
-                        provider_slots.push(usize::from(slot));
-                    }
-                    HandlerClause::Abort { tag, target } => {
-                        validate_effect_tag(tag, cx.effect_tags, "InstallHandler clause")?;
-                        handler_clause_targets.push(target);
-                    }
-                }
+                let (HandlerClause::Provider { tag, .. } | HandlerClause::Abort { tag, .. }) =
+                    *clause;
+                validate_effect_tag(tag, cx.effect_tags, "InstallHandler clause")?;
             }
-            successors.push(end);
             exact(0, 0)
         }
-        (Op::RemoveHandler, _) => {
-            successors.push(end);
-            exact(0, 0)
-        }
+        (Op::RemoveHandler, _) => exact(0, 0),
         (Op::Perform, &Operands::Index(tag)) => {
             validate_effect_tag(tag, cx.effect_tags, "Perform")?;
-            successors.push(end);
             exact(1, 0)
         }
         _ => return Err(operand_shape(op, start)),
     };
 
-    Ok(DecodedInst {
-        start,
-        op,
-        operands,
+    // Control flow follows from the operands and the stack rule: a taken
+    // jump first, then the next instruction unless control cannot reach it.
+    // `Panic` stops but keeps its next instruction, which is boundary-checked.
+    let jump_target = instr.operands.jump_target();
+    let falls_through = match stack {
+        StackRule::Exact { .. } => op != Op::Jump,
+        StackRule::Terminal { .. } => op == Op::Panic,
+    };
+    let successors = jump_target
+        .into_iter()
+        .chain(falls_through.then_some(instr.end))
+        .collect();
+
+    Ok(VerifiedInst {
+        instr,
         stack,
         successors,
-        jump_target,
-        handler_clause_targets,
-        provider_slots,
     })
 }
 
 /// The decoder gives each opcode one operand shape; anything else is a bug.
 fn operand_shape(op: Op, start: usize) -> String {
     format!("{op:?} at offset {start} has operands the decoder does not produce for it")
-}
-
-/// The local slot `GetLocal*` and `SetLocal*` name: in the opcode, or as
-/// their operand.
-fn local_slot(op: Op, operands: &Operands) -> usize {
-    match (op, operands) {
-        (Op::GetLocal0 | Op::SetLocal0, _) => 0,
-        (Op::GetLocal1 | Op::SetLocal1, _) => 1,
-        (Op::GetLocal2 | Op::SetLocal2, _) => 2,
-        (Op::GetLocal3 | Op::SetLocal3, _) => 3,
-        (_, &Operands::Index(slot)) => usize::from(slot),
-        _ => usize::MAX,
-    }
 }
 
 /// Reject a local slot outside the chunk's declared locals.
@@ -552,19 +469,19 @@ fn validate_effect_tag(
     }
 }
 
-fn verify_stack_effects(decoded: &[DecodedInst], initial_depth: usize) -> Result<(), String> {
+fn verify_stack_effects(decoded: &[VerifiedInst], initial_depth: usize) -> Result<(), String> {
     if decoded.is_empty() {
         return Ok(());
     }
 
     let mut by_start = BTreeMap::new();
     for (idx, inst) in decoded.iter().enumerate() {
-        by_start.insert(inst.start, idx);
+        by_start.insert(inst.instr.offset, idx);
     }
 
     let mut pending = VecDeque::new();
     let mut depths = BTreeMap::new();
-    pending.push_back((decoded[0].start, initial_depth));
+    pending.push_back((decoded[0].instr.offset, initial_depth));
 
     while let Some((start, depth)) = pending.pop_front() {
         match depths.get(&start).copied() {
@@ -577,16 +494,25 @@ fn verify_stack_effects(decoded: &[DecodedInst], initial_depth: usize) -> Result
             }
         }
 
-        // `decode_chunk` checks every target; this is a second line of
+        // `check_chunk` checks every target; this is a second line of
         // defence, so a verifier bug rejects the program instead of panicking.
         let inst = &decoded[*by_start.get(&start).ok_or_else(|| {
             format!("control-flow target {start} does not point to an instruction boundary")
         })?];
 
-        if let Some(slot) = inst.provider_slots.iter().find(|&&slot| slot >= depth) {
+        let provider_slot = inst
+            .instr
+            .operands
+            .handler_clauses()
+            .iter()
+            .find_map(|clause| match *clause {
+                HandlerClause::Provider { slot, .. } if usize::from(slot) >= depth => Some(slot),
+                _ => None,
+            });
+        if let Some(slot) = provider_slot {
             return Err(format!(
                 "{:?} at offset {} names provider closure slot {slot}, but the stack depth is {depth}",
-                inst.op, inst.start
+                inst.instr.op, inst.instr.offset
             ));
         }
 
@@ -595,7 +521,7 @@ fn verify_stack_effects(decoded: &[DecodedInst], initial_depth: usize) -> Result
                 if depth < *min_depth {
                     return Err(format!(
                         "{:?} at offset {} requires stack depth >= {}, but verifier reached it with depth {}",
-                        inst.op, inst.start, min_depth, depth
+                        inst.instr.op, inst.instr.offset, min_depth, depth
                     ));
                 }
                 apply_delta(inst, depth, *delta)?
@@ -604,7 +530,7 @@ fn verify_stack_effects(decoded: &[DecodedInst], initial_depth: usize) -> Result
                 if depth < *min_depth {
                     return Err(format!(
                         "{:?} at offset {} requires stack depth >= {}, but verifier reached it with depth {}",
-                        inst.op, inst.start, min_depth, depth
+                        inst.instr.op, inst.instr.offset, min_depth, depth
                     ));
                 }
                 continue;
@@ -614,36 +540,37 @@ fn verify_stack_effects(decoded: &[DecodedInst], initial_depth: usize) -> Result
         for target in &inst.successors {
             pending.push_back((*target, successor_depth));
         }
-        if !inst.handler_clause_targets.is_empty() {
+        let mut aborts = abort_targets(&inst.instr).peekable();
+        if aborts.peek().is_some() {
             // An abort clause enters with the payload and a Unit
             // continuation slot.
             let clause_depth = successor_depth.checked_add(2).ok_or_else(|| {
                 format!(
                     "{:?} at offset {} overflows stack depth for handler clause entry",
-                    inst.op, inst.start
+                    inst.instr.op, inst.instr.offset
                 )
             })?;
-            for target in &inst.handler_clause_targets {
-                pending.push_back((*target, clause_depth));
+            for target in aborts {
+                pending.push_back((target, clause_depth));
             }
         }
     }
 
     Ok(())
 }
-fn apply_delta(inst: &DecodedInst, depth: usize, delta: isize) -> Result<usize, String> {
+fn apply_delta(inst: &VerifiedInst, depth: usize, delta: isize) -> Result<usize, String> {
     if delta >= 0 {
         depth.checked_add(delta as usize).ok_or_else(|| {
             format!(
                 "{:?} at offset {} overflows stack depth",
-                inst.op, inst.start
+                inst.instr.op, inst.instr.offset
             )
         })
     } else {
         depth.checked_sub((-delta) as usize).ok_or_else(|| {
             format!(
                 "{:?} at offset {} underflows stack depth while applying verifier delta {}",
-                inst.op, inst.start, delta
+                inst.instr.op, inst.instr.offset, delta
             )
         })
     }
@@ -1417,13 +1344,7 @@ mod tests {
         let source = "fun add (a : int) b = a + b\n\
                       fun twice f x = f (f x)\n\
                       val r = twice (add 1) 2";
-        let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
-            .tokenize()
-            .unwrap();
-        let program = hiko_syntax::parser::Parser::new(tokens)
-            .parse_program()
-            .unwrap();
-        let (program, _) = hiko_compile::compiler::Compiler::compile(program).unwrap();
+        let program = crate::test_support::compile_source_hermetic(source);
         let chunks = 1 + program.functions.len();
         assert!(chunks > 2, "{chunks}");
         DECODES.with(|count| count.set(0));
