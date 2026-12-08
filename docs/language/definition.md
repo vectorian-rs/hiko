@@ -25,6 +25,19 @@ Until this draft is expanded, use:
 - [`../verification/verification.md`](../verification/verification.md) for bytecode verifier coverage, tests, and the `specs/` formal-model inventory.
 - The Rust implementation and tests when docs and code disagree.
 
+## Type syntax
+
+Names such as `Int` and `M.Box` start uppercase in type positions. Lowercase
+identifiers are type variables, as in `val id : a -> a = fn x => x`.
+`List(a)` and `Result(a, e)` apply named types to one or more arguments;
+`type Box(a) = a * Unit` binds the type parameter `a`. A named type without
+arguments must have arity zero. Atoms bind tighter than products, and `->`
+binds last and associates to the right. `List({ name : String })` is valid.
+
+A type import such as `import Std.Result (type Result, Ok)` exposes `Result`
+in type positions and `Ok` in value and pattern positions. It does not
+expose `Err` unqualified. See [imports](imports.md) and the [grammar](hiko.ebnf).
+
 ## String templates
 
 `$"..."` builds a string from literal text and named string values
@@ -36,12 +49,12 @@ val path = $"{staging}/hour={hh}"   (* staging ^ "/hour=" ^ hh *)
 
 - A hole `{name}` holds one value name that starts with a lowercase letter.
   Keywords, qualified names, whitespace and expressions are errors. The name resolves like a plain reference and must have type
-  `string`; there is no implicit conversion.
+  `String`; there is no implicit conversion.
 - Only a raw `{` or `}` is structural. Escapes keep their string meaning and
   are always text (`\x7B` is `{`); `{{` and `}}` are literal braces. A lone
   brace is an error. `$` must touch the opening quote.
 - A template lowers to a balanced `^` tree (a single hole to `name`
-  annotated as `string`), which counts against the nesting limit.
+  annotated as `String`), which counts against the nesting limit.
 - An unknown or non-string hole is reported at the hole name; a type error
   about the template's use, at the whole template.
 - The formatter keeps a template exactly as written.
@@ -52,7 +65,7 @@ A record has an exact set of named fields. Use `=` in literals and patterns,
 and `:` in types. For example:
 
 ```sml
-type BucketInfo = {name : string, region : string}
+type BucketInfo = {name : String, region : String}
 val bucket : BucketInfo = {region = "west", name = "events"}
 fun bucket_name (b : BucketInfo) = b.name
 ```

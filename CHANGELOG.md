@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Canonical Type Syntax (#305)
+
+- **Breaking source change**: write `Int`, `List(a)`, `Result(a, e)`, and
+  `M.Box(a)`. Type variables are lowercase without a tick. Type applications
+  and declaration parameters use parentheses. Products `a * b` and
+  right-associative function types `a -> b -> c` keep their meaning.
+- **Selective type imports**: `import Std.Result (type Result, Ok)` lets you
+  write `val answer : Result(Int, String) = Ok 42`. Type selection does not
+  import constructors or change module initialization. Migrate source and
+  dependency pins together when upgrading.
+
 ### String Templates (#285)
 
 - **`$"..."`**: `$"{staging}/hour={hh}"` means `staging ^ "/hour=" ^ hh`.
