@@ -8,12 +8,11 @@
 /// are reserved and must be zero.
 pub const HANDLER_CLAUSE_PROVIDER: u8 = 0b0000_0001;
 
-/// Byte length of one `InstallHandler` clause entry.
-pub const HANDLER_CLAUSE_BYTES: usize = 5;
-
-/// `MakeRecClosures` capture source: an upvalue of the current function.
+/// Closure capture source (`MakeClosure` and `MakeRecClosures`): an upvalue
+/// of the current function.
 pub const REC_CAPTURE_UPVALUE: u8 = 0;
-/// `MakeRecClosures` capture source: a local slot of the current frame.
+/// Closure capture source (`MakeClosure` and `MakeRecClosures`): a local
+/// slot of the current frame.
 pub const REC_CAPTURE_LOCAL: u8 = 1;
 /// `MakeRecClosures` capture source: a closure created by the same
 /// instruction, by its position in the group.
@@ -81,6 +80,9 @@ pub enum Op {
     Jump = 45,
     JumpIfFalse = 46,
 
+    /// Creates a closure. Encoding: `u16 proto_idx, u8 n_captures`, then per
+    /// capture `u8 source, u16 index`, where `source` is
+    /// `REC_CAPTURE_UPVALUE` or `REC_CAPTURE_LOCAL`.
     MakeClosure = 47,
     Call = 48,
     TailCall = 49,

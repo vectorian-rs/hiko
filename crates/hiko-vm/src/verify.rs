@@ -127,7 +127,7 @@ fn check_chunk(cx: &ChunkContext) -> Result<Vec<VerifiedInst>, String> {
             .successors
             .iter()
             .copied()
-            .chain(abort_targets(&inst.instr))
+            .chain(inst.instr.operands.abort_targets())
         {
             if !starts.contains(&target) {
                 return Err(format!(
@@ -147,18 +147,6 @@ thread_local! {
     /// Chunks checked on this thread. `check_chunk` is the shared decoder's
     /// only caller on the load path, so this also counts decodes.
     pub(crate) static CHUNK_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Where an `InstallHandler`'s abort clauses enter.
-fn abort_targets(instr: &Instr) -> impl Iterator<Item = usize> + '_ {
-    instr
-        .operands
-        .handler_clauses()
-        .iter()
-        .filter_map(|clause| match clause {
-            HandlerClause::Abort { target, .. } => Some(*target),
-            HandlerClause::Provider { .. } => None,
-        })
 }
 
 /// Check one decoded instruction's references and give its stack rule and
@@ -280,12 +268,7 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<VerifiedInst, St
         }
         (Op::GetLocalField0 | Op::GetLocalField1, &Operands::Index(slot)) => {
             let slot = usize::from(slot);
-            let what = if op == Op::GetLocalField0 {
-                "GetLocalField0"
-            } else {
-                "GetLocalField1"
-            };
-            check_local_slot(what, start, slot, n_locals)?;
+            check_local_slot(format_args!("{op:?}"), start, slot, n_locals)?;
             exact(slot + 1, 1)
         }
         (Op::MakeTuple, &Operands::Byte(arity)) | (Op::MakeData, &Operands::Data { arity, .. }) => {
@@ -449,7 +432,12 @@ fn operand_shape(op: Op, start: usize) -> String {
 }
 
 /// Reject a local slot outside the chunk's declared locals.
-fn check_local_slot(what: &str, start: usize, slot: usize, n_locals: usize) -> Result<(), String> {
+fn check_local_slot(
+    what: impl std::fmt::Display,
+    start: usize,
+    slot: usize,
+    n_locals: usize,
+) -> Result<(), String> {
     if slot >= n_locals {
         return Err(format!(
             "{what} at offset {start} uses local slot {slot}, but chunk only has {n_locals} local(s)"
@@ -543,8 +531,7 @@ fn verify_stack_effects(decoded: &[VerifiedInst], initial_depth: usize) -> Resul
         for target in &inst.successors {
             pending.push_back((*target, successor_depth));
         }
-        let mut aborts = abort_targets(&inst.instr).peekable();
-        if aborts.peek().is_some() {
+        for target in inst.instr.operands.abort_targets() {
             // An abort clause enters with the payload and a Unit
             // continuation slot.
             let clause_depth = successor_depth.checked_add(2).ok_or_else(|| {
@@ -553,9 +540,7 @@ fn verify_stack_effects(decoded: &[VerifiedInst], initial_depth: usize) -> Resul
                     inst.instr.op, inst.instr.offset
                 )
             })?;
-            for target in aborts {
-                pending.push_back((target, clause_depth));
-            }
+            pending.push_back((target, clause_depth));
         }
     }
 
@@ -1360,21 +1345,9 @@ mod tests {
     /// byte and the cause.
     #[test]
     fn rejects_malformed_encodings_with_offset_and_cause() {
-        let mut closure = rec_closures_program(vec![
-            Op::MakeClosure as u8,
-            0,
-            0,
-            1,
-            2,
-            0,
-            0,
-            Op::Pop as u8,
-            Op::Halt as u8,
-        ]);
-        closure.main_n_locals = 2;
         for (program, expected) in [
             (
-                closure,
+                empty_program(vec![Op::MakeClosure as u8, 0, 0, 1, 2, 0, 0]),
                 "MakeClosure at offset 0 capture #0 has unknown source 2 at byte 4",
             ),
             (

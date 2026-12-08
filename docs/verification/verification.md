@@ -58,8 +58,8 @@ The verifier is primarily a structural bytecode verifier. It currently checks:
 - operands are not truncated,
 - relative jumps land inside the chunk,
 - encoding discriminants are exact: handler clause flags are 0 or the
-  provider flag, `MakeClosure` capture sources are 0 or 1, and
-  `MakeRecClosures` sources are the `REC_CAPTURE_*` values,
+  provider flag, and capture sources are `REC_CAPTURE_*` values
+  (`MakeClosure` allows only upvalue and local),
 - constant-pool index bounds for `Const` and `Panic`,
 - string-constant requirement for `Panic`,
 - global slot bounds for `GetGlobal` and `SetGlobal` (the program's global
