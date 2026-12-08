@@ -221,16 +221,16 @@ cutover and name their replacement when used.
 
 | Function | Type | Description |
 |---|---|---|
-| `Stdio.print` / `Stdio.println` | `string -> unit` | Output to stdout |
-| `Int.to_string` | `int -> string` | Convert int to string |
-| `Float.to_string` | `float -> string` | Convert float to string |
-| `Int.of_string` | `string -> int` | Parse string to int |
-| `String.length` | `string -> int` | Character count |
-| `String.substring` | `int -> int -> string -> string` | Extract substring |
-| `String.split` | `string -> string -> string list` | Split by delimiter |
-| `String.trim` | `string -> string` | Trim whitespace |
+| `Stdio.print` / `Stdio.println` | `String -> Unit` | Output to stdout |
+| `Int.to_string` | `Int -> String` | Convert int to string |
+| `Float.to_string` | `Float -> String` | Convert float to string |
+| `Int.of_string` | `String -> Int` | Parse string to int |
+| `String.length` | `String -> Int` | Character count |
+| `String.substring` | `Int -> Int -> String -> String` | Extract substring |
+| `String.split` | `String -> String -> List(String)` | Split by delimiter |
+| `String.trim` | `String -> String` | Trim whitespace |
 | `Filesystem.read_text` / `Filesystem.write_text` | effectful, under `Filesystem.run` | Read/write file contents |
-| `Client.get` (`Http.Client`) | `string -> int * (string * string) list * string` | HTTP GET returning `(status, headers, body)` |
+| `Client.get` (`Http.Client`) | `String -> Int * List(String * String) * String` | HTTP GET returning `(status, headers, body)` |
 | `Testing.check` / `Testing.equal` | `Bool -> String -> Unit` / `a -> a -> String -> Unit` | Runtime assertions |
 
 ## Architecture

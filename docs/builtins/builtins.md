@@ -25,7 +25,7 @@ external I/O, it must have an explicit exemption there with a reason.
 ## Notation
 
 Types use Hiko syntax. A builtin that takes several arguments takes one tuple,
-written `a * b`: `substring : string * int * int -> string` is called as
+written `a * b`: `substring : String * Int * Int -> String` is called as
 `substring (s, start, len)`. The authoritative list is
 `crates/hiko-builtin-meta/src/signatures.rs`; this page covers the common
 builtins and is not exhaustive.
@@ -37,86 +37,86 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 
 | Builtin      | Type             | Description                         |
 | ------------ | ---------------- | ----------------------------------- |
-| `print`      | `string -> unit` | Print string to stdout (no newline) |
-| `println`    | `string -> unit` | Print string to stdout with newline |
-| `eprint`     | `string -> unit` | Print string to stderr (no newline) |
-| `eprintln`   | `string -> unit` | Print string to stderr with newline |
-| `read_line`  | `unit -> string` | Read a line from stdin              |
-| `read_stdin` | `unit -> string` | Read all remaining stdin            |
+| `print`      | `String -> Unit` | Print string to stdout (no newline) |
+| `println`    | `String -> Unit` | Print string to stdout with newline |
+| `eprint`     | `String -> Unit` | Print string to stderr (no newline) |
+| `eprintln`   | `String -> Unit` | Print string to stderr with newline |
+| `read_line`  | `Unit -> String` | Read a line from stdin              |
+| `read_stdin` | `Unit -> String` | Read all remaining stdin            |
 
 ## Type Conversion
 
 | Builtin           | Type              | Description                                                             |
 | ----------------- | ----------------- | ----------------------------------------------------------------------- |
-| `int_to_string`   | `int -> string`   | Integer to decimal string                                               |
-| `float_to_string` | `float -> string` | float to string                                                         |
-| `string_to_int`   | `string -> int`   | Parse decimal string to integer                                         |
-| `char_to_int`     | `char -> int`     | Character to Unicode codepoint                                          |
-| `int_to_char`     | `int -> char`     | Unicode codepoint to character; errors on invalid or out-of-range input |
-| `int_to_float`    | `int -> float`    | Integer to float                                                        |
-| `word_to_int`     | `word -> int`     | Word to integer; errors if value is above `i64::MAX`                    |
-| `int_to_word`     | `int -> word`     | Integer to word; errors if value is negative                            |
-| `word_to_string`  | `word -> string`  | Word to decimal string                                                  |
-| `string_to_word`  | `string -> word`  | Parse decimal string to word; errors on invalid input or overflow       |
+| `int_to_string`   | `Int -> String`   | Integer to decimal string                                               |
+| `float_to_string` | `Float -> String` | float to string                                                         |
+| `string_to_int`   | `String -> Int`   | Parse decimal string to integer                                         |
+| `char_to_int`     | `Char -> Int`     | Character to Unicode codepoint                                          |
+| `int_to_char`     | `Int -> Char`     | Unicode codepoint to character; errors on invalid or out-of-range input |
+| `int_to_float`    | `Int -> Float`    | Integer to float                                                        |
+| `word_to_int`     | `Word -> Int`     | Word to integer; errors if value is above `i64::MAX`                    |
+| `int_to_word`     | `Int -> Word`     | Integer to word; errors if value is negative                            |
+| `word_to_string`  | `Word -> String`  | Word to decimal string                                                  |
+| `string_to_word`  | `String -> Word`  | Parse decimal string to word; errors on invalid input or overflow       |
 
-## string Operations
+## String Operations
 
 | Builtin              | Type                                 | Description                            |
 | -------------------- | ------------------------------------ | -------------------------------------- |
-| `string_length`      | `string -> int`                      | Number of Unicode scalar values        |
-| `string_byte_length` | `string -> int`                      | Number of UTF-8 bytes                  |
-| `substring`          | `string * int * int -> string`       | Substring from start index with length |
-| `string_contains`    | `string * string -> bool`            | Does haystack contain needle           |
-| `trim`               | `string -> string`                   | Strip leading/trailing whitespace      |
-| `split`              | `string * string -> string list`     | Split string by delimiter              |
-| `string_replace`     | `string * string * string -> string` | Replace all occurrences                |
-| `string_join`        | `string list * string -> string`     | Join list with separator               |
-| `starts_with`        | `string * string -> bool`            | Prefix test                            |
-| `ends_with`          | `string * string -> bool`            | Suffix test                            |
-| `to_upper`           | `string -> string`                   | Uppercase                              |
-| `to_lower`           | `string -> string`                   | Lowercase                              |
+| `string_length`      | `String -> Int`                      | Number of Unicode scalar values        |
+| `string_byte_length` | `String -> Int`                      | Number of UTF-8 bytes                  |
+| `substring`          | `String * Int * Int -> String`       | Substring from start index with length |
+| `string_contains`    | `String * String -> Bool`            | Does haystack contain needle           |
+| `trim`               | `String -> String`                   | Strip leading/trailing whitespace      |
+| `split`              | `String * String -> List(String)`     | Split string by delimiter              |
+| `string_replace`     | `String * String * String -> String` | Replace all occurrences                |
+| `string_join`        | `List(String) * String -> String`     | Join list with separator               |
+| `starts_with`        | `String * String -> Bool`            | Prefix test                            |
+| `ends_with`          | `String * String -> Bool`            | Suffix test                            |
+| `to_upper`           | `String -> String`                   | Uppercase                              |
+| `to_lower`           | `String -> String`                   | Lowercase                              |
 
 ## Math
 
 | Builtin     | Type             | Description              |
 | ----------- | ---------------- | ------------------------ |
-| `sqrt`      | `float -> float` | Square root              |
-| `abs_int`   | `int -> int`     | Absolute value (integer) |
-| `abs_float` | `float -> float` | Absolute value (float)   |
-| `floor`     | `float -> int`   | Floor to integer         |
-| `ceil`      | `float -> int`   | Ceiling to integer       |
+| `sqrt`      | `Float -> Float` | Square root              |
+| `abs_int`   | `Int -> Int`     | Absolute value (integer) |
+| `abs_float` | `Float -> Float` | Absolute value (float)   |
+| `floor`     | `Float -> Int`   | Floor to integer         |
+| `ceil`      | `Float -> Int`   | Ceiling to integer       |
 
 ## File System
 
 | Builtin           | Type                      | Description                               |
 | ----------------- | ------------------------- | ----------------------------------------- |
-| `read_file`       | `string -> string`        | Read entire file as string                |
-| `read_file_bytes` | `string -> bytes`         | Read entire file as raw bytes             |
-| `write_file`      | `string * string -> unit` | Write string to file (creates/overwrites) |
-| `file_exists`     | `string -> bool`          | Does path exist                           |
-| `remove_file`     | `string -> unit`          | Delete a file                             |
-| `create_dir`      | `string -> unit`          | Create directory (recursive)              |
-| `is_dir`          | `string -> bool`          | Is path a directory                       |
-| `is_file`         | `string -> bool`          | Is path a regular file                    |
-| `list_dir`        | `string -> string list`   | List directory entries                    |
-| `glob`            | `string -> string list`   | Glob pattern matching                     |
-| `walk_dir`        | `string -> string list`   | Recursive directory walk                  |
+| `read_file`       | `String -> String`        | Read entire file as string                |
+| `read_file_bytes` | `String -> Bytes`         | Read entire file as raw bytes             |
+| `write_file`      | `String * String -> Unit` | Write string to file (creates/overwrites) |
+| `file_exists`     | `String -> Bool`          | Does path exist                           |
+| `remove_file`     | `String -> Unit`          | Delete a file                             |
+| `create_dir`      | `String -> Unit`          | Create directory (recursive)              |
+| `is_dir`          | `String -> Bool`          | Is path a directory                       |
+| `is_file`         | `String -> Bool`          | Is path a regular file                    |
+| `list_dir`        | `String -> List(String)`   | List directory entries                    |
+| `glob`            | `String -> List(String)`   | Glob pattern matching                     |
+| `walk_dir`        | `String -> List(String)`   | Recursive directory walk                  |
 
 ## Path
 
 | Builtin     | Type                        | Description                                              |
 | ----------- | --------------------------- | -------------------------------------------------------- |
-| `path_join` | `string * string -> string` | Join two path components without touching the filesystem |
+| `path_join` | `String * String -> String` | Join two path components without touching the filesystem |
 
 ## HTTP
 
 | Builtin        | Type                                                                                         | Description                                                        |
 | -------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `http_get`     | `string -> int * (string * string) list * string`                                            | GET url, returns (status, headers, body)                           |
-| `http`         | `string * string * (string * string) list * string -> int * (string * string) list * string` | Full HTTP: (method, url, headers, body) -> (status, headers, body) |
-| `http_json`    | `string * string * (string * string) list * string -> int * (string * string) list * 'a`     | HTTP with JSON-parsed body                                         |
-| `http_msgpack` | `string * string * (string * string) list * string -> int * (string * string) list * 'a`     | HTTP with msgpack-parsed body                                      |
-| `http_bytes`   | `string * string * (string * string) list * string -> int * (string * string) list * bytes`  | HTTP with raw bytes body                                           |
+| `http_get`     | `String -> Int * List(String * String) * String`                                            | GET url, returns (status, headers, body)                           |
+| `http`         | `String * String * List(String * String) * String -> Int * List(String * String) * String` | Full HTTP: (method, url, headers, body) -> (status, headers, body) |
+| `http_json`    | `String * String * List(String * String) * String -> Int * List(String * String) * a`     | HTTP with JSON-parsed body                                         |
+| `http_msgpack` | `String * String * List(String * String) * String -> Int * List(String * String) * a`     | HTTP with msgpack-parsed body                                      |
+| `http_bytes`   | `String * String * List(String * String) * String -> Int * List(String * String) * Bytes`  | HTTP with raw bytes body                                           |
 
 In the threaded runtime, `http_get` and `read_file` suspend the process instead of blocking the worker thread.
 
@@ -126,11 +126,11 @@ Use `import Std.Json` for the typed JSON ADT (`JNull | JBool | JInt | JFloat | J
 
 | Builtin          | Type                        | Description                           |
 | ---------------- | --------------------------- | ------------------------------------- |
-| `Json.parse`     | `string -> Json.json`       | Parse text into a JSON value          |
-| `Json.to_string` | `Json.json -> string`       | Serialize a JSON value                |
-| `json_get`       | `string * string -> string` | Get field from JSON string by key     |
-| `json_keys`      | `string -> string list`     | Get keys from JSON object string      |
-| `json_length`    | `string -> int`             | Length of JSON array/object string    |
+| `Json.parse`     | `String -> Json.Json`       | Parse text into a JSON value          |
+| `Json.to_string` | `Json.Json -> String`       | Serialize a JSON value                |
+| `json_get`       | `String * String -> String` | Get field from JSON string by key     |
+| `json_keys`      | `String -> List(String)`     | Get keys from JSON object string      |
+| `json_length`    | `String -> Int`             | Length of JSON array/object string    |
 
 The JSON datatype is owned by the embedded `BuiltinJson` module. `Std.Json`
 re-exports its type and constructors, so values built with `Json.JInt`,
@@ -139,7 +139,7 @@ Parsing as an unrelated Hiko type or serializing a function is a type error.
 
 The host converters `json_parse` and `json_to_string` are available only while
 the embedded `__Builtin.Json` module is compiled. Direct calls report the
-replacement and `import Std.Json`; source cannot redefine `BuiltinJson.json`.
+replacement and `import Std.Json`; source cannot redefine `BuiltinJson.Json`.
 The existing `capabilities.json.json_parse` and
 `capabilities.json.json_to_string` policy keys still control these operations.
 
@@ -154,7 +154,7 @@ The `__Builtin.JsonReader` primitives are module-private.
 Create with `of_string`, classify with `kind`, enter objects/arrays with
 `begin_object`/`begin_array`, and advance with `next_field`/`next_item`.
 `find_next_field name reader` searches remaining literal fields in source order,
-including duplicates. `next_field` returns `string Option.option`; import
+including duplicates. `next_field` returns `Option.Option(String)`; import
 `Std.Option` to match `Option.Some`/`Option.None`. Consume pending values before
 advancing: use `read_null`, `read_bool`, `read_string`, `read_number_text`,
 `read_int`, `read_word`, `read_float`, or `skip`. Int/word require checked integer
@@ -176,22 +176,22 @@ release and tariff details are in the [reader contract](../rnd/json-reader.md#hi
 and [execution bounds](../architecture/execution-bounds.md). No calibrated reader
 speed or complete physical-memory bound is established.
 
-## bytes
+## Bytes
 
 | Builtin           | Type                         | Description                    |
 | ----------------- | ---------------------------- | ------------------------------ |
-| `bytes_length`    | `bytes -> int`               | Number of bytes                |
-| `bytes_to_string` | `bytes -> string`            | Decode UTF-8                   |
-| `string_to_bytes` | `string -> bytes`            | Encode UTF-8                   |
-| `bytes_get`       | `bytes * int -> int`         | Get byte at index (0-255)      |
-| `bytes_slice`     | `bytes * int * int -> bytes` | Slice from start with length   |
-| `random_bytes`    | `int -> bytes`               | Cryptographically random bytes |
+| `bytes_length`    | `Bytes -> Int`               | Number of bytes                |
+| `bytes_to_string` | `Bytes -> String`            | Decode UTF-8                   |
+| `string_to_bytes` | `String -> Bytes`            | Encode UTF-8                   |
+| `bytes_get`       | `Bytes * Int -> Int`         | Get byte at index (0-255)      |
+| `bytes_slice`     | `Bytes * Int * Int -> Bytes` | Slice from start with length   |
+| `random_bytes`    | `Int -> Bytes`               | Cryptographically random bytes |
 
 ## Hash
 
 | Builtin  | Type              | Description                            |
 | -------- | ----------------- | -------------------------------------- |
-| `blake3` | `bytes -> string` | BLAKE3 digest as 64-char lowercase hex |
+| `blake3` | `Bytes -> String` | BLAKE3 digest as 64-char lowercase hex |
 
 ## Random Number Generation
 
@@ -199,34 +199,34 @@ Pure functional RNG (PCG-XSH-RR). State is threaded explicitly — no mutation.
 
 | Builtin     | Type                       | Description                                |
 | ----------- | -------------------------- | ------------------------------------------ |
-| `rng_seed`  | `bytes -> rng`             | Create RNG from seed bytes                 |
-| `rng_bytes` | `rng * int -> bytes * rng` | Generate N random bytes, return new state  |
-| `rng_int`   | `rng * int -> int * rng`   | Random int in [0, bound), return new state |
+| `rng_seed`  | `Bytes -> Rng`             | Create RNG from seed bytes                 |
+| `rng_bytes` | `Rng * Int -> Bytes * Rng` | Generate N random bytes, return new state  |
+| `rng_int`   | `Rng * Int -> Int * Rng`   | Random int in [0, bound), return new state |
 
 ## Regex
 
 | Builtin         | Type                                 | Description                                    |
 | --------------- | ------------------------------------ | ---------------------------------------------- |
-| `regex_match`   | `string * string -> bool`            | Does string match pattern                      |
-| `regex_replace` | `string * string * string -> string` | Replace matches: (input, pattern, replacement) |
+| `regex_match`   | `String * String -> Bool`            | Does string match pattern                      |
+| `regex_replace` | `String * String * String -> String` | Replace matches: (input, pattern, replacement) |
 
 ## Time
 
 | Builtin        | Type          | Description                                                                                                                                      |
 | -------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `epoch`        | `unit -> int` | Unix timestamp in seconds (wall clock)                                                                                                           |
-| `epoch_ms`     | `unit -> int` | Unix timestamp in milliseconds (wall clock)                                                                                                      |
-| `monotonic_ms` | `unit -> int` | Monotonic clock in milliseconds since first call. Uses `Instant::now()` — never goes backward, not affected by NTP. Use for measuring durations. |
-| `sleep`        | `int -> unit` | Pause for N milliseconds. In threaded runtime, suspends the process instead of blocking.                                                         |
+| `epoch`        | `Unit -> Int` | Unix timestamp in seconds (wall clock)                                                                                                           |
+| `epoch_ms`     | `Unit -> Int` | Unix timestamp in milliseconds (wall clock)                                                                                                      |
+| `monotonic_ms` | `Unit -> Int` | Monotonic clock in milliseconds since first call. Uses `Instant::now()` — never goes backward, not affected by NTP. Use for measuring durations. |
+| `sleep`        | `Int -> Unit` | Pause for N milliseconds. In threaded runtime, suspends the process instead of blocking.                                                         |
 
 ## Environment & System
 
 | Builtin  | Type                                            | Description                                                 |
 | -------- | ----------------------------------------------- | ----------------------------------------------------------- |
-| `getenv` | `string -> string`                              | Get environment variable (empty string if unset)            |
-| `exec`   | `string * string list -> int * string * string` | Run command: (program, args) -> (exit_code, stdout, stderr) |
-| `exit`   | `int -> unit`                                   | Exit process with status code                               |
-| `panic`  | `string -> 'a`                                  | Abort with error message                                    |
+| `getenv` | `String -> String`                              | Get environment variable (empty string if unset)            |
+| `exec`   | `String * List(String) -> Int * String * String` | Run command: (program, args) -> (exit_code, stdout, stderr) |
+| `exit`   | `Int -> Unit`                                   | Exit process with status code                               |
+| `panic`  | `String -> a`                                  | Abort with error message                                    |
 
 ### Exec policy
 
@@ -313,18 +313,18 @@ What the allowlist does **not** guarantee:
 
 | Builtin         | Type                     | Description                              |
 | --------------- | ------------------------ | ---------------------------------------- |
-| `spawn`         | `(unit -> 'a) -> 'a pid` | Spawn an isolated process                |
-| `await_process` | `'a pid -> 'a`           | Block until a child process completes    |
-| `cancel`        | `'a pid -> unit`         | Cooperatively cancel a child process     |
-| `wait_any`      | `'a pid list -> 'a pid`  | Wait until any child in the set finishes |
+| `spawn`         | `(Unit -> a) -> Pid(a)` | Spawn an isolated process                |
+| `await_process` | `Pid(a) -> a`           | Block until a child process completes    |
+| `cancel`        | `Pid(a) -> Unit`         | Cooperatively cancel a child process     |
+| `wait_any`      | `List(Pid(a)) -> Pid(a)`  | Wait until any child in the set finishes |
 
-A pid records what its child returns: `spawn (fn () => 42)` is an `int pid`,
-and awaiting it gives an `int`. Annotate a pid with its result type (`int pid`),
-or use `'a pid` in a polymorphic wrapper. Pids with the same result type compare
+A pid records what its child returns: `spawn (fn () => 42)` is a `Pid(Int)`,
+and awaiting it gives an `Int`. Annotate a pid with its result type (`Pid(Int)`),
+or use `Pid(a)` in a polymorphic wrapper. Pids with the same result type compare
 with `=`; a heterogeneous `wait_any` list reports the conflicting pid types.
 
-`BuiltinProcess.await_result` and `BuiltinProcess.error` are runtime-owned
-nominal types, reserved even before `__Builtin.Process` is imported. Source
+`BuiltinFiber.AwaitResult` and `BuiltinFiber.Error` are runtime-owned
+nominal types, reserved even before `__Builtin.Fiber` is imported. Source
 cannot redefine them with a datatype, type alias or signature ascription.
 Only the embedded internal module defines their constructors; its constructor
 order matches the runtime tags. Import it to match a typed await result.
@@ -334,7 +334,7 @@ order matches the runtime tags. Import it to match a typed await result.
 The raw builtins are intended to sit under `Std.Fiber`, which provides the user-facing structured-concurrency surface (`Fiber.spawn`, `Fiber.join`, `Fiber.both`, `Fiber.all`, `Fiber.first`, `Fiber.any`). `Fiber.join` is `Result`-typed, so child/runtime failure is handled as a value rather than propagating failure to the parent. `Fiber.both` and `Fiber.all` return the first failure as soon as it happens, and cancel the other fibers.
 
 `Fiber.all`, `join_all` and `both` use the runtime-only `fiber_await_all`
-primitive (`'a pid list -> 'a list BuiltinProcess.await_result`). Its independent,
+primitive (`List(Pid(a)) -> BuiltinFiber.AwaitResult(List(a))`). Its independent,
 default-off grant is `[capabilities.fiber.join_all] enabled = true`;
 it grants accepted-child await/cancel/reap authority, not spawn or individual
 fiber leaves. `all` and `both` additionally need `capabilities.fiber.spawn`.
@@ -359,5 +359,5 @@ for cleanup, ordering, transfer and sequential-runtime limitations.
 
 | Builtin     | Type                       | Description                   |
 | ----------- | -------------------------- | ----------------------------- |
-| `assert`    | `bool * string -> unit`    | Assert condition with message |
-| `assert_eq` | `'a * 'a * string -> unit` | Assert equality with message  |
+| `assert`    | `Bool * String -> Unit`    | Assert condition with message |
+| `assert_eq` | `a * a * String -> Unit` | Assert equality with message  |
