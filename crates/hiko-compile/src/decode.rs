@@ -77,6 +77,16 @@ impl Operands {
             _ => &[],
         }
     }
+
+    /// Where an `InstallHandler`'s abort clauses enter.
+    pub fn abort_targets(&self) -> impl Iterator<Item = usize> + '_ {
+        self.handler_clauses()
+            .iter()
+            .filter_map(|clause| match *clause {
+                HandlerClause::Abort { target, .. } => Some(target),
+                HandlerClause::Provider { .. } => None,
+            })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,8 +147,8 @@ impl fmt::Display for DecodeError {
         let (offset, byte) = (self.offset, self.byte);
         let op = self.op.map(|op| format!("{op:?}")).unwrap_or_default();
         match &self.cause {
-            DecodeCause::InvalidOpcode(byte) => {
-                write!(f, "invalid opcode {byte} at offset {offset}")
+            DecodeCause::InvalidOpcode(opcode) => {
+                write!(f, "invalid opcode {opcode} at offset {offset}")
             }
             DecodeCause::Truncated(width) => write!(
                 f,
@@ -280,42 +290,28 @@ const REC_CLOSURE_SOURCES: &[CaptureSource] = &[
 
 /// The instructions of `chunk`, in order, decoded one at a time; iteration
 /// ends after the first encoding error.
-pub fn instructions(chunk: &Chunk) -> Instructions<'_> {
-    Instructions {
-        reader: Reader {
-            code: &chunk.code,
-            ip: 0,
-            operand: 0,
-        },
-        failed: false,
-    }
-}
-
-pub struct Instructions<'a> {
-    reader: Reader<'a>,
-    failed: bool,
-}
-
-impl Iterator for Instructions<'_> {
-    type Item = Result<Instr, DecodeError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.failed || self.reader.ip >= self.reader.code.len() {
+pub fn instructions(chunk: &Chunk) -> impl Iterator<Item = Result<Instr, DecodeError>> + '_ {
+    let mut reader = Reader {
+        code: &chunk.code,
+        ip: 0,
+        operand: 0,
+    };
+    std::iter::from_fn(move || {
+        if reader.ip >= reader.code.len() {
             return None;
         }
-        let instr = self.reader.instr();
-        self.failed = instr.is_err();
+        let instr = reader.instr();
+        if instr.is_err() {
+            // Nothing after an encoding error can be decoded reliably.
+            reader.ip = reader.code.len();
+        }
         Some(instr)
-    }
+    })
 }
 
 /// Decode every instruction of `chunk`, stopping at the first encoding error.
 pub fn decode_chunk(chunk: &Chunk) -> Result<Vec<Instr>, DecodeError> {
-    let mut instrs = Vec::with_capacity(chunk.code.len() / 2);
-    for instr in instructions(chunk) {
-        instrs.push(instr?);
-    }
-    Ok(instrs)
+    instructions(chunk).collect()
 }
 
 fn operands(r: &mut Reader, op: Op) -> Result<Operands, DecodeCause> {

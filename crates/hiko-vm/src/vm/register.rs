@@ -352,17 +352,14 @@ fn translate(chunk: &Chunk, insts: &[VerifiedInst], arity: u8) -> Option<RegFunc
         reachable_prev = true;
 
         // The index operand, for ops that have one.
-        let operand = || -> Option<u16> {
-            match inst.instr.operands {
-                Operands::Index(index) => Some(index),
-                _ => None,
-            }
+        let operand = match inst.instr.operands {
+            Operands::Index(index) => Some(index),
+            _ => None,
         };
-        let local = || inst.instr.local_slot();
 
         match op {
             Op::Const => {
-                let idx = operand()? as usize;
+                let idx = operand? as usize;
                 let value = match chunk.constants.get(idx)? {
                     Constant::Int(n) => Value::Int(*n),
                     Constant::Float(f) => Value::Float(*f),
@@ -394,10 +391,10 @@ fn translate(chunk: &Chunk, insts: &[VerifiedInst], arity: u8) -> Option<RegFunc
             )?)),
             Op::GetLocal | Op::GetLocal0 | Op::GetLocal1 | Op::GetLocal2 | Op::GetLocal3 => {
                 // The value currently in that slot (a register or constant).
-                stack.push(*stack.get(local()?)?);
+                stack.push(*stack.get(inst.instr.local_slot()?)?);
             }
             Op::SetLocal | Op::SetLocal0 | Op::SetLocal1 | Op::SetLocal2 | Op::SetLocal3 => {
-                let slot = local()?;
+                let slot = inst.instr.local_slot()?;
                 let value = stack.pop()?;
                 if slot >= stack.len() {
                     return None;
@@ -486,12 +483,12 @@ fn translate(chunk: &Chunk, insts: &[VerifiedInst], arity: u8) -> Option<RegFunc
                     Op::CallSelf => RegOp::CallSelf { first_arg, n_args },
                     Op::TailCallSelf => RegOp::TailCallSelf { first_arg, n_args },
                     Op::CallDirect => RegOp::CallDirect {
-                        proto: operand()?,
+                        proto: operand?,
                         first_arg,
                         n_args,
                     },
                     _ => RegOp::TailCallDirect {
-                        proto: operand()?,
+                        proto: operand?,
                         first_arg,
                         n_args,
                     },
@@ -510,7 +507,7 @@ fn translate(chunk: &Chunk, insts: &[VerifiedInst], arity: u8) -> Option<RegFunc
                 reachable_prev = false;
             }
             Op::Panic => {
-                let Constant::String(message) = chunk.constants.get(operand()? as usize)? else {
+                let Constant::String(message) = chunk.constants.get(operand? as usize)? else {
                     return None;
                 };
                 let msg = u16::try_from(messages.len()).ok()?;

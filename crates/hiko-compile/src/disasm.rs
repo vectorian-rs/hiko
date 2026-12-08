@@ -175,21 +175,14 @@ pub fn call_sites(program: &CompiledProgram) -> Result<Vec<CallSite>, String> {
     Ok(sites)
 }
 
-fn jump_targets(instr: &Instr) -> Vec<usize> {
-    let aborts = instr
-        .operands
-        .handler_clauses()
-        .iter()
-        .filter_map(|clause| match clause {
-            HandlerClause::Abort { target, .. } => Some(*target),
-            HandlerClause::Provider { .. } => None,
-        });
+/// Where control can go from `instr` besides the next instruction: a
+/// jump's target and a handler's abort clauses.
+fn jump_targets(instr: &Instr) -> impl Iterator<Item = usize> + '_ {
     instr
         .operands
         .jump_target()
         .into_iter()
-        .chain(aborts)
-        .collect()
+        .chain(instr.operands.abort_targets())
 }
 
 /// Ops that build a heap value, counted per chunk: `MakeTuple`, `MakeData`
