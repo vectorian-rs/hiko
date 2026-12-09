@@ -22,7 +22,9 @@ use hiko_compile::op::{
 use crate::heap::Heap;
 use crate::process::ProcessFailure;
 use crate::value::{BuiltinEntry, ClauseAction, Fields, GcRef, HandlerClause, HeapObject, Value};
-use crate::verify::{VerificationError, verify_program};
+use crate::verify::VerificationError;
+#[cfg(any(test, not(feature = "register-vm")))]
+use crate::verify::verify_program;
 
 mod builtins;
 mod child_globals;
@@ -371,6 +373,14 @@ impl Drop for FuelEntry<'_> {
     }
 }
 
+/// What verification leaves for execution: register code with
+/// `register-vm`, nothing otherwise.
+#[derive(Default)]
+struct Loaded {
+    #[cfg(feature = "register-vm")]
+    register_code: RegisterCode,
+}
+
 pub struct VM {
     /// The previous opcode executed, for `opcode_stats`.
     #[cfg(feature = "opcode-stats")]
@@ -542,32 +552,44 @@ impl VM {
 
     /// Create a VM with no builtins (for builder/embedding use).
     pub fn from_program(program: CompiledProgram) -> Self {
-        match verify_program(&program) {
-            Ok(()) => Self::from_verified_program(program, None),
-            Err(err) => Self::from_verified_program(program, Some(err.to_string())),
+        match Self::verify(&program) {
+            Ok(loaded) => Self::from_loaded(program, None, loaded),
+            Err(err) => Self::from_loaded(program, Some(err.to_string()), Loaded::default()),
         }
     }
 
     /// Create a VM with no builtins (for builder/embedding use) after validation.
     pub fn try_from_program(program: CompiledProgram) -> Result<Self, VerificationError> {
-        verify_program(&program)?;
-        Ok(Self::from_verified_program(program, None))
+        let loaded = Self::verify(&program)?;
+        Ok(Self::from_loaded(program, None, loaded))
     }
 
-    fn from_verified_program(program: CompiledProgram, startup_error: Option<String>) -> Self {
-        // Translate only verified code; a program that failed verification
-        // never runs.
+    /// Verify `program`, decoding each chunk once. With `register-vm`, the
+    /// verified chunks are translated as they pass; a program that fails
+    /// verification never runs.
+    fn verify(program: &CompiledProgram) -> Result<Loaded, VerificationError> {
         #[cfg(feature = "register-vm")]
-        let register_code = Arc::new(if startup_error.is_none() {
-            RegisterCode::translate(&program)
-        } else {
-            RegisterCode::default()
-        });
+        {
+            RegisterCode::verify_and_translate(program)
+                .map(|register_code| Loaded { register_code })
+        }
+        #[cfg(not(feature = "register-vm"))]
+        {
+            verify_program(program).map(|()| Loaded {})
+        }
+    }
+
+    #[cfg_attr(not(feature = "register-vm"), allow(unused_variables))]
+    fn from_loaded(
+        program: CompiledProgram,
+        startup_error: Option<String>,
+        loaded: Loaded,
+    ) -> Self {
         Self::from_parts(
             program,
             startup_error,
             #[cfg(feature = "register-vm")]
-            register_code,
+            Arc::new(loaded.register_code),
         )
     }
 
@@ -1863,7 +1885,7 @@ mod tests {
                 "{code:?} should fail verification"
             );
             // Skip the verifier to exercise the VM's own bounds check.
-            let mut vm = VM::from_verified_program(program, None);
+            let mut vm = VM::from_loaded(program, None, Loaded::default());
             let err = vm.run().expect_err("out-of-range SetLocal should fail");
             assert!(
                 err.message.contains("SetLocal") && err.message.contains("out of bounds"),

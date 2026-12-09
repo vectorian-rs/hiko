@@ -42,7 +42,13 @@ claim; "partial" means important gaps remain.
 
 The bytecode verifier lives in
 [`crates/hiko-vm/src/verify.rs`](../../crates/hiko-vm/src/verify.rs). VM
-construction calls it before executing compiled programs.
+construction calls it before executing compiled programs. It reads
+instructions through the shared decoder in
+[`crates/hiko-compile/src/decode.rs`](../../crates/hiko-compile/src/decode.rs),
+which `hiko disasm` also uses. With `register-vm`, the translator takes each
+chunk's verified instructions as the chunk passes instead of decoding again.
+`loading_checks_each_chunk_once` (`cargo test -p hiko-vm --lib`, with and
+without `--features register-vm`) asserts one check per chunk at load.
 
 ### What it currently checks
 
@@ -50,6 +56,10 @@ The verifier is primarily a structural bytecode verifier. It currently checks:
 
 - opcode bytes decode to valid `Op` variants,
 - operands are not truncated,
+- relative jumps land inside the chunk,
+- encoding discriminants are exact: handler clause flags are 0 or the
+  provider flag, and capture sources are `REC_CAPTURE_*` values
+  (`MakeClosure` allows only upvalue and local),
 - constant-pool index bounds for `Const` and `Panic`,
 - string-constant requirement for `Panic`,
 - global slot bounds for `GetGlobal` and `SetGlobal` (the program's global

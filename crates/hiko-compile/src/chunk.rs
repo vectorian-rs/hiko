@@ -147,22 +147,4 @@ impl Chunk {
         self.code[pos + 1] = bytes[1];
         Ok(())
     }
-
-    pub fn read_u8(code: &[u8], ip: &mut usize) -> u8 {
-        let val = code[*ip];
-        *ip += 1;
-        val
-    }
-
-    pub fn read_u16(code: &[u8], ip: &mut usize) -> u16 {
-        let val = u16::from_le_bytes([code[*ip], code[*ip + 1]]);
-        *ip += 2;
-        val
-    }
-
-    pub fn read_i16(code: &[u8], ip: &mut usize) -> i16 {
-        let val = i16::from_le_bytes([code[*ip], code[*ip + 1]]);
-        *ip += 2;
-        val
-    }
 }
