@@ -22,6 +22,7 @@ Experimental ideas and design sketches that are not necessarily implemented.
 | [`2026-12-curried-calls.md`](2026-12-curried-calls.md) | Measurement and change (2026-12) | Saturated curried calls cost about twice a tupled call because each missing argument allocated a closure; now one direct call, about 5× cheaper. Benchmark script and before/after results on both VMs. |
 | [`2026-11-interpreter-research.md`](2026-11-interpreter-research.md) | Dated survey (2026-11) | Published interpreter and memory techniques mapped to Hiko: tail-call dispatch and stack caching, superinstructions and specialization, register VMs (wasmi, BEAM, Lua), verifier side tables, Perceus-style reuse, BOLT; with a suggested order. |
 | [`shared-bytecode-decoder.md`](shared-bytecode-decoder.md) | Proposal, not implemented | One bytecode decoder for tooling and VM load, with verification kept separate. |
+| [`natural-positive.md`](natural-positive.md) | Proposal, not implemented | Builtin `Natural` and `Positive` types make negative counts, sizes and indices type errors: one Std rule, audit against #272, measured alternatives, open questions. |
 
 ## Recommended use
 
