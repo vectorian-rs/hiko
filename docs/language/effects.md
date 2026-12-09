@@ -265,7 +265,7 @@ Hiko does not put effect sets in function types. A function that may perform
 function type like:
 
 ```text
-string -> Report ! { Clock.now, Log.write }
+String -> Report ! { Clock.now, Log.write }
 ```
 
 This means:
