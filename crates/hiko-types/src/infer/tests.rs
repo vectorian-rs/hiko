@@ -31,6 +31,39 @@ fn source_names_do_not_inherit_caller_bindings_or_host_bridges() {
 }
 
 #[test]
+fn extension_type_diagnostics_use_the_source_name_without_rebinding_the_type() {
+    let source = "val h : Int = host_make ()";
+    let program = Parser::new(Lexer::new(source, 7).tokenize().unwrap())
+        .parse_program()
+        .unwrap();
+    let mut ctx = InferCtx::new();
+    ctx.interner = program.interner.clone();
+    ctx.add_opaque_type("host_handle").unwrap();
+    ctx.bind_extension_builtin(
+        "host_make",
+        hiko_builtin_meta::BuiltinTypeSignature {
+            vars: &[],
+            ty: "unit -> host_handle",
+        },
+    )
+    .unwrap();
+    let error = ctx.infer_program(&program).unwrap_err();
+    assert!(error.message.contains("HostHandle"), "{error:?}");
+    assert!(!error.message.contains("host_handle"), "{error:?}");
+    assert_eq!(ctx.names.type_identities["HostHandle"], "host_handle");
+    assert_eq!(error.span.file_id, 7);
+}
+
+#[test]
+fn conflicting_extension_spellings_do_not_rebind_the_existing_type() {
+    let mut ctx = InferCtx::new();
+    ctx.add_opaque_type("foo_bar").unwrap();
+    let error = ctx.add_opaque_type("fooBar").unwrap_err();
+    assert!(error.contains("'fooBar' maps to 'FooBar'"), "{error}");
+    assert_eq!(ctx.names.type_identities["FooBar"], "foo_bar");
+}
+
+#[test]
 fn source_names_preserve_the_type_arena_and_sticky_cumulative_budget() {
     let mut ctx = InferCtx::new();
     let first = ctx.fresh_id();
@@ -1380,7 +1413,9 @@ fn test_a_pid_annotation_needs_its_result_type() {
         "type P = List(Pid)",
         "datatype P = P of Pid",
     ] {
-        assert_eq!(infer_err(source), "type Pid expects 1 argument(s)");
+        let message = infer_err(source);
+        assert!(message.contains("Pid(Int)"), "{message}");
+        assert!(message.contains("Pid(a)"), "{message}");
     }
     let ctx = infer("fun f (p : Pid(Int)) = cancel p");
     assert_eq!(type_of(&ctx, "f"), "Pid(Int) -> Unit");

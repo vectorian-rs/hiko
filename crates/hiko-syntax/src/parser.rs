@@ -7,6 +7,13 @@ use std::collections::HashSet;
 const IMPORT_POSITION: &str =
     "import must come before the first declaration; move it to the top of the file";
 
+/// Legacy names reserved in source type-variable positions, including binders.
+/// Editor grammars must reject these without reserving them as value names.
+pub const RESERVED_LOWERCASE_TYPES: &[&str] = &[
+    "int", "float", "word", "bool", "string", "char", "unit", "bytes", "rng", "list", "pid",
+    "option", "result",
+];
+
 #[derive(Debug, Clone)]
 pub struct ParseError {
     pub message: String,
@@ -222,22 +229,7 @@ impl Parser {
         if !name.as_bytes()[0].is_ascii_lowercase() {
             return Err(self.err("expected a lowercase type variable"));
         }
-        if matches!(
-            name.as_str(),
-            "int"
-                | "float"
-                | "word"
-                | "bool"
-                | "string"
-                | "char"
-                | "unit"
-                | "bytes"
-                | "rng"
-                | "list"
-                | "pid"
-                | "option"
-                | "result"
-        ) {
+        if RESERVED_LOWERCASE_TYPES.contains(&name.as_str()) {
             let message = if binder {
                 format!("'{name}' is reserved in types; choose another parameter name")
             } else {

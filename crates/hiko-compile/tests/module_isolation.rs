@@ -301,6 +301,10 @@ fn selective_types_keep_identity_and_do_not_emit_storage() {
             "duplicate exposed type 'Pair'",
         ),
         (
+            "import Acme.Log (Logger, Logger)",
+            "duplicate exposed import name 'Logger'",
+        ),
+        (
             "import Acme.Log (type Missing)",
             "does not export type 'Missing'",
         ),
@@ -309,13 +313,17 @@ fn selective_types_keep_identity_and_do_not_emit_storage() {
         let error = compile(source, &modules).expect_err(source);
         assert!(error.contains(message), "{source}: {error}");
     }
-    let source = "import Acme.Log (type Missing)";
-    let error = compile(source, &modules).unwrap_err();
-    let start = source.find("Missing").unwrap();
-    assert!(
-        error.contains(&format!("start: {start}, end: {}", start + 7)),
-        "{error}"
-    );
+    for (source, token) in [
+        ("import Acme.Log (type Missing)", "Missing"),
+        ("import Acme.Log (Logger, Logger)", "Logger"),
+    ] {
+        let error = compile(source, &modules).unwrap_err();
+        let start = source.rfind(token).unwrap();
+        assert!(
+            error.contains(&format!("start: {start}, end: {}", start + token.len())),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -527,6 +535,22 @@ fn extension_bridges_require_explicit_member_ownership_and_do_not_flow_to_librar
         compile_with_surface("import Alpha.Api (type AlphaHandle)", &[], surface()).unwrap_err();
     assert!(
         error.contains("does not export type 'AlphaHandle'"),
+        "{error}"
+    );
+    // The exported handle can cross source interfaces. Its diagnostic name
+    // should survive even though the extension's raw basis does not.
+    let error = compile_with_surface(
+        "import Acme.Entry",
+        &[(
+            "Acme.Entry",
+            "import Alpha.Api\nval bad : Int = Api.value ()",
+            &["Alpha"],
+        )],
+        surface(),
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("AlphaHandle") && !error.contains("alpha_handle"),
         "{error}"
     );
     let mut missing = surface();

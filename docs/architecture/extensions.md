@@ -20,8 +20,8 @@ pub static GITHUB: Extension = Extension {
 };
 ```
 
-Each `ExtensionBuiltin` has a name, a Hiko signature in the same syntax as
-core builtin signatures, and a function:
+Each `ExtensionBuiltin` has a name, a host type signature in the same dialect
+as the core Rust builtin signatures, and a function:
 
 - `ExtensionFn::Sync(fn(&[Value], &mut Heap) -> Result<Value, String>)` runs
   on the VM thread, like a core builtin.
@@ -38,6 +38,12 @@ extension owner in `ExtensionSurface::provenance`. A synthetic extension module
 gets only that proven owner's raw basis, plus its explicit imports. Ordinary
 library and project modules do not inherit the entry's linked native surface,
 and an imported extension module does not re-export its raw basis.
+
+Opaque types keep their Rust signature keys and handle kinds. Hiko source
+uses the PascalCase spelling (for example, `host_handle` becomes `HostHandle`).
+Choose keys whose source spellings are distinct in the configured native
+basis: `foo_bar` and `fooBar` both produce `FooBar`, so they cannot coexist
+there.
 
 Rust embedders constructing `ExtensionSurface` directly must supply
 `ExtensionProvenance` for native members used by their synthetic modules;

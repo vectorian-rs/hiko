@@ -183,8 +183,9 @@ enum RecordMismatch {
 pub struct InferCtx {
     subst: HashMap<u32, Type>,
     next_var: u32,
-    /// Diagnostic origins are session metadata, not source-visible names.
+    /// Diagnostic names are session metadata, not source-visible bindings.
     source_labels: HashMap<u64, String>,
+    extension_type_names: HashMap<String, String>,
     names: SourceNames,
     /// The level of each type variable, indexed by its id: the let-nesting
     /// depth of the outermost binding whose type may mention it.
@@ -488,6 +489,7 @@ impl InferCtx {
             subst: HashMap::new(),
             next_var: 0,
             source_labels: HashMap::from([(0, "entry module".to_string())]),
+            extension_type_names: HashMap::new(),
             names: SourceNames::default(),
             levels: Vec::new(),
             level: TOP_LEVEL,
@@ -528,16 +530,23 @@ impl InferCtx {
                 source.push_str(chars.as_str());
             }
         }
-        if !source.starts_with(|c: char| c.is_ascii_uppercase())
-            || Type::is_source_primitive(&source)
-            || self.names.type_arities.contains_key(&source)
-        {
+        if !source.starts_with(|c: char| c.is_ascii_uppercase()) {
             return Err(format!(
-                "extension type '{name}' has an invalid or conflicting source name"
+                "extension type '{name}' has no uppercase source name"
             ));
         }
+        if Type::is_source_primitive(&source) || self.names.type_arities.contains_key(&source) {
+            return Err(format!(
+                "extension type '{name}' maps to '{source}', which is already a type name in this source"
+            ));
+        }
+        // Public types can carry this identity into callers without carrying
+        // the extension's private source binding along.
+        self.extension_type_names
+            .entry(name.to_owned())
+            .or_insert_with(|| source.clone());
         self.names.type_arities.insert(source.clone(), 0);
-        self.names.type_identities.insert(source, name.to_string());
+        self.names.type_identities.insert(source, name.to_owned());
         self.names.opaque_types.push(name.to_string());
         Ok(())
     }
@@ -1078,21 +1087,22 @@ impl InferCtx {
                 Ok(())
             }
             _ => {
-                let (expected, found) = Type::display_mismatch(t1, t2, |name| {
-                    if let Some((id, _)) =
-                        name.strip_prefix("$source").and_then(|n| n.split_once(':'))
-                    {
-                        id.parse::<u64>()
-                            .ok()
-                            .and_then(|id| self.source_labels.get(&id))
-                            .cloned()
-                            .unwrap_or_else(|| format!("source {id}"))
-                    } else if name == hiko_builtin_meta::OPTION_ABI.type_key {
-                        hiko_builtin_meta::OPTION_ABI.module.to_string()
-                    } else {
-                        "initial basis".to_string()
-                    }
-                });
+                let (expected, found) =
+                    Type::display_mismatch(t1, t2, &self.extension_type_names, |name| {
+                        if let Some((id, _)) =
+                            name.strip_prefix("$source").and_then(|n| n.split_once(':'))
+                        {
+                            id.parse::<u64>()
+                                .ok()
+                                .and_then(|id| self.source_labels.get(&id))
+                                .cloned()
+                                .unwrap_or_else(|| format!("source {id}"))
+                        } else if name == hiko_builtin_meta::OPTION_ABI.type_key {
+                            hiko_builtin_meta::OPTION_ABI.module.to_string()
+                        } else {
+                            "initial basis".to_string()
+                        }
+                    });
                 Err(self.err(
                     &format!("type mismatch: expected {expected}, found {found}"),
                     span,
@@ -2599,6 +2609,12 @@ impl InferCtx {
                                 .to_string(),
                         ));
                     }
+                    if name == "Pid" {
+                        return Err(self.err(
+                            "Pid needs its child's result type, as in Pid(Int); use Pid(a) in a polymorphic wrapper",
+                            ty_expr.span,
+                        ));
+                    }
                     return Err(self.err(
                         &format!("type {name} expects {arity} argument(s)"),
                         ty_expr.span,
@@ -2822,7 +2838,7 @@ impl InferCtx {
     }
 
     fn display(&self, ty: &Type) -> String {
-        format!("{}", self.apply(ty))
+        self.apply(ty).display_with(&self.extension_type_names)
     }
 
     fn err(&self, message: &str, span: Span) -> TypeError {

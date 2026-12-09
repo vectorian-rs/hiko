@@ -31,7 +31,7 @@ function that builds heap values:
   share the entry file's span file id.
 - `build` counts are static: how often each op runs depends on the program.
 
-`probe` takes a file that defines `setup : int -> 'a` and `probe : 'a -> 'b`.
+`probe` takes a file that defines `setup : Int -> a` and `probe : a -> b`.
 For each size `n` it runs `setup n` alone and then `probe (setup n)` and prints
 the difference:
 

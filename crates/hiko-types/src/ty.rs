@@ -69,7 +69,7 @@ impl Type {
     pub fn unit() -> Type {
         Type::Con("Unit".into())
     }
-    /// A child process that returns an `elem`: `'a pid`. The parameter is
+    /// A child process that returns an `elem`: `Pid(a)`. The parameter is
     /// what makes awaiting a child return the type it was spawned with.
     pub fn pid(elem: Type) -> Type {
         Type::App("pid".into(), vec![elem])
@@ -156,17 +156,35 @@ impl Type {
         }
     }
 
+    fn diagnostic_name<'a>(name: &'a str, extension_names: &'a HashMap<String, String>) -> &'a str {
+        extension_names
+            .get(name)
+            .map_or_else(|| Self::display_name(name), String::as_str)
+    }
+
+    pub(crate) fn display_with(mut self, extension_names: &HashMap<String, String>) -> String {
+        if !extension_names.is_empty() {
+            self.visit_display_names(&mut |name| {
+                if let Some(spelling) = extension_names.get(name.as_str()) {
+                    name.clone_from(spelling);
+                }
+            });
+        }
+        self.to_string()
+    }
+
     /// Qualify only colliding display names in a mismatch. These owned,
     /// already-applied types are diagnostic copies, never inference identities.
     pub(crate) fn display_mismatch(
         mut expected: Type,
         mut found: Type,
+        extension_names: &HashMap<String, String>,
         origin: impl Fn(&str) -> String,
     ) -> (String, String) {
         let mut names = HashMap::new();
         let mut ambiguous = HashSet::new();
         let mut record = |name: &mut String| {
-            let surface = Self::display_name(name).to_string();
+            let surface = Self::diagnostic_name(name, extension_names).to_owned();
             if names
                 .insert(surface.clone(), name.clone())
                 .is_some_and(|old| old != *name)
@@ -177,9 +195,11 @@ impl Type {
         expected.visit_display_names(&mut record);
         found.visit_display_names(&mut record);
         let qualify = &mut |name: &mut String| {
-            let surface = Self::display_name(name);
+            let surface = Self::diagnostic_name(name, extension_names);
             if ambiguous.contains(surface) {
-                *name = format!("{surface} ({})", origin(name));
+                *name = format!("[{}] {surface}", origin(name));
+            } else if let Some(spelling) = extension_names.get(name.as_str()) {
+                name.clone_from(spelling);
             }
         };
         expected.visit_display_names(qualify);
@@ -321,14 +341,15 @@ mod diagnostic_tests {
 
     #[test]
     fn mismatch_qualifies_colliding_names_inside_products_applications_and_arrows() {
-        let left = Type::App("$source1:Box.t".into(), vec![Type::int()]);
-        let right = Type::App("$source2:Box.t".into(), vec![Type::bool()]);
+        let left = Type::App("$source1:Box.T".into(), vec![Type::int()]);
+        let right = Type::App("$source2:Box.T".into(), vec![Type::bool()]);
         let (expected, found) = Type::display_mismatch(
             Type::Tuple(vec![
                 Type::list(left.clone()),
                 Type::arrow(left, Type::unit(), Type::row(vec![], None)),
             ]),
             Type::list(right),
+            &HashMap::new(),
             |name| {
                 if name.starts_with("$source1:") {
                     "Acme.Box"
@@ -338,24 +359,27 @@ mod diagnostic_tests {
                 .to_string()
             },
         );
-        assert!(expected.contains("Box.t (Acme.Box)"), "{expected}");
-        assert!(found.contains("Box.t (Other.Box)"), "{found}");
+        assert!(expected.contains("[Acme.Box] Box.T(Int)"), "{expected}");
+        assert!(found.contains("[Other.Box] Box.T(Bool)"), "{found}");
         assert!(!expected.contains("$source") && !found.contains("$source"));
     }
 
     #[test]
     fn unambiguous_mismatch_spelling_is_unchanged() {
-        let (expected, found) = Type::display_mismatch(Type::int(), Type::string(), |_| {
-            panic!("unambiguous names need no origin")
-        });
+        let extension_names = HashMap::new();
+        let (expected, found) =
+            Type::display_mismatch(Type::int(), Type::string(), &extension_names, |_| {
+                panic!("unambiguous names need no origin")
+            });
         assert_eq!((expected.as_str(), found.as_str()), ("Int", "String"));
-        let same = Type::Con("$source1:Box.t".into());
-        let (expected, found) = Type::display_mismatch(same.clone(), Type::list(same), |_| {
-            panic!("the same nominal identity is not ambiguous")
-        });
+        let same = Type::Con("$source1:Box.T".into());
+        let (expected, found) =
+            Type::display_mismatch(same.clone(), Type::list(same), &extension_names, |_| {
+                panic!("the same nominal identity is not ambiguous")
+            });
         assert_eq!(
             (expected.as_str(), found.as_str()),
-            ("Box.t", "List(Box.t)")
+            ("Box.T", "List(Box.T)")
         );
     }
 }

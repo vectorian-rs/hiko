@@ -48,35 +48,14 @@ mod tests {
 
     #[test]
     fn type_grammar_matches_the_compiler() {
-        use hiko_syntax::{lexer::Lexer, parser::Parser as HikoParser};
+        use hiko_syntax::{
+            lexer::Lexer,
+            parser::{Parser as HikoParser, RESERVED_LOWERCASE_TYPES},
+        };
 
         let mut editor = Parser::new();
         editor.set_language(&LANGUAGE.into()).unwrap();
-        for (src, valid) in [
-            (
-                "import Std.Result (type Result, Ok)\nval n : Result(Int, String) = Ok 42",
-                true,
-            ),
-            (
-                "type Box(a) = M.Box(List({int : a})) * Int -> a -> List(a)",
-                true,
-            ),
-            ("type T = List(Int * String)", true),
-            ("type T = List(a -> b)", true),
-            ("type X(a7) = a7", true),
-            ("type T = int", false),
-            ("type T = List(Int) list", false),
-            ("type T = 'a", false),
-            ("type T = _a", false),
-            ("type T = if", false),
-            ("type T = a(Int)", false),
-            ("type T = List()", false),
-            ("type T = (Int, Bool)", false),
-            ("type T = M.lower", false),
-            ("type T() = Int", false),
-            ("type T(result) = Int", false),
-            ("import Std.Option (type option)", false),
-        ] {
+        let mut check = |src: &str, valid| {
             let compiler = Lexer::new(src, 0)
                 .tokenize()
                 .is_ok_and(|tokens| HikoParser::new(tokens).parse_program().is_ok());
@@ -89,6 +68,36 @@ mod tests {
                 "editor: {src}: {}",
                 root.to_sexp()
             );
+        };
+        for (src, valid) in [
+            (
+                "import Std.Result (type Result, Ok)\nval n : Result(Int, String) = Ok 42",
+                true,
+            ),
+            (
+                "type Box(a) = M.Box(List({int : a})) * Int -> a -> List(a)",
+                true,
+            ),
+            ("type T = List(Int * String)", true),
+            ("type T = List(a -> b)", true),
+            ("type X(a7) = a7", true),
+            ("type T = List(Int) list", false),
+            ("type T = 'a", false),
+            ("type T = _a", false),
+            ("type T = if", false),
+            ("type T = a(Int)", false),
+            ("type T = List()", false),
+            ("type T = (Int, Bool)", false),
+            ("type T = M.lower", false),
+            ("type T() = Int", false),
+            ("import Std.Option (type option)", false),
+        ] {
+            check(src, valid);
+        }
+        for name in RESERVED_LOWERCASE_TYPES {
+            check(&format!("type T = {name}"), false);
+            check(&format!("type T({name}) = Int"), false);
+            check(&format!("val {name} = {{{name} = 1}}"), true);
         }
     }
 

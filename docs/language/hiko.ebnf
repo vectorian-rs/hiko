@@ -163,8 +163,6 @@ list_expr          ::= "[" [ expr { "," expr } ] "]" ;
 
 unit_expr          ::= "(" ")" ;
 
-qualified_name     ::= upper_ident "." name ;
-
 
 (* ── Patterns ─────────────────────────────────────────────────── *)
 
@@ -231,8 +229,6 @@ type_head          ::= upper_ident [ "(" ident { "," ident } ")" ] ;
 
 
 (* ── Lexical categories ────────────────────────────────────────── *)
-
-name               ::= ident | upper_ident ;
 
 ident              ::= lowercase_letter { letter | digit | "_" } ;
 

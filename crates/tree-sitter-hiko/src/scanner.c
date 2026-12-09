@@ -14,7 +14,7 @@ static const char *const keywords[] = {
     "resume", "return",
 };
 
-// Keep in sync with Parser::expect_tyvar in hiko-syntax.
+// The Rust parser/editor parity test exercises every RESERVED_LOWERCASE_TYPES entry.
 static const char *const reserved_types[] = {
     "int", "float", "word", "bool", "string", "char", "unit", "bytes", "rng",
     "list", "pid", "option", "result",

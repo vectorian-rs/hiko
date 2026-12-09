@@ -3134,19 +3134,14 @@ impl Compiler {
             };
             let name = self.interner.resolve(symbol);
             if !seen_exposed.insert((symbol, is_type)) {
-                if is_type {
-                    return Err(TypeError {
-                        message: format!(
-                            "duplicate exposed type '{name}' in import '{module_name_str}'"
-                        ),
-                        span,
-                    }
-                    .into());
+                let kind = if is_type { "type" } else { "import name" };
+                return Err(TypeError {
+                    message: format!(
+                        "duplicate exposed {kind} '{name}' in import '{module_name_str}'"
+                    ),
+                    span,
                 }
-                return Err(CompileError::codegen(format!(
-                    "duplicate exposed import name '{}' in import '{}'",
-                    name, module_name_str
-                )));
+                .into());
             }
             if is_type {
                 self.infer_ctx
