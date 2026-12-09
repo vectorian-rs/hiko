@@ -7,10 +7,10 @@ fn parse_program(source: &str) -> Program {
 }
 
 fn import_budget_source(prefix: &str) -> String {
-    let mut source = format!("type 'a {prefix}dup = 'a * 'a\ntype {prefix}a0 = int\n");
+    let mut source = format!("type {prefix}dup(a) = a * a\ntype {prefix}a0 = Int\n");
     for i in 1..=8 {
         source.push_str(&format!(
-            "type {prefix}a{i} = {prefix}a{} {prefix}dup\n",
+            "type {prefix}a{i} = {prefix}dup({prefix}a{})\n",
             i - 1
         ));
     }
@@ -119,14 +119,14 @@ fn project_modules_share_the_callers_type_work_budget() {
     let root = unique_temp_dir("cumulative-proj-budget");
     write_file(&root.join("hiko.toml"), "[project]\nname = 'budget'\n");
     let entry = root.join("main.hml");
-    write_file(&root.join("src/One.hml"), &import_budget_source("one"));
-    write_file(&root.join("src/Two.hml"), &import_budget_source("two"));
+    write_file(&root.join("src/One.hml"), &import_budget_source("One"));
+    write_file(&root.join("src/Two.hml"), &import_budget_source("Two"));
     // Every caller declaration references imported aliases, so each one
     // costs expansion work and the budget error lands in the caller.
     let mut source = String::from("import Proj.One\nimport Proj.Two\n");
-    source.push_str("type callerb0 = twoa8 twodup\n");
+    source.push_str("type Callerb0 = Twodup(Twoa8)\n");
     for i in 1..=4 {
-        source.push_str(&format!("type callerb{i} = callerb{} twodup\n", i - 1));
+        source.push_str(&format!("type Callerb{i} = Twodup(Callerb{})\n", i - 1));
     }
     write_file(&entry, &source);
     assert_cumulative_import_budget(&root, &entry, &source, ModuleLoaderOptions::default());
@@ -136,12 +136,12 @@ fn project_modules_share_the_callers_type_work_budget() {
 #[cfg(feature = "loader-integrity-blake3")]
 #[test]
 fn named_import_shares_the_callers_type_work_budget() {
-    let module = import_budget_source("module");
+    let module = import_budget_source("Module");
     let (root, entry) = write_local_package_project(&module, &blake3_hex(module.as_bytes()));
     let mut source = String::from("import Test.Answer\n");
-    source.push_str("type callerb0 = modulea8 moduledup\n");
+    source.push_str("type Callerb0 = Moduledup(Modulea8)\n");
     for i in 1..=4 {
-        source.push_str(&format!("type callerb{i} = callerb{} moduledup\n", i - 1));
+        source.push_str(&format!("type Callerb{i} = Moduledup(Callerb{})\n", i - 1));
     }
     let options = ModuleLoaderOptions {
         local_package_root: Some(root.join("libraries")),
@@ -206,15 +206,15 @@ fn imported_numeric_types_are_scoped_to_their_source() {
     let sources = [
         (
             "Acme.I",
-            "structure I = struct fun twice (x : int  ) = x + x end",
+            "structure I = struct fun twice (x : Int  ) = x + x end",
         ),
         (
             "Acme.F",
-            "structure F = struct fun twice (x : float) = x + x end",
+            "structure F = struct fun twice (x : Float) = x + x end",
         ),
         (
             "Acme.W",
-            "structure W = struct fun twice (x : word ) = x + x end",
+            "structure W = struct fun twice (x : Word ) = x + x end",
         ),
     ];
     let operator_offset = sources[0].1.find("x + x").unwrap();
@@ -286,7 +286,7 @@ fn failed_source_phases_restore_visibility_without_publishing_partial_interfaces
             false,
         ),
         (
-            "structure Greet = struct fun bad (x : int) = let val [a, b] = [x, x] in a end end",
+            "structure Greet = struct fun bad (x : Int) = let val [a, b] = [x, x] in a end end",
             true,
         ),
     ] {
@@ -550,7 +550,7 @@ fn an_imported_project_module_decides_its_own_operators() {
     );
     write_file(
         &dir.join("src/M.hml"),
-        "structure M = struct fun dbl (x : int) = x + x end\n",
+        "structure M = struct fun dbl (x : Int) = x + x end\n",
     );
     compile_path(&dir.join("main.hml")).unwrap_or_else(|e| panic!("{e:?}"));
     std::fs::remove_dir_all(&dir).ok();
@@ -789,11 +789,11 @@ fn exported_functions_capture_private_values() {
 fn exported_capture_analysis_respects_lexical_binders() {
     let (compiled, _) = Compiler::compile(parse_program(
         "local val y = 9 in
-                 fun parameter (y : int) = y + 1
-                 fun tuple (y : int, z : int) = y + z
+                 fun parameter (y : Int) = y + 1
+                 fun tuple (y : Int, z : Int) = y + z
                  fun binding () = let val y = 12 in y end
                  fun pattern n = case n of y => y + 1
-                 fun recursive () = let fun y (n : int) = if n = 0 then 0 else y (n - 1) in y 3 end
+                 fun recursive () = let fun y (n : Int) = if n = 0 then 0 else y (n - 1) in y 3 end
                  fun inner_local () = let local val y = 12 in val y = 13 end in y end
                  fun capture () = fn () => y
                  fun capture_before_shadow () = let val old = y val y = 12 in old + y end
@@ -865,8 +865,8 @@ fn deep_and_long_sources_do_not_overflow_the_stack() {
                 format!("fun f x = f\nval x = f{}", " 1".repeat(n)),
                 format!("fun f ({}[]) = 1", "x :: ".repeat(n)),
                 format!("fun f [{}_] = 1", "_, ".repeat(n)),
-                format!("val f : int{} = 1", " -> int".repeat(n)),
-                format!("val xs : int{} = []", " list".repeat(n)),
+                format!("val f : Int{} = 1", " -> Int".repeat(n)),
+                format!("val xs : {}Int{} = []", "List(".repeat(n), ")".repeat(n)),
                 format!("val x = r{}", ".field".repeat(n)),
                 format!("val x = {}1{}", "{field = ".repeat(n), "}".repeat(n)),
             ] {
@@ -896,8 +896,8 @@ fn deep_and_long_sources_do_not_overflow_the_stack() {
                 ),
                 format!("val x = {}1{}", "[".repeat(m), "]".repeat(m)),
                 format!("val x = {}1{}", "{field = ".repeat(m), "}".repeat(m)),
-                format!("val xs : int{} = []", " list".repeat(m)),
-                format!("val f : (int{}) -> int = fn _ => 1", " -> int".repeat(m)),
+                format!("val xs : {}Int{} = []", "List(".repeat(m), ")".repeat(m)),
+                format!("val f : (Int{}) -> Int = fn _ => 1", " -> Int".repeat(m)),
             ] {
                 Compiler::compile(parse_program(&src))
                     .unwrap_or_else(|e| panic!("{src:.40}...: {e:?}"));
@@ -1026,9 +1026,9 @@ fn compile_tuple_parameter_functions_flat() {
 #[test]
 fn compile_saturated_curried_calls_flat() {
     let program = parse_program(
-        "fun add (a : int) b c = a + b + c\n\
+        "fun add (a : Int) b c = a + b + c\n\
              fun pow b e = if e = 0 then 1 else b * pow b (e - 1)\n\
-             fun k (a : int) b = fn c => a + b + c\n\
+             fun k (a : Int) b = fn c => a + b + c\n\
              val r = add 1 2 3\n\
              val q = (add 1 2) 3\n\
              val p = add 1\n\
@@ -1067,19 +1067,19 @@ fn compile_saturated_curried_calls_flat() {
 #[test]
 fn compile_val_alias_keeps_direct_calls() {
     let program = parse_program(
-        "fun add (a : int) b = a + b\n\
-             fun pair (a : int, b) = a + b\n\
+        "fun add (a : Int) b = a + b\n\
+             fun pair (a : Int, b) = a + b\n\
              val plus = add\n\
              val both = (pair)\n\
-             val typed = (add : int -> int -> int)\n\
-             val (pinned : int -> int -> int) = add\n\
-             fun add (a : int) b = a - b\n\
+             val typed = (add : Int -> Int -> Int)\n\
+             val (pinned : Int -> Int -> Int) = add\n\
+             fun add (a : Int) b = a - b\n\
              val r = plus 1 2\n\
              val s = both (3, 4)\n\
              val t = typed 5 6\n\
              val u = pinned 7 8\n\
              val v = (pair) (9, 10)\n\
-             val w = (plus : int -> int -> int) 11 12\n",
+             val w = (plus : Int -> Int -> Int) 11 12\n",
     );
     let (compiled, _) = Compiler::compile(program).expect("compile");
     let main = compiled.main.ops();
@@ -1094,10 +1094,10 @@ fn compile_val_alias_keeps_direct_calls() {
 fn compile_opaque_exports_keep_flat_entries() {
     let program = parse_program(
         "signature ADD = sig\n\
-               val add : int -> int -> int\n\
+               val add : Int -> Int -> Int\n\
              end\n\
              structure Add :> ADD = struct\n\
-               fun add (a : int) b = a + b\n\
+               fun add (a : Int) b = a + b\n\
              end\n\
              val r = Add.add 1 2\n",
     );
@@ -1145,7 +1145,7 @@ fn compile_bool_pattern_branches_without_generic_eq() {
 #[test]
 fn compile_constructor_patterns_test_tags_with_one_jump() {
     let program = parse_program(
-        "datatype t = A | B of int\n\
+        "datatype T = A | B of Int\n\
              fun f x = case x of A => 0 | B n => n\n\
              fun len xs = case xs of [] => 0 | _ :: rest => 1 + len rest\n",
     );
@@ -1172,7 +1172,7 @@ fn compile_conditions_use_compare_and_branch() {
              fun eq n = if n = 0 then 1 else 2\n\
              fun ne n = if n <> 0 then 1 else 2\n\
              fun lit n = case n of 0 => 1 | _ => 2\n\
-             fun flt (x : float) = if x < 1.0 then 1 else 2\n",
+             fun flt (x : Float) = if x < 1.0 then 1 else 2\n",
     );
     let (compiled, _) = Compiler::compile(program).expect("compile");
     let ops = |name: &str| {
@@ -1230,12 +1230,12 @@ fn compile_accepts_internal_builtin_import_without_file_context() {
 #[test]
 fn compile_rejects_forged_process_results_before_or_without_import() {
     for (payload, child, use_value) in [
-        ("int", "\"text\"", "n + 1"),
-        ("int list", "7", "case n of [] => 0 | x :: _ => x"),
+        ("Int", "\"text\"", "n + 1"),
+        ("List(Int)", "7", "case n of [] => 0 | x :: _ => x"),
     ] {
         let source = format!(
             "structure BuiltinFiber = struct
-                   datatype 'a await_result = Forged of {payload} | Other of 'a
+                   datatype AwaitResult(a) = Forged of {payload} | Other of a
                  end
                  val result = case await_process_result (spawn (fn () => {child})) of
                      BuiltinFiber.Forged n => {use_value}
@@ -1244,7 +1244,7 @@ fn compile_rejects_forged_process_results_before_or_without_import() {
         for (before, after) in [("", ""), ("import __Builtin.Fiber\n", "")] {
             let msg = compile_error(&format!("{before}{source}{after}"));
             assert!(
-                msg.contains("runtime-owned type 'BuiltinFiber.await_result'"),
+                msg.contains("runtime-owned type 'BuiltinFiber.AwaitResult'"),
                 "{msg}"
             );
         }
@@ -1253,7 +1253,7 @@ fn compile_rejects_forged_process_results_before_or_without_import() {
     let source = internal_builtin_module("Fiber").unwrap().source;
     let msg = compile_error(source);
     assert!(
-        msg.contains("runtime-owned type 'BuiltinFiber.error'"),
+        msg.contains("runtime-owned type 'BuiltinFiber.Error'"),
         "{msg}"
     );
 }
@@ -1288,7 +1288,7 @@ fn compile_rejects_global_runtime_only_builtins() {
 fn compile_rejects_global_json_converters() {
     for (call, replacement) in [
         ("json_parse \"[]\"", "Json.parse"),
-        ("json_to_string (fn (x : int) => x)", "Json.to_string"),
+        ("json_to_string (fn (x : Int) => x)", "Json.to_string"),
     ] {
         for import in ["", "import __Builtin.Json\n"] {
             let message = compile_error(&format!("{import}val x = {call}"));
@@ -1302,8 +1302,8 @@ fn compile_rejects_global_json_converters() {
 #[test]
 fn compile_json_alias_members_are_monomorphic() {
     for source in [
-        "val x : int = BuiltinJson.parse \"[]\"",
-        "val s = BuiltinJson.to_string (fn (x : int) => x)",
+        "val x : Int = BuiltinJson.parse \"[]\"",
+        "val s = BuiltinJson.to_string (fn (x : Int) => x)",
     ] {
         let message = compile_error(&format!("import __Builtin.Json\n{source}"));
         assert!(message.contains("type mismatch"), "{message}");
@@ -1312,21 +1312,21 @@ fn compile_json_alias_members_are_monomorphic() {
 
 #[test]
 fn compile_rejects_forged_builtin_json_types() {
-    for declaration in ["datatype json = Forged of int", "type json = int"] {
+    for declaration in ["datatype Json = Forged of Int", "type Json = Int"] {
         let message = compile_error(&format!("structure BuiltinJson = struct {declaration} end"));
         assert!(
-            message.contains("runtime-owned type 'BuiltinJson.json'"),
+            message.contains("runtime-owned type 'BuiltinJson.Json'"),
             "{message}"
         );
     }
     for ascription in [":", ":>"] {
         let source = format!(
-            "signature S = sig type json end
-                structure BuiltinJson {ascription} S = struct type json = int end"
+            "signature S = sig type Json end
+                structure BuiltinJson {ascription} S = struct type Json = Int end"
         );
         let message = compile_error(&source);
         assert!(
-            message.contains("runtime-owned type 'BuiltinJson.json'"),
+            message.contains("runtime-owned type 'BuiltinJson.Json'"),
             "{message}"
         );
     }
@@ -1399,14 +1399,14 @@ fn compile_does_not_trust_extension_source_named_builtin_json() {
 #[test]
 fn bulk_join_signature_preserves_pid_payloads_and_protected_result_type() {
     let source = "import __Builtin.Fiber\n\
-            fun bulk (pids : 'a pid list) = BuiltinFiber.await_all pids\n\
-            val ints : int list BuiltinFiber.await_result = bulk [BuiltinFiber.spawn (fn () => 1)]\n\
-            val strings : string list BuiltinFiber.await_result = bulk [BuiltinFiber.spawn (fn () => \"text\")]\n\
-            val empty : int list BuiltinFiber.await_result = bulk []\n";
+            fun bulk (pids : List(Pid(a))) = BuiltinFiber.await_all pids\n\
+            val ints : BuiltinFiber.AwaitResult(List(Int)) = bulk [BuiltinFiber.spawn (fn () => 1)]\n\
+            val strings : BuiltinFiber.AwaitResult(List(String)) = bulk [BuiltinFiber.spawn (fn () => \"text\")]\n\
+            val empty : BuiltinFiber.AwaitResult(List(Int)) = bulk []\n";
     Compiler::compile(parse_program(source)).unwrap();
     for source in [
         "import __Builtin.Fiber\nval bad = BuiltinFiber.await_all [BuiltinFiber.spawn (fn () => 1), BuiltinFiber.spawn (fn () => \"text\")]",
-        "import __Builtin.Fiber\nval bad : string list BuiltinFiber.await_result = BuiltinFiber.await_all [BuiltinFiber.spawn (fn () => 1)]",
+        "import __Builtin.Fiber\nval bad : BuiltinFiber.AwaitResult(List(String)) = BuiltinFiber.await_all [BuiltinFiber.spawn (fn () => 1)]",
     ] {
         assert!(
             matches!(
@@ -1426,7 +1426,7 @@ fn compile_does_not_trust_extension_source_named_builtin_process() {
             modules: vec![(
                 "__Builtin.Fiber",
                 "structure BuiltinFiber = struct
-                    datatype 'a await_result = Forged of int | Other of 'a end",
+                    datatype AwaitResult(a) = Forged of Int | Other of a end",
             )],
             ..Default::default()
         },
@@ -1443,13 +1443,13 @@ fn compile_does_not_trust_extension_source_named_builtin_process() {
 #[test]
 fn compile_exports_opaque_ascription_values() {
     let source = "signature BOX = sig
-  type t
-  val make : int -> t
-  val get : t -> int
+  type T
+  val make : Int -> T
+  val get : T -> Int
 end
 
 structure Box :> BOX = struct
-  type t = int
+  type T = Int
   fun make x = x
   fun get x = x
 end
@@ -1614,7 +1614,7 @@ fn selective_named_import_exposes_values_and_constructors() {
     let project_dir = unique_temp_dir("selective-named-import");
     write_project_manifest(&project_dir);
     let entry_path = project_dir.join("main.hml");
-    let module_source = "structure Result = struct\n  datatype ('a, 'e) result = Ok of 'a | Err of 'e\n  fun map f r = case r of Ok x => Ok (f x) | Err e => Err e\nend\n".to_string();
+    let module_source = "structure Result = struct\n  datatype Result(a, e) = Ok of a | Err of e\n  fun map f r = case r of Ok x => Ok (f x) | Err e => Err e\nend\n".to_string();
     let module_hash = blake3_hex(module_source.as_bytes());
     let base_url = "http://127.0.0.1:1";
     let cache_path = cached_module_path(
@@ -1631,7 +1631,7 @@ fn selective_named_import_exposes_values_and_constructors() {
     );
     write_file(
         &entry_path,
-        "import Std.Result (Ok, Err, map)\nval x : (int, string) Result.result = Ok 41\nval y = map (fn n => n + 1) x\nval z = case y of Ok n => n | Err _ => 0\n",
+        "import Std.Result (Ok, Err, map)\nval x : Result.Result(Int, String) = Ok 41\nval y = map (fn n => n + 1) x\nval z = case y of Ok n => n | Err _ => 0\n",
     );
 
     write_file(&cache_path, &module_source);
@@ -1652,7 +1652,7 @@ fn selective_named_import_rejects_collisions() {
     write_project_manifest(&project_dir);
     let entry_path = project_dir.join("main.hml");
     let module_source =
-        "structure Result = struct\n  datatype ('a, 'e) result = Ok of 'a | Err of 'e\nend\n"
+        "structure Result = struct\n  datatype Result(a, e) = Ok of a | Err of e\nend\n"
             .to_string();
     let module_hash = blake3_hex(module_source.as_bytes());
     let base_url = "http://127.0.0.1:1";
@@ -2790,7 +2790,7 @@ fn handler_clause_flags(source: &str) -> Vec<u8> {
 
 #[test]
 fn handler_clause_is_a_provider_when_every_path_resumes() {
-    let effects = "effect A of int\neffect B of int\neffect C of int\neffect D of int\n";
+    let effects = "effect A of Int\neffect B of Int\neffect C of Int\neffect D of Int\n";
     let flags = handler_clause_flags(&format!(
         "{effects}fun r u = handle perform A 1\n\
              with return x => x\n\
@@ -2814,7 +2814,7 @@ fn compile_error(source: &str) -> String {
 
 #[test]
 fn continuation_is_not_a_value() {
-    let prefix = "effect A of int\nval r = handle perform A 1 with return x => x\n";
+    let prefix = "effect A of Int\nval r = handle perform A 1 with return x => x\n";
     for clause in [
         // stored
         "| A n k => let val saved = k in resume k n end",
@@ -2844,7 +2844,7 @@ fn handler_clause_with_shadowed_continuation_does_not_resume() {
     // The inner `k` is a new binding, so the clause never refers to the
     // continuation.
     let flags = handler_clause_flags(
-        "effect A of int\n\
+        "effect A of Int\n\
              fun r u = handle perform A 1\n\
              with return x => x\n\
                 | A n k => let val k = n + 1 in k end",

@@ -39,25 +39,25 @@ fun_binding        ::= ident fun_clause { "|" ident fun_clause } ;
 
 fun_clause         ::= atom_pat { atom_pat } "=" expr ;
 
-datatype_decl      ::= "datatype" tyvar_params name "=" [ "|" ] constructor
+datatype_decl      ::= "datatype" type_head "=" [ "|" ] constructor
                        { "|" constructor } ;
 
 constructor        ::= upper_ident [ "of" type_expr ] ;
 
-type_alias_decl    ::= "type" tyvar_params name "=" type_expr ;
+type_alias_decl    ::= "type" type_head "=" type_expr ;
 
 local_decl         ::= "local" { decl } "in" { decl } "end" ;
 
 import_decl        ::= "import" upper_ident "." upper_ident { "." upper_ident }
                        [ "(" exposed_name { "," exposed_name } ")" ] ;
 
-exposed_name       ::= ident | upper_ident ;
+exposed_name       ::= ident | upper_ident | "type" upper_ident ;
 
 signature_decl     ::= "signature" upper_ident "=" "sig"
                        { signature_spec }
                        "end" ;
 
-signature_spec     ::= "type" tyvar_params name
+signature_spec     ::= "type" type_head
                      | "val" ident ":" type_expr ;
 
 structure_decl     ::= "structure" upper_ident
@@ -163,8 +163,6 @@ list_expr          ::= "[" [ expr { "," expr } ] "]" ;
 
 unit_expr          ::= "(" ")" ;
 
-qualified_name     ::= upper_ident "." name ;
-
 
 (* ── Patterns ─────────────────────────────────────────────────── *)
 
@@ -214,34 +212,27 @@ type_expr          ::= arrow_type ;
 
 arrow_type         ::= tuple_type [ "->" arrow_type ] ;
 
-tuple_type         ::= type_app { "*" type_app } ;
+tuple_type         ::= atom_type { "*" atom_type } ;
 
-type_app           ::= atom_type { atom_type } ;
-
-atom_type          ::= name
+atom_type          ::= type_path [ "(" type_expr { "," type_expr } ")" ]
                      | record_type
-                     | tyvar
-                     | "(" type_expr ")"
-                     | "(" type_expr "," type_expr { "," type_expr } ")" name ;
+                     | ident
+                     | "(" type_expr ")" ;
+
+type_path          ::= upper_ident { "." upper_ident } ;
 
 record_type        ::= "{" [ type_field { "," type_field } ] "}" ;
 
 type_field         ::= ident ":" type_expr ;
 
-tyvar_params       ::= tyvar
-                     | "(" tyvar { "," tyvar } ")"
-                     | ε ;
+type_head          ::= upper_ident [ "(" ident { "," ident } ")" ] ;
 
 
 (* ── Lexical categories ────────────────────────────────────────── *)
 
-name               ::= ident | upper_ident ;
-
 ident              ::= lowercase_letter { letter | digit | "_" } ;
 
 upper_ident        ::= uppercase_letter { letter | digit | "_" } ;
-
-tyvar              ::= "'" ident ;
 
 int_literal        ::= digit { digit } ;
 

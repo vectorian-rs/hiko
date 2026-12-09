@@ -7,7 +7,7 @@ import Std.Int
 import Std.Stdio
 import Std.Testing
 
-fun safe (x : int, d, qs) = case qs of
+fun safe (x : Int, d, qs) = case qs of
     [] => true
   | q :: rest =>
       x <> q andalso x <> q + d andalso x <> q - d

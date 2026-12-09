@@ -69,22 +69,22 @@
     <section class="panel">
       <h2>Public surface</h2>
       <ul class="siglist">
-        <li><code>map : ('a -> 'b) -> 'a list -> 'b list</code></li>
-        <li><code>filter : ('a -> bool) -> 'a list -> 'a list</code></li>
-        <li><code>foldl : ('b * 'a -> 'b) -> 'b -> 'a list -> 'b</code></li>
-        <li><code>foldr : ('a * 'b -> 'b) -> 'b -> 'a list -> 'b</code></li>
-        <li><code>length : 'a list -> int</code></li>
-        <li><code>reverse : 'a list -> 'a list</code></li>
-        <li><code>append : 'a list -> 'a list -> 'a list</code></li>
-        <li><code>datatype error = InvalidCount of int</code></li>
-        <li><code>nth : int -> 'a list -> 'a Option.option</code> <span class="meta">zero-based; a negative or missing index returns None</span></li>
-        <li><code>last : 'a list -> 'a Option.option</code> <span class="meta">None for an empty list</span></li>
-        <li><code>take : int -> 'a list -> ('a list, List.error) Result.result</code></li>
-        <li><code>drop : int -> 'a list -> ('a list, List.error) Result.result</code></li>
-        <li><code>zip : 'a list -> 'b list -> ('a * 'b) list</code></li>
-        <li><code>all : ('a -> bool) -> 'a list -> bool</code></li>
-        <li><code>any : ('a -> bool) -> 'a list -> bool</code></li>
-        <li><code>find : ('a -> bool) -> 'a list -> 'a Option.option</code> <span class="meta">first match, or None</span></li>
+        <li><code>map : (a -&gt; b) -&gt; List(a) -&gt; List(b)</code></li>
+        <li><code>filter : (a -&gt; Bool) -&gt; List(a) -&gt; List(a)</code></li>
+        <li><code>foldl : (b * a -&gt; b) -&gt; b -&gt; List(a) -&gt; b</code></li>
+        <li><code>foldr : (a * b -&gt; b) -&gt; b -&gt; List(a) -&gt; b</code></li>
+        <li><code>length : List(a) -&gt; Int</code></li>
+        <li><code>reverse : List(a) -&gt; List(a)</code></li>
+        <li><code>append : List(a) -&gt; List(a) -&gt; List(a)</code></li>
+        <li><code>datatype Error = InvalidCount of Int</code></li>
+        <li><code>nth : Int -&gt; List(a) -&gt; Option.Option(a)</code> <span class="meta">zero-based; a negative or missing index returns None</span></li>
+        <li><code>last : List(a) -&gt; Option.Option(a)</code> <span class="meta">None for an empty list</span></li>
+        <li><code>take : Int -&gt; List(a) -&gt; Result.Result(List(a), List.Error)</code></li>
+        <li><code>drop : Int -&gt; List(a) -&gt; Result.Result(List(a), List.Error)</code></li>
+        <li><code>zip : List(a) -&gt; List(b) -&gt; List((a * b))</code></li>
+        <li><code>all : (a -&gt; Bool) -&gt; List(a) -&gt; Bool</code></li>
+        <li><code>any : (a -&gt; Bool) -&gt; List(a) -&gt; Bool</code></li>
+        <li><code>find : (a -&gt; Bool) -&gt; List(a) -&gt; Option.Option(a)</code> <span class="meta">first match, or None</span></li>
       </ul>
       <p>Negative take/drop counts return <code>Err (List.InvalidCount count)</code>. Oversize nonnegative counts succeed with the available prefix or an empty suffix.</p>
     </section>

@@ -1,7 +1,7 @@
 structure Either = struct
-  datatype ('a, 'b) either =
-      Left of 'a
-    | Right of 'b
+  datatype Either(a, b) =
+      Left of a
+    | Right of b
 
   fun map_right f e =
     case e of

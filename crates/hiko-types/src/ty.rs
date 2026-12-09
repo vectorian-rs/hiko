@@ -21,8 +21,8 @@ pub enum Type {
 
 /// Primitive types as `(surface name, internal constructor name)`.
 ///
-/// Source programs spell primitives in lowercase; the type checker
-/// represents them as `Type::Con` with the capitalized internal name.
+/// Host signatures use the legacy lowercase names. Hiko source and
+/// `Type::Con` both use the canonical names.
 pub const PRIMITIVE_TYPES: &[(&str, &str)] = &[
     ("int", "Int"),
     ("float", "Float"),
@@ -69,7 +69,7 @@ impl Type {
     pub fn unit() -> Type {
         Type::Con("Unit".into())
     }
-    /// A child process that returns an `elem`: `'a pid`. The parameter is
+    /// A child process that returns an `elem`: `Pid(a)`. The parameter is
     /// what makes awaiting a child return the type it was spawned with.
     pub fn pid(elem: Type) -> Type {
         Type::App("pid".into(), vec![elem])
@@ -78,7 +78,7 @@ impl Type {
         Type::App("list".into(), vec![elem])
     }
 
-    /// Resolve a primitive type by its surface (lowercase) name.
+    /// Resolve a primitive type in the host signature dialect.
     pub fn primitive(surface_name: &str) -> Option<Type> {
         PRIMITIVE_TYPES
             .iter()
@@ -86,12 +86,10 @@ impl Type {
             .map(|(_, internal)| Type::Con((*internal).into()))
     }
 
-    /// The surface name of a primitive, given its internal constructor name.
-    pub fn primitive_surface_name(internal_name: &str) -> Option<&'static str> {
+    pub(crate) fn is_source_primitive(name: &str) -> bool {
         PRIMITIVE_TYPES
             .iter()
-            .find(|(_, internal)| *internal == internal_name)
-            .map(|(surface, _)| *surface)
+            .any(|(_, canonical)| *canonical == name)
     }
 
     pub fn arrow(from: Type, to: Type, row: Type) -> Type {
@@ -148,7 +146,31 @@ impl Type {
         } else {
             name
         };
-        Type::primitive_surface_name(surface).unwrap_or(surface)
+        match surface {
+            "list" => "List",
+            "pid" => "Pid",
+            "Option.option" => hiko_builtin_meta::OPTION_SOURCE_TYPE,
+            _ => hiko_builtin_meta::runtime_source_type_name(
+                surface.strip_prefix('\'').unwrap_or(surface),
+            ),
+        }
+    }
+
+    fn diagnostic_name<'a>(name: &'a str, extension_names: &'a HashMap<String, String>) -> &'a str {
+        extension_names
+            .get(name)
+            .map_or_else(|| Self::display_name(name), String::as_str)
+    }
+
+    pub(crate) fn display_with(mut self, extension_names: &HashMap<String, String>) -> String {
+        if !extension_names.is_empty() {
+            self.visit_display_names(&mut |name| {
+                if let Some(spelling) = extension_names.get(name.as_str()) {
+                    name.clone_from(spelling);
+                }
+            });
+        }
+        self.to_string()
     }
 
     /// Qualify only colliding display names in a mismatch. These owned,
@@ -156,12 +178,13 @@ impl Type {
     pub(crate) fn display_mismatch(
         mut expected: Type,
         mut found: Type,
+        extension_names: &HashMap<String, String>,
         origin: impl Fn(&str) -> String,
     ) -> (String, String) {
         let mut names = HashMap::new();
         let mut ambiguous = HashSet::new();
         let mut record = |name: &mut String| {
-            let surface = Self::display_name(name).to_string();
+            let surface = Self::diagnostic_name(name, extension_names).to_owned();
             if names
                 .insert(surface.clone(), name.clone())
                 .is_some_and(|old| old != *name)
@@ -172,9 +195,11 @@ impl Type {
         expected.visit_display_names(&mut record);
         found.visit_display_names(&mut record);
         let qualify = &mut |name: &mut String| {
-            let surface = Self::display_name(name);
+            let surface = Self::diagnostic_name(name, extension_names);
             if ambiguous.contains(surface) {
-                *name = format!("{surface} ({})", origin(name));
+                *name = format!("[{}] {surface}", origin(name));
+            } else if let Some(spelling) = extension_names.get(name.as_str()) {
+                name.clone_from(spelling);
             }
         };
         expected.visit_display_names(qualify);
@@ -259,7 +284,7 @@ impl fmt::Display for Type {
                 } else {
                     String::new()
                 };
-                write!(f, "'{c}{suffix}")
+                write!(f, "{c}{suffix}")
             }
             // Rows are not printed yet (effect typing, stage 1).
             Type::Arrow(a, b, _) => match a.as_ref() {
@@ -297,23 +322,14 @@ impl fmt::Display for Type {
                 Ok(())
             }
             Type::App(name, args) => {
-                if args.len() == 1 {
-                    match &args[0] {
-                        Type::Arrow(..) | Type::Tuple(_) | Type::App(_, _) => {
-                            write!(f, "({}) {}", args[0], Type::display_name(name))
-                        }
-                        _ => write!(f, "{} {}", args[0], Type::display_name(name)),
+                write!(f, "{}(", Type::display_name(name))?;
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
                     }
-                } else {
-                    write!(f, "(")?;
-                    for (i, a) in args.iter().enumerate() {
-                        if i > 0 {
-                            write!(f, ", ")?;
-                        }
-                        write!(f, "{a}")?;
-                    }
-                    write!(f, ") {}", Type::display_name(name))
+                    write!(f, "{a}")?;
                 }
+                write!(f, ")")
             }
         }
     }
@@ -325,14 +341,15 @@ mod diagnostic_tests {
 
     #[test]
     fn mismatch_qualifies_colliding_names_inside_products_applications_and_arrows() {
-        let left = Type::App("$source1:Box.t".into(), vec![Type::int()]);
-        let right = Type::App("$source2:Box.t".into(), vec![Type::bool()]);
+        let left = Type::App("$source1:Box.T".into(), vec![Type::int()]);
+        let right = Type::App("$source2:Box.T".into(), vec![Type::bool()]);
         let (expected, found) = Type::display_mismatch(
             Type::Tuple(vec![
                 Type::list(left.clone()),
                 Type::arrow(left, Type::unit(), Type::row(vec![], None)),
             ]),
             Type::list(right),
+            &HashMap::new(),
             |name| {
                 if name.starts_with("$source1:") {
                     "Acme.Box"
@@ -342,21 +359,27 @@ mod diagnostic_tests {
                 .to_string()
             },
         );
-        assert!(expected.contains("Box.t (Acme.Box)"), "{expected}");
-        assert!(found.contains("Box.t (Other.Box)"), "{found}");
+        assert!(expected.contains("[Acme.Box] Box.T(Int)"), "{expected}");
+        assert!(found.contains("[Other.Box] Box.T(Bool)"), "{found}");
         assert!(!expected.contains("$source") && !found.contains("$source"));
     }
 
     #[test]
     fn unambiguous_mismatch_spelling_is_unchanged() {
-        let (expected, found) = Type::display_mismatch(Type::int(), Type::string(), |_| {
-            panic!("unambiguous names need no origin")
-        });
-        assert_eq!((expected.as_str(), found.as_str()), ("int", "string"));
-        let same = Type::Con("$source1:Box.t".into());
-        let (expected, found) = Type::display_mismatch(same.clone(), Type::list(same), |_| {
-            panic!("the same nominal identity is not ambiguous")
-        });
-        assert_eq!((expected.as_str(), found.as_str()), ("Box.t", "Box.t list"));
+        let extension_names = HashMap::new();
+        let (expected, found) =
+            Type::display_mismatch(Type::int(), Type::string(), &extension_names, |_| {
+                panic!("unambiguous names need no origin")
+            });
+        assert_eq!((expected.as_str(), found.as_str()), ("Int", "String"));
+        let same = Type::Con("$source1:Box.T".into());
+        let (expected, found) =
+            Type::display_mismatch(same.clone(), Type::list(same), &extension_names, |_| {
+                panic!("the same nominal identity is not ambiguous")
+            });
+        assert_eq!(
+            (expected.as_str(), found.as_str()),
+            ("Box.T", "List(Box.T)")
+        );
     }
 }

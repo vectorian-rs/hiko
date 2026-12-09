@@ -172,7 +172,7 @@ const CALLS: &[(&str, &str)] = &[
     ("json_get", "BuiltinJson.get (json_object, \"k.0\")"),
     (
         "json_parse",
-        "(BuiltinJson.parse json_array : BuiltinJson.json)",
+        "(BuiltinJson.parse json_array : BuiltinJson.Json)",
     ),
     ("json_to_string", "BuiltinJson.to_string parsed"),
     ("random_bytes", "BuiltinRandom.random_bytes SIZE"),

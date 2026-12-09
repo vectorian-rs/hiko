@@ -2,9 +2,9 @@
 #include <string.h>
 
 // Tree-sitter 0.24's contextual lexer will accept keywords as identifiers
-// when only an identifier is expected. Record labels and template hole
-// names forbid that fallback.
-enum Token { RECORD_LABEL, HOLE_OPEN, ERROR_SENTINEL };
+// when only an identifier is expected. Labels, template holes and type
+// variables forbid that fallback.
+enum Token { RECORD_LABEL, HOLE_OPEN, TYPE_VARIABLE, ERROR_SENTINEL };
 
 static const char *const keywords[] = {
     "val", "fun", "fn", "let", "in", "end", "if", "then", "else", "case",
@@ -12,6 +12,12 @@ static const char *const keywords[] = {
     "signature", "sig", "structure", "struct", "true", "false", "not",
     "andalso", "orelse", "mod", "as", "effect", "handle", "with", "perform",
     "resume", "return",
+};
+
+// The Rust parser/editor parity test exercises every RESERVED_LOWERCASE_TYPES entry.
+static const char *const reserved_types[] = {
+    "int", "float", "word", "bool", "string", "char", "unit", "bytes", "rng",
+    "list", "pid", "option", "result",
 };
 
 static bool lower(int32_t c) { return c >= 'a' && c <= 'z'; }
@@ -35,7 +41,7 @@ void tree_sitter_hiko_external_scanner_deserialize(void *payload, const char *bu
 }
 
 // A lowercase name that is not a keyword; leaves the lexer after it.
-static bool scan_name(TSLexer *lexer) {
+static bool scan_name(TSLexer *lexer, bool type_variable) {
     if (!lower(lexer->lookahead)) return false;
     char text[sizeof("structure")];
     size_t size = 0;
@@ -47,6 +53,11 @@ static bool scan_name(TSLexer *lexer) {
         text[size] = '\0';
         for (size_t i = 0; i < sizeof(keywords) / sizeof(*keywords); i++) {
             if (strcmp(text, keywords[i]) == 0) return false;
+        }
+        if (type_variable) {
+            for (size_t i = 0; i < sizeof(reserved_types) / sizeof(*reserved_types); i++) {
+                if (strcmp(text, reserved_types[i]) == 0) return false;
+            }
         }
     }
     return true;
@@ -64,17 +75,18 @@ bool tree_sitter_hiko_external_scanner_scan(void *payload, TSLexer *lexer,
         if (lexer->lookahead != '{') return false;
         lexer->advance(lexer, false);
         lexer->mark_end(lexer);
-        if (!scan_name(lexer) || lexer->lookahead != '}') return false;
+        if (!scan_name(lexer, false) || lexer->lookahead != '}') return false;
         lexer->result_symbol = HOLE_OPEN;
         return true;
     }
-    if (!valid_symbols[RECORD_LABEL]) return false;
+    bool type_variable = valid_symbols[TYPE_VARIABLE];
+    if (!valid_symbols[RECORD_LABEL] && !type_variable) return false;
     while (lexer->lookahead == ' ' ||
            (lexer->lookahead >= '\t' && lexer->lookahead <= '\r')) {
         lexer->advance(lexer, true);
     }
-    if (!scan_name(lexer)) return false;
+    if (!scan_name(lexer, type_variable)) return false;
     lexer->mark_end(lexer);
-    lexer->result_symbol = RECORD_LABEL;
+    lexer->result_symbol = type_variable ? TYPE_VARIABLE : RECORD_LABEL;
     return true;
 }

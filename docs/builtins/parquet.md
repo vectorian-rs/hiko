@@ -1,5 +1,8 @@
 # Parquet in Hiko
 
+This historical proposal uses pre-cutover type syntax. It does not describe a
+shipped Hiko API.
+
 ## Goal
 
 The first Parquet feature in Hiko should make it easy to:

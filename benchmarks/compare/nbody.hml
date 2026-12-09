@@ -24,7 +24,7 @@ val initial = [
 fun reverse (xs, acc) = case xs of [] => acc | x :: rest => reverse (rest, x :: acc)
 
 (* Momentum of all bodies, to set the sun's velocity so the total is zero. *)
-fun momentum (bs, px : float, py, pz) =
+fun momentum (bs, px : Float, py, pz) =
   case bs of
       [] => (px, py, pz)
     | (_, _, _, vx, vy, vz, m) :: rest => momentum (rest, px + vx * m, py + vy * m, pz + vz * m)

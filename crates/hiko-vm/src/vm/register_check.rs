@@ -183,7 +183,7 @@ fn program_from_bytes(bytes: &[u8]) -> String {
         let params: Vec<String> = (0..g.arities[f]).map(|i| format!("p{i}")).collect();
         let typed = params
             .iter()
-            .map(|p| format!("{p} : int"))
+            .map(|p| format!("{p} : Int"))
             .collect::<Vec<_>>()
             .join(", ");
         let keyword = if f == 0 { "fun" } else { "and" };
@@ -196,7 +196,7 @@ fn program_from_bytes(bytes: &[u8]) -> String {
         g.out.push_str(" else ");
         g.calls = true;
         g.expr(3);
-        g.out.push_str(" : int)\n");
+        g.out.push_str(" : Int)\n");
     }
     g.scope.clear();
     g.calls = false;

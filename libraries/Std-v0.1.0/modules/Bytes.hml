@@ -1,7 +1,7 @@
 import __Builtin.Bytes
 
 structure Bytes = struct
-  type t = bytes
+  type T = Bytes
 
   fun length value = BuiltinBytes.length value
 

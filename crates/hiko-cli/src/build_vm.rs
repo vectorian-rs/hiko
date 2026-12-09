@@ -552,7 +552,7 @@ mod tests {
     fn script_project(dir: &Path) -> PathBuf {
         write(
             &dir.join("main.hml"),
-            "import Std.Option\nimport __Builtin.Stdio\nval _ = BuiltinStdio.println (if Option.is_some (Option.Some 1) then \"sealed: some\" else \"sealed: none\")\n",
+            "import Std.Option (type Option)\nimport __Builtin.Stdio\nval value : Option(Int) = Option.Some 1\nval _ = BuiltinStdio.println (if Option.is_some value then \"sealed: some\" else \"sealed: none\")\n",
         )
         .unwrap();
         dir.join("main.hml")

@@ -3,7 +3,7 @@ Effects and handlers
 ==================
 
 structure Filesystem = struct
-  effect ReadBytes of string
+  effect ReadBytes of String
 
   fun read_bytes path =
     perform ReadBytes path
@@ -25,10 +25,8 @@ end
       (upper_identifier)
       (arrow_type
         (tuple_type
-          (type_application
-            (type_argument
-              (name
-                (identifier)))))))
+          (type_name
+            (upper_identifier)))))
     (function_declaration
       (function_binding
         (identifier)

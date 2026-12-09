@@ -18,7 +18,7 @@ val _ = Testing.equal joined_value 42 "join"
 
 val both_value =
   case Fiber.both ((fn () => 21), (fn () => 21)) of
-      Ok (left : int, right) => left + right
+      Ok (left : Int, right) => left + right
     | Err err => System.panic ("both failed: " ^ Fiber.render_error err)
     | _ => System.panic "both failed: unexpected result shape"
 

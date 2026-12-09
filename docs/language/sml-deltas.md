@@ -20,7 +20,7 @@ This is a design note, not a complete catalog of all issues in the SML definitio
 | `abstype` incoherence                                             | Hiko does not have `abstype`                                                     | No need to model its equality and principality problems                  |
 | Large parts of SML's grammar ambiguity                            | Hiko's surface is much smaller than full SML                                     | Keep specifying one parse, not “whatever the implementation does”        |
 | Module-system complexity from full SML                            | Hiko stopped at minimal modules: `structure`, `signature`, `:>`, qualified names | Do not rush into full SML module features                                |
-| Confusion around uppercase primitive type names vs ML conventions | Hiko normalized source syntax to lowercase builtin types                         | Keep source syntax ML-like and explicit                                  |
+| Ticked variables and postfix type application | Hiko uses uppercase type names, lowercase variables and explicit applications | Write `List(a)`, `Result(a, e)`, and `M.Box(a)`; keep products and arrows |
 
 ## Defects We Still Need To Guard Against
 

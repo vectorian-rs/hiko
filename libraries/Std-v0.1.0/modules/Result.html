@@ -59,36 +59,36 @@
 
     <section class="panel">
       <h2>Datatype</h2>
-      <pre class="code-block"><code><span class="tok-keyword">datatype</span> (<span class="tok-type-definition">&#39;a</span>, <span class="tok-type-definition">&#39;e</span>) <span class="tok-type">result</span> = <span class="tok-constructor">Ok</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">&#39;a</span> | <span class="tok-constructor">Err</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">&#39;e</span></code></pre>
+      <pre class="code-block"><code><span class="tok-keyword">datatype</span> <span class="tok-type-definition">Result</span>(<span class="tok-type-definition">a</span>, <span class="tok-type-definition">e</span>) = <span class="tok-constructor">Ok</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">a</span> | <span class="tok-constructor">Err</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">e</span></code></pre>
     </section>
 
     <section class="panel">
       <h2>Public surface</h2>
       <ul class="siglist">
-        <li><code>is_ok : ('a, 'e) result -&gt; bool</code></li>
-        <li><code>is_err : ('a, 'e) result -&gt; bool</code></li>
-        <li><code>map : ('a -&gt; 'b) -&gt; ('a, 'e) result -&gt; ('b, 'e) result</code></li>
-        <li><code>map_err : ('e1 -&gt; 'e2) -&gt; ('a, 'e1) result -&gt; ('a, 'e2) result</code></li>
-        <li><code>bind : ('a -&gt; ('b, 'e) result) -&gt; ('a, 'e) result -&gt; ('b, 'e) result</code></li>
-        <li><code>and_then : ('a -&gt; ('b, 'e) result) -&gt; ('a, 'e) result -&gt; ('b, 'e) result</code></li>
-        <li><code>compose : ('a -&gt; ('b, 'e) result) -&gt; ('b -&gt; ('c, 'e) result) -&gt; 'a -&gt; ('c, 'e) result</code></li>
-        <li><code>tee : ('a -&gt; unit) -&gt; ('a, 'e) result -&gt; ('a, 'e) result</code></li>
-        <li><code>tee_err : ('e -&gt; unit) -&gt; ('a, 'e) result -&gt; ('a, 'e) result</code></li>
-        <li><code>map2 : ('a -&gt; 'b -&gt; 'c) -&gt; ('a, 'e) result -&gt; ('b, 'e) result -&gt; ('c, 'e) result</code></li>
-        <li><code>both : ('a, 'e) result -&gt; ('b, 'e) result -&gt; ('a * 'b, 'e) result</code></li>
-        <li><code>fanout : ('a -&gt; ('b, 'e) result) -&gt; ('a -&gt; ('c, 'e) result) -&gt; 'a -&gt; ('b * 'c, 'e) result</code></li>
-        <li><code>all / sequence : ('a, 'e) result list -&gt; ('a list, 'e) result</code></li>
-        <li><code>traverse : ('a -&gt; ('b, 'e) result) -&gt; 'a list -&gt; ('b list, 'e) result</code></li>
-        <li><code>validate2 : ('a -&gt; 'b -&gt; 'c) -&gt; ('a, 'e) result -&gt; ('b, 'e) result -&gt; ('c, 'e list) result</code></li>
-        <li><code>validate_both : ('a, 'e) result -&gt; ('b, 'e) result -&gt; ('a * 'b, 'e list) result</code></li>
-        <li><code>validate_fanout : ('a -&gt; ('b, 'e) result) -&gt; ('a -&gt; ('c, 'e) result) -&gt; 'a -&gt; ('b * 'c, 'e list) result</code></li>
-        <li><code>validate_all : ('a, 'e) result list -&gt; ('a list, 'e list) result</code></li>
-        <li><code>validate_traverse : ('a -&gt; ('b, 'e) result) -&gt; 'a list -&gt; ('b list, 'e list) result</code></li>
-        <li><code>flatten : (('a, 'e) result, 'e) result -&gt; ('a, 'e) result</code></li>
-        <li><code>fold : ('a -&gt; 'b) -&gt; ('e -&gt; 'b) -&gt; ('a, 'e) result -&gt; 'b</code></li>
-        <li><code>or_else : ('e1 -&gt; ('a, 'e2) result) -&gt; ('a, 'e1) result -&gt; ('a, 'e2) result</code></li>
-        <li><code>unwrap_or : 'a -&gt; ('a, 'e) result -&gt; 'a</code></li>
-        <li><code>unwrap_or_else : ('e -&gt; 'a) -&gt; ('a, 'e) result -&gt; 'a</code></li>
+        <li><code>is_ok : Result(a, e) -&gt; Bool</code></li>
+        <li><code>is_err : Result(a, e) -&gt; Bool</code></li>
+        <li><code>map : (a -&gt; b) -&gt; Result(a, e) -&gt; Result(b, e)</code></li>
+        <li><code>map_err : (e1 -&gt; e2) -&gt; Result(a, e1) -&gt; Result(a, e2)</code></li>
+        <li><code>bind : (a -&gt; Result(b, e)) -&gt; Result(a, e) -&gt; Result(b, e)</code></li>
+        <li><code>and_then : (a -&gt; Result(b, e)) -&gt; Result(a, e) -&gt; Result(b, e)</code></li>
+        <li><code>compose : (a -&gt; Result(b, e)) -&gt; (b -&gt; Result(c, e)) -&gt; a -&gt; Result(c, e)</code></li>
+        <li><code>tee : (a -&gt; Unit) -&gt; Result(a, e) -&gt; Result(a, e)</code></li>
+        <li><code>tee_err : (e -&gt; Unit) -&gt; Result(a, e) -&gt; Result(a, e)</code></li>
+        <li><code>map2 : (a -&gt; b -&gt; c) -&gt; Result(a, e) -&gt; Result(b, e) -&gt; Result(c, e)</code></li>
+        <li><code>both : Result(a, e) -&gt; Result(b, e) -&gt; Result(a * b, e)</code></li>
+        <li><code>fanout : (a -&gt; Result(b, e)) -&gt; (a -&gt; Result(c, e)) -&gt; a -&gt; Result(b * c, e)</code></li>
+        <li><code>all / sequence : List(Result(a, e)) -&gt; Result(List(a), e)</code></li>
+        <li><code>traverse : (a -&gt; Result(b, e)) -&gt; List(a) -&gt; Result(List(b), e)</code></li>
+        <li><code>validate2 : (a -&gt; b -&gt; c) -&gt; Result(a, e) -&gt; Result(b, e) -&gt; Result(c, List(e))</code></li>
+        <li><code>validate_both : Result(a, e) -&gt; Result(b, e) -&gt; Result(a * b, List(e))</code></li>
+        <li><code>validate_fanout : (a -&gt; Result(b, e)) -&gt; (a -&gt; Result(c, e)) -&gt; a -&gt; Result(b * c, List(e))</code></li>
+        <li><code>validate_all : List(Result(a, e)) -&gt; Result(List(a), List(e))</code></li>
+        <li><code>validate_traverse : (a -&gt; Result(b, e)) -&gt; List(a) -&gt; Result(List(b), List(e))</code></li>
+        <li><code>flatten : Result(Result(a, e), e) -&gt; Result(a, e)</code></li>
+        <li><code>fold : (a -&gt; b) -&gt; (e -&gt; b) -&gt; Result(a, e) -&gt; b</code></li>
+        <li><code>or_else : (e1 -&gt; Result(a, e2)) -&gt; Result(a, e1) -&gt; Result(a, e2)</code></li>
+        <li><code>unwrap_or : a -&gt; Result(a, e) -&gt; a</code></li>
+        <li><code>unwrap_or_else : (e -&gt; a) -&gt; Result(a, e) -&gt; a</code></li>
       </ul>
     </section>
 

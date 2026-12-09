@@ -1,26 +1,26 @@
-import Std.Option
+import Std.Option (type Option)
 import __Builtin.Numeric
 
 signature INT32 = sig
-  type t
-  val min_value : t
-  val max_value : t
-  val of_int : int -> t
-  val checked_of_int : int -> t Option.option
-  val to_int : t -> int
-  val add : t -> t -> t
-  val checked_add : t -> t -> t Option.option
-  val wrapping_add : t -> t -> t
-  val saturating_add : t -> t -> t
-  val sub : t -> t -> t
-  val mul : t -> t -> t
-  val div : t -> t -> t
-  val rem : t -> t -> t
-  val neg : t -> t
+  type T
+  val min_value : T
+  val max_value : T
+  val of_int : Int -> T
+  val checked_of_int : Int -> Option(T)
+  val to_int : T -> Int
+  val add : T -> T -> T
+  val checked_add : T -> T -> Option(T)
+  val wrapping_add : T -> T -> T
+  val saturating_add : T -> T -> T
+  val sub : T -> T -> T
+  val mul : T -> T -> T
+  val div : T -> T -> T
+  val rem : T -> T -> T
+  val neg : T -> T
 end
 
 structure Int32 :> INT32 = struct
-  type t = int
+  type T = Int
 
   val min_value = BuiltinNumeric.int32_min_value ()
 

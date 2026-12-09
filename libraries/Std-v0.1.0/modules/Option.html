@@ -59,21 +59,21 @@
 
     <section class="panel">
       <h2>Datatype</h2>
-      <pre class="code-block"><code><span class="tok-keyword">datatype</span> <span class="tok-type-definition">&#39;a</span> <span class="tok-type">option</span> = <span class="tok-constructor">None</span> | <span class="tok-constructor">Some</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">&#39;a</span></code></pre>
+      <pre class="code-block"><code><span class="tok-keyword">datatype</span> <span class="tok-type-definition">Option</span>(<span class="tok-type-definition">a</span>) = <span class="tok-constructor">None</span> | <span class="tok-constructor">Some</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">a</span></code></pre>
     </section>
 
     <section class="panel">
       <h2>Public surface</h2>
       <ul class="siglist">
-        <li><code>is_some : 'a option -> bool</code></li>
-        <li><code>is_none : 'a option -> bool</code></li>
-        <li><code>map : ('a -> 'b) -> 'a option -> 'b option</code></li>
-        <li><code>map_option : ('a -> 'b) -> 'a option -> 'b option</code> <span class="meta">alias for map</span></li>
-        <li><code>with_default : 'a -> 'a option -> 'a</code></li>
-        <li><code>get_or : 'a -> 'a option -> 'a</code> <span class="meta">same eager, data-last fallback as with_default</span></li>
-        <li><code>or_else : (unit -> 'a option) -> 'a option -> 'a option</code></li>
-        <li><code>unwrap_or_else : (unit -> 'a) -> 'a option -> 'a</code> <span class="meta">both lazy helpers call the fallback only for None</span></li>
-        <li><code>flat_map_option : ('a -> 'b option) -> 'a option -> 'b option</code></li>
+        <li><code>is_some : Option(a) -&gt; Bool</code></li>
+        <li><code>is_none : Option(a) -&gt; Bool</code></li>
+        <li><code>map : (a -&gt; b) -&gt; Option(a) -&gt; Option(b)</code></li>
+        <li><code>map_option : (a -&gt; b) -&gt; Option(a) -&gt; Option(b)</code> <span class="meta">alias for map</span></li>
+        <li><code>with_default : a -&gt; Option(a) -&gt; a</code></li>
+        <li><code>get_or : a -&gt; Option(a) -&gt; a</code> <span class="meta">same eager, data-last fallback as with_default</span></li>
+        <li><code>or_else : (Unit -&gt; Option(a)) -&gt; Option(a) -&gt; Option(a)</code></li>
+        <li><code>unwrap_or_else : (Unit -&gt; a) -&gt; Option(a) -&gt; a</code> <span class="meta">both lazy helpers call the fallback only for None</span></li>
+        <li><code>flat_map_option : (a -&gt; Option(b)) -&gt; Option(a) -&gt; Option(b)</code></li>
       </ul>
     </section>
 

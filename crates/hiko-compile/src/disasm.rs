@@ -543,11 +543,11 @@ mod tests {
     fn decode_finds_every_emitted_instruction() {
         let program = compile(
             r#"
-datatype shape = Dot | Box of int * int
-effect Visit of int
+datatype Shape = Dot | Box of Int * Int
+effect Visit of Int
 fun area s = case s of Dot => 0 | Box (w, h) => w * h
-fun add (a : int) b = a + b
-fun pair (a : int, b : int) = (a, b)
+fun add (a : Int) b = a + b
+fun pair (a : Int, b : Int) = (a, b)
 val words = ("x" ^ "y", #"c", 1.5, 0w7, [1, 2])
 val curried = add 1 2
 val tupled = pair (3, 4)
@@ -596,7 +596,7 @@ val a = area (Box (2, 3)) < 7
     #[test]
     fn call_sites_name_paths_and_lambdas() {
         let program = compile(
-            "fun add (a : int) b = a + b\nval r = add 1 2\nval f = fn (x : int) => x\nval s = f 3\n",
+            "fun add (a : Int) b = a + b\nval r = add 1 2\nval f = fn (x : Int) => x\nval s = f 3\n",
         );
         let names = function_names(&program).unwrap();
         assert!(names.contains(&"add/<lambda>".to_string()), "{names:?}");

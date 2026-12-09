@@ -2,9 +2,9 @@
 import Std.Int
 import Std.Stdio
 
-datatype tree =
+datatype Tree =
     Leaf
-  | Node of tree * int * tree
+  | Node of Tree * Int * Tree
 
 fun insert t v =
   case t of

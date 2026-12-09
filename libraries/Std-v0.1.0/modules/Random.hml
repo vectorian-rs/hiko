@@ -1,15 +1,15 @@
 import __Builtin.Random
 
 signature RANDOM = sig
-  type t
-  val entropy : int -> bytes
-  val seed : bytes -> t
-  val bytes : int -> t -> bytes * t
-  val int_between : int -> t -> int * t
+  type T
+  val entropy : Int -> Bytes
+  val seed : Bytes -> T
+  val bytes : Int -> T -> Bytes * T
+  val int_between : Int -> T -> Int * T
 end
 
 structure Random :> RANDOM = struct
-  type t = rng
+  type T = Rng
 
   fun entropy count = BuiltinRandom.random_bytes count
 

@@ -412,7 +412,7 @@ fn test_threaded_children_capturing_the_same_list() {
              import __Builtin.Stdio\n\
              import __Builtin.Int\n\
              fun range (n, acc) = if n = 0 then acc else range (n - 1, n :: acc)\n\
-             fun sum (xs, acc : int) = case xs of [] => acc | x :: r => sum (r, acc + x)\n\
+             fun sum (xs, acc : Int) = case xs of [] => acc | x :: r => sum (r, acc + x)\n\
              fun run () =\n\
                let\n\
                  val xs = range (1000, [])\n\
@@ -1622,7 +1622,7 @@ fn test_spawn_capturing_exponential_dag_fails_fast() {
     // tuple type with 2^30 leaves, which the type checker cannot handle.)
     let program = compile(
         "import __Builtin.Fiber\n\
-             datatype t = Leaf | Node of t * t\n\
+             datatype T = Leaf | Node of T * T\n\
              fun grow n acc = if n = 0 then acc else grow (n - 1) (Node (acc, acc))\n\
              val c = let val x30 = grow 30 Leaf in BuiltinFiber.spawn (fn () => case x30 of Leaf => 0 | Node _ => 1) end\n\
              val _ = BuiltinFiber.await_result c\n",

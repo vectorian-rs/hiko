@@ -5,9 +5,9 @@
 Hiko uses `Std.Result` for recoverable failure.
 
 ```sml
-datatype ('a, 'e) result =
-    Ok of 'a
-  | Err of 'e
+datatype Result(a, e) =
+    Ok of a
+  | Err of e
 ```
 
 This is the standard error-handling model for library and application code.
@@ -15,8 +15,8 @@ Hiko does not use exceptions as the primary recoverable-error mechanism.
 
 The intended rule is:
 
-- recoverable failures return `('a, error) Result.result`
-- each library defines its own `datatype error = ...`
+- recoverable failures return `Result(a, Error)` (with `import Std.Result (type Result)`)
+- each library defines its own `datatype Error = ...`
 - higher-level libraries wrap lower-level errors with more context
 - boundary code decides how errors are rendered to users
 
@@ -31,12 +31,14 @@ capability-oriented effect design direction.
 Each library should define its own error type close to the API that returns it.
 
 ```sml
+import Std.Result (type Result)
+
 structure Json = struct
-  datatype error =
-      InvalidSyntax of string
+  datatype Error =
+      InvalidSyntax of String
     | InvalidUtf8
 
-  val parse : string -> (value, error) Result.result
+  val parse : String -> Result(Value, Error)
 end
 ```
 
@@ -49,9 +51,9 @@ erasing them to strings.
 
 ```sml
 structure Config = struct
-  datatype error =
-      ReadFile of string * Filesystem.error
-    | ParseFile of string * Json.error
+  datatype Error =
+      ReadFile of String * Filesystem.Error
+    | ParseFile of String * Json.Error
 
   fun load path =
     path
@@ -80,16 +82,16 @@ These are different concerns:
 For example, this is good:
 
 ```sml
-datatype error =
-    ReadFile of string * Filesystem.error
-  | ParseFile of string * Json.error
+datatype Error =
+    ReadFile of String * Filesystem.Error
+  | ParseFile of String * Json.Error
 ```
 
 This is not a good library boundary:
 
 ```sml
-datatype error =
-    Error of string
+datatype Error =
+    Error of String
 ```
 
 unless the library is already at the outermost user-facing boundary.
@@ -217,10 +219,10 @@ failures from several subsystems.
 
 ```sml
 structure App = struct
-  datatype error =
-      ConfigError of Config.error
-    | HttpError of Http.error
-    | DomainError of string
+  datatype Error =
+      ConfigError of Config.Error
+    | HttpError of Http.Error
+    | DomainError of String
 end
 ```
 
@@ -245,7 +247,7 @@ These are host/runtime failures, not ordinary library outcomes.
 values, not parent process failure.
 
 ```sml
-val join : 'a Fiber.t -> ('a, Fiber.error) Result.result
+val join : Fiber.T(a) -> Result(a, Fiber.Error)
 ```
 
 This lets callers distinguish:
@@ -257,23 +259,23 @@ This lets callers distinguish:
 That means joins often produce nested `Result` values:
 
 ```sml
-val child : (summary, App.error) Result.result Fiber.t = ...
-val joined : ((summary, App.error) Result.result, Fiber.error) Result.result =
+val child : Fiber.T(Result(Summary, App.Error)) = ...
+val joined : Result(Result(Summary, App.Error), Fiber.Error) =
   Fiber.join child
 ```
 
 The usual pattern is:
 
-1. lift `Fiber.error` into your application error type
+1. lift `Fiber.Error` into your application error type
 2. flatten the two `Result` layers
 
 ```sml
 structure App = struct
-  datatype error =
-      Runtime of Fiber.error
-    | S3 of string * Cloud.S3.error
-    | Parquet of string * Data.Parquet.error
-    | Stats of Stats.error
+  datatype Error =
+      Runtime of Fiber.Error
+    | S3 of String * Cloud.S3.Error
+    | Parquet of String * Data.Parquet.Error
+    | Stats of Stats.Error
 end
 
 val summary =
@@ -283,7 +285,7 @@ val summary =
   |> Result.flatten
 ```
 
-`Fiber.render_error : Fiber.error -> string` provides the default human-readable
+`Fiber.render_error : Fiber.Error -> String` provides the default human-readable
 rendering for process-level failures.
 
 ## Fiber Cancellation

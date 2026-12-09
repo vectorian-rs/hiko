@@ -5,7 +5,7 @@ import Std.Result
    These temporary lists consume GC objects/estimated heap bytes: constant
    stack does not mean constant heap or unchanged low-limit success. *)
 structure List = struct
-  datatype error = InvalidCount of int
+  datatype Error = InvalidCount of Int
 
   fun foldl f acc xs =
     case xs of

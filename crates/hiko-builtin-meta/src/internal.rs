@@ -31,6 +31,17 @@ pub fn runtime_type_arities() -> impl Iterator<Item = (&'static str, usize)> {
         .flat_map(|module| module.owned_types().iter().copied())
 }
 
+/// Hiko source spelling of a runtime type; Rust signatures keep the ABI key.
+pub fn runtime_source_type_name(key: &str) -> &str {
+    match key {
+        "BuiltinFiber.error" => "BuiltinFiber.Error",
+        "BuiltinFiber.await_result" => "BuiltinFiber.AwaitResult",
+        "BuiltinJson.json" => "BuiltinJson.Json",
+        "BuiltinJsonReader.reader" => "BuiltinJsonReader.Reader",
+        _ => key,
+    }
+}
+
 pub fn runtime_type_owner(name: &str) -> Option<&'static InternalBuiltinModule> {
     MODULES
         .iter()
@@ -58,14 +69,14 @@ end
 "#;
 
 const JSON_SOURCE: &str = r#"structure BuiltinJson = struct
-  datatype json =
+  datatype Json =
       JNull
-    | JBool of bool
-    | JInt of int
-    | JFloat of float
-    | JStr of string
-    | JArray of json list
-    | JObject of (string * json) list
+    | JBool of Bool
+    | JInt of Int
+    | JFloat of Float
+    | JStr of String
+    | JArray of List(Json)
+    | JObject of List(String * Json)
 
   fun parse value = json_parse value
   fun to_string value = json_to_string value
@@ -175,17 +186,17 @@ end
 "#;
 
 const PROCESS_SOURCE: &str = r#"structure BuiltinFiber = struct
-  datatype error =
-      RuntimeError of string
+  datatype Error =
+      RuntimeError of String
     | Cancelled
     | FuelExhausted
     | AlreadyJoined
     (* HeapObjectLimitExceeded (live, limit) *)
-    | HeapObjectLimitExceeded of int * int
+    | HeapObjectLimitExceeded of Int * Int
 
-  datatype 'a await_result =
-      Ok of 'a
-    | Err of error
+  datatype AwaitResult(a) =
+      Ok of a
+    | Err of Error
 
   fun spawn f = spawn f
   fun await pid = await_process pid

@@ -5,10 +5,10 @@ import Std.Stdio
 import Std.System
 import Std.Testing
 
-type BucketInfo = {name : string, region : string}
+type BucketInfo = {name : String, region : String}
 structure S3 = struct
   val default_bucket : BucketInfo = {region = "west", name = "events"}
-  datatype bucket = Bucket of BucketInfo
+  datatype Bucket = Bucket of BucketInfo
   val wrapped = Bucket default_bucket
 end
 
@@ -37,7 +37,7 @@ val _ = Testing.equal ((reporter S3.default_bucket "!").meta.region) "west" "nes
 
 (* Effects witness source order. The record is a later tuple operand.
    The second initializer allocates and uses a local binding. *)
-effect Visit of int
+effect Visit of Int
 fun traced f = handle f () with
   return result => result
   | Visit x k => let val _ = Stdio.println (Int.to_string x) in resume k x end

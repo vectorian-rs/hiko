@@ -141,14 +141,14 @@ If a process is blocked on I/O:
 ## Result model
 
 ```sml
-datatype error =
-    IoError of string
+datatype Error =
+    IoError of String
   | Cancelled
-  | ChildFailed of string
+  | ChildFailed of String
 
-datatype 'a result =
-    Ok of 'a
-  | Err of error
+datatype Result(a) =
+    Ok of a
+  | Err of Error
 ```
 
 ## Behavior

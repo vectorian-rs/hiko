@@ -203,7 +203,7 @@ fn transitive_module_bindings_are_not_public_exports_of_the_importing_source() {
 
 #[test]
 fn different_owners_may_use_identical_private_nominal_names() {
-    let boxed = "structure Box = struct datatype t = Box of int fun get (Box n) = n end";
+    let boxed = "structure Box = struct datatype T = Box of Int fun get (Box n) = n end";
     let modules = [
         ("Acme.Box", boxed, &[][..]),
         ("Other.Box", boxed, &[][..]),
@@ -249,15 +249,188 @@ fn different_public_exports_cannot_silently_rebind_the_same_import_name() {
 #[test]
 fn private_local_types_are_not_module_exports() {
     let error = compile(
-        "import Acme.Private\nfun identity (x : secret) = x",
+        "import Acme.Private\nfun identity (x : Secret) = x",
         &[(
             "Acme.Private",
-            "local datatype secret = Secret of int in val visible = 42 end",
+            "local datatype Secret = Secret of Int in val visible = 42 end",
             &[],
         )],
     )
     .expect_err("private local type escaped the source interface");
-    assert!(error.contains("unknown type: secret"), "{error}");
+    assert!(error.contains("unknown type: Secret"), "{error}");
+}
+
+#[test]
+fn selective_types_keep_identity_and_do_not_emit_storage() {
+    let modules = [(
+        "Acme.Log",
+        "structure Log = struct
+           datatype Logger = Logger of Int
+           type Pair(a) = a * a
+           fun value (Logger n) = n
+         end",
+        &[][..],
+    )];
+    let qualified = compile(
+        "import Acme.Log (Logger)
+         val x : Log.Pair(Log.Logger) = (Logger 1, Log.Logger 2)
+         val n = case x of (a, b) => Log.value a + Log.value b",
+        &modules,
+    )
+    .unwrap();
+    let selected = compile(
+        "import Acme.Log (type Logger, Logger, type Pair)
+         val x : Pair(Logger) = (Logger 1, Log.Logger 2)
+         val n = case x of (a, b) => Log.value a + Log.value b",
+        &modules,
+    )
+    .unwrap();
+    assert_eq!(selected.main.code, qualified.main.code);
+    assert_eq!(selected.globals.len(), qualified.globals.len());
+    for (source, message) in [
+        (
+            "import Acme.Log (Logger)\nval x : Logger = Logger 1",
+            "unknown type: Logger",
+        ),
+        (
+            "import Acme.Log (type Logger)\nval x : Logger = Logger 1",
+            "unknown constructor",
+        ),
+        (
+            "import Acme.Log (type Pair, type Pair)",
+            "duplicate exposed type 'Pair'",
+        ),
+        (
+            "import Acme.Log (Logger, Logger)",
+            "duplicate exposed import name 'Logger'",
+        ),
+        (
+            "import Acme.Log (type Missing)",
+            "does not export type 'Missing'",
+        ),
+        ("import Acme.Log (Pair)", "does not export 'Pair'"),
+    ] {
+        let error = compile(source, &modules).expect_err(source);
+        assert!(error.contains(message), "{source}: {error}");
+    }
+    for (source, token) in [
+        ("import Acme.Log (type Missing)", "Missing"),
+        ("import Acme.Log (Logger, Logger)", "Logger"),
+    ] {
+        let error = compile(source, &modules).unwrap_err();
+        let start = source.rfind(token).unwrap();
+        assert!(
+            error.contains(&format!("start: {start}, end: {}", start + token.len())),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn selective_types_use_source_exports_not_transitive_names() {
+    let modules = [
+        (
+            "Acme.Types",
+            "structure Types = struct datatype Ticket = Ticket of Int end",
+            &[][..],
+        ),
+        (
+            "Acme.Left",
+            "import Acme.Types (type Ticket)\nval left : Ticket = Types.Ticket 1",
+            &[][..],
+        ),
+        (
+            "Acme.Right",
+            "import Acme.Types (type Ticket)\nval right : Ticket = Types.Ticket 2",
+            &[][..],
+        ),
+        (
+            "Acme.Private",
+            "local datatype Hidden = Hide in val visible = 1 end",
+            &[][..],
+        ),
+        (
+            "Acme.Other",
+            "structure Other = struct datatype Ticket = Ticket of Int end",
+            &[][..],
+        ),
+        ("Acme.Direct", "type Ticket = Int", &[][..]),
+    ];
+    compile(
+        "import Acme.Left\nimport Acme.Right\nimport Acme.Types (type Ticket)
+         val x : Ticket = left\nval y : Ticket = right",
+        &modules,
+    )
+    .unwrap();
+    for (source, message) in [
+        (
+            "import Acme.Left (type Ticket)",
+            "does not export type 'Ticket'",
+        ),
+        (
+            "import Acme.Left\nimport Acme.Right\nval x : Ticket = left",
+            "unknown type: Ticket",
+        ),
+        (
+            "import Acme.Private (type Hidden)",
+            "does not export type 'Hidden'",
+        ),
+        (
+            "import Acme.Types (type Ticket)\nimport Acme.Other (type Ticket)",
+            "conflicts with an existing type",
+        ),
+        (
+            "import Acme.Direct\nimport Acme.Types (type Ticket)",
+            "conflicts with an existing type",
+        ),
+        (
+            "import Acme.Types (type Ticket)\nimport Acme.Other\nval x : Ticket = Other.Ticket 1",
+            "type mismatch",
+        ),
+    ] {
+        let error = compile(source, &modules).expect_err(source);
+        assert!(error.contains(message), "{source}: {error}");
+    }
+}
+
+#[test]
+fn selective_types_preserve_opaque_ascription() {
+    let modules = [(
+        "Acme.Box",
+        "signature BOX = sig type Ticket val make : Int -> Ticket end
+         structure Box :> BOX = struct type Ticket = Int fun make n = n end",
+        &[][..],
+    )];
+    compile(
+        "import Acme.Box (type Ticket)\nval ticket : Ticket = Box.make 1",
+        &modules,
+    )
+    .unwrap();
+    let error = compile(
+        "import Acme.Box (type Ticket)\nval ticket : Ticket = 1",
+        &modules,
+    )
+    .unwrap_err();
+    assert!(error.contains("type mismatch"), "{error}");
+}
+
+#[test]
+fn selective_types_prefer_direct_exports_and_report_ambiguity() {
+    let nested = "structure A = struct type Tag = Int end
+                  structure B = struct type Tag = String end";
+    let direct = "datatype Tag = Direct
+                  structure A = struct type Tag = Int end";
+    compile(
+        "import Acme.Direct (type Tag)\nval x : Tag = Direct",
+        &[("Acme.Direct", direct, &[])],
+    )
+    .unwrap();
+    let error = compile(
+        "import Acme.Nested (type Tag)",
+        &[("Acme.Nested", nested, &[])],
+    )
+    .unwrap_err();
+    assert!(error.contains("ambiguous type export 'Tag'"), "{error}");
 }
 
 #[test]
@@ -266,7 +439,7 @@ fn private_local_effects_are_not_module_exports() {
         "import Acme.Private\nval stolen = perform Hidden ()",
         &[(
             "Acme.Private",
-            "local effect Hidden of unit in val visible = 42 end",
+            "local effect Hidden of Unit in val visible = 42 end",
             &[],
         )],
     )
@@ -281,19 +454,19 @@ fn different_public_type_identities_conflict_even_when_constructors_do_not() {
         &[
             (
                 "Acme.First",
-                "structure Same = struct datatype t = First end",
+                "structure Same = struct datatype T = First end",
                 &[],
             ),
             (
                 "Other.Second",
-                "structure Same = struct datatype t = Second end",
+                "structure Same = struct datatype T = Second end",
                 &[],
             ),
         ],
     )
     .expect_err("public type collision was silently rebound");
     assert!(
-        error.contains("imported type 'Same.t' conflicts"),
+        error.contains("imported type 'Same.T' conflicts"),
         "{error}"
     );
 }
@@ -301,16 +474,16 @@ fn different_public_type_identities_conflict_even_when_constructors_do_not() {
 #[test]
 fn canonical_option_requires_the_exact_validated_representation_without_raw_privilege() {
     for source in [
-        "structure Option = struct datatype 'a option = Some of 'a | None end",
-        "structure Option = struct datatype 'a option = None | Some of int end",
-        "structure Option = struct datatype option = None | Some of int end",
-        "structure Option = struct type 'a option = 'a list end",
+        "structure Option = struct datatype Option(a) = Some of a | None end",
+        "structure Option = struct datatype Option(a) = None | Some of Int end",
+        "structure Option = struct datatype Option = None | Some of Int end",
+        "structure Option = struct type Option(a) = List(a) end",
     ] {
         let error = compile("import Std.Option", &[("Std.Option", source, &[])])
             .expect_err("invalid canonical Option layout accepted");
         assert!(error.contains("Std.Option"), "{error}");
     }
-    let source = "structure Option = struct datatype 'a option = None | Some of 'a val stolen = panic \"bypass\" end";
+    let source = "structure Option = struct datatype Option(a) = None | Some of a val stolen = panic \"bypass\" end";
     assert!(compile("import Std.Option", &[("Std.Option", source, &[])]).is_err());
 }
 
@@ -318,16 +491,16 @@ fn canonical_option_requires_the_exact_validated_representation_without_raw_priv
 fn extension_bridges_require_explicit_member_ownership_and_do_not_flow_to_libraries() {
     const ALPHA: &[(&str, &str)] = &[(
         "Alpha.Api",
-        "structure Api = struct type token = AlphaHandle fun value () = alpha_native () end",
+        "structure Api = struct type Token = AlphaHandle fun value () = alpha_native () end",
     )];
     let surface = || ExtensionSurface {
-        types: vec!["AlphaHandle", "BetaHandle"],
+        types: vec!["alpha_handle", "beta_handle"],
         builtins: vec![
             (
                 "alpha_native",
                 hiko_builtin_meta::BuiltinTypeSignature {
                     vars: &[],
-                    ty: "unit -> int",
+                    ty: "unit -> alpha_handle",
                 },
             ),
             (
@@ -346,18 +519,40 @@ fn extension_bridges_require_explicit_member_ownership_and_do_not_flow_to_librar
         }],
         provenance: vec![ExtensionProvenance {
             extension: "alpha",
-            types: vec!["AlphaHandle"],
+            types: vec!["alpha_handle"],
             builtins: vec!["alpha_native"],
         }],
     };
     // Entry retains its configured host basis, and the proven owner gets only
     // its own native members. No raw basis is exported by Alpha.Api.
     compile_with_surface(
-        "import Alpha.Api\nval own = Api.value ()\nval host = beta_native ()",
+        "import Alpha.Api (type Token)\nval own : Token = Api.value ()\nval host = beta_native ()",
         &[],
         surface(),
     )
     .unwrap();
+    let error =
+        compile_with_surface("import Alpha.Api (type AlphaHandle)", &[], surface()).unwrap_err();
+    assert!(
+        error.contains("does not export type 'AlphaHandle'"),
+        "{error}"
+    );
+    // The exported handle can cross source interfaces. Its diagnostic name
+    // should survive even though the extension's raw basis does not.
+    let error = compile_with_surface(
+        "import Acme.Entry",
+        &[(
+            "Acme.Entry",
+            "import Alpha.Api\nval bad : Int = Api.value ()",
+            &["Alpha"],
+        )],
+        surface(),
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("AlphaHandle") && !error.contains("alpha_handle"),
+        "{error}"
+    );
     let mut missing = surface();
     missing.provenance.clear();
     assert!(compile_with_surface("import Alpha.Api", &[], missing).is_err());
@@ -375,7 +570,7 @@ fn extension_bridges_require_explicit_member_ownership_and_do_not_flow_to_librar
     for body in [
         "val stolen = alpha_native ()",
         "val stolen = beta_native ()",
-        "type stolen = AlphaHandle",
+        "type Stolen = AlphaHandle",
     ] {
         let error = compile_with_surface(
             "import Alpha.Api\nimport Acme.Entry",
@@ -407,22 +602,22 @@ fn a_foreign_option_spelling_cannot_impersonate_the_native_return_type() {
     // representation mismatch too: native None is tag0, this source's Some is0.
     let result = compile(
         r#"
-import Other.Option
+import Other.Option (type Option)
 import __Builtin.JsonReader
 val r = BuiltinJsonReader.of_string "{}"
 val _ = BuiltinJsonReader.begin_object r
 val native = BuiltinJsonReader.next_field r
-val forged : string Option.option = native
+val forged : Option(String) = native
 "#,
         &[(
             "Other.Option",
-            "structure Option = struct datatype 'a option = Some of 'a | None end",
+            "structure Option = struct datatype Option(a) = Some of a | None end",
             &[],
         )],
     );
     assert!(
-        result.is_err(),
-        "native Option identity was taken from unrelated caller spelling"
+        result.unwrap_err().contains("type mismatch"),
+        "native Option identity must not match an unrelated caller's type"
     );
 }
 
@@ -431,19 +626,19 @@ val forged : string Option.option = native
 fn canonical_std_option_and_private_reader_import_orders_remain_valid() {
     let modules = [(
         "Std.Option",
-        "structure Option = struct datatype 'a option = None | Some of 'a end",
+        "structure Option = struct datatype Option(a) = None | Some of a end",
         &[][..],
     )];
     for imports in [
-        "import Std.Option\nimport __Builtin.JsonReader",
-        "import __Builtin.JsonReader\nimport Std.Option",
+        "import Std.Option (type Option)\nimport __Builtin.JsonReader",
+        "import __Builtin.JsonReader\nimport Std.Option (type Option)",
     ] {
         compile(
             &format!(
                 r#"{imports}
 val r = BuiltinJsonReader.of_string "{{}}"
 val _ = BuiltinJsonReader.begin_object r
-val field : string Option.option = BuiltinJsonReader.next_field r
+val field : Option(String) = BuiltinJsonReader.next_field r
 val _ = BuiltinJsonReader.finish r
 "#
             ),

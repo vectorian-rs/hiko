@@ -19,7 +19,7 @@ val _ = Stdio.println ("Counter after 5 increments: " ^ Int.to_string result)
 val _ = Testing.equal result 5 "counter"
 
 (* Accumulate a sum: the accumulator is the state *)
-fun sum_list (xs, total : int) =
+fun sum_list (xs, total : Int) =
   case xs of
       [] => total
     | x :: rest => sum_list (rest, total + x)
