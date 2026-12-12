@@ -25,12 +25,14 @@ fn check(source: &str) -> Result<(), CompileError> {
 
 #[test]
 fn decoded_http_body_cannot_take_a_caller_chosen_type() {
-    let mut checks = vec![("", "Int")];
-    #[cfg(feature = "builtin-convert")]
-    checks.push(("import Std.Int32\n", "Int32.T"));
+    let checks = [
+        ("", "Int"),
+        #[cfg(feature = "builtin-convert")]
+        ("import Std.Int32\n", "Int32.T"),
+    ];
 
     for method in ["request_json", "request_msgpack"] {
-        for &(imports, target) in &checks {
+        for (imports, target) in checks {
             let source = format!(
                 "import Http.Client\n{imports}\
                  val (_, _, body) = Client.{method} (\"GET\", \"http://127.0.0.1/\", [], \"\")\n\
