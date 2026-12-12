@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
+use hiko_builtin_meta::{BuiltinTypeSignature, NativeType};
 use hiko_syntax::ast::*;
 use hiko_syntax::intern::{StringInterner, Symbol};
 use hiko_syntax::span::Span;
@@ -317,162 +318,43 @@ impl Annotation {
     }
 }
 
-struct BuiltinTypeParser<'a> {
-    chars: Vec<char>,
-    pos: usize,
-    vars: HashMap<&'a str, u32>,
-    /// The row variable every arrow of the signature shares: no builtin
-    /// performs an effect, so a call adds nothing to the caller's row.
+fn lower_native_type(
+    ty: NativeType<'_>,
+    vars: &HashMap<&str, u32>,
     row: u32,
-    /// Opaque type names an extension declared, usable like primitives.
-    opaque: &'a [String],
-}
-
-impl<'a> BuiltinTypeParser<'a> {
-    fn new(input: &'a str, vars: HashMap<&'a str, u32>, row: u32, opaque: &'a [String]) -> Self {
-        Self {
-            chars: input.chars().collect(),
-            pos: 0,
-            vars,
-            row,
-            opaque,
-        }
-    }
-
-    fn parse(&mut self) -> Result<Type, String> {
-        let ty = self.parse_arrow()?;
-        self.skip_ws();
-        if self.pos != self.chars.len() {
-            return Err(format!("unexpected trailing input at byte {}", self.pos));
-        }
-        Ok(ty)
-    }
-
-    fn parse_arrow(&mut self) -> Result<Type, String> {
-        let lhs = self.parse_tuple()?;
-        self.skip_ws();
-        if self.consume("->") {
-            let rhs = self.parse_arrow()?;
-            Ok(Type::arrow(lhs, rhs, Type::open_row(self.row)))
-        } else {
-            Ok(lhs)
-        }
-    }
-
-    fn parse_tuple(&mut self) -> Result<Type, String> {
-        let first = self.parse_app()?;
-        let mut elems = vec![first];
-        loop {
-            self.skip_ws();
-            if !self.consume("*") {
-                break;
+    opaque: &[String],
+) -> Result<Type, String> {
+    let lower = |ty| lower_native_type(ty, vars, row, opaque);
+    match ty {
+        NativeType::Named(name) => {
+            if opaque.iter().any(|opaque_name| opaque_name == name)
+                || hiko_builtin_meta::runtime_type_owner(name)
+                    .is_some_and(|owner| owner.owned_types().contains(&(name, 0)))
+            {
+                return Ok(Type::Con(name.into()));
             }
-            elems.push(self.parse_app()?);
+            Type::primitive(name).ok_or_else(|| format!("unknown type constructor '{name}'"))
         }
-        if elems.len() == 1 {
-            Ok(elems.pop().unwrap())
-        } else {
-            Ok(Type::Tuple(elems))
-        }
-    }
-
-    fn parse_app(&mut self) -> Result<Type, String> {
-        let mut ty = self.parse_atom()?;
-        loop {
-            self.skip_ws();
-            if self.consume_word("list") {
-                ty = Type::list(ty);
-            } else if self.consume_word("pid") {
-                ty = Type::pid(ty);
-            } else if self.consume_word("BuiltinFiber.await_result") {
-                ty = Type::App("BuiltinFiber.await_result".into(), vec![ty]);
-            } else if self.consume_word(hiko_builtin_meta::OPTION_ABI.type_name) {
-                ty = Type::App(hiko_builtin_meta::OPTION_ABI.type_key.into(), vec![ty]);
+        NativeType::Var(name) => vars
+            .get(name)
+            .copied()
+            .map(Type::Var)
+            .ok_or_else(|| format!("unknown type variable '{name}'")),
+        NativeType::Arrow(arg, result) => Ok(Type::arrow(
+            lower(*arg)?,
+            lower(*result)?,
+            Type::open_row(row),
+        )),
+        NativeType::Tuple(fields) => Ok(Type::Tuple(
+            fields.into_iter().map(lower).collect::<Result<_, _>>()?,
+        )),
+        NativeType::App(name, arg) => {
+            let key = if name == hiko_builtin_meta::OPTION_ABI.type_name {
+                hiko_builtin_meta::OPTION_ABI.type_key
             } else {
-                break;
-            }
-        }
-        Ok(ty)
-    }
-
-    fn parse_atom(&mut self) -> Result<Type, String> {
-        self.skip_ws();
-        if self.consume("(") {
-            let ty = self.parse_arrow()?;
-            self.skip_ws();
-            if !self.consume(")") {
-                return Err("expected ')'".into());
-            }
-            return Ok(ty);
-        }
-        if self.consume("'") {
-            let name = self.ident()?;
-            let var = self
-                .vars
-                .get(name.as_str())
-                .copied()
-                .ok_or_else(|| format!("unknown type variable '{name}"))?;
-            return Ok(Type::Var(var));
-        }
-        let ident = self.ident()?;
-        if self.opaque.contains(&ident) {
-            return Ok(Type::Con(ident));
-        }
-        if hiko_builtin_meta::runtime_type_owner(&ident)
-            .is_some_and(|owner| owner.owned_types().contains(&(ident.as_str(), 0)))
-        {
-            return Ok(Type::Con(ident));
-        }
-        Type::primitive(&ident).ok_or_else(|| format!("unknown type constructor '{ident}"))
-    }
-
-    fn ident(&mut self) -> Result<String, String> {
-        self.skip_ws();
-        let start = self.pos;
-        while self.pos < self.chars.len()
-            && (self.chars[self.pos].is_ascii_alphanumeric()
-                || self.chars[self.pos] == '_'
-                || self.chars[self.pos] == '.')
-        {
-            self.pos += 1;
-        }
-        if self.pos == start {
-            Err(format!("expected identifier at byte {}", self.pos))
-        } else {
-            Ok(self.chars[start..self.pos].iter().collect())
-        }
-    }
-
-    fn skip_ws(&mut self) {
-        while self.pos < self.chars.len() && self.chars[self.pos].is_whitespace() {
-            self.pos += 1;
-        }
-    }
-
-    fn consume(&mut self, expected: &str) -> bool {
-        self.skip_ws();
-        let expected_chars: Vec<char> = expected.chars().collect();
-        if self.chars[self.pos..].starts_with(&expected_chars) {
-            self.pos += expected_chars.len();
-            true
-        } else {
-            false
-        }
-    }
-
-    fn consume_word(&mut self, expected: &str) -> bool {
-        self.skip_ws();
-        let start = self.pos;
-        if !self.consume(expected) {
-            return false;
-        }
-        if self.pos < self.chars.len()
-            && (self.chars[self.pos].is_ascii_alphanumeric() || self.chars[self.pos] == '_')
-        {
-            self.pos = start;
-            false
-        } else {
-            true
+                name
+            };
+            Ok(Type::App(key.into(), vec![lower(*arg)?]))
         }
     }
 }
@@ -556,34 +438,35 @@ impl InferCtx {
     pub fn bind_extension_builtin(
         &mut self,
         name: &str,
-        sig: hiko_builtin_meta::BuiltinTypeSignature,
+        sig: BuiltinTypeSignature,
     ) -> Result<(), String> {
         if self.lookup(name).is_some() || hiko_builtin_meta::builtin_meta(name).is_some() {
             return Err(format!("extension builtin '{name}' is already defined"));
         }
-        let scheme = self
-            .parse_builtin_scheme(sig)
-            .map_err(|err| format!("invalid type for extension builtin '{name}': {err}"))?;
+        let invalid = |err| format!("invalid type for extension builtin '{name}': {err}");
+        let ty = NativeType::parse(sig.ty).map_err(invalid)?;
+        ty.check_result_variables().map_err(invalid)?;
+        let scheme = self.native_scheme(ty, sig.vars).map_err(invalid)?;
         self.bind(name.to_string(), scheme);
         self.names.basis_values.insert(name.to_string());
         Ok(())
     }
 
-    fn parse_builtin_scheme(
-        &mut self,
-        sig: hiko_builtin_meta::BuiltinTypeSignature,
-    ) -> Result<Scheme, String> {
+    fn parse_builtin_scheme(&mut self, sig: BuiltinTypeSignature) -> Result<Scheme, String> {
+        self.native_scheme(NativeType::parse(sig.ty)?, sig.vars)
+    }
+
+    fn native_scheme(&mut self, ty: NativeType<'_>, parameters: &[&str]) -> Result<Scheme, String> {
         let mut vars = HashMap::new();
         let mut scheme_vars = Vec::new();
-        for name in sig.vars {
+        for name in parameters {
             let var = self.fresh_id();
             vars.insert(*name, var);
             scheme_vars.push(var);
         }
         let row = self.fresh_id();
         scheme_vars.push(row);
-        let mut parser = BuiltinTypeParser::new(sig.ty, vars, row, &self.names.opaque_types);
-        let ty = parser.parse()?;
+        let ty = lower_native_type(ty, &vars, row, &self.names.opaque_types)?;
         Ok(Scheme {
             vars: scheme_vars,
             ty,

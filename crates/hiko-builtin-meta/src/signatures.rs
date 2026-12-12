@@ -96,9 +96,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
             "string * string * (string * string) list * string -> int * (string * string) list * bytes"
         }
         "http_json" | "http_msgpack" => {
-            return poly_a(
-                "string * string * (string * string) list * string -> int * (string * string) list * 'a",
-            );
+            "string * string * (string * string) list * string -> int * (string * string) list * BuiltinJson.json"
         }
 
         // Bytes, hash, random

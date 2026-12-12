@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Typed HTTP Decode Results (#311)
+
+- **Breaking source change**: `Http.Client.request_json` and `request_msgpack`
+  return the canonical JSON body type, not a caller-chosen type. With
+  `builtin-json` enabled, import `Std.Json` to inspect the body as `Json.Json`.
+  HTTP-only builds can carry the body without inspecting it. Direct and
+  threaded execution return the same JSON constructors.
+
 ### Canonical Type Syntax (#305)
 
 - **Breaking source change**: write `Int`, `List(a)`, `Result(a, e)`, and

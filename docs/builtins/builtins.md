@@ -114,9 +114,13 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 | -------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `http_get`     | `String -> Int * List(String * String) * String`                                            | GET url, returns (status, headers, body)                           |
 | `http`         | `String * String * List(String * String) * String -> Int * List(String * String) * String` | Full HTTP: (method, url, headers, body) -> (status, headers, body) |
-| `http_json`    | `String * String * List(String * String) * String -> Int * List(String * String) * a`     | HTTP with JSON-parsed body                                         |
-| `http_msgpack` | `String * String * List(String * String) * String -> Int * List(String * String) * a`     | HTTP with msgpack-parsed body                                      |
+| `http_json`    | `String * String * List(String * String) * String -> Int * List(String * String) * Json.Json` | HTTP with JSON-parsed body                                         |
+| `http_msgpack` | `String * String * List(String * String) * String -> Int * List(String * String) * Json.Json` | HTTP with msgpack-parsed body                                      |
 | `http_bytes`   | `String * String * List(String * String) * String -> Int * List(String * String) * Bytes`  | HTTP with raw bytes body                                           |
+
+Decoded response bodies use the canonical JSON type. In HTTP-only builds you can
+carry the body but cannot inspect its constructors. To inspect it, enable
+`builtin-json` and import `Std.Json`.
 
 In the threaded runtime, `http_get` and `read_file` suspend the process instead of blocking the worker thread.
 

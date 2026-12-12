@@ -14,12 +14,15 @@ mod json;
 mod json_reader;
 pub use json_reader::BUILTINS as JSON_READER_BUILTINS;
 mod math;
+mod native_type;
 mod option;
 pub use option::{OPTION_ABI, OPTION_SOURCE_TYPE, OptionAbi};
 mod path;
 mod process;
 mod random;
 mod regex;
+#[cfg(test)]
+mod signature_tests;
 mod signatures;
 mod stdio;
 mod string;
@@ -136,6 +139,7 @@ pub use internal::{
     internal_builtin_module, is_internal_builtin_package, runtime_source_type_name,
     runtime_type_arities, runtime_type_owner,
 };
+pub use native_type::NativeType;
 pub use signatures::{
     BuiltinTypeSignature, PROCESS_AWAIT_RESULT_CONSTRUCTORS, PROCESS_AWAIT_RESULT_ERR_TAG,
     PROCESS_AWAIT_RESULT_OK_TAG, PROCESS_JOIN_ERROR_ALREADY_JOINED_TAG,
