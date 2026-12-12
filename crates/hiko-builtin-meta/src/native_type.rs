@@ -7,6 +7,7 @@ pub enum NativeType<'a> {
     Var(&'a str),
     Arrow(Box<Self>, Box<Self>),
     Tuple(Vec<Self>),
+    /// A postfix constructor, by the type identity it lowers to.
     App(&'static str, Box<Self>),
 }
 
@@ -97,25 +98,11 @@ impl<'a> Parser<'a> {
 
     fn app(&mut self) -> Result<NativeType<'a>, String> {
         let mut ty = self.atom()?;
-        loop {
-            self.skip_ws();
-            let Some(name) = [
-                "list",
-                "pid",
-                "BuiltinFiber.await_result",
-                crate::OPTION_ABI.type_name,
-            ]
-            .into_iter()
-            .find(|name| {
-                self.rest().strip_prefix(name).is_some_and(|rest| {
-                    !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-                })
-            }) else {
-                return Ok(ty);
-            };
-            self.pos += name.len();
-            ty = NativeType::App(name, Box::new(ty));
+        while let Some((_, key)) = postfix_constructors().find(|(word, _)| self.consume_word(word))
+        {
+            ty = NativeType::App(key, Box::new(ty));
         }
+        Ok(ty)
     }
 
     fn atom(&mut self) -> Result<NativeType<'a>, String> {
@@ -159,6 +146,69 @@ impl<'a> Parser<'a> {
             true
         } else {
             false
+        }
+    }
+
+    fn consume_word(&mut self, word: &str) -> bool {
+        self.skip_ws();
+        let whole = self
+            .rest()
+            .strip_prefix(word)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
+        if whole {
+            self.pos += word.len();
+        }
+        whole
+    }
+}
+
+/// Postfix constructor spellings with the type identity each lowers to.
+/// Arity-1 runtime types come from their registry.
+fn postfix_constructors() -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        ("list", "list"),
+        ("pid", "pid"),
+        (crate::OPTION_ABI.type_name, crate::OPTION_ABI.type_key),
+    ]
+    .into_iter()
+    .chain(
+        crate::runtime_type_arities()
+            .filter(|&(_, arity)| arity == 1)
+            .map(|(key, _)| (key, key)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NativeType;
+
+    #[test]
+    fn arguments_only_supply_values_in_their_output_positions() {
+        for signature in [
+            "'a -> 'a",
+            "('a list * int) -> 'a",
+            "'a pid -> 'a",
+            "(unit -> 'a) -> 'a pid",
+            "(unit -> 'a list) -> 'a",
+        ] {
+            NativeType::parse(signature)
+                .unwrap()
+                .check_result_variables()
+                .unwrap();
+        }
+        for signature in [
+            "unit -> 'a",
+            "'a -> 'b",
+            "('a -> unit) -> 'a",
+            "(('a -> unit) * int) -> 'a",
+        ] {
+            assert!(
+                NativeType::parse(signature)
+                    .unwrap()
+                    .check_result_variables()
+                    .is_err(),
+                "{signature}"
+            );
         }
     }
 }

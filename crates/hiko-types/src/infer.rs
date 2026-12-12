@@ -348,14 +348,7 @@ fn lower_native_type(
         NativeType::Tuple(fields) => Ok(Type::Tuple(
             fields.into_iter().map(lower).collect::<Result<_, _>>()?,
         )),
-        NativeType::App(name, arg) => {
-            let key = if name == hiko_builtin_meta::OPTION_ABI.type_name {
-                hiko_builtin_meta::OPTION_ABI.type_key
-            } else {
-                name
-            };
-            Ok(Type::App(key.into(), vec![lower(*arg)?]))
-        }
+        NativeType::App(key, arg) => Ok(Type::App(key.into(), vec![lower(*arg)?])),
     }
 }
 

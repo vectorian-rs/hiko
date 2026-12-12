@@ -108,24 +108,17 @@ pub(crate) fn json_to_hiko(val: &serde_json::Value, heap: &mut Heap) -> Result<V
             },
         ),
         serde_json::Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                heap_alloc(
-                    heap,
-                    HeapObject::Data {
-                        tag: TAG_JINT,
-                        fields: smallvec![Value::Int(i)],
-                    },
-                )
-            } else {
-                let f = json_float(n)?;
-                heap_alloc(
-                    heap,
-                    HeapObject::Data {
-                        tag: TAG_JFLOAT,
-                        fields: smallvec![Value::Float(f)],
-                    },
-                )
-            }
+            let (tag, field) = match n.as_i64() {
+                Some(i) => (TAG_JINT, Value::Int(i)),
+                None => (TAG_JFLOAT, Value::Float(json_float(n)?)),
+            };
+            heap_alloc(
+                heap,
+                HeapObject::Data {
+                    tag,
+                    fields: smallvec![field],
+                },
+            )
         }
         serde_json::Value::String(s) => {
             let sv = heap_alloc(heap, HeapObject::String(s.as_str().into()))?;

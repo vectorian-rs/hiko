@@ -21,8 +21,6 @@ mod path;
 mod process;
 mod random;
 mod regex;
-#[cfg(test)]
-mod signature_tests;
 mod signatures;
 mod stdio;
 mod string;
