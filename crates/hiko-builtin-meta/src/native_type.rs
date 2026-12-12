@@ -45,9 +45,10 @@ impl<'a> NativeType<'a> {
             Self::Var(name) => {
                 out.insert(name);
             }
-            Self::Arrow(_, result) | Self::App("list" | "pid", result) => result.supplied_vars(out),
+            // All native postfix constructors carry their type argument.
+            Self::Arrow(_, result) | Self::App(_, result) => result.supplied_vars(out),
             Self::Tuple(fields) => fields.iter().for_each(|field| field.supplied_vars(out)),
-            Self::Named(_) | Self::App(_, _) => {}
+            Self::Named(_) => {}
         }
     }
 
