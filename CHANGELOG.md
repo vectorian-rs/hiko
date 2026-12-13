@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Typed HTTP Decode Results (#311)
+
+- **Breaking source change**: `Http.Client.request_json` and `request_msgpack`
+  return the canonical JSON body type, not a caller-chosen type. With
+  `builtin-json` enabled, import `Std.Json` to inspect the body as `Json.Json`.
+  HTTP-only builds can carry the body without inspecting it. Direct and
+  threaded execution return the same JSON constructors.
+- **Breaking extension change**: an extension signature is rejected when a
+  type variable in its result does not come from argument data. Extensions
+  can forward a typed PID unchanged, but cannot obtain its result by
+  awaiting it or use a callback to supply a result.
+
 ### Canonical Type Syntax (#305)
 
 - **Breaking source change**: write `Int`, `List(a)`, `Result(a, e)`, and

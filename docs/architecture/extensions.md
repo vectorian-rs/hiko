@@ -31,6 +31,16 @@ as the core Rust builtin signatures, and a function:
   suspends, like `http_get`; otherwise it runs inline. The job gets no heap
   and returns a `SendableValue`, which is charged as I/O.
 
+Result type variables must come from argument data. Extensions can read
+values directly or inside tuples, lists, options and await results. They
+cannot invoke Hiko callbacks or await processes. The compiler therefore
+rejects `string -> 'a`, `(unit -> 'a) -> 'a` and `'a pid -> 'a`.
+
+An extension can forward a process handle with its exact type, as in
+`'a pid -> 'a pid` or `'a pid list -> 'a pid list`. Forwarding supplies
+only the handle: neither `'a pid -> 'a pid * 'a` nor `'a pid -> 'b pid`
+is valid.
+
 ### Compiler-visible native ownership
 
 `Extension::compile_surface` retains each native builtin and opaque type's
