@@ -31,6 +31,12 @@ as the core Rust builtin signatures, and a function:
   suspends, like `http_get`; otherwise it runs inline. The job gets no heap
   and returns a `SendableValue`, which is charged as I/O.
 
+Every type variable in a result must come from argument data: a value of
+that type, alone or inside a tuple or a one-argument type such as `list`.
+A callback or a `pid` does not count, because an extension function cannot
+call one or await the other. The compiler rejects `string -> 'a`, for
+example, because the caller would choose `'a`.
+
 ### Compiler-visible native ownership
 
 `Extension::compile_surface` retains each native builtin and opaque type's

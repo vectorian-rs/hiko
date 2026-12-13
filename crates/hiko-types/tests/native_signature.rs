@@ -7,10 +7,14 @@ fn extension_builtin_cannot_bind_an_unsupplied_result_variable() {
     let name = "ext_decode";
     let signature = |ty| BuiltinTypeSignature { vars: &["a"], ty };
 
+    // Extension functions only read argument data: they cannot call a
+    // callback or await a process.
     for ty in [
         "string -> 'a",
         "('a -> unit) -> 'a",
         "('a -> unit) Option.option -> 'a",
+        "(unit -> 'a) -> 'a",
+        "'a pid -> 'a",
     ] {
         let error = ctx.bind_extension_builtin(name, signature(ty)).unwrap_err();
         assert!(
@@ -19,8 +23,13 @@ fn extension_builtin_cannot_bind_an_unsupplied_result_variable() {
         );
         assert!(ctx.lookup_type(name).is_none());
     }
+    let error = ctx
+        .bind_extension_builtin(name, signature("string -> 'b"))
+        .unwrap_err();
+    assert!(error.contains("unknown type variable 'b'"), "{error}");
+
     for (name, ty) in [
-        (name, "(unit -> 'a) -> 'a"),
+        (name, "'a list -> 'a"),
         ("ext_option", "'a Option.option -> 'a Option.option"),
         (
             "ext_await",

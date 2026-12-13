@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
-use hiko_builtin_meta::{BuiltinTypeSignature, NativeType};
+use hiko_builtin_meta::{BuiltinTypeSignature, NativeHost, NativeType};
 use hiko_syntax::ast::*;
 use hiko_syntax::intern::{StringInterner, Symbol};
 use hiko_syntax::span::Span;
@@ -319,13 +319,13 @@ impl Annotation {
 }
 
 fn lower_native_type(
-    ty: NativeType<'_>,
+    ty: &NativeType<'_>,
     vars: &HashMap<&str, u32>,
     row: u32,
     opaque: &[String],
 ) -> Result<Type, String> {
-    let lower = |ty| lower_native_type(ty, vars, row, opaque);
-    match ty {
+    let lower = |ty: &NativeType<'_>| lower_native_type(ty, vars, row, opaque);
+    match *ty {
         NativeType::Named(name) => {
             if opaque.iter().any(|opaque_name| opaque_name == name)
                 || hiko_builtin_meta::runtime_type_owner(name)
@@ -340,15 +340,15 @@ fn lower_native_type(
             .copied()
             .map(Type::Var)
             .ok_or_else(|| format!("unknown type variable '{name}'")),
-        NativeType::Arrow(arg, result) => Ok(Type::arrow(
-            lower(*arg)?,
-            lower(*result)?,
+        NativeType::Arrow(ref arg, ref result) => Ok(Type::arrow(
+            lower(arg)?,
+            lower(result)?,
             Type::open_row(row),
         )),
-        NativeType::Tuple(fields) => Ok(Type::Tuple(
-            fields.into_iter().map(lower).collect::<Result<_, _>>()?,
+        NativeType::Tuple(ref fields) => Ok(Type::Tuple(
+            fields.iter().map(lower).collect::<Result<_, _>>()?,
         )),
-        NativeType::App(key, arg) => Ok(Type::App(key.into(), vec![lower(*arg)?])),
+        NativeType::App(key, ref arg) => Ok(Type::App(key.into(), vec![lower(arg)?])),
     }
 }
 
@@ -438,18 +438,23 @@ impl InferCtx {
         }
         let invalid = |err| format!("invalid type for extension builtin '{name}': {err}");
         let ty = NativeType::parse(sig.ty).map_err(invalid)?;
-        ty.check_result_variables().map_err(invalid)?;
-        let scheme = self.native_scheme(ty, sig.vars).map_err(invalid)?;
+        let scheme = self.native_scheme(&ty, sig.vars).map_err(invalid)?;
+        ty.check_result_variables(NativeHost::Extension)
+            .map_err(invalid)?;
         self.bind(name.to_string(), scheme);
         self.names.basis_values.insert(name.to_string());
         Ok(())
     }
 
     fn parse_builtin_scheme(&mut self, sig: BuiltinTypeSignature) -> Result<Scheme, String> {
-        self.native_scheme(NativeType::parse(sig.ty)?, sig.vars)
+        self.native_scheme(&NativeType::parse(sig.ty)?, sig.vars)
     }
 
-    fn native_scheme(&mut self, ty: NativeType<'_>, parameters: &[&str]) -> Result<Scheme, String> {
+    fn native_scheme(
+        &mut self,
+        ty: &NativeType<'_>,
+        parameters: &[&str],
+    ) -> Result<Scheme, String> {
         let mut vars = HashMap::new();
         let mut scheme_vars = Vec::new();
         for name in parameters {

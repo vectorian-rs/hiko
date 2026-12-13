@@ -50,24 +50,32 @@ fn request(
     configure(&mut vm);
 
     thread::scope(|scope| {
-        scope.spawn(move || serve(listener, body));
-        match mode {
+        let server = scope.spawn(move || serve(listener, body));
+        let result = match mode {
             Mode::Sync => vm.run().map(|_| ()).map_err(|err| err.message),
             Mode::Threaded => {
                 let runtime = ThreadedRuntime::new(1);
                 let pid = runtime.spawn_root_vm(vm);
-                runtime.run_to_completion()?;
-                runtime
-                    .failure(pid)
-                    .map_or(Ok(()), |err| Err(err.to_string()))
+                runtime.run_to_completion().and_then(|_| {
+                    runtime
+                        .failure(pid)
+                        .map_or(Ok(()), |err| Err(err.to_string()))
+                })
             }
-        }
+        };
+        // Report the VM's error before any server error it caused.
+        result.and(
+            server
+                .join()
+                .unwrap()
+                .map_err(|e| format!("loopback server: {e}")),
+        )
     })
 }
 
-fn serve(listener: TcpListener, body: &[u8]) {
+fn serve(listener: TcpListener, body: &[u8]) -> std::io::Result<()> {
     // Bound the wait even if a regression prevents dispatch.
-    listener.set_nonblocking(true).unwrap();
+    listener.set_nonblocking(true)?;
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut stream = loop {
         match listener.accept() {
@@ -75,15 +83,13 @@ fn serve(listener: TcpListener, body: &[u8]) {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
                 thread::sleep(Duration::from_millis(1));
             }
-            Err(e) => panic!("expected a loopback request: {e}"),
+            Err(e) => return Err(e),
         }
     };
-    stream.set_nonblocking(false).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     for line in BufReader::new(&stream).lines() {
-        if line.unwrap().is_empty() {
+        if line?.is_empty() {
             break;
         }
     }
@@ -91,9 +97,8 @@ fn serve(listener: TcpListener, body: &[u8]) {
         stream,
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
-    )
-    .unwrap();
-    stream.write_all(body).unwrap();
+    )?;
+    stream.write_all(body)
 }
 
 #[cfg(all(feature = "builtin-json", feature = "builtin-testing"))]

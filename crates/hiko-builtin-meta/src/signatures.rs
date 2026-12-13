@@ -223,7 +223,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing signature for {}", meta.name));
             let ty = crate::NativeType::parse(signature.ty).unwrap();
             if meta.name != "panic"
-                && let Err(err) = ty.check_result_variables()
+                && let Err(err) = ty.check_result_variables(crate::NativeHost::Builtin)
             {
                 invalid.push((meta.name, err));
             }

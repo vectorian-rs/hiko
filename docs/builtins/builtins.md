@@ -118,8 +118,9 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 | `http_msgpack` | `String * String * List(String * String) * String -> Int * List(String * String) * Json.Json` | HTTP with msgpack-parsed body                                      |
 | `http_bytes`   | `String * String * List(String * String) * String -> Int * List(String * String) * Bytes`  | HTTP with raw bytes body                                           |
 
-Decoded response bodies use the canonical JSON type. In HTTP-only builds you can
-carry the body but cannot inspect its constructors. To inspect it, enable
+Decoded response bodies have the canonical JSON type `BuiltinJson.Json`, which
+`Std.Json` names `Json.Json`. In HTTP-only builds you can carry the body as
+`BuiltinJson.Json` but cannot inspect its constructors. To inspect it, enable
 `builtin-json` and import `Std.Json`.
 
 In the threaded runtime, `http_get` and `read_file` suspend the process instead of blocking the worker thread.

@@ -9,6 +9,8 @@
   `builtin-json` enabled, import `Std.Json` to inspect the body as `Json.Json`.
   HTTP-only builds can carry the body without inspecting it. Direct and
   threaded execution return the same JSON constructors.
+- **Breaking extension change**: an extension signature is rejected when a
+  type variable in its result does not come from argument data.
 
 ### Canonical Type Syntax (#305)
 

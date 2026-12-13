@@ -23,16 +23,16 @@ impl<'a> NativeType<'a> {
     }
 
     /// Reject result variables that a native has no argument from which to
-    /// obtain a value. A callback can supply its result, not its input.
-    pub fn check_result_variables(&self) -> Result<(), String> {
+    /// obtain a value.
+    pub fn check_result_variables(&self, host: NativeHost) -> Result<(), String> {
         let mut supplied = BTreeSet::new();
         let mut result = self;
         while let Self::Arrow(arg, rest) = result {
-            arg.supplied_vars(&mut supplied);
+            arg.supplied_vars(host, &mut supplied);
             result = rest;
         }
         let mut required = BTreeSet::new();
-        result.result_vars(&mut required);
+        result.vars(&mut required);
         if let Some(name) = required.difference(&supplied).next() {
             return Err(format!(
                 "result type variable '{name}' is not supplied by an argument"
@@ -41,32 +41,60 @@ impl<'a> NativeType<'a> {
         Ok(())
     }
 
-    fn supplied_vars(&self, out: &mut BTreeSet<&'a str>) {
+    fn supplied_vars(&self, host: NativeHost, out: &mut BTreeSet<&'a str>) {
         match self {
             Self::Var(name) => {
                 out.insert(name);
             }
-            // All native postfix constructors carry their type argument.
-            Self::Arrow(_, result) | Self::App(_, result) => result.supplied_vars(out),
-            Self::Tuple(fields) => fields.iter().for_each(|field| field.supplied_vars(out)),
-            Self::Named(_) => {}
+            Self::Tuple(fields) => fields
+                .iter()
+                .for_each(|field| field.supplied_vars(host, out)),
+            // A builtin can read any constructor's argument, awaiting a pid.
+            Self::App(key, value) if host == NativeHost::Builtin || carries_data(key) => {
+                value.supplied_vars(host, out)
+            }
+            // A builtin calls a callback only when it can build the input:
+            // one that names no type variable.
+            Self::Arrow(input, output) if host == NativeHost::Builtin => {
+                let mut input_vars = BTreeSet::new();
+                input.vars(&mut input_vars);
+                if input_vars.is_empty() {
+                    output.supplied_vars(host, out);
+                }
+            }
+            Self::App(..) | Self::Arrow(..) | Self::Named(_) => {}
         }
     }
 
-    fn result_vars(&self, out: &mut BTreeSet<&'a str>) {
+    fn vars(&self, out: &mut BTreeSet<&'a str>) {
         match self {
             Self::Var(name) => {
                 out.insert(name);
             }
             Self::Arrow(arg, result) => {
-                arg.result_vars(out);
-                result.result_vars(out);
+                arg.vars(out);
+                result.vars(out);
             }
-            Self::Tuple(fields) => fields.iter().for_each(|field| field.result_vars(out)),
-            Self::App(_, value) => value.result_vars(out),
+            Self::Tuple(fields) => fields.iter().for_each(|field| field.vars(out)),
+            Self::App(_, value) => value.vars(out),
             Self::Named(_) => {}
         }
     }
+}
+
+/// Constructors an extension can read its type argument from. Any other,
+/// such as `pid` or a constructor added later, supplies nothing.
+fn carries_data(key: &str) -> bool {
+    matches!(key, "list" | "BuiltinFiber.await_result") || key == crate::OPTION_ABI.type_key
+}
+
+/// Who implements a native, which decides how it can obtain a result value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeHost {
+    /// Runs inside the runtime: it can await a process and call a callback.
+    Builtin,
+    /// Only reads its argument data.
+    Extension,
 }
 
 struct Parser<'a> {
@@ -180,35 +208,37 @@ fn postfix_constructors() -> impl Iterator<Item = (&'static str, &'static str)> 
 
 #[cfg(test)]
 mod tests {
-    use super::NativeType;
+    use super::{NativeHost, NativeType};
 
     #[test]
     fn arguments_only_supply_values_in_their_output_positions() {
-        for signature in [
-            "'a -> 'a",
-            "('a list * int) -> 'a",
-            "'a pid -> 'a",
-            "(unit -> 'a) -> 'a pid",
-            "(unit -> 'a list) -> 'a",
+        // (signature, accepted for a builtin, accepted for an extension)
+        for (signature, builtin, extension) in [
+            ("'a -> 'a", true, true),
+            ("('a list * int) -> 'a", true, true),
+            ("'a Option.option -> 'a", true, true),
+            ("'a pid -> 'a", true, false),
+            ("(unit -> 'a) -> 'a pid", true, false),
+            ("(unit -> 'a list) -> 'a", true, false),
+            ("('b -> 'a) * 'b list -> 'a", false, false),
+            ("unit -> 'a", false, false),
+            ("'a -> 'b", false, false),
+            ("('a -> unit) -> 'a", false, false),
+            ("(('a -> unit) * int) -> 'a", false, false),
+            ("('a -> 'a) -> 'a", false, false),
+            ("('b -> 'a) -> 'a", false, false),
         ] {
-            NativeType::parse(signature)
-                .unwrap()
-                .check_result_variables()
-                .unwrap();
-        }
-        for signature in [
-            "unit -> 'a",
-            "'a -> 'b",
-            "('a -> unit) -> 'a",
-            "(('a -> unit) * int) -> 'a",
-        ] {
-            assert!(
-                NativeType::parse(signature)
-                    .unwrap()
-                    .check_result_variables()
-                    .is_err(),
-                "{signature}"
-            );
+            let ty = NativeType::parse(signature).unwrap();
+            for (host, expected) in [
+                (NativeHost::Builtin, builtin),
+                (NativeHost::Extension, extension),
+            ] {
+                assert_eq!(
+                    ty.check_result_variables(host).is_ok(),
+                    expected,
+                    "{signature} for {host:?}"
+                );
+            }
         }
     }
 }
