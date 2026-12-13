@@ -31,11 +31,15 @@ as the core Rust builtin signatures, and a function:
   suspends, like `http_get`; otherwise it runs inline. The job gets no heap
   and returns a `SendableValue`, which is charged as I/O.
 
-Every type variable in a result must come from argument data: a value of
-that type, alone or inside a tuple or a one-argument type such as `list`.
-A callback or a `pid` does not count, because an extension function cannot
-call one or await the other. The compiler rejects `string -> 'a`, for
-example, because the caller would choose `'a`.
+Result type variables must come from argument data. Extensions can read
+values directly or inside tuples, lists, options and await results. They
+cannot invoke Hiko callbacks or await processes. The compiler therefore
+rejects `string -> 'a`, `(unit -> 'a) -> 'a` and `'a pid -> 'a`.
+
+An extension can forward a process handle with its exact type, as in
+`'a pid -> 'a pid` or `'a pid list -> 'a pid list`. Forwarding supplies
+only the handle: neither `'a pid -> 'a pid * 'a` nor `'a pid -> 'b pid`
+is valid.
 
 ### Compiler-visible native ownership
 

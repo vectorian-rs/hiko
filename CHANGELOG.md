@@ -10,7 +10,9 @@
   HTTP-only builds can carry the body without inspecting it. Direct and
   threaded execution return the same JSON constructors.
 - **Breaking extension change**: an extension signature is rejected when a
-  type variable in its result does not come from argument data.
+  type variable in its result does not come from argument data. Extensions
+  can forward a typed PID unchanged, but cannot obtain its result by
+  awaiting it or use a callback to supply a result.
 
 ### Canonical Type Syntax (#305)
 

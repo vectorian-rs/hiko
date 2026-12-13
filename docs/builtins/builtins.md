@@ -123,6 +123,10 @@ Decoded response bodies have the canonical JSON type `BuiltinJson.Json`, which
 `BuiltinJson.Json` but cannot inspect its constructors. To inspect it, enable
 `builtin-json` and import `Std.Json`.
 
+`Http.Client.request_msgpack` decodes the JSON-compatible subset of MessagePack,
+not arbitrary MessagePack values. Use string keys for maps. Duplicate keys keep
+the last value, and NaN becomes `Json.JNull`. Use `request_bytes` for the raw body.
+
 In the threaded runtime, `http_get` and `read_file` suspend the process instead of blocking the worker thread.
 
 ## JSON
