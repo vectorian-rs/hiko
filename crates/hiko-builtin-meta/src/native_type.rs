@@ -1,7 +1,7 @@
 //! Syntax shared by native signature inference and the result-variable check.
 use std::collections::BTreeSet;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NativeType<'a> {
     Named(&'a str),
     Var(&'a str),
@@ -22,68 +22,70 @@ impl<'a> NativeType<'a> {
         Ok(ty)
     }
 
-    /// Reject result variables that a native has no argument from which to
-    /// obtain a value.
+    /// Index the values a native can obtain, then check each result position.
+    /// A PID is one indivisible value to an extension, not a source of its payload.
     pub fn check_result_variables(&self, host: NativeHost) -> Result<(), String> {
-        let mut supplied = BTreeSet::new();
+        let mut args = Vec::new();
         let mut result = self;
         while let Self::Arrow(arg, rest) = result {
-            arg.supplied_vars(host, &mut supplied);
+            args.push(arg.as_ref());
             result = rest;
         }
-        let mut required = BTreeSet::new();
-        result.vars(&mut required);
-        if let Some(name) = required.difference(&supplied).next() {
-            return Err(format!(
-                "result type variable '{name}' is not supplied by an argument"
-            ));
+
+        let mut supplied = BTreeSet::new();
+        while let Some(ty) = args.pop() {
+            match ty {
+                Self::Tuple(fields) => args.extend(fields),
+                Self::App(key, value) if host == NativeHost::Builtin || carries_data(key) => {
+                    args.push(value);
+                }
+                Self::Var(_) | Self::App("pid", _) => {
+                    supplied.insert(ty);
+                }
+                // Only builtins can call a callback, and only if its input is concrete.
+                Self::Arrow(input, output)
+                    if host == NativeHost::Builtin && input.requirements(host).next().is_none() =>
+                {
+                    args.push(output);
+                }
+                Self::App(..) | Self::Arrow(..) | Self::Named(_) => {}
+            }
+        }
+
+        for required in result.requirements(host) {
+            if !supplied.contains(required) {
+                return Err(match required {
+                    Self::Var(name) => {
+                        format!("result type variable '{name}' is not supplied by an argument")
+                    }
+                    _ => "result pid must match the exact pid type supplied by an argument".into(),
+                });
+            }
         }
         Ok(())
     }
 
-    fn supplied_vars(&self, host: NativeHost, out: &mut BTreeSet<&'a str>) {
-        match self {
-            Self::Var(name) => {
-                out.insert(name);
-            }
-            Self::Tuple(fields) => fields
-                .iter()
-                .for_each(|field| field.supplied_vars(host, out)),
-            // A builtin can read any constructor's argument, awaiting a pid.
-            Self::App(key, value) if host == NativeHost::Builtin || carries_data(key) => {
-                value.supplied_vars(host, out)
-            }
-            // A builtin calls a callback only when it can build the input:
-            // one that names no type variable.
-            Self::Arrow(input, output) if host == NativeHost::Builtin => {
-                let mut input_vars = BTreeSet::new();
-                input.vars(&mut input_vars);
-                if input_vars.is_empty() {
-                    output.supplied_vars(host, out);
+    /// Builtins must supply each variable. Extensions must also supply whole
+    /// handles: stop at the outer PID even when the child itself returns a PID.
+    fn requirements(&self, host: NativeHost) -> impl Iterator<Item = &Self> {
+        let mut pending = vec![self];
+        std::iter::from_fn(move || {
+            while let Some(ty) = pending.pop() {
+                match ty {
+                    Self::Var(_) => return Some(ty),
+                    Self::App("pid", _) if host == NativeHost::Extension => return Some(ty),
+                    Self::App(_, value) => pending.push(value),
+                    Self::Arrow(arg, result) => pending.extend([result.as_ref(), arg.as_ref()]),
+                    Self::Tuple(fields) => pending.extend(fields.iter().rev()),
+                    Self::Named(_) => {}
                 }
             }
-            Self::App(..) | Self::Arrow(..) | Self::Named(_) => {}
-        }
-    }
-
-    fn vars(&self, out: &mut BTreeSet<&'a str>) {
-        match self {
-            Self::Var(name) => {
-                out.insert(name);
-            }
-            Self::Arrow(arg, result) => {
-                arg.vars(out);
-                result.vars(out);
-            }
-            Self::Tuple(fields) => fields.iter().for_each(|field| field.vars(out)),
-            Self::App(_, value) => value.vars(out),
-            Self::Named(_) => {}
-        }
+            None
+        })
     }
 }
 
-/// Constructors an extension can read its type argument from. Any other,
-/// such as `pid` or a constructor added later, supplies nothing.
+/// Constructors whose payload an extension can read without invoking the runtime.
 fn carries_data(key: &str) -> bool {
     matches!(key, "list" | "BuiltinFiber.await_result") || key == crate::OPTION_ABI.type_key
 }
@@ -218,6 +220,23 @@ mod tests {
             ("('a list * int) -> 'a", true, true),
             ("'a Option.option -> 'a", true, true),
             ("'a pid -> 'a", true, false),
+            ("'a pid -> 'a pid", true, true),
+            ("'a pid list -> 'a pid list", true, true),
+            (
+                "('a * int) pid Option.option -> ('a * int) pid list",
+                true,
+                true,
+            ),
+            ("'a pid * 'a -> 'a pid * 'a", true, true),
+            ("'a pid -> 'a pid * 'a", true, false),
+            ("'a pid list -> 'a list pid", true, false),
+            ("'a pid pid -> 'a pid", true, false),
+            ("'a pid pid -> 'a pid pid", true, true),
+            ("int pid -> string pid", true, false),
+            ("'a pid -> 'a pid * 'a list pid", true, false),
+            ("'a pid * 'b -> 'b pid", true, false),
+            ("(unit -> 'a pid) -> 'a pid", true, false),
+            ("'a pid -> 'b pid", false, false),
             ("(unit -> 'a) -> 'a pid", true, false),
             ("(unit -> 'a list) -> 'a", true, false),
             ("('b -> 'a) * 'b list -> 'a", false, false),
