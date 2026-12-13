@@ -1325,7 +1325,7 @@ mod tests {
     /// again. (`check_chunk` is the load path's only decoder call.)
     #[test]
     fn loading_checks_each_chunk_once() {
-        let source = "fun add (a : int) b = a + b\n\
+        let source = "fun add (a : Int) b = a + b\n\
                       fun twice f x = f (f x)\n\
                       val r = twice (add 1) 2";
         let program = crate::test_support::compile_source_hermetic(source);
