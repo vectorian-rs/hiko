@@ -186,6 +186,18 @@ protocol failure closes all aliases. Syntax errors carry a reason and an
 absolute byte offset. `finish` validates the suffix and closes; `close`
 discards it. Further reads return `Err JsonReader.Closed`.
 
+## Calendar dates
+
+Construct dates and zones with `Std.Date` functions, not raw strings. The
+representations are private. Parsing invalid RFC text returns `Date.InvalidSyntax`;
+lookup and local-zone discovery return `Date.TimezoneUnavailable` if the zone
+cannot be obtained. There is no implicit UTC fallback. Fixed offsets are
+minutes in −1559..1559 inclusive (otherwise `Date.InvalidOffset`). A valid
+`Time.Instant` outside the calendar range returns `Date.OutOfRange`.
+Clock failures return `Date.ClockUnavailable` and invalid format patterns
+return `Date.InvalidFormat`. Check the Result of construction, conversion
+and formatting; field access, `timezone_name` and `to_rfc9557` remain direct.
+
 ## Environment and random input
 
 `Env.get` distinguishes `Ok None` (absent), `Ok (Some "")` (present but

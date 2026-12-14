@@ -1261,6 +1261,10 @@ mod tests {
         vec![heap_tuple(heap, vec![fmt, instant])]
     }
 
+    fn missing_zone_date(heap: &mut Heap) -> Vec<Value> {
+        vec![heap_string(heap, "1970-01-01T00:00:00Z[Missing/Zone]")]
+    }
+
     fn date_zoned_arg(heap: &mut Heap) -> Vec<Value> {
         vec![heap_string(heap, "1970-01-01T00:00:00Z[UTC]")]
     }
@@ -1839,6 +1843,65 @@ mod tests {
                 args: one_int,
             },
             BuiltinShapeCase {
+                name: "date_timezone_of",
+                args: timezone_arg,
+            },
+            BuiltinShapeCase {
+                name: "date_fixed_offset",
+                args: |_| vec![Value::Int(1560)],
+            },
+            BuiltinShapeCase {
+                name: "date_now_in",
+                args: one_string,
+            },
+            BuiltinShapeCase {
+                name: "date_from_instant",
+                args: |heap| {
+                    let tz = heap_string(heap, "UTC");
+                    vec![heap_tuple(heap, vec![Value::Int(i64::MAX), tz])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "date_in_timezone",
+                args: |heap| {
+                    let a = heap_string(heap, "1970-01-01T00:00:00Z[UTC]");
+                    let b = heap_string(heap, "Missing/Zone");
+                    vec![heap_tuple(heap, vec![a, b])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "date_format",
+                args: |heap| {
+                    let p = heap_string(heap, "%");
+                    let d = heap_string(heap, "1970-01-01T00:00:00Z[UTC]");
+                    vec![heap_tuple(heap, vec![p, d])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "date_to_epoch_ms",
+                args: missing_zone_date,
+            },
+            BuiltinShapeCase {
+                name: "date_to_timezone",
+                args: missing_zone_date,
+            },
+            BuiltinShapeCase {
+                name: "date_to_rfc3339",
+                args: missing_zone_date,
+            },
+            BuiltinShapeCase {
+                name: "date_to_rfc2822",
+                args: missing_zone_date,
+            },
+            BuiltinShapeCase {
+                name: "date_parse_rfc3339",
+                args: one_string,
+            },
+            BuiltinShapeCase {
+                name: "date_parse_rfc9557",
+                args: one_string,
+            },
+            BuiltinShapeCase {
                 name: "date_utc_tz",
                 args: no_args,
             },
@@ -2018,6 +2081,31 @@ mod tests {
                 && let Ok(HeapObject::Data { tag, .. }) = heap.get(r)
             {
                 sampled_tags.insert((case.name, *tag));
+            }
+        }
+        // Clock failure and local timezone discovery cannot be induced via
+        // arguments. Inject the source, not a fabricated Result value.
+        #[cfg(feature = "builtin-date")]
+        {
+            use crate::builtins::date::{clock_date, local_zone};
+            use jiff::tz::TimeZone;
+            let mut heap = Heap::new();
+            for (name, value) in [
+                ("date_local_tz", local_zone(&mut heap, Some(TimeZone::UTC))),
+                ("date_local_tz", local_zone(&mut heap, None)),
+                ("date_utc_now", clock_date(&mut heap, TimeZone::UTC, None)),
+            ] {
+                let value = value.unwrap();
+                let sig = builtin_type_signature(name).unwrap();
+                let shape = parse_return_type(sig.ty).unwrap().shape;
+                check_value_shape(value, &heap, &shape).unwrap();
+                let Value::Heap(r) = value else {
+                    panic!("expected Result")
+                };
+                let HeapObject::Data { tag, .. } = heap.get(r).unwrap() else {
+                    panic!("expected Result")
+                };
+                sampled_tags.insert((name, *tag));
             }
         }
         for &(name, _) in &sampled_tags {

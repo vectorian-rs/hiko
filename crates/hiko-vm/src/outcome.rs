@@ -5,16 +5,40 @@
 //! classified. A handled failure is data: `Result.Err` around a native error
 //! case. A native computes `Result<Result<T, E>, String>` and encodes the
 //! inner result at its boundary: [`encode`] for an I/O worker, which has no
-//! heap, and [`alloc`] for a builtin that runs in the VM.
+//! heap, and `alloc` for a builtin that runs in the VM.
 
 use crate::sendable::SendableValue;
 use hiko_builtin_meta::{AbiScalar, NativeError, RESULT_ERR_TAG, RESULT_OK_TAG};
-use {
-    crate::builtins::support::heap_alloc,
-    crate::heap::Heap,
-    crate::value::{HeapObject, Value},
-    smallvec::smallvec,
-};
+#[cfg(any(
+    test,
+    feature = "builtin-bytes",
+    feature = "builtin-convert",
+    feature = "builtin-date",
+    feature = "builtin-env",
+    feature = "builtin-filesystem",
+    feature = "builtin-json",
+    feature = "builtin-json-reader",
+    feature = "builtin-math",
+    feature = "builtin-random",
+    feature = "builtin-regex",
+    feature = "builtin-string",
+))]
+mod direct;
+#[cfg(any(
+    test,
+    feature = "builtin-bytes",
+    feature = "builtin-convert",
+    feature = "builtin-date",
+    feature = "builtin-env",
+    feature = "builtin-filesystem",
+    feature = "builtin-json",
+    feature = "builtin-json-reader",
+    feature = "builtin-math",
+    feature = "builtin-random",
+    feature = "builtin-regex",
+    feature = "builtin-string",
+))]
+pub(crate) use direct::*;
 
 /// `Result.Ok value` or `Result.Err error`, for the VM to build later.
 pub(crate) fn encode<E: NativeError>(outcome: Result<SendableValue, E>) -> SendableValue {
@@ -30,38 +54,6 @@ pub(crate) fn encode<E: NativeError>(outcome: Result<SendableValue, E>) -> Senda
         tag,
         fields: vec![field],
     }
-}
-
-/// `Result.Ok value` or `Result.Err error`, built in `heap`. Running out of
-/// heap stops the script; it never becomes an `Err`.
-pub(crate) fn alloc<E: NativeError>(
-    heap: &mut Heap,
-    outcome: Result<Value, E>,
-) -> Result<Value, String> {
-    alloc_with(outcome, |object| heap_alloc(heap, object))
-}
-
-/// The reader reserves an entire result before installing any of its objects.
-pub(crate) fn alloc_with<E: NativeError>(
-    outcome: Result<Value, E>,
-    mut install: impl FnMut(HeapObject) -> Result<Value, String>,
-) -> Result<Value, String> {
-    let (tag, field) = match outcome {
-        Ok(value) => (RESULT_OK_TAG, value),
-        Err(error) => {
-            let (tag, payload) = error.into_parts();
-            let fields = payload
-                .map(|value| value_scalar(&mut install, value))
-                .transpose()?
-                .into_iter()
-                .collect();
-            (RESULT_ERR_TAG, install(HeapObject::Data { tag, fields })?)
-        }
-    };
-    install(HeapObject::Data {
-        tag,
-        fields: smallvec![field],
-    })
 }
 
 fn sendable_scalar(scalar: AbiScalar) -> SendableValue {
@@ -90,42 +82,10 @@ fn option_tag(present: bool) -> u16 {
     }
 }
 
-pub(crate) fn option(heap: &mut Heap, value: Option<Value>) -> Result<Value, String> {
-    heap_alloc(
-        heap,
-        HeapObject::Data {
-            tag: option_tag(value.is_some()),
-            fields: value.into_iter().collect(),
-        },
-    )
-}
-
-fn value_scalar(
-    install: &mut impl FnMut(HeapObject) -> Result<Value, String>,
-    scalar: AbiScalar,
-) -> Result<Value, String> {
-    match scalar {
-        AbiScalar::Int(n) => Ok(Value::Int(n)),
-        AbiScalar::ReaderSyntax { offset, reason } => {
-            let reason = install(HeapObject::Data {
-                tag: reason,
-                fields: smallvec![],
-            })?;
-            install(HeapObject::Tuple(smallvec![Value::Int(offset), reason]))
-        }
-        AbiScalar::OptionalInt(n) => install(HeapObject::Data {
-            tag: option_tag(n.is_some()),
-            fields: n.map(Value::Int).into_iter().collect(),
-        }),
-        AbiScalar::IntRecord([a, b]) => {
-            install(HeapObject::Tuple(smallvec![Value::Int(a), Value::Int(b)]))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{heap::Heap, value::Value};
     use hiko_builtin_meta::FilesystemError;
 
     /// The two encodings agree: building the sendable form in a heap gives

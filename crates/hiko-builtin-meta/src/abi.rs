@@ -183,6 +183,12 @@ impl AbiValue for InvalidRange {
 }
 
 native_error! {
+    pub enum DateError for "Std.Date" Date.Error as "Date.error" {
+        InvalidSyntax, TimezoneUnavailable, InvalidOffset, OutOfRange, InvalidFormat, ClockUnavailable,
+    }
+}
+
+native_error! {
     pub enum EnvError for "Std.Env" Env.Error as "Env.error" {
         InvalidName, InvalidUnicode
     }
@@ -330,6 +336,7 @@ pub const DATATYPE_ABIS: &[DatatypeAbi] = &[
     JSON_PATH_ABI,
     SyntaxReason::ABI,
     JsonReaderError::ABI,
+    DateError::ABI,
     EnvError::ABI,
     RandomError::ABI,
     BytesError::ABI,

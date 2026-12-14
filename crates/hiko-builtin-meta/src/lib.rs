@@ -4,10 +4,11 @@ mod audit_tests;
 mod abi;
 pub use abi::{
     AbiConstructor, AbiPayload, AbiPrimitive, AbiScalar, AbiValue, BytesError, CharError,
-    DATATYPE_ABIS, DatatypeAbi, EnvError, FloatError, Int32Error, IntError, InvalidRange,
-    JsonError, JsonPosition, JsonReaderError, NativeError, RESULT_ABI, RESULT_ERR_TAG,
-    RESULT_OK_TAG, RandomError, ReaderSyntax, RegexError, StringError, SyntaxReason, Word32Error,
-    WordError, canonical_layout_module, datatype_abi, datatype_abi_by_key,
+    DATATYPE_ABIS, DatatypeAbi, DateError, EnvError, FloatError, Int32Error, IntError,
+    InvalidRange, JsonError, JsonPosition, JsonReaderError, NativeError, RESULT_ABI,
+    RESULT_ERR_TAG, RESULT_OK_TAG, RandomError, ReaderSyntax, RegexError, StringError,
+    SyntaxReason, Word32Error, WordError, canonical_layout_module, datatype_abi,
+    datatype_abi_by_key,
 };
 mod bytes;
 mod convert;

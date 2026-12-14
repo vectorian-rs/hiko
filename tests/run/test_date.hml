@@ -1,62 +1,49 @@
 import Std.Date
-import Std.Option
+import Std.Result
 import Std.Time
 import Std.String
 import Std.Testing
 
-val now = Date.utc_now ()
+fun expect result = Result.unwrap_or_else (fn _ => Testing.fail "expected valid date") result
 
-val now_timezone_name = Date.timezone_name (Date.to_timezone now)
+val now = expect (Date.utc_now ())
+val _ = Testing.check (Date.timezone_name (expect (Date.to_timezone now)) = "UTC") "utc_now is in UTC"
 
-val _ = Testing.check (Date.year now >= 2024) "utc_now year looks valid"
+val budapest : Date.Timezone = expect (Date.timezone_of "Europe/Budapest")
+val _ = case Date.timezone_of "Mars/Olympus" of
+    Result.Err Date.TimezoneUnavailable => ()
+  | _ => Testing.fail "unknown zone"
 
-val _ = Testing.check (now_timezone_name = "UTC") "utc_now is in UTC"
-
-val budapest_opt = Date.timezone_of "Europe/Budapest"
-
-val _ = Testing.check (Option.is_some budapest_opt) "Europe/Budapest should exist"
-
-val budapest = Option.get_or Date.utc budapest_opt
-
-val _ =
-  case Date.timezone_of "Mars/Olympus" of
-      Option.None => ()
-    | Option.Some _ => Testing.check false "unknown timezone should return None"
-
-val sample = Date.from_instant (Time.of_epoch_ms 1720000000000, budapest)
-
+val sample : Date.Date = expect (Date.from_instant (Time.of_epoch_ms 1720000000000, budapest))
 val sample_text = Date.to_rfc9557 sample
-
-val sample_timezone_name = Date.timezone_name (Date.to_timezone sample)
-
 val _ = Testing.check (String.contains "Europe/Budapest" sample_text) "RFC9557 preserves named timezone"
-
-val _ = Testing.check (sample_timezone_name = "Europe/Budapest") "timezone name preserved"
-
-val reparsed_opt = Date.parse_rfc9557 sample_text
-
-val _ = Testing.check (Option.is_some reparsed_opt) "parse_rfc9557 should succeed"
-
-val reparsed = Option.get_or sample reparsed_opt
-
+val _ = Testing.check (Date.timezone_name (expect (Date.to_timezone sample)) = "Europe/Budapest") "timezone name preserved"
+val reparsed = expect (Date.parse_rfc9557 sample_text)
 val _ = Testing.check (Date.to_rfc9557 reparsed = sample_text) "RFC9557 round-trip"
-
-val sample_utc = Date.in_timezone (sample, Date.utc)
-
-val sample_epoch_ms = Time.to_epoch_ms (Date.to_instant sample)
-
-val sample_utc_epoch_ms = Time.to_epoch_ms (Date.to_instant sample_utc)
-
+val sample_utc = expect (Date.in_timezone (sample, Date.utc))
+val sample_epoch_ms = Time.to_epoch_ms (expect (Date.to_instant sample))
+val sample_utc_epoch_ms = Time.to_epoch_ms (expect (Date.to_instant sample_utc))
 val _ = Testing.check (sample_epoch_ms = sample_utc_epoch_ms) "timezone conversion preserves instant"
 
-val parsed3339_opt = Date.parse_rfc3339 "2024-07-03T11:46:40+02:00"
-
-val _ = Testing.check (Option.is_some parsed3339_opt) "parse_rfc3339 should succeed"
-
-val parsed3339 = Option.get_or now parsed3339_opt
-
-val parsed3339_timezone_name = Date.timezone_name (Date.to_timezone parsed3339)
-
-val _ = Testing.check (parsed3339_timezone_name = "+02:00") "RFC3339 uses fixed offset zone"
-
-val _ = Testing.check (String.ends_with "+02:00" (Date.to_rfc3339 parsed3339)) "RFC3339 formatting keeps fixed offset"
+val parsed3339 = expect (Date.parse_rfc3339 "2024-07-03T11:46:40+02:00")
+val _ = Testing.check (Date.timezone_name (expect (Date.to_timezone parsed3339)) = "+02:00") "RFC3339 uses fixed offset zone"
+val _ = Testing.check (String.ends_with "+02:00" (expect (Date.to_rfc3339 parsed3339))) "RFC3339 formatting keeps fixed offset"
+val _ = Testing.check (Date.timezone_name (expect (Date.fixed_offset 1559)) = "+25:59") "upper offset"
+val _ = Testing.check (Date.timezone_name (expect (Date.fixed_offset (~1559))) = "-25:59") "lower offset"
+fun invalid_offset n = case Date.fixed_offset n of
+    Result.Err Date.InvalidOffset => ()
+  | _ => Testing.fail "offset outside range"
+val _ = invalid_offset 1560
+val _ = invalid_offset (~1560)
+val _ = case Date.parse_rfc3339 "bogus" of
+    Result.Err Date.InvalidSyntax => ()
+  | _ => Testing.fail "invalid RFC3339"
+val _ = case Date.parse_rfc9557 "bogus" of
+    Result.Err Date.InvalidSyntax => ()
+  | _ => Testing.fail "invalid RFC9557"
+val _ = case Date.from_instant (Time.of_epoch_ms 9223372036854775807, Date.utc) of
+    Result.Err Date.OutOfRange => ()
+  | _ => Testing.fail "unrepresentable instant"
+val _ = case Date.format ("%", sample) of
+    Result.Err Date.InvalidFormat => ()
+  | _ => Testing.fail "invalid format"

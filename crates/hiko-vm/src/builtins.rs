@@ -93,6 +93,7 @@ pub(crate) use support::alloc_list;
     feature = "builtin-hash",
     feature = "builtin-http",
     feature = "builtin-json",
+    feature = "builtin-math",
     feature = "builtin-path",
     feature = "builtin-random",
     feature = "builtin-regex",
@@ -101,7 +102,9 @@ pub(crate) use support::alloc_list;
     feature = "builtin-time",
     feature = "builtin-date"
 ))]
-pub(crate) use support::heap_alloc;
+pub(crate) fn heap_alloc(heap: &mut Heap, obj: HeapObject) -> Result<Value, String> {
+    heap.alloc(obj).map(Value::Heap).map_err(|e| e.to_string())
+}
 #[cfg(any(
     feature = "builtin-date",
     feature = "builtin-regex",
@@ -136,7 +139,7 @@ mod bytes;
 #[cfg(feature = "builtin-convert")]
 mod convert;
 #[cfg(feature = "builtin-date")]
-mod date;
+pub(crate) mod date;
 #[cfg(feature = "builtin-env")]
 mod env;
 #[cfg(feature = "builtin-exec")]

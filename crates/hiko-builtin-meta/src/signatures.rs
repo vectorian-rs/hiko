@@ -155,20 +155,21 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "getenv" => "string -> (string Option.option, Env.error) Result.result",
         "epoch" | "epoch_ms" | "monotonic_ms" => "unit -> int",
         "sleep" => "int -> unit",
-        "date_utc_tz" | "date_utc_now" => "unit -> string",
-        "date_local_tz" => "unit -> bool * string",
-        "date_timezone_of" => "string -> bool * string",
-        "date_fixed_offset" => "int -> string",
-        "date_now_in" => "string -> string",
-        "date_from_instant" => "int * string -> string",
-        "date_to_epoch_ms" => "string -> int",
-        "date_to_timezone" => "string -> string",
-        "date_in_timezone" => "string * string -> string",
+        "date_utc_tz" => "unit -> string",
+        "date_local_tz" | "date_utc_now" => "unit -> (string, Date.error) Result.result",
+        "date_timezone_of" | "date_now_in" | "date_to_timezone" => {
+            "string -> (string, Date.error) Result.result"
+        }
+        "date_fixed_offset" => "int -> (string, Date.error) Result.result",
+        "date_from_instant" => "int * string -> (string, Date.error) Result.result",
+        "date_to_epoch_ms" => "string -> (int, Date.error) Result.result",
+        "date_in_timezone" => "string * string -> (string, Date.error) Result.result",
         "date_year" | "date_month" | "date_day" | "date_hour" | "date_minute" | "date_second"
         | "date_millisecond" | "date_weekday" => "string -> int",
-        "date_to_rfc3339" | "date_to_rfc2822" => "string -> string",
-        "date_format" => "string * string -> string",
-        "date_parse_rfc3339" | "date_parse_rfc9557" => "string -> bool * string",
+        "date_to_rfc3339" | "date_to_rfc2822" | "date_parse_rfc3339" | "date_parse_rfc9557" => {
+            "string -> (string, Date.error) Result.result"
+        }
+        "date_format" => "string * string -> (string, Date.error) Result.result",
 
         // Process
         "spawn" => return poly_a("(unit -> 'a) -> 'a pid"),

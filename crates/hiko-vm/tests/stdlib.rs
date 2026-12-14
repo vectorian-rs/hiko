@@ -96,6 +96,32 @@ fn test_stdlib_time() {
 
 #[cfg(feature = "builtin-date")]
 #[test]
+fn sealed_calendar_types_cross_the_module_boundary_without_constructors() {
+    let imports = "import Std.Date\nimport Std.Time\nimport Std.Result\n";
+    compile_thin_source(&format!(
+        "{imports}
+val zone : Date.Timezone = Date.utc
+val parsed : Result.Result(Date.Date, Date.Error) = Date.from_instant (Time.Instant 0, zone)
+val convert : Date.Date -> Result.Result(Time.Instant, Date.Error) = Date.to_instant"
+    ))
+    .expect("public date and timezone types");
+    for private in [
+        "val invalid = Date.Dt \"bad\"",
+        "val invalid = Date.Tz \"bad\"",
+        "val invalid : Date.ZoneRep = Date.utc",
+        "val invalid : Date.DateRep = Date.utc",
+        "val invalid : Date.Date = \"bad\"",
+        "val invalid : Date.Timezone = \"bad\"",
+    ] {
+        assert!(
+            compile_thin_source(&format!("{imports}{private}")).is_err(),
+            "accepted {private}"
+        );
+    }
+}
+
+#[cfg(feature = "builtin-date")]
+#[test]
 fn test_stdlib_date() {
     run_hiko_file("../../tests/run/test_date.hml");
 }
