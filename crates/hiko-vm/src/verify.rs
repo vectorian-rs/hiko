@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeSet;
+
+mod stack;
 
 use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
 use hiko_compile::decode::{CaptureSource, HandlerClause, Instr, Operands};
@@ -115,10 +117,10 @@ fn check_chunk(cx: &ChunkContext) -> Result<Vec<VerifiedInst>, String> {
     #[cfg(test)]
     CHUNK_CHECKS.with(|count| count.set(count.get() + 1));
     let mut verified = Vec::with_capacity(cx.chunk.code.len() / 2);
-    let mut starts = BTreeSet::new();
+    let mut starts = vec![usize::MAX; cx.chunk.code.len()];
     for instr in hiko_compile::decode::instructions(cx.chunk) {
         let instr = instr.map_err(|e| e.to_string())?;
-        starts.insert(instr.offset);
+        starts[instr.offset] = verified.len();
         verified.push(check_instruction(cx, instr)?);
     }
 
@@ -129,7 +131,7 @@ fn check_chunk(cx: &ChunkContext) -> Result<Vec<VerifiedInst>, String> {
             .copied()
             .chain(inst.instr.operands.abort_targets())
         {
-            if !starts.contains(&target) {
+            if !matches!(starts.get(target), Some(&index) if index < verified.len()) {
                 return Err(format!(
                     "control-flow target {target} does not point to an instruction boundary"
                 ));
@@ -138,7 +140,7 @@ fn check_chunk(cx: &ChunkContext) -> Result<Vec<VerifiedInst>, String> {
     }
 
     let initial_depth = cx.proto.map_or(0usize, |p| p.arity as usize);
-    verify_stack_effects(&verified, initial_depth)?;
+    stack::verify(&verified, &starts, initial_depth)?;
     Ok(verified)
 }
 
@@ -455,109 +457,10 @@ fn validate_effect_tag(
     }
 }
 
-fn verify_stack_effects(decoded: &[VerifiedInst], initial_depth: usize) -> Result<(), String> {
-    if decoded.is_empty() {
-        return Ok(());
-    }
-
-    let mut by_start = BTreeMap::new();
-    for (idx, inst) in decoded.iter().enumerate() {
-        by_start.insert(inst.instr.offset, idx);
-    }
-
-    let mut pending = VecDeque::new();
-    let mut depths = BTreeMap::new();
-    pending.push_back((decoded[0].instr.offset, initial_depth));
-
-    while let Some((start, depth)) = pending.pop_front() {
-        match depths.get(&start).copied() {
-            Some(existing) if depth >= existing => continue,
-            Some(_) => {
-                depths.insert(start, depth);
-            }
-            None => {
-                depths.insert(start, depth);
-            }
-        }
-
-        // `check_chunk` checks every target; this is a second line of
-        // defence, so a verifier bug rejects the program instead of panicking.
-        let inst = &decoded[*by_start.get(&start).ok_or_else(|| {
-            format!("control-flow target {start} does not point to an instruction boundary")
-        })?];
-
-        let provider_slot = inst
-            .instr
-            .operands
-            .handler_clauses()
-            .iter()
-            .find_map(|clause| match *clause {
-                HandlerClause::Provider { slot, .. } if usize::from(slot) >= depth => Some(slot),
-                _ => None,
-            });
-        if let Some(slot) = provider_slot {
-            return Err(format!(
-                "{:?} at offset {} names provider closure slot {slot}, but the stack depth is {depth}",
-                inst.instr.op, inst.instr.offset
-            ));
-        }
-
-        let successor_depth = match &inst.stack {
-            StackRule::Exact { min_depth, delta } => {
-                if depth < *min_depth {
-                    return Err(format!(
-                        "{:?} at offset {} requires stack depth >= {}, but verifier reached it with depth {}",
-                        inst.instr.op, inst.instr.offset, min_depth, depth
-                    ));
-                }
-                apply_delta(inst, depth, *delta)?
-            }
-            StackRule::Terminal { min_depth } => {
-                if depth < *min_depth {
-                    return Err(format!(
-                        "{:?} at offset {} requires stack depth >= {}, but verifier reached it with depth {}",
-                        inst.instr.op, inst.instr.offset, min_depth, depth
-                    ));
-                }
-                continue;
-            }
-        };
-
-        for target in &inst.successors {
-            pending.push_back((*target, successor_depth));
-        }
-        for target in inst.instr.operands.abort_targets() {
-            // An abort clause enters with the payload and a Unit
-            // continuation slot.
-            let clause_depth = successor_depth.checked_add(2).ok_or_else(|| {
-                format!(
-                    "{:?} at offset {} overflows stack depth for handler clause entry",
-                    inst.instr.op, inst.instr.offset
-                )
-            })?;
-            pending.push_back((target, clause_depth));
-        }
-    }
-
-    Ok(())
-}
-fn apply_delta(inst: &VerifiedInst, depth: usize, delta: isize) -> Result<usize, String> {
-    if delta >= 0 {
-        depth.checked_add(delta as usize).ok_or_else(|| {
-            format!(
-                "{:?} at offset {} overflows stack depth",
-                inst.instr.op, inst.instr.offset
-            )
-        })
-    } else {
-        depth.checked_sub((-delta) as usize).ok_or_else(|| {
-            format!(
-                "{:?} at offset {} underflows stack depth while applying verifier delta {}",
-                inst.instr.op, inst.instr.offset, delta
-            )
-        })
-    }
-}
+#[cfg(test)]
+mod growth;
+#[cfg(test)]
+mod oracle;
 
 #[cfg(test)]
 mod tests {
@@ -566,11 +469,11 @@ mod tests {
     use hiko_compile::op::{HANDLER_CLAUSE_PROVIDER, Op, REC_CAPTURE_GROUP, REC_CAPTURE_UPVALUE};
     use std::sync::Arc;
 
-    fn empty_program(code: Vec<u8>) -> CompiledProgram {
+    pub(super) fn empty_program(code: Vec<u8>) -> CompiledProgram {
         program_with_effects(code, 0, Vec::new())
     }
 
-    fn program_with_effects(
+    pub(super) fn program_with_effects(
         code: Vec<u8>,
         main_n_locals: u16,
         effects: Vec<EffectMeta>,
@@ -602,11 +505,73 @@ mod tests {
         }
     }
 
-    fn effect_zero() -> EffectMeta {
+    pub(super) fn effect_zero() -> EffectMeta {
         EffectMeta {
             name: "Test".into(),
             tag: 0,
         }
+    }
+
+    #[test]
+    fn shallower_join_must_supply_every_operand() {
+        // Taken branch arrives first in DFS, with one value; fallthrough pops it.
+        let join = [
+            Op::True as u8,
+            Op::True as u8,
+            Op::JumpIfFalse as u8,
+            1,
+            0,
+            Op::Pop as u8,
+        ];
+        let check = |tail: &[u8]| {
+            let code = [join.as_slice(), tail].concat();
+            verify_program(&program_with_effects(code, 0, vec![effect_zero()]))
+        };
+        check(&[Op::Halt as u8]).unwrap();
+        let err = check(&[Op::Pop as u8, Op::Halt as u8]).unwrap_err();
+        assert_eq!(
+            err.message(),
+            "main chunk: Pop at offset 6 requires stack depth >= 1, but verifier reached it with depth 0"
+        );
+        let err = check(&provider_handler(0).main.code[1..]).unwrap_err();
+        assert!(
+            err.message()
+                .contains("offset 6 names provider closure slot 0"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn panic_successor_is_checked_but_never_executed() {
+        let mut p = empty_program(vec![Op::Panic as u8, 0, 0]);
+        Arc::make_mut(&mut p.main)
+            .constants
+            .push(Constant::String("stop".into()));
+        let err = verify_program(&p).unwrap_err();
+        assert!(err.message().contains("control-flow target 3"), "{err}");
+        Arc::make_mut(&mut p.main)
+            .code
+            .extend([Op::Pop as u8, Op::Halt as u8]);
+        verify_program(&p).unwrap();
+        Arc::make_mut(&mut p.main)
+            .code
+            .extend([Op::Jump as u8, 255, 255]);
+        let err = verify_program(&p).unwrap_err();
+        assert!(err.message().contains("control-flow target 7"), "{err}");
+    }
+
+    #[test]
+    fn empty_main_and_function_entry_depth() {
+        let mut p = empty_program(vec![]);
+        p.functions = Arc::from([proto(vec![Op::Pop as u8, Op::Return as u8], 2, 0, 2)]);
+        verify_program(&p).unwrap();
+        Arc::make_mut(&mut p.functions)[0].arity = 1;
+        let err = verify_program(&p).unwrap_err();
+        assert!(
+            err.message()
+                .starts_with("function 0: Return at offset 1 requires stack depth"),
+            "{err}"
+        );
     }
 
     #[test]
