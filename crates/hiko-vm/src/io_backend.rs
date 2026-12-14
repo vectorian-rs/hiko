@@ -1119,8 +1119,8 @@ fn aio_http(
                     max_response,
                     "http_json",
                 )?;
-                let parsed: serde_json::Value =
-                    serde_json::from_str(&s).map_err(|e| format!("http_json: {e}"))?;
+                let parsed = crate::builtins::json_decode::decode(&s)?
+                    .map_err(|p| format!("http_json: invalid JSON at {}:{}", p.line, p.column))?;
                 (json_value_to_sendable(&parsed)?, io_bytes)
             }
             #[cfg(not(feature = "builtin-http"))]

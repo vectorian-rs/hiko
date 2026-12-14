@@ -111,8 +111,8 @@ pub(super) fn http_json(args: &[Value], heap: &mut Heap) -> Result<Value, String
         crate::io_backend::read_to_string_limited(reader, heap.http_response_limit(), "http_json")?;
     heap.charge_io_bytes(io_bytes)
         .map_err(|e| format!("http_json: {e}"))?;
-    let parsed: serde_json::Value =
-        serde_json::from_str(&body_str).map_err(|e| format!("http_json: {e}"))?;
+    let parsed = crate::builtins::json_decode::decode(&body_str)?
+        .map_err(|p| format!("http_json: invalid JSON at {}:{}", p.line, p.column))?;
     let resp_body = json_to_hiko(&parsed, heap)?;
     heap_alloc(
         heap,

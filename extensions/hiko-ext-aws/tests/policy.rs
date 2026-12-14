@@ -281,7 +281,7 @@ fn logging_options() -> ModuleLoaderOptions {
 #[test]
 fn a_librarys_own_imports_are_not_checked_against_requires() {
     assert_eq!(LOGGING.undeclared_imports(), Ok(vec![]));
-    let dir = project("logging", &["Log", "Option"]);
+    let dir = project("logging", &["Log", "Option", "Env", "Result"]);
     compile_in(&dir, "import Logging.M", logging_options()).expect("Std.Log imports Std.Option");
 }
 
