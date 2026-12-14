@@ -342,7 +342,15 @@ val summary =
 ```
 
 `Fiber.render_error : Fiber.Error -> String` provides the default human-readable
-rendering for process-level failures.
+rendering for process-level failures. Match `Err (Fiber.Child cause)` to
+inspect a child failure. `Fiber.ChildError` and the constructors
+`Fiber.RuntimeError`, `Fiber.Cancelled`, `Fiber.FuelExhausted`,
+`Fiber.AlreadyJoined` and `Fiber.HeapObjectLimitExceeded` alias the native
+type and constructors, preserving their payloads. `Fiber.all` rejects more
+than 10,000 entries before spawning, with `Err (Fiber.InvalidCount n)`.
+`Fiber.all []` returns `Ok []`; `Fiber.any []` returns `Err Fiber.EmptyInput`.
+The bulk cap does not apply to `any` or `first`. Caller resource failures
+remain terminal.
 
 ## Fiber Cancellation
 

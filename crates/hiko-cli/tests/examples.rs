@@ -723,7 +723,9 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
         let project = Project::new(
             "fiber-all-10001",
             &["Fiber", "Either", "Result", "System"],
-            &format!("{build}val result = Fiber.all (build 10001 [])\n"),
+            &format!(
+                "{build}val result = case Fiber.all (build 10001 []) of Result.Err (Fiber.InvalidCount 10001) => 42 | _ => System.panic \"expected exact invalid count\"\n"
+            ),
             &format!(
                 "{}{}[capabilities.fiber.join_all]\nenabled = true\n",
                 limits.replace("max_spawns = 10001", "max_spawns = 0"),
@@ -731,15 +733,9 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
             ),
         );
         let output = hiko_bounded(&project, &["run", "--workers", "1", "main.hml"]);
-        assert!(!output.status.success());
         assert!(
-            stderr(&output).contains("Fiber.all: at most 10000 entries allowed"),
-            "{}",
-            stderr(&output)
-        );
-        assert!(
-            !stderr(&output).contains("max_spawns"),
-            "spawn occurred before all precheck: {}",
+            output.status.success(),
+            "bad bulk precheck: {}",
             stderr(&output)
         );
         // The exact boundary is accepted when the independent group policy
