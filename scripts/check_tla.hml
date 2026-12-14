@@ -8,6 +8,7 @@
  *)
 
 import Std.List
+import Std.Result
 import Std.Exec
 import Std.Filesystem
 import Std.Stdio
@@ -26,8 +27,8 @@ fun run_check name args = let
     val _ = Stdio.println ("TLA  " ^ name)
     val _ = Stdio.println ("  " ^ command ^ " " ^ join_args args)
     val (code, stdout, stderr) = Exec.run command args
-    val _ = if String.trim stdout = "" then () else Stdio.print stdout
-    val _ = if String.trim stderr = "" then () else Stdio.print stderr
+    val _ = if String.trim stdout = "" then Result.Ok () else Stdio.print stdout
+    val _ = if String.trim stderr = "" then Result.Ok () else Stdio.print stderr
   in
     if code = 0 then Stdio.println ("PASS " ^ name) else System.panic ("TLA check failed: " ^ name)
   end
@@ -37,8 +38,8 @@ fun run_expect_failure name args = let
     val _ = Stdio.println ("TLA  " ^ name ^ " (expected failure)")
     val _ = Stdio.println ("  " ^ command ^ " " ^ join_args args)
     val (code, stdout, stderr) = Exec.run command args
-    val _ = if String.trim stdout = "" then () else Stdio.print stdout
-    val _ = if String.trim stderr = "" then () else Stdio.print stderr
+    val _ = if String.trim stdout = "" then Result.Ok () else Stdio.print stdout
+    val _ = if String.trim stderr = "" then Result.Ok () else Stdio.print stderr
   in
     if code = 0 then System.panic ("TLA negative check unexpectedly passed: " ^ name) else Stdio.println ("PASS " ^ name ^ " failed as expected")
   end

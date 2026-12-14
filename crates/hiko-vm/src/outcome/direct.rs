@@ -6,19 +6,6 @@ use {
 
 /// `Result.Ok value` or `Result.Err error`, built in `heap`. Running out of
 /// heap stops the script; it never becomes an `Err`.
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-date",
-    feature = "builtin-env",
-    feature = "builtin-filesystem",
-    feature = "builtin-json",
-    feature = "builtin-math",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-string"
-))]
 pub(crate) fn alloc<E: NativeError>(
     heap: &mut crate::heap::Heap,
     outcome: Result<Value, E>,
@@ -52,7 +39,8 @@ pub(crate) fn alloc_with<E: NativeError>(
 #[cfg(any(
     feature = "builtin-env",
     feature = "builtin-json",
-    feature = "builtin-bytes"
+    feature = "builtin-bytes",
+    feature = "builtin-stdio"
 ))]
 pub(crate) fn option(heap: &mut crate::heap::Heap, value: Option<Value>) -> Result<Value, String> {
     crate::builtins::heap_alloc(
@@ -69,6 +57,10 @@ fn value_scalar(
     scalar: AbiScalar,
 ) -> Result<Value, String> {
     match scalar {
+        AbiScalar::Enum(tag) => install(HeapObject::Data {
+            tag,
+            fields: smallvec![],
+        }),
         AbiScalar::Int(n) => Ok(Value::Int(n)),
         AbiScalar::ReaderSyntax { offset, reason } => {
             let reason = install(HeapObject::Data {

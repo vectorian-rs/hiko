@@ -245,8 +245,7 @@ pub struct Heap {
     /// processes share it.
     extension_states: HashMap<&'static str, crate::extension::ExtensionState>,
     /// Optional injected stdin content for embedded runtimes.
-    stdin_override: Option<String>,
-    stdin_override_consumed: bool,
+    stdin_override: Option<std::io::Cursor<Vec<u8>>>,
     /// Serialized form of heap objects already sent to a child process, so
     /// that spawning many children that capture the same value serializes it
     /// once. Heap objects are immutable, so an entry stays correct until its
@@ -368,37 +367,75 @@ impl Heap {
             http_allowed_hosts_by_builtin: HashMap::new(),
             extension_states: HashMap::new(),
             stdin_override: None,
-            stdin_override_consumed: false,
+
             sent: HashMap::new(),
             sent_bytes: 0,
         }
     }
 
     pub fn set_stdin_override(&mut self, input: String) {
-        self.stdin_override = Some(input);
-        self.stdin_override_consumed = false;
+        self.stdin_override = Some(std::io::Cursor::new(input.into_bytes()));
+    }
+
+    pub(crate) fn read_input(
+        &mut self,
+        line: bool,
+    ) -> Result<Result<String, hiko_builtin_meta::StdioError>, String> {
+        let mut input = self.stdin_override.take();
+        let result = match &mut input {
+            Some(reader) => self.read_from(reader, line),
+            None => self.read_from(&mut std::io::stdin().lock(), line),
+        };
+        self.stdin_override = input;
+        result
+    }
+
+    pub(crate) fn read_from(
+        &mut self,
+        reader: &mut impl std::io::BufRead,
+        line: bool,
+    ) -> Result<Result<String, hiko_builtin_meta::StdioError>, String> {
+        use hiko_builtin_meta::{StdioError, StdioIoKind};
+        let name = if line { "read_line" } else { "read_stdin" };
+        let mut bytes = Vec::new();
+        loop {
+            let buf = match reader.fill_buf() {
+                Ok([]) => break,
+                Ok(buf) => buf,
+                Err(e) => {
+                    let cause =
+                        StdioIoKind::operational(e.kind()).ok_or_else(|| format!("{name}: {e}"))?;
+                    return Ok(Err(StdioError::Io(cause)));
+                }
+            };
+            let end = line.then(|| buf.iter().position(|&b| b == b'\n')).flatten();
+            let count = end.map_or(buf.len(), |i| i + 1);
+            self.charge_io_bytes(count as u64)
+                .map_err(|e| format!("{name}: {e}"))?;
+            bytes
+                .try_reserve(count)
+                .map_err(|e| format!("{name}: {e}"))?;
+            bytes.extend_from_slice(&buf[..count]);
+            reader.consume(count);
+            if end.is_some() {
+                break;
+            }
+        }
+        Ok(String::from_utf8(bytes)
+            .map_err(|e| StdioError::InvalidUtf8(e.utf8_error().valid_up_to() as i64)))
     }
 
     pub fn read_stdin(&mut self) -> Result<String, String> {
-        if let Some(input) = self.stdin_override.take() {
-            self.stdin_override_consumed = true;
-            self.charge_io_bytes(input.len() as u64)
-                .map_err(|e| format!("read_stdin: {e}"))?;
-            return Ok(input);
-        }
-        if self.stdin_override_consumed {
-            return Ok(String::new());
-        }
+        self.read_input(false)?
+            .map_err(|cause| format!("read_stdin: {cause:?}"))
+    }
 
-        use std::io::Read as _;
-
-        let mut buf = String::new();
-        std::io::stdin()
-            .read_to_string(&mut buf)
-            .map_err(|e| format!("read_stdin: {e}"))?;
-        self.charge_io_bytes(buf.len() as u64)
-            .map_err(|e| format!("read_stdin: {e}"))?;
-        Ok(buf)
+    /// Release only bytes reserved before a write that the sink did not emit.
+    pub(crate) fn release_unwritten(&mut self, bytes: u64) {
+        if let Some(budget) = &self.io_budget {
+            budget.refund(bytes);
+        }
+        self.io_bytes_used -= bytes;
     }
 
     pub fn set_fs_root(&mut self, root: String) {

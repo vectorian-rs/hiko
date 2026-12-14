@@ -28,6 +28,7 @@ pub enum AbiPrimitive {
     IntRecord([&'static str; 2]),
     OptionalInt,
     ReaderSyntax,
+    Enum(&'static DatatypeAbi),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +91,7 @@ pub enum AbiScalar {
     IntRecord([i64; 2]),
     OptionalInt(Option<i64>),
     ReaderSyntax { offset: i64, reason: u16 },
+    Enum(u16),
 }
 
 /// A Rust type usable as a native error payload, with its Hiko type.
@@ -326,6 +328,52 @@ native_error! {
     }
 }
 
+macro_rules! io_kind {
+    ($kind:ident, $module:literal, $owner:ident, $name:literal) => {
+        native_error! {
+            pub enum $kind for $module $owner.IoKind as $name {
+                NotFound, PermissionDenied, AlreadyExists, InvalidInput, TimedOut, Interrupted, Other
+            }
+        }
+        impl AbiValue for $kind {
+            const PRIMITIVE: AbiPrimitive = AbiPrimitive::Enum(&Self::ABI);
+            fn into_scalar(self) -> AbiScalar { AbiScalar::Enum(self.into_parts().0) }
+        }
+        impl $kind {
+            /// Only call at a proven operational boundary. Unknown causes,
+            /// memory refusal and policy errors are not recoverable by default.
+            pub fn operational(kind: std::io::ErrorKind) -> Option<Self> {
+                use std::io::ErrorKind as K;
+                Some(match kind {
+                    K::NotFound => Self::NotFound,
+                    K::PermissionDenied => Self::PermissionDenied,
+                    K::AlreadyExists => Self::AlreadyExists,
+                    K::InvalidInput => Self::InvalidInput,
+                    K::TimedOut => Self::TimedOut,
+                    K::Interrupted => Self::Interrupted,
+                    K::BrokenPipe | K::WriteZero | K::UnexpectedEof | K::StorageFull |
+                    K::ReadOnlyFilesystem | K::NotADirectory | K::IsADirectory |
+                    K::DirectoryNotEmpty | K::ConnectionReset | K::ConnectionAborted |
+                    K::WouldBlock | K::InvalidData | K::Unsupported => Self::Other,
+                    _ => return None,
+                })
+            }
+        }
+    };
+}
+io_kind!(TimeIoKind, "Std.Time", Time, "Time.io_kind");
+io_kind!(StdioIoKind, "Std.Stdio", Stdio, "Stdio.io_kind");
+native_error! {
+    pub enum TimeError for "Std.Time" Time.Error as "Time.error" {
+        NegativeDuration, Overflow, ClockUnavailable, Timer(TimeIoKind)
+    }
+}
+native_error! {
+    pub enum StdioError for "Std.Stdio" Stdio.Error as "Stdio.error" {
+        Io(StdioIoKind), InvalidUtf8(i64)
+    }
+}
+
 /// Every layout the type checker validates.
 pub const DATATYPE_ABIS: &[DatatypeAbi] = &[
     OPTION_DATATYPE,
@@ -337,6 +385,10 @@ pub const DATATYPE_ABIS: &[DatatypeAbi] = &[
     SyntaxReason::ABI,
     JsonReaderError::ABI,
     DateError::ABI,
+    TimeIoKind::ABI,
+    TimeError::ABI,
+    StdioIoKind::ABI,
+    StdioError::ABI,
     EnvError::ABI,
     RandomError::ABI,
     BytesError::ABI,

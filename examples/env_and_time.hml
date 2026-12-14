@@ -32,6 +32,7 @@ val missing = display "THIS_VAR_DOES_NOT_EXIST"
 val _ = Stdio.println ("missing var: \"" ^ missing ^ "\"")
 
 (* Unix epoch timestamp *)
-val now = Time.to_epoch_ms (Time.now ())
-
-val _ = Stdio.println ("epoch seconds: " ^ Int.to_string now)
+val _ =
+  case Time.now () of
+      Result.Ok now => Stdio.println ("epoch milliseconds: " ^ Int.to_string (Time.to_epoch_ms now))
+    | Result.Err _ => Stdio.eprintln "clock unavailable"

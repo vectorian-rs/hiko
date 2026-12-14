@@ -558,6 +558,7 @@ fn abi_primitive(primitive: AbiPrimitive) -> Type {
     match primitive {
         AbiPrimitive::Int => Type::int(),
         AbiPrimitive::String => Type::string(),
+        AbiPrimitive::Enum(abi) => Type::Con(abi.type_key.into()),
         AbiPrimitive::ReaderSyntax => {
             use hiko_builtin_meta::{NativeError, SyntaxReason};
             Type::Record(

@@ -40,7 +40,7 @@ val total = sum_counts counts
 
 val _ = Stdio.println "=== Function count per file ==="
 
-val _ = List.map (fn (f, n) => if n > 0 then Stdio.println ("  " ^ f ^ ": " ^ Int.to_string n) else ()) counts
+val _ = List.map (fn (f, n) => if n > 0 then Stdio.println ("  " ^ f ^ ": " ^ Int.to_string n) else Result.Ok ()) counts
 
 val _ = Stdio.println ("\nTotal functions: " ^ Int.to_string total)
 

@@ -1,6 +1,7 @@
 (* Recursively walk a directory and print all files *)
 import Std.Filesystem
 import Std.Path
+import Std.Result
 import Std.Stdio
 
 fun walk dir =
@@ -11,7 +12,7 @@ fun walk dir =
   end
 and walk_entries dir entries =
   case entries of
-      [] => ()
+      [] => Result.Ok ()
     | name :: rest =>
       let
         val full = Path.join (dir, name)

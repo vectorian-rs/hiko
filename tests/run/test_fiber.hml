@@ -34,7 +34,7 @@ val _ = Testing.equal all_values ([1, 2, 3]) "all"
 
 val first_value =
   case Fiber.first ((fn () => let
-    val _ = Time.sleep (Time.from_ms 50)
+    val _ = Result.bind Time.sleep (Time.from_ms 50)
   in
     10
   end), (fn () => 20)) of
@@ -46,7 +46,7 @@ val _ = Testing.equal first_value 20 "first"
 
 val any_value =
   case Fiber.any [fn () => let
-    val _ = Time.sleep (Time.from_ms 50)
+    val _ = Result.bind Time.sleep (Time.from_ms 50)
   in
     1
   end, fn () => 2] of

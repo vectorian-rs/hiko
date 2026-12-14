@@ -8,6 +8,7 @@
 
 import Std.List
 import Std.Filesystem
+import Std.Option
 import Std.Result
 import Std.Stdio
 import Std.String
@@ -45,7 +46,11 @@ val _ = Stdio.println ("Current version: " ^ current)
 
 val _ = Stdio.print "New version: "
 
-val new_version = Stdio.read_line ()
+val new_version =
+  case Stdio.read_line () of
+      Result.Ok (Option.Some line) => line
+    | Result.Ok Option.None => System.panic "expected a version"
+    | Result.Err _ => System.panic "cannot read version"
 
 val old_str = "version = \"" ^ current ^ "\""
 

@@ -1,4 +1,5 @@
 use super::*;
+use hiko_builtin_meta::TimeError;
 use std::sync::OnceLock;
 
 pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
@@ -18,12 +19,25 @@ pub(super) fn epoch(_args: &[Value], _heap: &mut Heap) -> Result<Value, String> 
     Ok(Value::Int(secs as i64))
 }
 
-pub(super) fn epoch_ms(_args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| format!("epoch_ms: {e}"))?
-        .as_millis();
-    Ok(Value::Int(ms as i64))
+pub(super) fn epoch_ms(_args: &[Value], heap: &mut Heap) -> Result<Value, String> {
+    clock(
+        heap,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok(),
+    )
+}
+
+pub(crate) fn clock(
+    heap: &mut Heap,
+    elapsed: Option<std::time::Duration>,
+) -> Result<Value, String> {
+    let result = elapsed.ok_or(TimeError::ClockUnavailable).and_then(|d| {
+        i64::try_from(d.as_millis())
+            .map(Value::Int)
+            .map_err(|_| TimeError::Overflow)
+    });
+    crate::outcome::alloc(heap, result)
 }
 
 static MONO_ORIGIN: OnceLock<std::time::Instant> = OnceLock::new();
@@ -33,12 +47,14 @@ pub(super) fn monotonic_ms(_args: &[Value], _heap: &mut Heap) -> Result<Value, S
     Ok(Value::Int(origin.elapsed().as_millis() as i64))
 }
 
-pub(super) fn sleep(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
-    match &args[0] {
-        Value::Int(ms) if *ms >= 0 => {
-            std::thread::sleep(std::time::Duration::from_millis(*ms as u64));
-            Ok(Value::Unit)
-        }
-        _ => Err("sleep: expected non-negative Int (milliseconds)".into()),
-    }
+pub(super) fn sleep(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
+    let [Value::Int(ms)] = args else {
+        return Err("sleep: expected Int".into());
+    };
+    let result = match u64::try_from(*ms) {
+        Err(_) => Err(TimeError::NegativeDuration),
+        Ok(ms) => crate::io_backend::blocking_sleep(std::time::Duration::from_millis(ms))
+            .map(|()| Value::Unit),
+    };
+    crate::outcome::alloc(heap, result)
 }

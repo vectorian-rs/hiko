@@ -55,7 +55,7 @@ val user = Env.get "USER" |> Result.unwrap_or Option.None |> Option.get_or "<uns
 
 val _ = Stdio.println ("USER=" ^ user)
 
-val now = Time.to_epoch_ms (Time.now ())
+val now = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
 val _ = Stdio.println ("epoch=" ^ Int.to_string now)
 
@@ -73,11 +73,11 @@ val _ = Stdio.println ("Parsed and re-serialized: " ^ back)
 (* ── Sleep ─────────────────────────────────────────────────── *)
 val _ = Stdio.println "\n--- Sleep ---"
 
-val before = Time.to_epoch_ms (Time.now ())
+val before = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
-val _ = Time.sleep (Time.from_ms 100)
+val _ = Result.bind Time.sleep (Time.from_ms 100)
 
-val after = Time.to_epoch_ms (Time.now ())
+val after = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
 val _ = Stdio.println ("Slept ~100ms (epoch delta: " ^ Int.to_string (after - before) ^ ")")
 

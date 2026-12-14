@@ -82,7 +82,7 @@ val _ =
         val _ = Stdio.println ("features: " ^ Int.to_string (List.length features))
         val _ = List.map (fn f => case f of
             Json.JStr s => Stdio.println ("  - " ^ s)
-          | _ => ()) features
+          | _ => Result.Ok ()) features
       in
         ()
       end
@@ -108,11 +108,11 @@ fun repeat_json (n, acc) = if n = 0 then acc else repeat_json (n - 1, acc ^ ",{\
 
 val large = "[{\"id\":0,\"name\":\"item0\",\"values\":[1,2,3],\"nested\":{\"a\":true,\"b\":null}}" ^ repeat_json (99, "") ^ "]"
 
-val t0 = Time.to_epoch_ms (Time.now ())
+val t0 = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
 val parsed_large = expect_json (Json.parse large)
 
-val t1 = Time.to_epoch_ms (Time.now ())
+val t1 = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
 val _ =
   case parsed_large of
@@ -121,7 +121,7 @@ val _ =
 
 val serialized_large = expect_json (Json.to_string parsed_large)
 
-val t2 = Time.to_epoch_ms (Time.now ())
+val t2 = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
 val _ = Stdio.println ("JSON length: " ^ Int.to_string (String.length serialized_large) ^ " chars")
 

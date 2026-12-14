@@ -90,6 +90,36 @@ fn record_arity_255_and_last_field_fit_the_product_encoding() {
 }
 
 #[test]
+fn stream_clock_and_log_public_types_and_private_helpers() {
+    let imports =
+        "import Std.Time\nimport Std.Option\nimport Std.Result\nimport Std.Log\nimport Std.Stdio\n";
+    compile_thin_source(&format!("{imports}
+val now : Unit -> Result.Result(Time.Instant, Time.Error) = Time.now
+val wait : Time.Duration -> Result.Result(Unit, Time.Error) = Time.sleep
+val diff : Time.Instant * Time.Instant -> Result.Result(Option.Option(Time.Duration), Time.Error) = Time.diff
+val read : Unit -> Result.Result(Option.Option(String), Stdio.Error) = Stdio.read_line
+val write : String -> Result.Result(Unit, Stdio.Error) = Stdio.println
+val emit : String -> String -> Result.Result(Unit, Log.Error) = Log.emit_warn")).expect("canonical stream and clock outcomes");
+    for private in [
+        "Time.Dur",
+        "Log.pad_right",
+        "Log.two",
+        "Log.concat",
+        "Log.civil",
+        "Log.timestamp",
+        "Log.field_parts",
+        "Log.now_ms",
+        "Log.deliver",
+    ] {
+        assert!(
+            compile_thin_source(&format!("{imports}val hidden = {private}")).is_err(),
+            "exposed {private}"
+        );
+    }
+    assert!(compile_thin_source(&format!("{imports}val bad : Time.Duration = ~1")).is_err());
+}
+
+#[test]
 fn test_stdlib_time() {
     run_hiko_file("../../tests/run/test_time.hml");
 }

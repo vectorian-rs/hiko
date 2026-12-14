@@ -234,17 +234,13 @@ impl VM {
 
         if self.async_io {
             let io_request = if kind == BuiltinKind::Sleep {
-                let ms = match self.stack[callee_pos + 1] {
-                    Value::Int(ms) if ms >= 0 => ms as u64,
-                    _ => {
-                        return Err(RuntimeError {
-                            message: "sleep: expected non-negative Int (milliseconds)".into(),
-                        });
-                    }
-                };
-                Some(crate::io_backend::IoRequest::Sleep(
-                    std::time::Duration::from_millis(ms),
-                ))
+                match self.stack[callee_pos + 1] {
+                    Value::Int(ms) if ms >= 0 => Some(crate::io_backend::IoRequest::Sleep(
+                        std::time::Duration::from_millis(ms as u64),
+                    )),
+                    // Invalid arguments go through the same direct classifier.
+                    _ => None,
+                }
             } else if kind == BuiltinKind::HttpGet {
                 let url = crate::builtins::extract_string_arg(
                     &self.stack[callee_pos + 1..callee_pos + 1 + arity],
@@ -376,16 +372,33 @@ impl VM {
         let sink = if to_stderr {
             &self.error_sink
         } else {
-            if let Some(output) = &mut self.output {
-                output.push(displayed.clone());
-            }
             &self.output_sink
         };
-        if let Some(sink) = sink {
-            sink.write(&displayed).map_err(|e| write_error(&e))?;
+        let result = match sink.as_ref().map(|sink| sink.write_counted(&displayed)) {
+            Some(Err((written, error))) => {
+                let remaining = displayed
+                    .len()
+                    .checked_sub(written)
+                    .ok_or_else(|| write_error(&"invalid output byte count"))?;
+                self.heap.release_unwritten(remaining as u64);
+                // Capture is text-only; do not fabricate a replacement scalar
+                // for a write interrupted within a UTF-8 sequence.
+                displayed.truncate(displayed.floor_char_boundary(written));
+                let cause = hiko_builtin_meta::StdioIoKind::operational(error.kind())
+                    .ok_or_else(|| write_error(&error))?;
+                Err(hiko_builtin_meta::StdioError::Io(cause))
+            }
+            _ => Ok(Value::Unit),
+        };
+        if !to_stderr
+            && let Some(output) = &mut self.output
+            && (result.is_ok() || !displayed.is_empty())
+        {
+            output.push(displayed);
         }
-        self.push(Value::Unit)?;
-        Ok(())
+        let result = crate::outcome::alloc(&mut self.heap, result)
+            .map_err(|message| RuntimeError { message })?;
+        self.push(result)
     }
 }
 

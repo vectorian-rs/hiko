@@ -1,24 +1,41 @@
 import Std.Option
 import Std.Result
 import Std.Env
+import Std.Stdio
 import Std.Log
+
 import Std.String
 import Std.Testing
 
 fun check (actual, expected) =
   Testing.equal actual expected ("expected " ^ expected ^ ", got " ^ actual)
 
+fun line args = Result.unwrap_or_else (fn _ => Testing.fail "format failed") (Log.format_line args)
+
+fun timestamp ms = String.substring 0 20 (line (ms, Log.Info, "", "")) |> Result.unwrap_or "invalid"
+
 (* Timestamps: the epoch, leap days, the end of a non-leap century year. *)
-val _ = check (Log.timestamp 0, "1970-01-01T00:00:00Z")
-val _ = check (Log.timestamp 951782400000, "2000-02-29T00:00:00Z")
-val _ = check (Log.timestamp 1709251199000, "2024-02-29T23:59:59Z")
-val _ = check (Log.timestamp 1793657378021, "2026-11-02T22:09:38Z")
-val _ = check (Log.timestamp 4107542399999, "2100-02-28T23:59:59Z")
+val _ = check (timestamp 0, "1970-01-01T00:00:00Z")
+val _ = check (timestamp 951782400000, "2000-02-29T00:00:00Z")
+val _ = check (timestamp 1709251199000, "2024-02-29T23:59:59Z")
+val _ = check (timestamp 1793657378021, "2026-11-02T22:09:38Z")
+val _ = check (timestamp 4107542399999, "2100-02-28T23:59:59Z")
+
+val _ = check (timestamp (~1), "1969-12-31T23:59:59Z")
+val _ = check (timestamp (~86400001), "1969-12-30T23:59:59Z")
+val _ = check (timestamp (~62167219200000), "0000-01-01T00:00:00Z")
+val _ = check (timestamp 253402300799999, "9999-12-31T23:59:59Z")
+fun outside ms =
+  case Log.format_line (ms, Log.Info, "", "") of
+      Result.Err Log.InvalidTimestamp => ()
+    | _ => Testing.fail "expected invalid timestamp"
+val _ = outside (~62167219200001)
+val _ = outside 253402300800000
 
 (* The line format: level padded to 5 columns. *)
-val _ = check (Log.format_line (1793657378021, Log.Info, "app", "started"),
+val _ = check (line (1793657378021, Log.Info, "app", "started"),
   "2026-11-02T22:09:38Z INFO  app: started")
-val _ = check (Log.format_line (0, Log.Error, "db", "lost"),
+val _ = check (line (0, Log.Error, "db", "lost"),
   "1970-01-01T00:00:00Z ERROR db: lost")
 val _ = check (Log.kv "login" [("user", "ada"), ("ok", "true")], "login user=ada ok=true")
 val _ = check (Log.kv "plain" [], "plain")
@@ -42,7 +59,7 @@ val _ =
 
 (* The effect: a handler sees each line at or above its level, in order. *)
 fun only_info_and_up line =
-  Testing.check (not (String.contains "DEBUG" line)) "a debug line passed an info handler"
+  Result.Ok (Testing.check (not (String.contains "DEBUG" line)) "a debug line passed an info handler")
 
 val result =
   Log.handle_with only_info_and_up Log.Info (fn () =>
@@ -55,8 +72,18 @@ val result =
 val _ = Testing.check (result = 42) "handle_with returns the body's value"
 
 val _ =
-  Log.handle_with (fn line => Testing.check (String.ends_with "WARN  app: careful" line) line) Log.Trace
+  Log.handle_with (fn line => Result.Ok (Testing.check (String.ends_with "WARN  app: careful" line) line)) Log.Trace
     (fn () => Log.emit_warn "app" "careful")
 
 val discarded = Log.discard (fn () => let val _ = Log.emit_error "app" "dropped" in "done" end)
 val _ = check (discarded, "done")
+
+
+val failed = Log.handle_with (fn _ => Result.Err (Log.Output (Stdio.Io Stdio.Interrupted))) Log.Info
+  (fn () => Log.emit_warn "app" "write")
+val _ =
+  case failed of
+      Result.Err (Log.Output (Stdio.Io Stdio.Interrupted)) => ()
+    | _ => Testing.fail "sink error not delivered"
+
+val _ = Testing.check (Result.is_ok (Log.discard (fn () => Log.emit_error "app" "dropped"))) "discard"

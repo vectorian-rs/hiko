@@ -10,6 +10,29 @@ use crate::io_limits::ReadLimit;
 
 pub trait OutputSink: Send + Sync {
     fn write(&self, text: &str) -> std::io::Result<()>;
+
+    /// Atomic sinks need only implement write. Streaming sinks must report
+    /// the emitted prefix (including all bytes on a flush failure).
+    fn write_counted(&self, text: &str) -> Result<(), (usize, std::io::Error)> {
+        self.write(text).map_err(|e| (0, e))
+    }
+}
+
+fn stream_output(
+    mut writer: impl std::io::Write,
+    text: &str,
+) -> Result<(), (usize, std::io::Error)> {
+    let mut written = 0;
+    while written < text.len() {
+        let count = writer
+            .write(&text.as_bytes()[written..])
+            .map_err(|e| (written, e))?;
+        if count == 0 {
+            return Err((written, std::io::ErrorKind::WriteZero.into()));
+        }
+        written += count;
+    }
+    writer.flush().map_err(|e| (written, e))
 }
 
 #[derive(Default)]
@@ -19,12 +42,11 @@ pub struct StdoutOutputSink {
 
 impl OutputSink for StdoutOutputSink {
     fn write(&self, text: &str) -> std::io::Result<()> {
-        use std::io::Write as _;
-
+        self.write_counted(text).map_err(|(_, e)| e)
+    }
+    fn write_counted(&self, text: &str) -> Result<(), (usize, std::io::Error)> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut stdout = std::io::stdout().lock();
-        stdout.write_all(text.as_bytes())?;
-        stdout.flush()
+        stream_output(std::io::stdout().lock(), text)
     }
 }
 
@@ -34,10 +56,10 @@ pub struct StderrOutputSink;
 
 impl OutputSink for StderrOutputSink {
     fn write(&self, text: &str) -> std::io::Result<()> {
-        use std::io::Write as _;
-
-        // Stderr is unbuffered; one write per call keeps a line whole.
-        std::io::stderr().lock().write_all(text.as_bytes())
+        self.write_counted(text).map_err(|(_, e)| e)
+    }
+    fn write_counted(&self, text: &str) -> Result<(), (usize, std::io::Error)> {
+        stream_output(std::io::stderr().lock(), text)
     }
 }
 

@@ -186,6 +186,41 @@ protocol failure closes all aliases. Syntax errors carry a reason and an
 absolute byte offset. `finish` validates the suffix and closes; `close`
 discards it. Further reads return `Err JsonReader.Closed`.
 
+## Durations and clocks
+
+`Time.from_ms` and `Time.from_s` reject negative durations before doing arithmetic.
+The duration constructor is private. Construction, addition and shifting return
+`Time.Overflow` rather than wrapping. `Time.diff (later, earlier)`,
+`Time.elapsed (earlier, later)` and `Time.sub_duration (later, earlier)` return
+`Ok None` for reversed arguments, even if subtraction would overflow. Otherwise
+they return `Ok (Some duration)` or `Err Time.Overflow`. Every signed millisecond
+value is a valid instant. `Time.now ()` reports clock failure rather than
+substituting zero; `Time.monotonic_now ()` remains direct. A failed host timer
+returns `Time.Timer`, but cancellation and runtime shutdown still stop execution.
+
+## Standard streams
+
+`Stdio.read_line ()` returns `Ok None` at EOF and `Ok (Some "")` for a blank LF
+line. Only the final LF is removed, not a preceding CR. `Stdio.read_stdin ()`
+returns all remaining text, including `Ok ""` at EOF. `Stdio.InvalidUtf8` gives
+the zero-based byte offset within that read. Reads, writes and flushes can
+return `Stdio.Io` with an I/O kind, not host text or an OS code. A failed write
+may already have emitted a prefix. Output functions return `Ok ()` on success;
+they do not print errors or retry failed output. Byte limits remain terminal.
+
+## Logging and reports
+
+`Log.format_line` accepts years 0000 through 9999 in UTC, rounds negative
+epoch milliseconds down to whole seconds and reports `Log.InvalidTimestamp`
+outside that range. Filtered messages and explicit discard return `Ok ()`
+without reading a clock or writing. Enabled logging returns clock, format or
+output failures to the caller. A `Log.handle_with` sink returns a Result to
+that emit call; the handler still returns the body's own value.
+
+`Report.report`, `Report.print` and `Report.print_all` return the overall health
+status on success. A failed summary or table write returns `Err (Report.Output
+cause)` immediately. Already written bytes remain visible.
+
 ## Calendar dates
 
 Construct dates and zones with `Std.Date` functions, not raw strings. The

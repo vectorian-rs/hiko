@@ -90,6 +90,25 @@ pub enum IoResult {
     Err(String),
 }
 
+fn timer_result(result: Result<(), hiko_builtin_meta::TimeError>) -> IoResult {
+    IoResult::Ok {
+        value: crate::outcome::encode(result.map(|()| SendableValue::Unit)),
+        io_bytes: 0,
+    }
+}
+
+fn timer_range_error() -> hiko_builtin_meta::TimeError {
+    hiko_builtin_meta::TimeError::Timer(hiko_builtin_meta::TimeIoKind::InvalidInput)
+}
+
+pub(crate) fn blocking_sleep(duration: Duration) -> Result<(), hiko_builtin_meta::TimeError> {
+    Instant::now()
+        .checked_add(duration)
+        .ok_or_else(timer_range_error)?;
+    std::thread::sleep(duration);
+    Ok(())
+}
+
 impl From<Result<(SendableValue, u64), String>> for IoResult {
     fn from(result: Result<(SendableValue, u64), String>) -> Self {
         match result {
@@ -184,10 +203,7 @@ impl IoBackend for MockIoBackend {
     fn register(&self, token: IoToken, request: IoRequest) -> Result<(), String> {
         // Mock: complete immediately with canned responses
         let result = match request {
-            IoRequest::Sleep(_) => IoResult::Ok {
-                value: SendableValue::Unit,
-                io_bytes: 0,
-            },
+            IoRequest::Sleep(_) => timer_result(Ok(())),
             IoRequest::HttpGet { url, .. } => {
                 let value = SendableValue::Tuple(vec![
                     SendableValue::Int(200),
@@ -569,6 +585,7 @@ struct TimerState {
 enum TimerKind {
     /// Complete a `Sleep` request.
     Sleep,
+    TimerRangeError,
     /// Fail the request if it is still queued.
     QueueDeadline,
 }
@@ -611,11 +628,10 @@ impl Timers {
 
     fn add(&self, token: IoToken, duration: Duration) -> Result<(), String> {
         let now = Instant::now();
-        // Durations too large to represent are clamped to roughly a century.
-        let deadline = now
-            .checked_add(duration)
-            .unwrap_or_else(|| now + Duration::from_secs(100 * 365 * 24 * 3600));
-        self.add_at(token, deadline, TimerKind::Sleep)
+        match now.checked_add(duration) {
+            Some(deadline) => self.add_at(token, deadline, TimerKind::Sleep),
+            None => self.add_at(token, now, TimerKind::TimerRangeError),
+        }
     }
 
     fn add_at(&self, token: IoToken, deadline: Instant, kind: TimerKind) -> Result<(), String> {
@@ -684,13 +700,10 @@ impl Timers {
                     state.deadlines.pop();
                     let token = IoToken(raw_token);
                     match state.pending.remove(&token) {
-                        Some(TimerKind::Sleep) => completed.push(
-                            token,
-                            IoResult::Ok {
-                                value: SendableValue::Unit,
-                                io_bytes: 0,
-                            },
-                        ),
+                        Some(TimerKind::Sleep) => completed.push(token, timer_result(Ok(()))),
+                        Some(TimerKind::TimerRangeError) => {
+                            completed.push(token, timer_result(Err(timer_range_error())))
+                        }
                         Some(TimerKind::QueueDeadline) => {
                             if let Some(job) = work.remove_queued(token) {
                                 completed.push(token, queued_timeout_error(&job.request));
@@ -885,13 +898,7 @@ fn execute_io_request(request: IoRequest) -> IoResult {
     match request {
         IoRequest::Exec(job) => exec_result(&job, None),
         IoRequest::Extension(job) => extension_result(&job),
-        IoRequest::Sleep(duration) => {
-            std::thread::sleep(duration);
-            IoResult::Ok {
-                value: SendableValue::Unit,
-                io_bytes: 0,
-            }
-        }
+        IoRequest::Sleep(duration) => timer_result(blocking_sleep(duration)),
         IoRequest::HttpGet {
             url,
             max_response,
@@ -1278,6 +1285,34 @@ mod tests {
     }
 
     #[test]
+    fn timer_range_refusal_is_an_accounted_outcome_not_a_clamped_sleep() {
+        let backend = ThreadPoolIoBackend::new(1);
+        backend
+            .register(IoToken(1), IoRequest::Sleep(Duration::MAX))
+            .unwrap();
+        backend.wait_for_completions(Duration::from_secs(5));
+        let results = backend.poll();
+        let [(IoToken(1), IoResult::Ok { value, io_bytes: 0 })] = results.as_slice() else {
+            panic!("expected one completion");
+        };
+        assert!(matches!(
+            value,
+            SendableValue::Data {
+                tag: hiko_builtin_meta::RESULT_ERR_TAG,
+                ..
+            }
+        ));
+        let shape = crate::shape_check::parse_return_type(
+            hiko_builtin_meta::builtin_type_signature("sleep")
+                .unwrap()
+                .ty,
+        )
+        .unwrap()
+        .shape;
+        crate::shape_check::check_shape(value, &shape).unwrap();
+    }
+
+    #[test]
     fn test_mock_sleep_completes_immediately() {
         let backend = MockIoBackend::new();
         backend
@@ -1289,7 +1324,10 @@ mod tests {
         assert!(matches!(
             results[0].1,
             IoResult::Ok {
-                value: SendableValue::Unit,
+                value: SendableValue::Data {
+                    tag: hiko_builtin_meta::RESULT_OK_TAG,
+                    ..
+                },
                 io_bytes: 0
             }
         ));

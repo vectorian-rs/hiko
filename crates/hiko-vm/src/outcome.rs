@@ -9,35 +9,7 @@
 
 use crate::sendable::SendableValue;
 use hiko_builtin_meta::{AbiScalar, NativeError, RESULT_ERR_TAG, RESULT_OK_TAG};
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-date",
-    feature = "builtin-env",
-    feature = "builtin-filesystem",
-    feature = "builtin-json",
-    feature = "builtin-json-reader",
-    feature = "builtin-math",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-string",
-))]
 mod direct;
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-date",
-    feature = "builtin-env",
-    feature = "builtin-filesystem",
-    feature = "builtin-json",
-    feature = "builtin-json-reader",
-    feature = "builtin-math",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-string",
-))]
 pub(crate) use direct::*;
 
 /// `Result.Ok value` or `Result.Err error`, for the VM to build later.
@@ -58,6 +30,10 @@ pub(crate) fn encode<E: NativeError>(outcome: Result<SendableValue, E>) -> Senda
 
 fn sendable_scalar(scalar: AbiScalar) -> SendableValue {
     match scalar {
+        AbiScalar::Enum(tag) => SendableValue::Data {
+            tag,
+            fields: vec![],
+        },
         AbiScalar::Int(n) => SendableValue::Int(n),
         AbiScalar::ReaderSyntax { offset, reason } => SendableValue::Tuple(vec![
             SendableValue::Int(offset),

@@ -47,6 +47,8 @@ mod report_order_tests;
 mod runtime_bridge;
 #[cfg(test)]
 mod stdlib_growth_tests;
+#[cfg(all(test, feature = "builtin-default"))]
+mod stream_tests;
 
 pub use host::{ExecJob, OutputSink, StderrOutputSink, StdoutOutputSink};
 pub use runtime_bridge::{RunResult, RuntimeRequest};
@@ -2665,8 +2667,10 @@ mod tests {
 
         vm.run().unwrap();
 
-        assert_eq!(global_str(&vm, "first"), "{\"path\":\"src/main.rs\"}");
-        assert_eq!(global_str(&vm, "second"), "");
+        use crate::builtins::test_helpers::{heap_string, success};
+        let read = |name| heap_string(success(*vm.get_global(name).unwrap(), &vm.heap), &vm.heap);
+        assert_eq!(read("first"), r#"{"path":"src/main.rs"}"#);
+        assert_eq!(read("second"), "");
     }
 
     // ── Capability / builder tests ───────────────────────────────────

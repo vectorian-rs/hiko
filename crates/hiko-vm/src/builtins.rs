@@ -1,70 +1,5 @@
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-env",
-    feature = "builtin-exec",
-    feature = "builtin-filesystem",
-    feature = "builtin-hash",
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-math",
-    feature = "builtin-path",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-stdio",
-    feature = "builtin-string",
-    feature = "builtin-system",
-    feature = "builtin-testing",
-    feature = "builtin-time",
-    feature = "builtin-date"
-))]
 use crate::heap::Heap;
-use crate::value::BuiltinFn;
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-env",
-    feature = "builtin-exec",
-    feature = "builtin-filesystem",
-    feature = "builtin-hash",
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-math",
-    feature = "builtin-path",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-stdio",
-    feature = "builtin-string",
-    feature = "builtin-system",
-    feature = "builtin-testing",
-    feature = "builtin-time",
-    feature = "builtin-date"
-))]
-use crate::value::HeapObject;
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-env",
-    feature = "builtin-exec",
-    feature = "builtin-filesystem",
-    feature = "builtin-hash",
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-math",
-    feature = "builtin-path",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-stdio",
-    feature = "builtin-string",
-    feature = "builtin-system",
-    feature = "builtin-testing",
-    feature = "builtin-time",
-    feature = "builtin-date"
-))]
-use crate::value::Value;
+use crate::value::{BuiltinFn, HeapObject, Value};
 
 #[cfg(any(feature = "builtin-json", feature = "builtin-json-reader"))]
 pub(crate) mod json_work;
@@ -84,24 +19,7 @@ mod http_args;
     feature = "builtin-string"
 ))]
 pub(crate) use support::alloc_list;
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-env",
-    feature = "builtin-filesystem",
-    feature = "builtin-hash",
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-math",
-    feature = "builtin-path",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-stdio",
-    feature = "builtin-string",
-    feature = "builtin-time",
-    feature = "builtin-date"
-))]
+
 pub(crate) fn heap_alloc(heap: &mut Heap, obj: HeapObject) -> Result<Value, String> {
     heap.alloc(obj).map(Value::Heap).map_err(|e| e.to_string())
 }
@@ -167,7 +85,7 @@ mod regex;
 #[cfg(feature = "builtin-regex")]
 pub(crate) use regex::RegexCache;
 #[cfg(feature = "builtin-stdio")]
-mod stdio;
+pub(crate) mod stdio;
 #[cfg(feature = "builtin-string")]
 mod string;
 #[cfg(feature = "builtin-system")]
@@ -175,7 +93,7 @@ mod system;
 #[cfg(feature = "builtin-testing")]
 mod testing;
 #[cfg(feature = "builtin-time")]
-mod time;
+pub(crate) mod time;
 
 pub(crate) fn builtin_entries() -> Vec<(&'static str, BuiltinFn)> {
     let mut entries = Vec::new();

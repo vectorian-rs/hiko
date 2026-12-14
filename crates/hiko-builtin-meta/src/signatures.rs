@@ -14,8 +14,11 @@ fn poly_a(ty: &'static str) -> Option<BuiltinTypeSignature> {
 pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
     let ty = match name {
         // I/O
-        "print" | "println" | "eprint" | "eprintln" => "string -> unit",
-        "read_line" | "read_stdin" => "unit -> string",
+        "print" | "println" | "eprint" | "eprintln" => {
+            "string -> (unit, Stdio.error) Result.result"
+        }
+        "read_line" => "unit -> (string Option.option, Stdio.error) Result.result",
+        "read_stdin" => "unit -> (string, Stdio.error) Result.result",
 
         // Conversions
         "int_to_string" => "int -> string",
@@ -153,8 +156,9 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
 
         // Environment, time, date
         "getenv" => "string -> (string Option.option, Env.error) Result.result",
-        "epoch" | "epoch_ms" | "monotonic_ms" => "unit -> int",
-        "sleep" => "int -> unit",
+        "epoch" | "monotonic_ms" => "unit -> int",
+        "epoch_ms" => "unit -> (int, Time.error) Result.result",
+        "sleep" => "int -> (unit, Time.error) Result.result",
         "date_utc_tz" => "unit -> string",
         "date_local_tz" | "date_utc_now" => "unit -> (string, Date.error) Result.result",
         "date_timezone_of" | "date_now_in" | "date_to_timezone" => {

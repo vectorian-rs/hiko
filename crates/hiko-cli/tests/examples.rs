@@ -534,6 +534,7 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
             "signatures",
             &[
                 "Int", "Float", "Char", "Word", "Path", "System", "Stdio", "Testing", "Result",
+                "Option",
             ],
             include_str!("../../../tests/run/test_thin_modules.hml"),
             "",
