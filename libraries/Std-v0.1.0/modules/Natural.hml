@@ -1,0 +1,42 @@
+import Std.Option
+import Std.Result
+import __Builtin.IntegerDomain
+
+(* Nonnegative integers through 9223372036854775807. Use of_int for literals
+   and other Int values; no operator converts between the domains. *)
+structure Natural = struct
+  datatype Error = OutOfRange of Int
+
+  val zero = BuiltinIntegerDomain.natural_of_int 0
+
+  val one = BuiltinIntegerDomain.natural_of_int 1
+
+  (* Reject negative values, preserving the original Int in OutOfRange. *)
+  fun of_int n = if n < 0 then Result.Err (OutOfRange n) else Result.Ok (BuiltinIntegerDomain.natural_of_int n)
+
+  fun to_int n = BuiltinIntegerDomain.natural_to_int n
+
+  (* Addition and multiplication stop on Int overflow. *)
+  fun add a b = BuiltinIntegerDomain.natural_of_int (to_int a + to_int b)
+
+  fun mul a b = BuiltinIntegerDomain.natural_of_int (to_int a * to_int b)
+
+  (* Subtract b from a. A negative difference has no Natural value. *)
+  fun sub a b =
+    let
+      val difference = to_int a - to_int b
+    in
+      if difference < 0 then Option.None else Option.Some (BuiltinIntegerDomain.natural_of_int difference)
+    end
+
+  (* Quotient and remainder take a Positive divisor last. *)
+  fun div n p = BuiltinIntegerDomain.natural_of_int (to_int n / to_int (BuiltinIntegerDomain.positive_to_natural p))
+
+  fun rem n p = BuiltinIntegerDomain.natural_of_int (to_int n mod to_int (BuiltinIntegerDomain.positive_to_natural p))
+
+  fun eq a b = to_int a = to_int b
+
+  fun lt a b = to_int a < to_int b
+
+  fun le a b = to_int a <= to_int b
+end

@@ -1,0 +1,16 @@
+import Std.Result
+import __Builtin.IntegerDomain
+
+(* Integers from 1 through 9223372036854775807. A Positive is a valid
+   divisor for Natural.div and Natural.rem. *)
+structure Positive = struct
+  datatype Error = OutOfRange of Int
+
+  val one = BuiltinIntegerDomain.positive_of_int 1
+
+  (* Reject zero and negatives, preserving the original Int in OutOfRange. *)
+  fun of_int n = if n <= 0 then Result.Err (OutOfRange n) else Result.Ok (BuiltinIntegerDomain.positive_of_int n)
+
+  (* Widen explicitly, without changing the value. *)
+  fun to_natural p = BuiltinIntegerDomain.positive_to_natural p
+end

@@ -242,6 +242,53 @@ mod thin_modules {
         assert!(!stderr.contains("secret"), "{stderr}");
     }
 
+    #[test]
+    fn natural_positive_require_no_grants_and_format_idempotently() {
+        let project = Project::new(
+            "integer-domains",
+            &["Natural", "Positive", "Option", "Result"],
+            "import Std.Natural\nimport Std.Positive\nval x:Natural=Positive.to_natural Positive.one\nval y=Natural.div x Positive.one\n",
+            "",
+        );
+        for args in [
+            &["fmt", "main.hml"][..],
+            &["fmt", "--check", "main.hml"],
+            &["check", "--strict", "main.hml"],
+            &["run", "main.hml"],
+        ] {
+            let output = project.hiko(args);
+            assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        }
+    }
+
+    #[test]
+    fn natural_positive_names_cannot_be_forged_or_widened_implicitly() {
+        for (src, diagnostic) in [
+            (
+                "import Std.Positive\nval x : Natural = Positive.one",
+                "type mismatch",
+            ),
+            (
+                "import Std.Positive (type Positive)",
+                "does not export type",
+            ),
+            (
+                "signature S = sig type Natural end structure M :> S = struct type Natural = Int end",
+                "reserved for a primitive",
+            ),
+            ("val x = natural_of_int 1", "import Std.Natural"),
+            ("val x = positive_of_int 1", "import Std.Positive"),
+        ] {
+            let project = Project::new("integer-domain-negative", &["Positive", "Result"], src, "");
+            let output = project.hiko(&["check", "main.hml"]);
+            assert!(
+                !output.status.success() && stderr(&output).contains(diagnostic),
+                "{src}: {}",
+                stderr(&output)
+            );
+        }
+    }
+
     #[cfg(feature = "builtin-convert")]
     #[test]
     fn runtime_aliases_are_private_and_cannot_be_replaced_by_user_bindings() {
