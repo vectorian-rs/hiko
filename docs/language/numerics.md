@@ -5,7 +5,7 @@ width-specific numeric module policy.
 
 ## Core Numeric Representations
 
-Hiko has three core numeric primitives:
+Hiko has three primitive representations for numeric operators:
 
 ```text
 Int   = i64
@@ -21,6 +21,22 @@ Float = f64
 
 These representations are part of the language/runtime contract. Conversion
 rules and future width-specific modules may rely on them.
+
+## Integer domains
+
+`Natural` and `Positive` are distinct primitive types with ranges 0 through
+2^63−1 and 1 through 2^63−1. Both use the signed Int representation, including
+in messages. They have no literal or literal pattern, operator (including
+`=`), implicit conversion or subtype relationship. Their names are available
+without imports. Import `Std.Natural` or `Std.Positive` to use these functions:
+
+- Each module defines `one`, its own `datatype Error = OutOfRange of Int` and
+  `of_int`, returning `Result.Ok` or `Result.Err (OutOfRange n)` with the original input.
+- `Positive.to_natural` widens explicitly. `Natural` also provides `zero` and `to_int`.
+- `Natural.add` and `mul` stop on Int overflow. `Natural.sub a b` returns
+  `Option.None` if a < b, otherwise `Option.Some` of a − b.
+- `Natural.div n p` and `rem n p` use a Positive divisor and return a Natural.
+  `Natural.eq`, `lt` and `le` compare two Naturals in argument order.
 
 ## Core Operators
 
@@ -68,7 +84,7 @@ docs, issues, or reviews.
 
 Hiko's width-specific numeric design is OCaml-style module APIs:
 
-- keep `Int`, `Word`, and `Float` as the only core numeric primitives
+- keep `Int`, `Word`, and `Float` as the only arithmetic operator types
 - expose fixed-width domains through stdlib modules such as `Int32`, `Word32`,
   and `Float32`
 - expose opaque `type T` values from those modules

@@ -44,6 +44,15 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 | `read_line`  | `Unit -> String` | Read a line from stdin              |
 | `read_stdin` | `Unit -> String` | Read all remaining stdin            |
 
+## Integer domains
+
+`__Builtin.IntegerDomain` is always available and needs no capability. Its
+private bridges `natural_of_int`, `positive_of_int`, `natural_to_int` and
+`positive_to_natural` stop on an invalid argument. Use the [Std conversions](../language/numerics.md#integer-domains)
+for recoverable errors. Core native results declared as either domain must be
+in-range integers, including for host overrides. Nested domain results and
+async domain producers are unsupported.
+
 ## Type Conversion
 
 | Builtin           | Type              | Description                                                             |

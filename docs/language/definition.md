@@ -38,7 +38,8 @@ Type aliases and datatype payloads can use only variables bound by their
 declaration head. Signature `val` specs and ordinary annotations infer free
 variables independently; annotations do not bypass the value restriction.
 Effect payloads are closed. Legacy ticked variables and postfix applications
-are rejected. In type positions alone, lowercase primitive spellings and
+are rejected. In type positions alone, lowercase primitive spellings
+(including `natural` and `positive`, see [integer domains](numerics.md#integer-domains)) and
 `list`, `pid`, `option`, and `result` are reserved so typos don't become
 unintended variables.
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Natural and Positive (#315)
+
+- **Breaking source change**: `Natural` and `Positive` are primitive types. Rename
+  colliding types and lowercase type variables `natural` and `positive`. Value names
+  are unaffected. Import the corresponding Std modules for checked conversions
+  and arithmetic. Existing APIs still take their original types.
+
 ### Typed HTTP Decode Results (#311)
 
 - **Breaking source change**: `Http.Client.request_json` and `request_msgpack`
