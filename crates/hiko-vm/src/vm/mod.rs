@@ -236,7 +236,7 @@ pub(super) struct ResolvedExecPolicy {
 /// (output, processes, exec) or suspend for async I/O.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BuiltinKind {
-    Plain,
+    Plain(Option<hiko_builtin_meta::IntegerDomain>),
     Print,
     Println,
     Eprint,
@@ -269,6 +269,9 @@ enum HttpFormat {
 
 impl BuiltinKind {
     fn of(name: &str) -> Self {
+        if let Some(domain) = hiko_builtin_meta::builtin_result_domain(name) {
+            return Self::Plain(Some(domain));
+        }
         #[cfg(feature = "builtin-json-reader")]
         if let Some(op) = json_reader::ReaderOp::of(name) {
             return Self::JsonReader(op);
@@ -292,7 +295,7 @@ impl BuiltinKind {
             "http_msgpack" => Self::Http(HttpFormat::Msgpack),
             "http_bytes" => Self::Http(HttpFormat::Bytes),
             "read_file" => Self::ReadFile,
-            _ => Self::Plain,
+            _ => Self::Plain(None),
         }
     }
 }

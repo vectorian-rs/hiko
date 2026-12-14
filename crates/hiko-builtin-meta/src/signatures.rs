@@ -17,6 +17,12 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "print" | "println" | "eprint" | "eprintln" => "string -> unit",
         "read_line" | "read_stdin" => "unit -> string",
 
+        // Representation bridges, independent of builtin-convert.
+        "natural_of_int" => "int -> natural",
+        "positive_of_int" => "int -> positive",
+        "natural_to_int" => "natural -> int",
+        "positive_to_natural" => "positive -> natural",
+
         // Conversions
         "int_to_string" => "int -> string",
         "float_to_string" => "float -> string",
@@ -222,6 +228,8 @@ mod tests {
             let signature = super::builtin_type_signature(meta.name)
                 .unwrap_or_else(|| panic!("missing signature for {}", meta.name));
             let ty = crate::NativeType::parse(signature.ty).unwrap();
+            ty.result_domain()
+                .unwrap_or_else(|e| panic!("{}: {e}", meta.name));
             if meta.name != "panic"
                 && let Err(err) = ty.check_result_variables(crate::NativeHost::Builtin)
             {

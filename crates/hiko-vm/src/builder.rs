@@ -260,6 +260,13 @@ impl VMBuilder {
                 extension.name
             ));
         }
+        for builtin in extension.builtins {
+            hiko_builtin_meta::NativeType::parse(builtin.signature.ty)
+                .and_then(|ty| ty.check_extension_domains())
+                .map_err(|e| {
+                    format!("invalid type for extension builtin '{}': {e}", builtin.name)
+                })?;
+        }
         let state = (extension.configure)(config)
             .map_err(|e| format!("extensions.{}: {e}", extension.name))?;
         self.extensions.push((extension, state));

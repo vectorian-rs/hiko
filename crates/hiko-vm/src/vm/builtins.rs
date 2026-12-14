@@ -30,9 +30,16 @@ impl VM {
         let name: Arc<str> = name.into();
         self.register_builtin(name.clone(), async_builtin_placeholder);
         let table = Arc::make_mut(&mut self.builtins);
+        let id = table.by_name[&name] as usize;
+        // This registration API is infallible. Reject on use, before prepare
+        // can submit a job whose completion bypasses synchronous validation.
+        if matches!(table.kinds[id], BuiltinKind::Plain(Some(_))) {
+            table.entries[id].func =
+                |_, _| Err("async integer domain results are unsupported".into());
+            return;
+        }
         let idx = table.async_fns.len() as u16;
         table.async_fns.push(prepare);
-        let id = table.by_name[&name] as usize;
         table.kinds[id] = BuiltinKind::Async(idx);
     }
 
@@ -91,10 +98,18 @@ impl VM {
             });
         }
         let kind = self.builtins.kinds[builtin_id as usize];
-        if kind == BuiltinKind::Plain {
+        if let BuiltinKind::Plain(result_domain) = kind {
             let func = self.builtins.entries[builtin_id as usize].func;
             let args = &self.stack[callee_pos + 1..callee_pos + 2];
             let result = func(args, &mut self.heap).map_err(|msg| RuntimeError { message: msg })?;
+            if let Some(domain) = result_domain
+                && !matches!(result, Value::Int(n) if domain.contains(n))
+            {
+                let name = &self.builtins.entries[builtin_id as usize].name;
+                return Err(RuntimeError {
+                    message: format!("{name} returned an invalid {domain:?}"),
+                });
+            }
             self.stack.truncate(callee_pos);
             return self.push(result);
         }

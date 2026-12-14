@@ -137,7 +137,7 @@ pub use internal::{
     internal_builtin_module, is_internal_builtin_package, runtime_source_type_name,
     runtime_type_arities, runtime_type_owner,
 };
-pub use native_type::{NativeHost, NativeType};
+pub use native_type::{IntegerDomain, NativeHost, NativeType};
 pub use signatures::{
     BuiltinTypeSignature, PROCESS_AWAIT_RESULT_CONSTRUCTORS, PROCESS_AWAIT_RESULT_ERR_TAG,
     PROCESS_AWAIT_RESULT_OK_TAG, PROCESS_JOIN_ERROR_ALREADY_JOINED_TAG,
@@ -146,7 +146,31 @@ pub use signatures::{
     PROCESS_JOIN_ERROR_RUNTIME_ERROR_TAG, builtin_type_signature, builtin_type_signatures,
 };
 
+const INTEGER_DOMAINS: &[BuiltinMeta] = &[
+    BuiltinMeta::runtime_alias(
+        "natural_of_int",
+        "__Builtin.IntegerDomain",
+        "Std.Natural.of_int",
+    ),
+    BuiltinMeta::runtime_alias(
+        "natural_to_int",
+        "__Builtin.IntegerDomain",
+        "Std.Natural.to_int",
+    ),
+    BuiltinMeta::runtime_alias(
+        "positive_of_int",
+        "__Builtin.IntegerDomain",
+        "Std.Positive.of_int",
+    ),
+    BuiltinMeta::runtime_alias(
+        "positive_to_natural",
+        "__Builtin.IntegerDomain",
+        "Std.Positive.to_natural",
+    ),
+];
+
 const BUILTIN_FAMILIES: &[&[BuiltinMeta]] = &[
+    INTEGER_DOMAINS,
     #[cfg(feature = "builtin-stdio")]
     stdio::BUILTINS,
     #[cfg(feature = "builtin-convert")]
@@ -192,6 +216,7 @@ const BUILTIN_FAMILIES: &[&[BuiltinMeta]] = &[
 /// Every builtin family with the Cargo feature that compiles it in, whether
 /// or not this build enables that feature.
 const ALL_FAMILIES: &[(&str, &[BuiltinMeta])] = &[
+    ("always", INTEGER_DOMAINS),
     ("builtin-stdio", stdio::BUILTINS),
     ("builtin-convert", convert::BUILTINS),
     ("builtin-string", string::BUILTINS),
@@ -213,6 +238,28 @@ const ALL_FAMILIES: &[(&str, &[BuiltinMeta])] = &[
     ("builtin-system", system::BUILTINS),
     ("builtin-testing", testing::BUILTINS),
 ];
+
+/// Compile the result guards once for the full registry, including optional
+/// names a host can override even when their family is disabled.
+pub fn builtin_result_domain(name: &str) -> Option<IntegerDomain> {
+    use std::collections::HashMap;
+    use std::sync::LazyLock;
+    static DOMAINS: LazyLock<HashMap<&str, IntegerDomain>> = LazyLock::new(|| {
+        ALL_FAMILIES
+            .iter()
+            .flat_map(|(_, family)| *family)
+            .filter_map(|meta| {
+                let signature =
+                    builtin_type_signature(meta.name).expect("missing builtin signature");
+                let domain = NativeType::parse(signature.ty)
+                    .and_then(|ty| ty.result_domain())
+                    .unwrap_or_else(|e| panic!("invalid core signature for {}: {e}", meta.name));
+                Some((meta.name, domain?))
+            })
+            .collect()
+    });
+    DOMAINS.get(name).copied()
+}
 
 pub fn builtins() -> impl Iterator<Item = &'static BuiltinMeta> {
     BUILTIN_FAMILIES.iter().flat_map(|family| family.iter())

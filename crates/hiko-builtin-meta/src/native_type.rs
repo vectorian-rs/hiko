@@ -11,6 +11,30 @@ pub enum NativeType<'a> {
     App(&'static str, Box<Self>),
 }
 
+/// A scalar refinement of the native signed integer representation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntegerDomain {
+    Natural,
+    Positive,
+}
+
+impl IntegerDomain {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "natural" => Some(Self::Natural),
+            "positive" => Some(Self::Positive),
+            _ => None,
+        }
+    }
+
+    pub fn contains(self, value: i64) -> bool {
+        match self {
+            Self::Natural => value >= 0,
+            Self::Positive => value > 0,
+        }
+    }
+}
+
 impl<'a> NativeType<'a> {
     pub fn parse(input: &'a str) -> Result<Self, String> {
         let mut parser = Parser { input, pos: 0 };
@@ -20,6 +44,35 @@ impl<'a> NativeType<'a> {
             return Err(format!("unexpected trailing input at byte {}", parser.pos));
         }
         Ok(ty)
+    }
+
+    fn mentions_domain(&self) -> bool {
+        match self {
+            Self::Named(name) => IntegerDomain::from_name(name).is_some(),
+            Self::Var(_) => false,
+            Self::App(_, inner) => inner.mentions_domain(),
+            Self::Tuple(fields) => fields.iter().any(Self::mentions_domain),
+            Self::Arrow(input, output) => input.mentions_domain() || output.mentions_domain(),
+        }
+    }
+
+    /// One VM builtin invocation consumes exactly one argument.
+    pub fn result_domain(&self) -> Result<Option<IntegerDomain>, String> {
+        let Self::Arrow(_, result) = self else {
+            return Err("expected a native function".into());
+        };
+        match result.as_ref() {
+            Self::Named(name) => Ok(IntegerDomain::from_name(name)),
+            ty if ty.mentions_domain() => Err("unsupported nested integer domain result".into()),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn check_extension_domains(&self) -> Result<(), String> {
+        if self.mentions_domain() {
+            return Err("Natural and Positive are reserved for core native signatures".into());
+        }
+        Ok(())
     }
 
     /// Index the values a native can obtain, then check each result position.
@@ -211,6 +264,25 @@ fn postfix_constructors() -> impl Iterator<Item = (&'static str, &'static str)> 
 #[cfg(test)]
 mod tests {
     use super::{NativeHost, NativeType};
+
+    #[test]
+    fn natural_positive_result_guards_reject_unchecked_shapes() {
+        for ty in [
+            "unit -> natural list",
+            "int -> positive * int",
+            "unit -> int -> positive",
+            "unit -> natural pid",
+        ] {
+            assert!(
+                NativeType::parse(ty).unwrap().result_domain().is_err(),
+                "{ty}"
+            );
+        }
+        assert_eq!(
+            NativeType::parse("natural -> int").unwrap().result_domain(),
+            Ok(None)
+        );
+    }
 
     #[test]
     fn arguments_only_supply_values_in_their_output_positions() {

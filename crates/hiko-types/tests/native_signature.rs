@@ -2,6 +2,24 @@ use hiko_builtin_meta::BuiltinTypeSignature;
 use hiko_types::infer::InferCtx;
 
 #[test]
+fn natural_positive_extension_types_are_rejected_before_binding() {
+    let mut ctx = InferCtx::new();
+    for ty in [
+        "unit -> natural",
+        "positive -> int",
+        "int -> natural list",
+        "(unit -> positive) -> unit",
+        "int * natural pid -> unit",
+    ] {
+        let error = ctx
+            .bind_extension_builtin("ext_domain", BuiltinTypeSignature { vars: &[], ty })
+            .unwrap_err();
+        assert!(error.contains("reserved for core"), "{ty}: {error}");
+        assert!(ctx.lookup_type("ext_domain").is_none());
+    }
+}
+
+#[test]
 fn extension_builtin_cannot_bind_an_unsupplied_result_variable() {
     let mut ctx = InferCtx::new();
     let name = "ext_decode";
