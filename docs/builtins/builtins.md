@@ -143,9 +143,10 @@ A builtin that returns `Result.Result` has two channels (#280):
   denial, a refusal of unknown origin, the read limit, the I/O budget, and
   any read error that is not classified.
 
-With several allowed folders, the folders are tried in order and only a
+With several allowed folders, `read_file` tries them in order and only a
 missing file moves on to the next one. A refusal stops the script even when
-a later folder has the file.
+a later folder has the file. The other file builtins still try the next
+folder after a refusal until #280 moves them to typed outcomes.
 
 The bytes read are charged before the outcome is used, so an exhausted
 budget stops the script even when the text turns out to be invalid. Both
