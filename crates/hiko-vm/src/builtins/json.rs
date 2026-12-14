@@ -1,4 +1,4 @@
-use super::json_value::{TAG_JARRAY, TAG_JOBJECT, TAG_JSTR, WriteError, check_value_vec_capacity};
+use super::json_value::{TAG_JARRAY, TAG_JOBJECT, TAG_JSTR, WriteError, reserve_value};
 use super::json_work::{JSON_PARSE_HOST_WORK, JSON_PARSE_PER_KIB_HOST_WORK};
 use super::*;
 use crate::outcome;
@@ -178,11 +178,7 @@ pub(super) fn json_keys(args: &[Value], heap: &mut Heap) -> Result<Value, String
     let mut keys = Vec::new();
     while let Some(entry) = next(heap, "json_keys", &mut pairs)? {
         let (key, _) = pair(heap, entry)?;
-        if keys.len() == keys.capacity() {
-            let capacity = keys.len().saturating_mul(2).max(4);
-            check_value_vec_capacity(heap, "json_keys", capacity)?;
-            keys.reserve_exact(capacity - keys.len());
-        }
+        reserve_value(heap, "json_keys", &mut keys)?;
         keys.push(key);
     }
     let list = alloc_list(heap, keys)?;

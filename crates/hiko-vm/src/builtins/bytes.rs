@@ -50,9 +50,9 @@ pub(super) fn bytes_to_string(args: &[Value], heap: &mut Heap) -> Result<Value, 
     match &args[0] {
         Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
             HeapObject::Bytes(b) => {
-                let result = match std::str::from_utf8(b) {
+                let result = match strict_utf8(b) {
                     Ok(text) => Ok(heap_alloc(heap, HeapObject::String(text.into()))?),
-                    Err(e) => Err(BytesError::InvalidUtf8(e.valid_up_to() as i64)),
+                    Err(offset) => Err(BytesError::InvalidUtf8(offset)),
                 };
                 alloc(heap, result)
             }

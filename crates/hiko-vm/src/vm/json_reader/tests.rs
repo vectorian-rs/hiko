@@ -443,6 +443,38 @@ fn tiny_outputs_admit_actual_size_not_unread_input() {
 }
 
 #[test]
+fn outcome_growth_reader_copies() {
+    let mut last = None;
+    for n in [4096, 8192, 16384] {
+        let mut vm = machine("val unused = 0");
+        let text = format!("\"{}\"", "x".repeat(n));
+        // Input bytes are charged at open, not again on every cursor operation.
+        let before = (vm.heap.host_work_used(), vm.heap.successful_allocations());
+        let r = open(&mut vm, &text);
+        let opened = (vm.heap.host_work_used(), vm.heap.live_bytes());
+        let value = invoke(&mut vm, ReaderOp::ReadJsonText, r).unwrap();
+        let copy = success(value, &vm.heap);
+        assert_eq!(
+            crate::builtins::test_helpers::heap_string(copy, &vm.heap),
+            text
+        );
+        let work = vm.heap.host_work_used() - before.0;
+        let objects = vm.heap.successful_allocations() - before.1;
+        let copy_work = vm.heap.host_work_used() - opened.0;
+        let copy_bytes = vm.heap.live_bytes() - opened.1;
+        assert!(copy_bytes >= text.len());
+        eprintln!(
+            "reader_open_copy n={n} host_work={work} gc_objects={objects} copy_work={copy_work} copy_heap_bytes={copy_bytes}"
+        );
+        if let Some((w, a)) = last {
+            assert!(work > w && work <= 2 * w && objects == a);
+        }
+        last = Some((work, objects));
+        invoke(&mut vm, ReaderOp::Close, r).unwrap();
+    }
+}
+
+#[test]
 fn json_text_copy_does_not_retain_original_owner_and_can_open_independently() {
     let mut vm = machine("val unused = 0");
     vm.heap.set_max_bytes(2_000_000);

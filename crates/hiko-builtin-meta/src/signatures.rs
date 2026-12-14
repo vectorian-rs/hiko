@@ -87,15 +87,21 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "path_join" => "string * string -> string",
 
         // HTTP
-        "http_get" => "string -> int * (string * string) list * string",
+        "http_header_bytes" => "string * (string * bytes) list -> bytes list",
+        "http_header_text" => {
+            "string * (string * bytes) list -> (string list, Client.error) Result.result"
+        }
+        "http_get" => {
+            "string -> (int * (string * bytes) list * string, Client.error) Result.result"
+        }
         "http" => {
-            "string * string * (string * string) list * string -> int * (string * string) list * string"
+            "string * string * (string * string) list * string -> (int * (string * bytes) list * string, Client.error) Result.result"
         }
         "http_bytes" => {
-            "string * string * (string * string) list * string -> int * (string * string) list * bytes"
+            "string * string * (string * string) list * string -> (int * (string * bytes) list * bytes, Client.error) Result.result"
         }
         "http_json" | "http_msgpack" => {
-            "string * string * (string * string) list * string -> int * (string * string) list * BuiltinJson.json"
+            "string * string * (string * string) list * string -> (int * (string * bytes) list * BuiltinJson.json, Client.error) Result.result"
         }
 
         // Bytes, hash, random

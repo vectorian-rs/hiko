@@ -1149,16 +1149,16 @@ fn test_http_timeout_does_not_block_other_processes() {
 #[test]
 fn test_concurrent_async_http() {
     // Multiple spawned processes doing http_get via MockIoBackend
-    let program = compile(
+    let program = compile_reading(
         "import __Builtin.Fiber\n\
              import __Builtin.Http\n\
              import __Builtin.Stdio\n\
              val a = BuiltinFiber.spawn (fn () => BuiltinHttp.get \"http://a.test\")\n\
              val b = BuiltinFiber.spawn (fn () => BuiltinHttp.get \"http://b.test\")\n\
              val c = BuiltinFiber.spawn (fn () => BuiltinHttp.get \"http://c.test\")\n\
-             val (_, _, body_a) = BuiltinFiber.await a\n\
-             val (_, _, body_b) = BuiltinFiber.await b\n\
-             val (_, _, body_c) = BuiltinFiber.await c\n\
+             val body_a = case BuiltinFiber.await a of Result.Ok (_, _, s) => s | Result.Err _ => \"error\"\n\
+             val body_b = case BuiltinFiber.await b of Result.Ok (_, _, s) => s | Result.Err _ => \"error\"\n\
+             val body_c = case BuiltinFiber.await c of Result.Ok (_, _, s) => s | Result.Err _ => \"error\"\n\
              val _ = BuiltinStdio.println body_a\n\
              val _ = BuiltinStdio.println body_b\n\
              val _ = BuiltinStdio.println body_c",

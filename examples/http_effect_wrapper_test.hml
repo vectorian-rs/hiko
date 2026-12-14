@@ -13,6 +13,8 @@
  *)
 import Http.Client
 import Std.Int
+import Std.Result
+import Std.System
 import Std.Stdio
 import Std.String
 import Std.Time
@@ -25,7 +27,7 @@ effect HttpGet of String
 (* ── Business logic ────────────────────────────────────────── *)
 fun fetch url =
   let
-    val (status, _, body) = perform HttpGet url
+    val (status, _, body) = Result.unwrap_or_else (fn _ => System.panic "HTTP request failed") (perform HttpGet url)
   in
     (url, status, String.length body)
   end
@@ -57,7 +59,7 @@ fun with_mock_http f =
     f ()
   with
     return x => x
-  | HttpGet url k => resume k (200, [], "fake body from " ^ url)
+  | HttpGet url k => resume k (Result.Ok (200, [], "fake body from " ^ url))
 
 val _ = Stdio.println "1. Mock handler (no network)"
 

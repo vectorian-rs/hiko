@@ -10,6 +10,7 @@ pub(crate) mod json_decode;
 #[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
 mod json_value;
 
+#[cfg(feature = "builtin-http")]
 mod http_args;
 
 #[cfg(any(
@@ -24,23 +25,26 @@ pub(crate) fn heap_alloc(heap: &mut Heap, obj: HeapObject) -> Result<Value, Stri
     heap.alloc(obj).map(Value::Heap).map_err(|e| e.to_string())
 }
 #[cfg(any(
-    feature = "builtin-date",
-    feature = "builtin-regex",
+    feature = "builtin-http",
+    feature = "builtin-json",
     feature = "builtin-string"
 ))]
+pub(crate) use support::collect_list;
+#[cfg(any(feature = "builtin-regex", feature = "builtin-string"))]
 pub(crate) use support::string_pair;
 #[cfg(any(
     feature = "builtin-bytes",
     feature = "builtin-hash",
+    feature = "builtin-http",
     feature = "builtin-json",
     feature = "builtin-random",
     feature = "builtin-regex",
     feature = "builtin-string"
 ))]
 pub(crate) use support::{charge, host_work};
-pub(crate) use support::{collect_list, extract_pid_list_arg, extract_string_arg};
+pub(crate) use support::{extract_pid_list_arg, extract_string_arg};
 
-#[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
+#[cfg(feature = "builtin-json")]
 pub(crate) use json_value::json_to_hiko;
 #[cfg(feature = "builtin-http")]
 pub(crate) use json_value::json_value_to_sendable;
@@ -48,9 +52,13 @@ pub(crate) use json_value::json_value_to_sendable;
 #[cfg(feature = "builtin-json")]
 pub(crate) use json_value::hiko_to_json_string;
 
-pub(crate) use http_args::extract_http_args;
 #[cfg(feature = "builtin-http")]
-pub(crate) use http_args::{HttpArgRefs, extract_http_arg_refs};
+pub(crate) use http::prepare;
+
+#[cfg(any(feature = "builtin-http", feature = "builtin-bytes"))]
+pub(crate) fn strict_utf8(bytes: &[u8]) -> Result<&str, i64> {
+    std::str::from_utf8(bytes).map_err(|e| e.valid_up_to() as i64)
+}
 
 #[cfg(feature = "builtin-bytes")]
 mod bytes;
@@ -255,7 +263,7 @@ pub(super) mod test_helpers {
     }
 
     pub fn collect_string_list(value: Value, heap: &Heap) -> Vec<String> {
-        let elems = collect_list(heap, value).unwrap();
+        let elems = support::collect_list(heap, value).unwrap();
         elems.iter().map(|v| heap_string(*v, heap)).collect()
     }
 }
@@ -354,6 +362,63 @@ mod host_work_tests {
         let mut fields = vec![first];
         fields.extend(rest.iter().map(|s| string_arg(heap, s)));
         heap_alloc(heap, HeapObject::Tuple(fields.into())).unwrap()
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
+    fn outcome_growth_parsed_queries_and_header_scans() {
+        for name in [
+            "http_header_bytes",
+            "http_header_text",
+            "json_length",
+            "json_get",
+        ] {
+            let mut last = None;
+            for n in [64, 128, 256] {
+                let mut h = Heap::new();
+                let arg = match name {
+                    "json_length" => parsed_array(&mut h, 2 * n),
+                    "json_get" => {
+                        let a = parsed_array(&mut h, 2 * n);
+                        let index = heap_alloc(
+                            &mut h,
+                            HeapObject::Data {
+                                tag: 1,
+                                fields: smallvec::smallvec![Value::Int(n as i64 - 1)],
+                            },
+                        )
+                        .unwrap();
+                        let path = alloc_list(&mut h, vec![index]).unwrap();
+                        tuple2(&mut h, a, path)
+                    }
+                    _ => {
+                        let key = string_arg(&mut h, "X-Name");
+                        let value = bytes(&mut h, 16);
+                        let pair = tuple2(&mut h, key, value);
+                        let headers = alloc_list(&mut h, vec![pair; n]).unwrap();
+                        tuple2(&mut h, key, headers)
+                    }
+                };
+                let before = (h.host_work_used(), h.successful_allocations());
+                let result = call(name, &mut h, arg);
+                if name != "http_header_bytes" {
+                    success(result, &h);
+                }
+                let work = h.host_work_used() - before.0;
+                let objects = h.successful_allocations() - before.1;
+                eprintln!("{name} n={n} host_work={work} gc_objects={objects}");
+                if let Some((w, a)) = last {
+                    assert!(work > w && work <= 2 * w && objects <= 2 * a);
+                }
+                last = Some((work, objects));
+                h.set_max_host_work(h.host_work_used() + work - 1);
+                let (_, builtin) = builtin_entries()
+                    .into_iter()
+                    .find(|(k, _)| *k == name)
+                    .unwrap();
+                assert!(builtin(&[arg], &mut h).unwrap_err().contains("host work"));
+            }
+        }
     }
 
     #[test]

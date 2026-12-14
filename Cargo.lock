@@ -1456,6 +1456,7 @@ version = "0.8.0"
 dependencies = [
  "blake3",
  "ureq",
+ "ureq-proto",
 ]
 
 [[package]]

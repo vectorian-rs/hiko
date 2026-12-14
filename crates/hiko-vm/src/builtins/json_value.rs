@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(feature = "builtin-http")]
 use crate::sendable::SendableValue;
+#[cfg(feature = "builtin-json")]
 use smallvec::smallvec;
 use std::mem::size_of;
 
@@ -17,11 +18,22 @@ fn check_host_bytes(heap: &Heap, context: &str, bytes: usize) -> Result<(), Stri
         .map_err(|e| format!("{context}: {e}"))
 }
 
-pub(super) fn check_value_vec_capacity(
+pub(super) fn reserve_value(
     heap: &Heap,
     context: &str,
-    len: usize,
+    values: &mut Vec<Value>,
 ) -> Result<(), String> {
+    if values.len() == values.capacity() {
+        let capacity = values.len().saturating_mul(2).max(4);
+        check_value_vec_capacity(heap, context, capacity)?;
+        values
+            .try_reserve_exact(capacity - values.len())
+            .map_err(|_| format!("{context}: value vector allocation failed"))?;
+    }
+    Ok(())
+}
+
+fn check_value_vec_capacity(heap: &Heap, context: &str, len: usize) -> Result<(), String> {
     let bytes = len
         .checked_mul(size_of::<Value>())
         .ok_or_else(|| format!("{context}: value vector size overflow"))?;
@@ -115,6 +127,7 @@ pub(crate) fn json_value_to_sendable(val: &serde_json::Value) -> Result<Sendable
     })
 }
 
+#[cfg(feature = "builtin-json")]
 pub(crate) fn json_to_hiko(val: &serde_json::Value, heap: &mut Heap) -> Result<Value, String> {
     match val {
         serde_json::Value::Null => heap_alloc(

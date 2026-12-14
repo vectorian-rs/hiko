@@ -232,6 +232,27 @@ impl VM {
             return self.suspend_for_runtime_request(RuntimeRequest::WaitAny(pids), callee_pos);
         }
 
+        #[cfg(feature = "builtin-http")]
+        if self.async_io
+            && let Some(format) = http_format(kind)
+        {
+            let args = &self.stack[callee_pos + 1..callee_pos + 1 + arity];
+            let name = self.builtins.entries[builtin_id as usize].name.as_ref();
+            match crate::builtins::prepare(args, &mut self.heap, name, format)
+                .map_err(|message| RuntimeError { message })?
+            {
+                Ok(request) => {
+                    return self
+                        .suspend_for_runtime_request(RuntimeRequest::Io(request), callee_pos);
+                }
+                Err(error) => {
+                    let value = crate::outcome::alloc(&mut self.heap, Err(error))
+                        .map_err(|message| RuntimeError { message })?;
+                    self.stack.truncate(callee_pos);
+                    return self.push(value);
+                }
+            }
+        }
         if self.async_io {
             let io_request = if kind == BuiltinKind::Sleep {
                 match self.stack[callee_pos + 1] {
@@ -241,48 +262,6 @@ impl VM {
                     // Invalid arguments go through the same direct classifier.
                     _ => None,
                 }
-            } else if kind == BuiltinKind::HttpGet {
-                let url = crate::builtins::extract_string_arg(
-                    &self.stack[callee_pos + 1..callee_pos + 1 + arity],
-                    &self.heap,
-                    "http_get",
-                )
-                .map_err(|msg| RuntimeError { message: msg })?;
-                self.heap
-                    .check_http_host_for("http_get", &url)
-                    .map_err(|e| RuntimeError {
-                        message: format!("http_get: {e}"),
-                    })?;
-                Some(crate::io_backend::IoRequest::HttpGet {
-                    url: url.to_string(),
-                    max_response: self.heap.http_response_limit(),
-                    timeouts: self.heap.io_limits().http_timeouts(),
-                })
-            } else if let Some(format) = http_format(kind) {
-                let args = &self.stack[callee_pos + 1..callee_pos + 1 + arity];
-                let (method, url, headers, body) =
-                    crate::builtins::extract_http_args(args, &self.heap, "http")
-                        .map_err(|msg| RuntimeError { message: msg })?;
-                let builtin_name = self.builtins.entries[builtin_id as usize].name.as_ref();
-                self.heap
-                    .check_http_host_for(builtin_name, &url)
-                    .map_err(|e| RuntimeError {
-                        message: format!("{builtin_name}: {e}"),
-                    })?;
-                self.heap
-                    .charge_io_bytes(body.len() as u64)
-                    .map_err(|e| RuntimeError {
-                        message: format!("{builtin_name}: {e}"),
-                    })?;
-                Some(crate::io_backend::IoRequest::Http {
-                    method,
-                    url,
-                    headers,
-                    body,
-                    format,
-                    max_response: self.heap.http_response_limit(),
-                    timeouts: self.heap.io_limits().http_timeouts(),
-                })
             } else if kind == BuiltinKind::ReadFile {
                 let path = crate::builtins::extract_string_arg(
                     &self.stack[callee_pos + 1..callee_pos + 1 + arity],
@@ -450,10 +429,13 @@ fn async_builtin_placeholder(_: &[Value], _: &mut crate::heap::Heap) -> Result<V
 }
 
 /// The response format of an HTTP builtin kind.
+#[cfg(feature = "builtin-http")]
 fn http_format(kind: BuiltinKind) -> Option<crate::io_backend::HttpResponseFormat> {
     use crate::io_backend::HttpResponseFormat;
     match kind {
-        BuiltinKind::Http(HttpFormat::Text) => Some(HttpResponseFormat::Text),
+        BuiltinKind::HttpGet | BuiltinKind::Http(HttpFormat::Text) => {
+            Some(HttpResponseFormat::Text)
+        }
         BuiltinKind::Http(HttpFormat::Json) => Some(HttpResponseFormat::Json),
         BuiltinKind::Http(HttpFormat::Msgpack) => Some(HttpResponseFormat::Msgpack),
         BuiltinKind::Http(HttpFormat::Bytes) => Some(HttpResponseFormat::Bytes),

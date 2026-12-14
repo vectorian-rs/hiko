@@ -182,6 +182,8 @@ const HTTP_SOURCE: &str = r#"structure BuiltinHttp = struct
   fun request_json value = http_json value
   fun request_msgpack value = http_msgpack value
   fun request_bytes value = http_bytes value
+  fun header_bytes value = http_header_bytes value
+  fun header_text value = http_header_text value
 end
 "#;
 

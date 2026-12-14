@@ -90,6 +90,8 @@ Features are unchanged; availability never implies runtime permission.
 | http | builtin-http | capabilities.http.client.request | Http.Client.request | capabilities.http.client.request | primitive: host protocol/codec boundary |
 | http_bytes | builtin-http | capabilities.http.client.request_bytes | Http.Client.request_bytes | capabilities.http.client.request_bytes | primitive: host protocol/codec boundary |
 | http_get | builtin-http | capabilities.http.client.get | Http.Client.get | capabilities.http.client.get | primitive: host protocol/codec boundary |
+| http_header_bytes | builtin-http | - | Http.Client.header_bytes | - | primitive: metered protocol header lookup |
+| http_header_text | builtin-http | - | Http.Client.header_text | - | primitive: metered strict header decoding |
 | http_json | builtin-http | capabilities.http.client.request_json | Http.Client.request_json | capabilities.http.client.request_json | primitive: host protocol/codec boundary |
 | http_msgpack | builtin-http | capabilities.http.client.request_msgpack | Http.Client.request_msgpack | capabilities.http.client.request_msgpack | primitive: host protocol/codec boundary |
 | int_to_char | builtin-convert | capabilities.char.of_int | Std.Char.of_int | capabilities.char.of_int | primitive: existing scalar/codec operation |

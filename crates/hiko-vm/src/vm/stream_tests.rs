@@ -94,7 +94,7 @@ fn stream_report_preserves_prefix_and_stops() {
         "Report.print_all",
         "Report.report (fn _ => true)",
     ] {
-        for fail_at in [0, 2] {
+        for fail_at in [0, 1, 2] {
             run(
                 &format!(
                     r#"import Sre.Health
@@ -113,6 +113,8 @@ fn stream_report_preserves_prefix_and_stops() {
                     assert_eq!(writes[fail_at].len(), 2);
                     if fail_at > 0 {
                         assert!(writes[0].starts_with("status=CRIT source=source"));
+                    }
+                    if fail_at > 1 {
                         assert!(writes[1].starts_with("| STATUS"));
                     }
                 },

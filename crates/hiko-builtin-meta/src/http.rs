@@ -1,6 +1,16 @@
 use crate::BuiltinMeta;
 
 pub const BUILTINS: &[BuiltinMeta] = &[
+    BuiltinMeta::runtime_alias(
+        "http_header_bytes",
+        "__Builtin.Http",
+        "Http.Client.header_bytes",
+    ),
+    BuiltinMeta::runtime_alias(
+        "http_header_text",
+        "__Builtin.Http",
+        "Http.Client.header_text",
+    ),
     BuiltinMeta::module_only_opt_in(
         "http_get",
         "capabilities.http.client.get",

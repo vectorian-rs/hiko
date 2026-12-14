@@ -20,6 +20,11 @@ use hiko_builtin_meta::FilesystemError;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct IoToken(pub u64);
 
+#[cfg(feature = "builtin-http")]
+type HttpUri = hiko_common::Uri;
+#[cfg(not(feature = "builtin-http"))]
+type HttpUri = String;
+
 /// How to decode the HTTP response body.
 #[derive(Debug, Clone)]
 pub enum HttpResponseFormat {
@@ -50,14 +55,14 @@ pub enum IoRequest {
     Exec(crate::vm::ExecJob),
     /// HTTP GET request. Returns (status, headers, body).
     HttpGet {
-        url: String,
+        url: HttpUri,
         max_response: ReadLimit,
         timeouts: HttpTimeouts,
     },
     /// Full HTTP request. Returns (status, headers, body).
     Http {
         method: String,
-        url: String,
+        url: HttpUri,
         headers: Vec<(String, String)>,
         body: String,
         format: HttpResponseFormat,
@@ -204,24 +209,16 @@ impl IoBackend for MockIoBackend {
         // Mock: complete immediately with canned responses
         let result = match request {
             IoRequest::Sleep(_) => timer_result(Ok(())),
-            IoRequest::HttpGet { url, .. } => {
-                let value = SendableValue::Tuple(vec![
-                    SendableValue::Int(200),
-                    SendableValue::List(vec![]),
-                    SendableValue::String(format!("mock response from {url}").into()),
-                ]);
-                let io_bytes = value.estimated_bytes() as u64;
-                IoResult::Ok { value, io_bytes }
-            }
-            IoRequest::Http { url, method, .. } => {
-                let value = SendableValue::Tuple(vec![
-                    SendableValue::Int(200),
-                    SendableValue::List(vec![]),
-                    SendableValue::String(format!("mock {method} {url}").into()),
-                ]);
-                let io_bytes = value.estimated_bytes() as u64;
-                IoResult::Ok { value, io_bytes }
-            }
+            IoRequest::HttpGet { url, .. } => mock_http(
+                format!("mock response from {url}"),
+                HttpResponseFormat::Text,
+            ),
+            IoRequest::Http {
+                url,
+                method,
+                format,
+                ..
+            } => mock_http(format!("mock {method} {url}"), format),
             IoRequest::ReadFile { path, .. } => mock_read_text(&path),
             #[cfg(feature = "builtin-filesystem")]
             IoRequest::CapReadFile { path, .. } => mock_read_text(&path),
@@ -896,7 +893,26 @@ fn exec_result(job: &crate::vm::ExecJob, deadline: Option<Instant>) -> IoResult 
     result.into()
 }
 
-fn execute_io_request(request: IoRequest) -> IoResult {
+fn mock_http(body: String, format: HttpResponseFormat) -> IoResult {
+    use SendableValue as S;
+    let io_bytes = body.len() as u64;
+    let payload = match format {
+        HttpResponseFormat::Text => S::String(body.into()),
+        HttpResponseFormat::Bytes => S::Bytes(body.into_bytes().into()),
+        HttpResponseFormat::Json | HttpResponseFormat::Msgpack => S::Data {
+            tag: 0,
+            fields: vec![],
+        },
+    };
+    let value = crate::outcome::encode(Ok::<_, hiko_builtin_meta::ClientError>(S::Tuple(vec![
+        S::Int(200),
+        S::List(vec![]),
+        payload,
+    ])));
+    IoResult::Ok { value, io_bytes }
+}
+
+pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
     match request {
         IoRequest::Exec(job) => exec_result(&job, None),
         IoRequest::Extension(job) => extension_result(&job),
@@ -979,7 +995,8 @@ pub(crate) fn read_counted<R: Read>(
     Ok((result.map(|_| buf), count))
 }
 
-pub(crate) fn read_to_bytes_limited<R: Read>(
+#[cfg(test)]
+fn read_to_bytes_limited<R: Read>(
     reader: R,
     limit: ReadLimit,
     context: &str,
@@ -988,8 +1005,8 @@ pub(crate) fn read_to_bytes_limited<R: Read>(
     Ok((result.map_err(|e| format!("{context}: {e}"))?, count))
 }
 
-#[cfg(any(test, feature = "builtin-http"))]
-pub(crate) fn read_to_string_limited<R: Read>(
+#[cfg(test)]
+fn read_to_string_limited<R: Read>(
     reader: R,
     limit: ReadLimit,
     context: &str,
@@ -1108,7 +1125,7 @@ fn read_text_from(file: impl Read, max_bytes: ReadLimit) -> TextRead {
 /// Async HTTP GET — runs on I/O pool thread.
 #[cfg(feature = "builtin-http")]
 fn aio_http_get(
-    url: &str,
+    url: &HttpUri,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
 ) -> Result<(SendableValue, u64), String> {
@@ -1124,95 +1141,128 @@ fn aio_http_get(
     )
 }
 
-/// Async full HTTP — runs on I/O pool thread. `builtin` prefixes errors, as
-/// on the sync path.
+#[cfg(feature = "builtin-http")]
+fn transport(
+    builtin: &str,
+    error: hiko_common::HttpError,
+) -> Result<hiko_builtin_meta::ClientError, String> {
+    use hiko_builtin_meta::TransportCause as T;
+    use hiko_common::{HttpError as E, ProtocolError as P};
+    use std::io::ErrorKind as K;
+    let cause = match &error {
+        E::HostNotFound | E::ConnectionFailed => T::Connect,
+        E::Tls(_) | E::Rustls(_) => T::Tls,
+        E::Protocol(
+            P::BadHeader(_)
+            | P::TooManyHostHeaders
+            | P::TooManyContentLengthHeaders
+            | P::BadHostHeader
+            | P::BadAuthorizationHeader
+            | P::BadContentLengthHeader,
+        ) => return Ok(hiko_builtin_meta::ClientError::InvalidHeader),
+        E::Protocol(
+            P::ChunkLenNotAscii
+            | P::ChunkLenNotANumber
+            | P::ChunkExpectedCrLf
+            | P::HttpParseFail(_)
+            | P::UnsupportedVersion
+            | P::HeadersWith100,
+        ) => T::Protocol,
+        E::Io(e) => match e.kind() {
+            K::ConnectionRefused | K::HostUnreachable | K::NetworkUnreachable => T::Connect,
+            K::ConnectionAborted
+            | K::ConnectionReset
+            | K::BrokenPipe
+            | K::UnexpectedEof
+            | K::NotConnected => T::OtherTransport,
+            _ => return Err(format!("{builtin}: http: {error}")),
+        },
+        _ => return Err(format!("{builtin}: http: {error}")),
+    };
+    Ok(hiko_builtin_meta::ClientError::Transport(cause))
+}
+
+#[cfg(feature = "builtin-http")]
+fn decode_response(
+    format: HttpResponseFormat,
+    bytes: Vec<u8>,
+) -> Result<Result<SendableValue, hiko_builtin_meta::ClientError>, String> {
+    use hiko_builtin_meta::ClientError as Error;
+    match format {
+        HttpResponseFormat::Bytes => Ok(Ok(SendableValue::Bytes(bytes.into()))),
+        HttpResponseFormat::Text | HttpResponseFormat::Json => {
+            let text = match crate::builtins::strict_utf8(&bytes) {
+                Ok(s) => s,
+                Err(offset) => return Ok(Err(Error::InvalidUtf8(offset))),
+            };
+            if matches!(format, HttpResponseFormat::Text) {
+                return Ok(Ok(SendableValue::String(text.into())));
+            }
+            match crate::builtins::json_decode::decode(text)? {
+                Ok(value) => Ok(Ok(json_value_to_sendable(&value)?)),
+                Err(position) => Ok(Err(Error::JsonDecode(position))),
+            }
+        }
+        HttpResponseFormat::Msgpack => {
+            // rmp-serde's default (1024) can exhaust a worker stack before
+            // reporting DepthLimitExceeded. Bound recursion at decode time.
+            let mut decoder = rmp_serde::Deserializer::from_read_ref(&bytes);
+            decoder.set_max_depth(128);
+            match serde::Deserialize::deserialize(&mut decoder) {
+                Ok(value) => Ok(Ok(json_value_to_sendable(&value)?)),
+                Err(rmp_serde::decode::Error::DepthLimitExceeded) => {
+                    Err("http_msgpack: depth limit exceeded".into())
+                }
+                Err(_) => Ok(Err(Error::MessagePackDecode)),
+            }
+        }
+    }
+}
+
 #[cfg(feature = "builtin-http")]
 #[allow(clippy::too_many_arguments)]
 fn aio_http(
     builtin: &str,
     method: &str,
-    url: &str,
+    url: &HttpUri,
     req_headers: &[(String, String)],
     body: &str,
     format: HttpResponseFormat,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
 ) -> Result<(SendableValue, u64), String> {
-    let headers = req_headers
+    use crate::outcome::encode;
+    use SendableValue as S;
+    let request_headers = req_headers
         .iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect::<Vec<_>>();
-    let response = hiko_common::dispatch_ureq(method, url, &headers, body, timeouts)
-        .map_err(|e| format!("{builtin}: {e}"))?;
-
-    let status = SendableValue::Int(response.status().as_u16() as i64);
-    let headers: Vec<SendableValue> = response
-        .headers()
-        .iter()
-        .map(|(k, v)| {
-            SendableValue::Tuple(vec![
-                SendableValue::String(k.as_str().into()),
-                SendableValue::String(v.to_str().unwrap_or("").into()),
-            ])
-        })
-        .collect();
-
-    let (resp_body, io_bytes) = match format {
-        HttpResponseFormat::Text => {
-            let (s, io_bytes) =
-                read_to_string_limited(response.into_body().into_reader(), max_response, builtin)?;
-            (SendableValue::String(s.into()), io_bytes)
+    let response =
+        match hiko_common::dispatch_client(method, url.clone(), &request_headers, body, timeouts) {
+            Ok(response) => response,
+            Err(error) => return Ok((encode(Err(transport(builtin, error)?)), 0)),
+        };
+    let status = S::Int(i64::from(response.status().as_u16()));
+    let headers = S::List(
+        response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                S::Tuple(vec![
+                    S::String(name.as_str().into()),
+                    S::Bytes(value.as_bytes().into()),
+                ])
+            })
+            .collect(),
+    );
+    let (result, count) = read_counted(response.into_body().into_reader(), max_response, builtin)?;
+    let outcome = match result {
+        Ok(bytes) => {
+            decode_response(format, bytes)?.map(|body| S::Tuple(vec![status, headers, body]))
         }
-        HttpResponseFormat::Json => {
-            #[cfg(feature = "builtin-http")]
-            {
-                let (s, io_bytes) = read_to_string_limited(
-                    response.into_body().into_reader(),
-                    max_response,
-                    "http_json",
-                )?;
-                let parsed = crate::builtins::json_decode::decode(&s)?
-                    .map_err(|p| format!("http_json: invalid JSON at {}:{}", p.line, p.column))?;
-                (json_value_to_sendable(&parsed)?, io_bytes)
-            }
-            #[cfg(not(feature = "builtin-http"))]
-            {
-                let _ = response;
-                return Err("http_json is not available in this build".into());
-            }
-        }
-        HttpResponseFormat::Msgpack => {
-            #[cfg(feature = "builtin-http")]
-            {
-                let (buf, io_bytes) = read_to_bytes_limited(
-                    response.into_body().into_reader(),
-                    max_response,
-                    "http_msgpack",
-                )?;
-                let parsed: serde_json::Value =
-                    rmp_serde::from_slice(&buf).map_err(|e| format!("http_msgpack: {e}"))?;
-                (json_value_to_sendable(&parsed)?, io_bytes)
-            }
-            #[cfg(not(feature = "builtin-http"))]
-            {
-                let _ = response;
-                return Err("http_msgpack is not available in this build".into());
-            }
-        }
-        HttpResponseFormat::Bytes => {
-            let (buf, io_bytes) = read_to_bytes_limited(
-                response.into_body().into_reader(),
-                max_response,
-                "http_bytes",
-            )?;
-            (SendableValue::Bytes(buf.into()), io_bytes)
-        }
+        Err(error) => Err(transport(builtin, error.into())?),
     };
-
-    Ok((
-        SendableValue::Tuple(vec![status, SendableValue::List(headers), resp_body]),
-        io_bytes,
-    ))
+    Ok((encode(outcome), count))
 }
 
 #[cfg(not(feature = "builtin-http"))]
@@ -1327,6 +1377,36 @@ mod tests {
             read_to_string_limited(std::io::Cursor::new("abc"), LIMIT_3, "test").unwrap();
         assert_eq!(text, "abc");
         assert_eq!(io_bytes, 3);
+    }
+
+    #[test]
+    #[cfg(feature = "builtin-http")]
+    fn http_transport_requires_operational_provenance() {
+        use hiko_builtin_meta::{ClientError as C, TransportCause as T};
+        use hiko_common::{HttpError as E, ProtocolError as P};
+        use std::io::ErrorKind as K;
+        for (error, expected) in [
+            (E::HostNotFound, C::Transport(T::Connect)),
+            (E::Tls("private"), C::Transport(T::Tls)),
+            (E::Protocol(P::ChunkExpectedCrLf), C::Transport(T::Protocol)),
+            (E::Protocol(P::BadContentLengthHeader), C::InvalidHeader),
+            (
+                E::Io(K::ConnectionReset.into()),
+                C::Transport(T::OtherTransport),
+            ),
+        ] {
+            assert_eq!(transport("http", error), Ok(expected));
+        }
+        for error in [
+            E::Io(K::TimedOut.into()),
+            E::Io(K::OutOfMemory.into()),
+            E::Io(K::Other.into()),
+            E::BodyExceedsLimit(1),
+            E::Protocol(P::HttpParseTooManyHeaders),
+            E::Protocol(P::OutputOverflow),
+        ] {
+            assert!(transport("http", error).is_err());
+        }
     }
 
     #[test]
@@ -1536,7 +1616,7 @@ mod tests {
     #[cfg(feature = "builtin-http")]
     fn http_get_request(url: &str, timeout: Duration) -> IoRequest {
         IoRequest::HttpGet {
-            url: url.to_string(),
+            url: url.parse().unwrap(),
             max_response: ReadLimit {
                 max_bytes: 1024,
                 limit_name: "max_http_response_bytes",

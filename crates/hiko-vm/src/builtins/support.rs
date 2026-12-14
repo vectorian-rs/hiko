@@ -89,11 +89,7 @@ pub(crate) fn extract_string_arg(
 }
 
 /// The two string fields of a `(String, String)` argument.
-#[cfg(any(
-    feature = "builtin-date",
-    feature = "builtin-regex",
-    feature = "builtin-string"
-))]
+#[cfg(any(feature = "builtin-regex", feature = "builtin-string"))]
 pub(crate) fn string_pair(
     args: &[Value],
     heap: &Heap,
@@ -120,6 +116,7 @@ pub(crate) fn string_pair(
 #[cfg(any(
     feature = "builtin-bytes",
     feature = "builtin-hash",
+    feature = "builtin-http",
     feature = "builtin-json",
     feature = "builtin-random",
     feature = "builtin-regex",
@@ -135,6 +132,7 @@ pub(crate) fn host_work(base: u64, per_kib: u64, bytes: usize) -> u64 {
 #[cfg(any(
     feature = "builtin-bytes",
     feature = "builtin-hash",
+    feature = "builtin-http",
     feature = "builtin-json",
     feature = "builtin-random",
     feature = "builtin-regex",

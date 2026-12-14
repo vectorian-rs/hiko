@@ -254,14 +254,10 @@ allocation and work limits still stop the script.
 
 A `String` is always valid UTF-8. `Filesystem.read_text` returns
 `Err (Filesystem.InvalidUtf8 offset)` for a file that is not. `Bytes.to_string`
-reports `Bytes.InvalidUtf8` with the byte offset. Other builtins
-that turn outside data into a `String` (`exec` output, HTTP bodies,
-and names from `list_dir`, `walk_dir` and
-`glob`) still fail with a runtime error naming the builtin; #280 moves them
-to typed errors. Gaps also tracked in #280:
-`glob` can skip a name that is not UTF-8 instead of failing, and an HTTP
-response header value that is not ASCII becomes `""`. Read data that may not
-be text as `bytes`.
+reports `Bytes.InvalidUtf8` with the byte offset. Stdio, Exec and HTTP text responses also
+report invalid UTF-8 rather than inserting replacement characters. Directory
+and glob results reject unrepresentable selected names as a whole. HTTP
+response header values stay as Bytes until the caller requests text.
 
 ## Result Combinators
 
@@ -410,6 +406,26 @@ Current `Std.Fiber` cancellation rules are:
 
 For fail-fast scripts, `Fiber.join_or_fail` unwraps `Fiber.join` and panics with
 the rendered fiber error.
+
+## HTTP responses
+
+Every `Client` request returns a Result. On success the triple contains the
+status, `Client.Headers` (a list of name/Bytes pairs) and the requested body.
+Redirects are not followed. A 404 or 500 is a response; its body can still fail
+strict text or structured decoding. JSON and MessagePack produce `Client.Json`,
+the same type as `BuiltinJson.Json`, without requiring the Std.Json converters.
+
+Use `Client.header_bytes name headers` for all matching values in wire order,
+or `Client.header_text name headers` for a Result containing their UTF-8 text.
+Names compare without ASCII case. A missing name gives an empty list; an empty
+value is one entry. Only matching values are decoded. `HeaderInvalidUtf8`
+identifies the first invalid matching value and byte, both indexed from zero.
+
+Malformed requests and request headers, known transport failures, invalid body
+UTF-8, JSON syntax and malformed MessagePack are distinct `Client.Error` cases.
+Opening a 128th nested JSON or MessagePack container stops execution.
+The host grant is checked before method and header validation. Permission,
+deadline, depth and resource refusals stop the script.
 
 ## Process execution
 

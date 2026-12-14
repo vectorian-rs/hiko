@@ -16,6 +16,7 @@ fn apply_headers<State>(
     let mut request = request
         .config()
         .max_redirects(0)
+        .http_status_as_error(false)
         .timeout_connect(Some(timeouts.connect))
         .timeout_global(Some(timeouts.global))
         .build();
@@ -32,31 +33,26 @@ pub fn dispatch_ureq(
     body: &str,
     timeouts: HttpTimeouts,
 ) -> Result<ureq::http::Response<ureq::Body>, String> {
-    let send_no_body = |request: ureq::RequestBuilder<ureq::typestate::WithoutBody>| {
-        apply_headers(request, headers, timeouts)
-            .call()
-            .map_err(|e| format!("http: {e}"))
-    };
-    let send_with_body = |request: ureq::RequestBuilder<ureq::typestate::WithBody>| {
-        apply_headers(request, headers, timeouts)
-            .send(body.as_bytes())
-            .map_err(|e| format!("http: {e}"))
-    };
+    let uri = url.parse().map_err(|e| format!("http: {e}"))?;
+    dispatch_client(method, uri, headers, body, timeouts).map_err(|e| format!("http: {e}"))
+}
 
-    if method.eq_ignore_ascii_case("GET") {
-        send_no_body(ureq::get(url))
-    } else if method.eq_ignore_ascii_case("HEAD") {
-        send_no_body(ureq::head(url))
-    } else if method.eq_ignore_ascii_case("DELETE") {
-        send_no_body(ureq::delete(url))
-    } else if method.eq_ignore_ascii_case("POST") {
-        send_with_body(ureq::post(url))
-    } else if method.eq_ignore_ascii_case("PUT") {
-        send_with_body(ureq::put(url))
-    } else if method.eq_ignore_ascii_case("PATCH") {
-        send_with_body(ureq::patch(url))
-    } else {
-        Err(format!("http: unsupported method '{method}'"))
+/// The VM hands off the URI it authorized, never a URL to be parsed again.
+pub fn dispatch_client(
+    method: &str,
+    uri: ureq::http::Uri,
+    headers: &[(&str, &str)],
+    body: &str,
+    timeouts: HttpTimeouts,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    match method.to_ascii_uppercase().as_str() {
+        "GET" => apply_headers(ureq::get(uri), headers, timeouts).call(),
+        "HEAD" => apply_headers(ureq::head(uri), headers, timeouts).call(),
+        "DELETE" => apply_headers(ureq::delete(uri), headers, timeouts).call(),
+        "POST" => apply_headers(ureq::post(uri), headers, timeouts).send(body.as_bytes()),
+        "PATCH" => apply_headers(ureq::patch(uri), headers, timeouts).send(body.as_bytes()),
+        "PUT" => apply_headers(ureq::put(uri), headers, timeouts).send(body.as_bytes()),
+        _ => Err(ureq::Error::Other("unsupported HTTP method".into())),
     }
 }
 
@@ -106,6 +102,10 @@ pub fn request_host(url: &str) -> Result<String, String> {
     let uri: ureq::http::Uri = url
         .parse()
         .map_err(|e| format!("invalid URL '{url}': {e}"))?;
+    uri_host(&uri, url)
+}
+
+pub fn uri_host(uri: &ureq::http::Uri, url: &str) -> Result<String, String> {
     let scheme = uri.scheme_str().unwrap_or("");
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return Err(format!(

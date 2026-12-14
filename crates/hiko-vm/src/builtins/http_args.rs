@@ -3,14 +3,11 @@ use crate::value::{GcRef, HeapObject, Value};
 
 use super::collect_list;
 
-type HttpArgs = (String, String, Vec<(String, String)>, String);
-
 pub(crate) struct HttpArgRefs {
     method: GcRef,
     url: GcRef,
     headers: Vec<(GcRef, GcRef)>,
     body: GcRef,
-    #[cfg(feature = "builtin-http")]
     body_len: usize,
 }
 
@@ -27,7 +24,6 @@ impl HttpArgRefs {
         heap_string_ref(heap, self.body)
     }
 
-    #[cfg(feature = "builtin-http")]
     pub(crate) fn body_len(&self) -> usize {
         self.body_len
     }
@@ -74,7 +70,6 @@ pub(crate) fn extract_http_arg_refs(
     let method = expect_string_ref(v0, heap, format!("{name}: expected String for method"))?;
     let url = expect_string_ref(v1, heap, format!("{name}: expected String for url"))?;
     let body = expect_string_ref(v3, heap, format!("{name}: expected String for body"))?;
-    #[cfg(feature = "builtin-http")]
     let body_len = heap_string_ref(heap, body)?.len();
 
     let mut headers = Vec::new();
@@ -105,24 +100,6 @@ pub(crate) fn extract_http_arg_refs(
         url,
         headers,
         body,
-        #[cfg(feature = "builtin-http")]
         body_len,
     })
-}
-
-pub(crate) fn extract_http_args(
-    args: &[Value],
-    heap: &Heap,
-    name: &str,
-) -> Result<HttpArgs, String> {
-    let refs = extract_http_arg_refs(args, heap, name)?;
-    let method = refs.method(heap)?.to_string();
-    let url = refs.url(heap)?.to_string();
-    let headers = refs
-        .headers(heap)?
-        .into_iter()
-        .map(|(key, value)| (key.to_string(), value.to_string()))
-        .collect();
-    let body = refs.body(heap)?.to_string();
-    Ok((method, url, headers, body))
 }

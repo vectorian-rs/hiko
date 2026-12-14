@@ -780,14 +780,27 @@ mod tests {
 
     #[test]
     fn parse_http_get_signature() {
-        let rt = parse_return_type("string -> int * (string * string) list * string").unwrap();
+        use hiko_builtin_meta::NativeError;
+        let rt = parse_return_type(
+            "string -> (int * (string * bytes) list * string, Client.error) Result.result",
+        )
+        .unwrap();
         assert_eq!(
             rt.shape,
-            Shape::Tuple(vec![
-                Shape::Int,
-                Shape::List(Box::new(Shape::Tuple(vec![Shape::String, Shape::String]))),
-                Shape::String,
-            ])
+            Shape::Data {
+                abi: &hiko_builtin_meta::RESULT_ABI,
+                args: vec![
+                    Shape::Tuple(vec![
+                        Shape::Int,
+                        Shape::List(Box::new(Shape::Tuple(vec![Shape::String, Shape::Bytes]))),
+                        Shape::String
+                    ]),
+                    Shape::Data {
+                        abi: &hiko_builtin_meta::ClientError::ABI,
+                        args: vec![]
+                    },
+                ]
+            }
         );
     }
 
@@ -1041,6 +1054,14 @@ mod tests {
 
     fn one_char(_: &mut Heap) -> Vec<Value> {
         vec![Value::Char('A')]
+    }
+
+    fn header_args(heap: &mut Heap, bytes: &[u8]) -> Vec<Value> {
+        let key = heap_string(heap, "x");
+        let value = heap_bytes(heap, bytes);
+        let pair = heap_tuple(heap, vec![key, value]);
+        let headers = heap_list(heap, vec![pair]);
+        vec![heap_tuple(heap, vec![key, headers])]
     }
 
     fn one_bytes(heap: &mut Heap) -> Vec<Value> {
@@ -1665,6 +1686,18 @@ mod tests {
             BuiltinShapeCase {
                 name: "ceil",
                 args: one_float,
+            },
+            BuiltinShapeCase {
+                name: "http_header_bytes",
+                args: |h| header_args(h, b"a"),
+            },
+            BuiltinShapeCase {
+                name: "http_header_text",
+                args: |h| header_args(h, b"a"),
+            },
+            BuiltinShapeCase {
+                name: "http_header_text",
+                args: |h| header_args(h, b"\xff"),
             },
             BuiltinShapeCase {
                 name: "read_file",

@@ -34,9 +34,8 @@ fn decoded_http_body_cannot_take_a_caller_chosen_type() {
     for method in ["request_json", "request_msgpack"] {
         for (imports, target) in checks {
             let source = format!(
-                "import Http.Client\n{imports}\
-                 val (_, _, body) = Client.{method} (\"GET\", \"http://127.0.0.1/\", [], \"\")\n\
-                 val result : {target} = body"
+                "import Http.Client\n{imports}\nimport Std.Result\n\
+                 val result : Result.Result(Int * Client.Headers * {target}, Client.Error) = Client.{method} (\"GET\", \"http://127.0.0.1/\", [], \"\")"
             );
             let CompileError::Type(error) = check(&source).expect_err(method) else {
                 panic!("{source}: expected a type mismatch");
@@ -52,9 +51,9 @@ fn decoded_http_body_cannot_take_a_caller_chosen_type() {
         // Naming and carrying the canonical type needs no Std.Json import or
         // JSON capability, even when builtin-json is enabled.
         check(&format!(
-            "import Http.Client\n\
-             val (_, _, body) = Client.{method} (\"GET\", \"http://127.0.0.1/\", [], \"\")\n\
-             val result : BuiltinJson.Json = body"
+            "import Http.Client\nimport Std.Result\n\
+             val response : Result.Result(Int * Client.Headers * Client.Json, Client.Error) = Client.{method} (\"GET\", \"http://127.0.0.1/\", [], \"\")\n\
+             val result : Result.Result(Int * List(String * Bytes) * BuiltinJson.Json, Client.Error) = response"
         ))
         .unwrap();
     }

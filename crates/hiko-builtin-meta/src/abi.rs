@@ -282,6 +282,35 @@ native_error! {
     }
 }
 
+native_error! {
+    pub enum TransportCause for "Http.Client" Client.TransportCause as "Client.transport_cause" {
+        Connect, Tls, Protocol, OtherTransport
+    }
+}
+impl AbiValue for TransportCause {
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::Enum(&Self::ABI);
+    fn into_scalar(self) -> AbiScalar {
+        AbiScalar::Enum(self.into_parts().0)
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderPosition {
+    pub value_index: i64,
+    pub byte_offset: i64,
+}
+impl AbiValue for HeaderPosition {
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::IntRecord(["byte_offset", "value_index"]);
+    fn into_scalar(self) -> AbiScalar {
+        AbiScalar::IntRecord([self.byte_offset, self.value_index])
+    }
+}
+native_error! {
+    pub enum ClientError for "Http.Client" Client.Error as "Client.error" {
+        InvalidRequest, Transport(TransportCause), InvalidUtf8(i64), InvalidHeader,
+        JsonDecode(JsonPosition), MessagePackDecode, HeaderInvalidUtf8(HeaderPosition)
+    }
+}
+
 const JSON_PATH_ABI: DatatypeAbi = DatatypeAbi {
     module: "Std.Json",
     source_name: "Json.PathPart",
@@ -416,6 +445,8 @@ pub const DATATYPE_ABIS: &[DatatypeAbi] = &[
     FilesystemError::ABI,
     RegexError::ABI,
     JsonError::ABI,
+    TransportCause::ABI,
+    ClientError::ABI,
     JSON_PATH_ABI,
     SyntaxReason::ABI,
     JsonReaderError::ABI,
