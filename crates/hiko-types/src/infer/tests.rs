@@ -1096,7 +1096,11 @@ fn natural_positive_are_distinct_non_operator_primitives() {
         assert_eq!(Type::primitive(host), Some(Type::Con(source.into())));
         assert!(InferCtx::new().add_opaque_type(host).is_err());
         let literal = format!("val x : {source} = 3");
-        let span = infer_error(&literal).span;
+        let TypeError { message, span, .. } = infer_error(&literal);
+        assert_eq!(
+            message,
+            format!("type mismatch: expected {source}, found Int")
+        );
         assert_eq!(&literal[span.start as usize..span.end as usize], "3");
         for expr in [
             "x + x",
@@ -1111,6 +1115,10 @@ fn natural_positive_are_distinct_non_operator_primitives() {
         infer_error(&format!("datatype {source} = Fake"));
         infer_error(&format!("fun f (x : {source}) = (x : Int)"));
     }
+    assert_eq!(
+        infer_err("fun f (p : Positive) = let val n : Natural = p in n end"),
+        "type mismatch: expected Natural, found Positive"
+    );
     infer_error("fun f (p : Positive) = (p : Natural)");
     infer_error("fun f (n : Natural) = (n : Positive)");
 }

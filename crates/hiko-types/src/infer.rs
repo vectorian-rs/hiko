@@ -1315,22 +1315,21 @@ impl InferCtx {
                 let bindings = self.at_inner_level(|this| {
                     let expr_ty = this.infer_expr(expr)?;
                     let (pat_ty, bindings) = this.infer_pat(pat)?;
-                    // Domain annotations never reinterpret an integer literal.
-                    let span = match (&expr.kind, &pat_ty) {
-                        (ExprKind::IntLit(_), Type::Con(name))
-                            if matches!(name.as_str(), "Natural" | "Positive") =>
-                        {
-                            expr.span
-                        }
-                        _ => decl.span,
-                    };
-                    this.unify_record_sites(
-                        &expr_ty,
-                        &pat_ty,
-                        span,
-                        Some(RecordSite::Expr(expr)),
-                        Some(RecordSite::Pat(pat)),
-                    )?;
+                    // A domain annotation is the expected type; point at the
+                    // value that needs an explicit conversion, not the binding.
+                    if let Type::Con(name) = &pat_ty
+                        && matches!(name.as_str(), "Natural" | "Positive")
+                    {
+                        this.unify(&pat_ty, &expr_ty, expr.span)?;
+                    } else {
+                        this.unify_record_sites(
+                            &expr_ty,
+                            &pat_ty,
+                            decl.span,
+                            Some(RecordSite::Expr(expr)),
+                            Some(RecordSite::Pat(pat)),
+                        )?;
+                    }
                     Ok::<_, TypeError>(bindings)
                 })?;
                 let can_gen = is_syntactic_value(expr);
