@@ -57,10 +57,10 @@ Confirmed later on crafted bytecode at `a4ac040`: for n = 256, 512, 1024,
 the [untimed benchmark](https://github.com/vectorian-rs/hiko/issues/317#issuecomment-7698046117)
 counted 131841, 525825, 2100225 queue visits for joins and 66305, 263681,
 1051649 for draining loops. See [stack analysis](../verification/verification.md#stack-analysis)
-for the replacement. Run the untimed work-count benchmark with
-`cargo test -p hiko-vm --lib verify::growth -- --nocapture`. At the same
-sizes the solver checks 1025, 2049, 4097 instructions for joins and 772, 1540,
-3076 for draining loops. These are transfers, not queue visits or timings.
+for the replacement. Run the deterministic work-count tests with
+`cargo test -p hiko-vm --lib verify::stack::growth -- --nocapture`.
+At the same sizes the solver performs 1025, 2049, 4097 transfers for joins
+and 772, 1540, 3076 for draining loops. These are not queue visits or timings.
 One draining loop enclosing n neutral loops still takes 132355, 526851,
 2102275 transfers: the number of distinct backward targets grows with n.
 

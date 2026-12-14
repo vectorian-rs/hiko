@@ -1,6 +1,6 @@
 //! Deterministic work counters for the stack pass only, not wall time.
-use super::tests::{effect_zero, empty_program, program_with_effects};
-use super::{CompiledProgram, VerificationError, verify_program};
+use crate::verify::tests::{effect_zero, empty_program, program_with_effects};
+use crate::verify::{CompiledProgram, VerificationError, verify_program};
 use hiko_compile::op::Op;
 use std::cell::Cell;
 
@@ -12,7 +12,7 @@ pub(super) struct Counts {
     // Includes the full abort iterator input even if verification stops early.
     pub clauses: usize,
     pub sweeps: usize,
-    pub visits: usize,
+    pub transfers: usize,
 }
 
 thread_local! {
@@ -31,12 +31,12 @@ fn measure(program: CompiledProgram, limit: usize) -> Result<(), VerificationErr
     let c = COUNTS.get();
     eprintln!("bytes={} {c:?}", program.main.code.len());
     assert!(
-        c.visits <= limit && c.sweeps <= limit,
+        c.transfers <= limit && c.sweeps <= limit,
         "{c:?}; limit {limit}"
     );
     assert!(c.peak <= c.nodes && c.nodes <= program.main.code.len());
     // At most two ordinary edges per instruction, plus the handler clauses.
-    assert!(c.edges <= 2 * (2 * c.nodes + limit) + c.clauses);
+    assert!(c.edges <= 2 * (2 * c.nodes + c.transfers) + c.clauses);
     assert!(c.clauses <= 4 * program.main.code.len());
     result
 }

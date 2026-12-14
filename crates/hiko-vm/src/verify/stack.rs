@@ -4,6 +4,13 @@
 
 use super::{HandlerClause, StackRule, VerifiedInst};
 
+#[cfg(test)]
+mod growth;
+#[cfg(test)]
+mod oracle;
+#[cfg(test)]
+mod tests;
+
 pub(super) fn verify(
     code: &[VerifiedInst],
     starts: &[usize],
@@ -51,7 +58,7 @@ impl Graph<'_> {
             StackRule::Exact { .. } => inst.successors.as_slice(),
         };
         #[cfg(test)]
-        super::growth::record(|c| c.clauses += inst.instr.operands.handler_clauses().len());
+        growth::record(|c| c.clauses += inst.instr.operands.handler_clauses().len());
         let edges = normal.iter().map(|&offset| (self.starts[offset], 0)).chain(
             inst.instr
                 .operands
@@ -59,7 +66,7 @@ impl Graph<'_> {
                 .map(|offset| (self.starts[offset], 2)),
         );
         #[cfg(test)]
-        let edges = edges.inspect(|_| super::growth::record(|c| c.edges += 1));
+        let edges = edges.inspect(|_| growth::record(|c| c.edges += 1));
         edges
     }
 
@@ -91,7 +98,7 @@ impl Graph<'_> {
             }
             let (i, low) = (*i, *low);
             #[cfg(test)]
-            super::growth::record(|c| {
+            growth::record(|c| {
                 c.nodes += 1;
                 c.peak = c.peak.max(frames.len());
             });
@@ -141,14 +148,14 @@ impl Graph<'_> {
         }
         for sweep in 0..=feedback {
             #[cfg(test)]
-            super::growth::record(|c| c.sweeps += 1);
+            growth::record(|c| c.sweeps += 1);
             let mut repeat = false;
             for &i in component {
                 let Some(depth) = state[i].depth else {
                     continue;
                 };
                 #[cfg(test)]
-                super::growth::record(|c| c.visits += 1);
+                growth::record(|c| c.transfers += 1);
                 let inst = &self.code[i];
                 let after = successor_depth(inst, depth)?;
                 for (target, extra) in self.edges(i) {
@@ -184,7 +191,7 @@ impl Graph<'_> {
 fn successor_depth(inst: &VerifiedInst, depth: usize) -> Result<usize, String> {
     for clause in inst.instr.operands.handler_clauses() {
         #[cfg(test)]
-        super::growth::record(|c| c.clauses += 1);
+        growth::record(|c| c.clauses += 1);
         if let HandlerClause::Provider { slot, .. } = *clause
             && usize::from(slot) >= depth
         {

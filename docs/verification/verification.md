@@ -59,13 +59,8 @@ incoming depths before it is checked. Abort edges supply two extra slots;
 provider slots are checked at the incoming depth. Terminal instructions stop
 flow, including `Panic` despite its boundary-checked successor.
 
-Inside a loop the verifier sweeps in reverse DFS finish order, keeping the
-smallest depth at each instruction. If there are F distinct internal targets
-of edges that go backwards or stay in place in this order, a simple path can
-use at most F such edges. After F sweeps, the next forward sweep accounts for
-every simple path. A backward edge still lowering a depth proves a reachable
-negative cycle: removing cycles that do not decrease depth could only lower
-or preserve the result. See the [load contract](../architecture/vm.md#stack-verification-at-load).
+The verifier can [report a stack-draining cycle](../architecture/vm.md#stack-verification-at-load)
+directly instead of waiting for an instruction to underflow.
 
 ### What it currently checks
 
@@ -90,6 +85,7 @@ The verifier is primarily a structural bytecode verifier. It currently checks:
 - relative jump targets stay within the chunk,
 - jump and handler targets point to instruction boundaries,
 - stack depth does not underflow along reachable control-flow paths,
+- no reachable cycle can decrease the stack depth on every lap,
 - verifier stack-depth arithmetic does not overflow,
 - handler-clause entry stack depth is modeled as the post-install-handler depth
   plus the handler payload values,

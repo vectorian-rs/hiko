@@ -458,15 +458,10 @@ fn validate_effect_tag(
 }
 
 #[cfg(test)]
-mod growth;
-#[cfg(test)]
-mod oracle;
-
-#[cfg(test)]
 mod tests {
     use super::{CHUNK_CHECKS, verify_program};
     use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, EffectMeta, FunctionProto};
-    use hiko_compile::op::{HANDLER_CLAUSE_PROVIDER, Op, REC_CAPTURE_GROUP, REC_CAPTURE_UPVALUE};
+    use hiko_compile::op::{Op, REC_CAPTURE_GROUP, REC_CAPTURE_UPVALUE};
     use std::sync::Arc;
 
     pub(super) fn empty_program(code: Vec<u8>) -> CompiledProgram {
@@ -491,7 +486,7 @@ mod tests {
         }
     }
 
-    fn proto(code: Vec<u8>, arity: u8, n_captures: u8, n_locals: u16) -> FunctionProto {
+    pub(super) fn proto(code: Vec<u8>, arity: u8, n_captures: u8, n_locals: u16) -> FunctionProto {
         FunctionProto {
             name: None,
             arity,
@@ -510,68 +505,6 @@ mod tests {
             name: "Test".into(),
             tag: 0,
         }
-    }
-
-    #[test]
-    fn shallower_join_must_supply_every_operand() {
-        // Taken branch arrives first in DFS, with one value; fallthrough pops it.
-        let join = [
-            Op::True as u8,
-            Op::True as u8,
-            Op::JumpIfFalse as u8,
-            1,
-            0,
-            Op::Pop as u8,
-        ];
-        let check = |tail: &[u8]| {
-            let code = [join.as_slice(), tail].concat();
-            verify_program(&program_with_effects(code, 0, vec![effect_zero()]))
-        };
-        check(&[Op::Halt as u8]).unwrap();
-        let err = check(&[Op::Pop as u8, Op::Halt as u8]).unwrap_err();
-        assert_eq!(
-            err.message(),
-            "main chunk: Pop at offset 6 requires stack depth >= 1, but verifier reached it with depth 0"
-        );
-        let err = check(&provider_handler(0).main.code[1..]).unwrap_err();
-        assert!(
-            err.message()
-                .contains("offset 6 names provider closure slot 0"),
-            "{err}"
-        );
-    }
-
-    #[test]
-    fn panic_successor_is_checked_but_never_executed() {
-        let mut p = empty_program(vec![Op::Panic as u8, 0, 0]);
-        Arc::make_mut(&mut p.main)
-            .constants
-            .push(Constant::String("stop".into()));
-        let err = verify_program(&p).unwrap_err();
-        assert!(err.message().contains("control-flow target 3"), "{err}");
-        Arc::make_mut(&mut p.main)
-            .code
-            .extend([Op::Pop as u8, Op::Halt as u8]);
-        verify_program(&p).unwrap();
-        Arc::make_mut(&mut p.main)
-            .code
-            .extend([Op::Jump as u8, 255, 255]);
-        let err = verify_program(&p).unwrap_err();
-        assert!(err.message().contains("control-flow target 7"), "{err}");
-    }
-
-    #[test]
-    fn empty_main_and_function_entry_depth() {
-        let mut p = empty_program(vec![]);
-        p.functions = Arc::from([proto(vec![Op::Pop as u8, Op::Return as u8], 2, 0, 2)]);
-        verify_program(&p).unwrap();
-        Arc::make_mut(&mut p.functions)[0].arity = 1;
-        let err = verify_program(&p).unwrap_err();
-        assert!(
-            err.message()
-                .starts_with("function 0: Return at offset 1 requires stack depth"),
-            "{err}"
-        );
     }
 
     #[test]
@@ -1163,7 +1096,7 @@ mod tests {
 
     /// One-clause handler for effect tag 0 whose clause pops `clause_pops`
     /// values and halts. The clause starts at offset 10.
-    fn one_clause_handler(flags: u8, clause_pops: usize) -> CompiledProgram {
+    pub(super) fn one_clause_handler(flags: u8, clause_pops: usize) -> CompiledProgram {
         let mut code = vec![
             Op::InstallHandler as u8,
             1,
@@ -1209,40 +1142,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_abort_clause() {
-        verify_program(&one_clause_handler(0, 2)).unwrap_or_else(|err| panic!("{err}"));
-    }
-
-    /// A provider clause for effect tag 0 whose closure is in local `slot`,
-    /// installed with one value on the stack.
-    fn provider_handler(slot: u8) -> CompiledProgram {
-        let code = vec![
-            Op::Unit as u8,
-            Op::InstallHandler as u8,
-            1,
-            0,
-            0,
-            0,
-            HANDLER_CLAUSE_PROVIDER,
-            slot,
-            0,
-            Op::Halt as u8,
-        ];
-        program_with_effects(code, 0, vec![effect_zero()])
-    }
-
-    #[test]
-    fn provider_clause_slot_must_be_on_the_stack() {
-        verify_program(&provider_handler(0)).unwrap_or_else(|err| panic!("{err}"));
-        let err = verify_program(&provider_handler(1)).expect_err("slot 1 is above the stack");
-        assert!(
-            err.message().contains("provider closure slot 1"),
-            "{}",
-            err.message()
-        );
-    }
-
-    #[test]
     fn rejects_install_handler_invalid_clause_flags() {
         for flags in [0x02, 0x80, 0xff] {
             let err = verify_program(&one_clause_handler(flags, 2))
@@ -1253,19 +1152,6 @@ mod tests {
                 err.message()
             );
         }
-    }
-
-    #[test]
-    fn abort_clause_entry_has_payload_and_continuation_slots() {
-        // An abort clause enters with two values: the payload and a Unit
-        // continuation slot.
-        let err = verify_program(&one_clause_handler(0, 3))
-            .expect_err("program should fail verification");
-        assert!(
-            err.message().contains("Pop at offset 12"),
-            "{}",
-            err.message()
-        );
     }
 
     #[test]

@@ -1,11 +1,15 @@
 //! Test the stack solver independently of instruction encoding and CFG shape.
 //! Synthetic nodes may have arbitrary fan-out, including irreducible loops
 //! (e.g. 0 enters both 1 and 2, and 1 and 2 reach one another).
-use super::{HandlerClause, Instr, Op, Operands, StackRule, VerifiedInst, stack};
+use crate::verify::{HandlerClause, Instr, Op, Operands, StackRule, VerifiedInst};
+
+fn has_edge(mask: u16, from: usize, to: usize) -> bool {
+    mask & (1 << (3 * from + to)) != 0
+}
 
 // Enumerate simple paths, keeping depths only for the current path. A repeated
 // vertex closes a cycle: if it lost depth, fail, otherwise skip that detour.
-fn safe(edges: u16, deltas: [i32; 3], abort: bool, initial: i32) -> bool {
+fn safe(mask: u16, deltas: [i32; 3], abort: bool, initial: i32) -> bool {
     let mut paths = vec![(0, initial, [None; 3])];
     while let Some((i, depth, mut path)) = paths.pop() {
         if let Some(previous) = path[i] {
@@ -20,7 +24,7 @@ fn safe(edges: u16, deltas: [i32; 3], abort: bool, initial: i32) -> bool {
             return false;
         }
         for j in 0..3 {
-            if edges & (1 << (3 * i + j)) != 0 {
+            if has_edge(mask, i, j) {
                 let extra = if abort && i == 0 && j == 2 { 2 } else { 0 };
                 paths.push((j, after + extra, path));
             }
@@ -34,8 +38,7 @@ fn build_graph(mask: u16, deltas: [i32; 3], abort: bool) -> Vec<VerifiedInst> {
         .iter()
         .enumerate()
         .map(|(i, &delta)| {
-            let mut successors: Vec<_> =
-                (0..3).filter(|j| mask & (1 << (3 * i + j)) != 0).collect();
+            let mut successors: Vec<_> = (0..3).filter(|&j| has_edge(mask, i, j)).collect();
             let (op, operands) = if abort && i == 0 {
                 assert_eq!(successors.pop(), Some(2));
                 (
@@ -75,13 +78,13 @@ fn all_three_vertex_graphs() {
             let deltas = [pattern % 3 - 1, pattern / 3 % 3 - 1, pattern / 9 - 1];
             for abort in [false, true] {
                 // Also try an entry handler with 0 -> 2 as an abort-only edge.
-                if abort && (deltas[0] != 0 || mask & 4 == 0) {
+                if abort && (deltas[0] != 0 || !has_edge(mask, 0, 2)) {
                     continue;
                 }
                 let code = build_graph(mask, deltas, abort);
                 // Six slots let a draining cycle finish a lap before underflow.
                 for depth in [0, 1, 6] {
-                    let result = stack::verify(&code, &[0, 1, 2], depth);
+                    let result = super::verify(&code, &[0, 1, 2], depth);
                     assert_eq!(
                         result.is_ok(),
                         safe(mask, deltas, abort, depth as i32),
