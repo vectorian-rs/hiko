@@ -1,0 +1,13 @@
+(* A missing setting takes the default. A present but invalid value does not. *)
+import Std.Option (Some, None)
+import Std.Result (Ok, Err)
+import Std.Testing
+
+fun workers setting =
+  case setting of
+      None => Ok 4
+    | Some n => if 1 <= n andalso n <= 64 then Ok n else Err n
+
+val _ = Testing.equal (workers None) (Ok 4) "default"
+val _ = Testing.equal (workers (Some 8)) (Ok 8) "override"
+val _ = Testing.equal (workers (Some 0)) (Err 0) "invalid override"

@@ -26,6 +26,33 @@ CloudWatch example, the intentional failures checked by [CLI tests](../crates/hi
 and the Git benchmark when no local `.git/objects` directory exists (including linked
 worktrees). Use `bun scripts/bench.ts` for the benchmark in a worktree.
 
+## Language design examples
+
+[These programs](language-design/) use current Hiko syntax. Run one before and after a
+proposed change and compare the caller, not just the type declaration. For example,
+[CIDR membership](language-design/networking/cidr.hml) distinguishes an invalid address
+from a valid one outside the network. Which checks would a range type remove?
+
+After installing the modules above, run from the repository root:
+
+```sh
+cargo build --locked -p hiko-cli --features builtin-json
+target/debug/hiko-cli run --strict --policy core examples/language-design/networking/cidr.hml
+```
+
+Each file runs independently and exits 0 if its assertions pass. Only `data/json.hml`
+needs `builtin-json`. The examples use fixed inputs, not live services or the system clock.
+
+| Directory | Try changing |
+| --- | --- |
+| [Networking](language-design/networking/) | An IPv4 octet, IPv6 hextet, CIDR prefix or destination port |
+| [Date and time](language-design/datetime/) | A leap day, elapsed seconds or UTC offset across midnight |
+| [Configuration](language-design/configuration/) | An absent override versus an invalid one, or the order of two limits |
+| [Data](language-design/data/) | CSV quoting, a JSON field type or an empty batch of readings |
+| [Binary](language-design/binary/) | The byte order of a 16-bit field or the length of a packet |
+| [Algorithms](language-design/algorithms/) | A page size, histogram boundary or matrix shape |
+| [Domain types](language-design/domain/) | A cent remainder, percentage boundary or identifier type |
+
 ## Examples by topic
 
 | Topic | Programs | What to try |

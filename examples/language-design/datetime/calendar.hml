@@ -1,0 +1,19 @@
+(* A day can be in 1..31 and still be invalid for its month. *)
+import Std.Testing
+
+type Date = {year : Int, month : Int, day : Int}
+
+fun leap y = y mod 400 = 0 orelse (y mod 4 = 0 andalso y mod 100 <> 0)
+
+fun days year month =
+  if month = 2 then (if leap year then 29 else 28)
+  else if month = 4 orelse month = 6 orelse month = 9 orelse month = 11 then 30
+  else 31
+
+fun valid (d : Date) =
+  d.year >= 1 andalso 1 <= d.month andalso d.month <= 12 andalso
+  1 <= d.day andalso d.day <= days d.year d.month
+
+val _ = Testing.check (valid {year = 2000, month = 2, day = 29}) "leap century"
+val _ = Testing.equal (valid {year = 1900, month = 2, day = 29}) false "ordinary century"
+val _ = Testing.equal (valid {year = 2026, month = 4, day = 31}) false "short month"

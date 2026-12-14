@@ -1,0 +1,14 @@
+(* Split a nonnegative amount in cents. Give one extra cent to each of
+   the first 'extra' recipients so no fractional cents are lost. *)
+import Std.Option (Some, None)
+import Std.Testing
+
+datatype Money = Cents of Int
+
+fun split (Cents total) people =
+  if total < 0 orelse people <= 0 then None else
+    Some {each = Cents (total / people), extra = total mod people}
+
+val _ = Testing.equal (split (Cents 100) 3) (Some {each = Cents 33, extra = 1}) "remainder"
+val _ = Testing.equal (split (Cents 2) 3) (Some {each = Cents 0, extra = 2}) "small amount"
+val _ = Testing.equal (split (Cents 100) 0) None "no recipients"

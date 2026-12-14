@@ -1,0 +1,19 @@
+(* Zero-based pages. An empty page is valid; a zero page size is not. *)
+import Std.Option (Some, None)
+import Std.Testing
+
+fun page total size index =
+  if total < 0 orelse size <= 0 orelse index < 0 then None
+  else if index > total / size then Some {start = total, count = 0}
+  else
+    let
+      val start = index * size
+      val left = total - start
+    in
+      Some {start = start, count = if left < size then left else size}
+    end
+
+val _ = Testing.equal (page 23 10 2) (Some {start = 20, count = 3}) "partial page"
+val _ = Testing.equal (page 20 10 2) (Some {start = 20, count = 0}) "exact boundary"
+val _ = Testing.equal (page 20 10 9223372036854775807) (Some {start = 20, count = 0}) "past end"
+val _ = Testing.equal (page 20 0 0) None "zero size"
