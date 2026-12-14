@@ -64,11 +64,15 @@ fun run_example file = let
     val name = display_name file
     val t0 = now_ms ()
     val (command, args) = example_exec file
-    val (code, _, stderr) = Exec.run command args
+    val (passed, stderr) =
+      case Exec.run command args of
+          Result.Ok (Exec.Exited code, _, errors) => (code = 0, errors)
+        | Result.Ok (_, _, errors) => (false, "terminated by signal: " ^ errors)
+        | Result.Err _ => (false, "execution failed")
     val elapsed = now_ms () - t0
-    val _ = if code = 0 then Stdio.println ("  PASS  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)") else Stdio.println ("  FAIL  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)" ^ failure_suffix stderr)
+    val _ = if passed then Stdio.println ("  PASS  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)") else Stdio.println ("  FAIL  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)" ^ failure_suffix stderr)
   in
-    if code = 0 then (1, 0, elapsed) else (1, 1, elapsed)
+    if passed then (1, 0, elapsed) else (1, 1, elapsed)
   end
 
 fun run_examples files run skipped failed child_ms = case files of

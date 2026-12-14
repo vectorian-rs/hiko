@@ -327,7 +327,15 @@ impl VM {
 
         if kind == BuiltinKind::Exec {
             let exec_arg = self.stack[callee_pos + 1];
-            let prepared = self.prepare_exec_job(exec_arg)?;
+            let prepared = match self.prepare_exec_job(exec_arg)? {
+                Ok(job) => job,
+                Err(error) => {
+                    let value = crate::outcome::alloc(&mut self.heap, Err(error))
+                        .map_err(|message| RuntimeError { message })?;
+                    self.stack.truncate(callee_pos);
+                    return self.push(value);
+                }
+            };
             if self.async_io {
                 return self.suspend_for_runtime_request(
                     RuntimeRequest::Io(crate::io_backend::IoRequest::Exec(prepared)),

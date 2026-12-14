@@ -372,19 +372,10 @@ fn data_payload_shape<'a>(
         }
         AbiPayload::Primitive(AbiPrimitive::Int) => Some(Borrowed(&Shape::Int)),
         AbiPayload::Primitive(AbiPrimitive::String) => Some(Borrowed(&Shape::String)),
-        AbiPayload::Primitive(AbiPrimitive::ReaderSyntax) => {
-            use hiko_builtin_meta::{NativeError, SyntaxReason};
-            static SYNTAX: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| {
-                Shape::Tuple(vec![
-                    Shape::Int,
-                    Shape::Data {
-                        abi: &SyntaxReason::ABI,
-                        args: vec![],
-                    },
-                ])
-            });
-            Some(Borrowed(&*SYNTAX))
-        }
+        AbiPayload::Primitive(AbiPrimitive::OffsetEnum(_, abi)) => Some(Owned(Shape::Tuple(vec![
+            Shape::Int,
+            Shape::Data { abi, args: vec![] },
+        ]))),
         AbiPayload::Primitive(AbiPrimitive::OptionalInt) => {
             static OPTION: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| Shape::Data {
                 abi: &hiko_builtin_meta::OPTION_DATATYPE,

@@ -410,3 +410,15 @@ Current `Std.Fiber` cancellation rules are:
 
 For fail-fast scripts, `Fiber.join_or_fail` unwraps `Fiber.join` and panics with
 the rendered fiber error.
+
+## Process execution
+
+After the Exec capability check, an empty command or NUL in any argument
+(including the command) returns `Exec.InvalidArguments`. Resolution, executable
+identity and rule checks still stop the script on refusal. A completed child
+returns `Ok (Exec.Exited code, stdout, stderr)`, even for a nonzero exit, or
+`Exec.Signalled signal` with an optional signal number. Proven operational
+errors are `Spawn` or `Io`. `InvalidUtf8 {stream, offset}` identifies the
+captured stream and zero-based byte offset. Both streams count toward the
+I/O budget even when decoding fails. Limits, deadlines and cancellation are
+terminal; execution is never retried.

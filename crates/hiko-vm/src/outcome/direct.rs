@@ -62,12 +62,12 @@ fn value_scalar(
             fields: smallvec![],
         }),
         AbiScalar::Int(n) => Ok(Value::Int(n)),
-        AbiScalar::ReaderSyntax { offset, reason } => {
-            let reason = install(HeapObject::Data {
-                tag: reason,
+        AbiScalar::OffsetEnum { offset, tag } => {
+            let variant = install(HeapObject::Data {
+                tag,
                 fields: smallvec![],
             })?;
-            install(HeapObject::Tuple(smallvec![Value::Int(offset), reason]))
+            install(HeapObject::Tuple(smallvec![Value::Int(offset), variant]))
         }
         AbiScalar::OptionalInt(n) => install(HeapObject::Data {
             tag: option_tag(n.is_some()),

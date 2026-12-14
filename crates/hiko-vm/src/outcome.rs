@@ -16,16 +16,18 @@ pub(crate) use direct::*;
 pub(crate) fn encode<E: NativeError>(outcome: Result<SendableValue, E>) -> SendableValue {
     let (tag, field) = match outcome {
         Ok(value) => (RESULT_OK_TAG, value),
-        Err(error) => {
-            let (tag, payload) = error.into_parts();
-            let fields = payload.map(sendable_scalar).into_iter().collect();
-            (RESULT_ERR_TAG, SendableValue::Data { tag, fields })
-        }
+        Err(error) => (RESULT_ERR_TAG, data(error)),
     };
     SendableValue::Data {
         tag,
         fields: vec![field],
     }
+}
+
+pub(crate) fn data(value: impl NativeError) -> SendableValue {
+    let (tag, payload) = value.into_parts();
+    let fields = payload.map(sendable_scalar).into_iter().collect();
+    SendableValue::Data { tag, fields }
 }
 
 fn sendable_scalar(scalar: AbiScalar) -> SendableValue {
@@ -35,10 +37,10 @@ fn sendable_scalar(scalar: AbiScalar) -> SendableValue {
             fields: vec![],
         },
         AbiScalar::Int(n) => SendableValue::Int(n),
-        AbiScalar::ReaderSyntax { offset, reason } => SendableValue::Tuple(vec![
+        AbiScalar::OffsetEnum { offset, tag } => SendableValue::Tuple(vec![
             SendableValue::Int(offset),
             SendableValue::Data {
-                tag: reason,
+                tag,
                 fields: vec![],
             },
         ]),

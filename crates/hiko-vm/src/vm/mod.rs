@@ -2728,8 +2728,8 @@ mod tests {
         perms.set_mode(0o755);
         fs::set_permissions(&script, perms).unwrap();
 
-        let program = compile_program(&format!(
-            "import __Builtin.Exec\nval (code, out, err) = BuiltinExec.exec ({:?}, [])",
+        let program = crate::test_support::compile_source_hermetic(&format!(
+            "import Std.Exec\nimport Std.Result\nval (code, out, err) = case Exec.run {:?} [] of Result.Ok (Exec.Exited n, stdout, stderr) => (n, stdout, stderr) | _ => (~1, \"failed\", \"failed\")",
             script.to_string_lossy()
         ));
         let mut vm = VMBuilder::new(program)

@@ -227,11 +227,13 @@ impl IoBackend for MockIoBackend {
             IoRequest::CapReadFile { path, .. } => mock_read_text(&path),
             IoRequest::Extension(job) => extension_result(&job),
             IoRequest::Exec(_) => IoResult::Ok {
-                value: SendableValue::Tuple(vec![
-                    SendableValue::Int(0),
-                    SendableValue::String("".into()),
-                    SendableValue::String("".into()),
-                ]),
+                value: crate::outcome::encode::<hiko_builtin_meta::ExecError>(Ok(
+                    SendableValue::Tuple(vec![
+                        crate::outcome::data(hiko_builtin_meta::ExecStatus::Exited(0)),
+                        SendableValue::String("".into()),
+                        SendableValue::String("".into()),
+                    ]),
+                )),
                 io_bytes: 0,
             },
         };
@@ -940,22 +942,29 @@ fn execute_io_request(request: IoRequest) -> IoResult {
 
 /// Read until EOF, stopping one byte past the limit so an oversized source is
 /// never buffered in full.
+pub(crate) fn read_counted<R: Read>(
+    reader: R,
+    limit: ReadLimit,
+    context: &str,
+) -> Result<(std::io::Result<Vec<u8>>, u64), String> {
+    let mut buf = Vec::new();
+    let result = reader
+        .take(limit.max_bytes.saturating_add(1))
+        .read_to_end(&mut buf);
+    let count = buf.len() as u64;
+    if count > limit.max_bytes {
+        return Err(limit.exceeded_message(context));
+    }
+    Ok((result.map(|_| buf), count))
+}
+
 pub(crate) fn read_to_bytes_limited<R: Read>(
-    mut reader: R,
+    reader: R,
     limit: ReadLimit,
     context: &str,
 ) -> Result<(Vec<u8>, u64), String> {
-    let mut buf = Vec::new();
-    reader
-        .by_ref()
-        .take(limit.max_bytes.saturating_add(1))
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("{context}: {e}"))?;
-    if buf.len() as u64 > limit.max_bytes {
-        return Err(limit.exceeded_message(context));
-    }
-    let io_bytes = buf.len() as u64;
-    Ok((buf, io_bytes))
+    let (result, count) = read_counted(reader, limit, context)?;
+    Ok((result.map_err(|e| format!("{context}: {e}"))?, count))
 }
 
 #[cfg(any(test, feature = "builtin-http"))]

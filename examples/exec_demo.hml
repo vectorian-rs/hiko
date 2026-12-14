@@ -9,8 +9,9 @@
  *
  *   import Std.Exec
  *   import Std.Stdio
- *   val (code, stdout, stderr) = Exec.run "/bin/ls" ["-la"]
- *   val _ = Stdio.println stdout
+ *   val result = Exec.run "/bin/ls" ["-la"]
+ *   import Std.Result
+ *   val _ = case result of Result.Ok (_, out, _) => Stdio.print out | Result.Err _ => Stdio.eprintln "exec failed"
  *
  * To run with exec enabled, build a VM with:
  *   [capabilities.exec.run]
@@ -21,13 +22,13 @@
 (* Show the exec type signature *)
 import Std.Stdio
 
-val _ = Stdio.println "Exec.run : String -> List(String) -> Int * String * String"
+val _ = Stdio.println "Exec.run : String -> List(String) -> Result.Result(Exec.Status * String * String, Exec.Error)"
 
 val _ = Stdio.println ""
 
 val _ = Stdio.println "Usage:"
 
-val _ = Stdio.println "  val (code, stdout, stderr) = Exec.run \"/bin/ls\" [\"-la\"]"
+val _ = Stdio.println "  val result = Exec.run \"/bin/ls\" [\"-la\"]"
 
 val _ = Stdio.println ""
 

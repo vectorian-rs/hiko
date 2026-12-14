@@ -184,7 +184,9 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "wait_any" => return poly_a("'a pid list -> 'a pid"),
 
         // Exec, system, testing
-        "exec" => "string * string list -> int * string * string",
+        "exec" => {
+            "string * string list -> (Exec.status * string * string, Exec.error) Result.result"
+        }
         "exit" => "int -> unit",
         "assert" => "bool * string -> unit",
         "panic" => return poly_a("string -> 'a"),

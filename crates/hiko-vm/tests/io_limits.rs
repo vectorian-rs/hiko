@@ -1,5 +1,6 @@
 //! Per-operation I/O timeouts and size limits (`[limits]` in a run policy).
 
+mod common;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -337,11 +338,62 @@ fn exec_output_over_limit_is_cut_off_without_waiting_for_timeout() {
 
 #[cfg(unix)]
 #[test]
+fn exec_invalid_output_counts_both_streams_and_quota_wins() {
+    let dir = temp_dir("exec-invalid");
+    let script = write_script(
+        &dir,
+        "invalid.sh",
+        "#!/bin/sh\nprintf abc\nprintf 'x\\377' >&2\n",
+    );
+    let program = common::compile_source_hermetic(&format!(
+        r#"import Std.Exec
+        import Std.Result
+        import __Builtin.Stdio
+        val offset = case Exec.run {:?} [] of
+            Result.Err (Exec.InvalidUtf8 {{stream=Exec.Stderr,offset=n}}) => n
+          | _ => ~1
+        val _ = if offset = 1 then BuiltinStdio.print "" else BuiltinStdio.print "unexpected""#,
+        script.to_string_lossy()
+    ));
+    for threaded in [false, true] {
+        for limit in [4, 5] {
+            let mut vm = VMBuilder::new(program.clone())
+                .with_all()
+                .with_exec(hiko_vm::builder::ExecPolicy {
+                    allowed: vec![script.to_string_lossy().to_string()],
+                    rules: Vec::new(),
+                })
+                .build();
+            vm.set_max_io_bytes(limit);
+            if threaded {
+                let runtime = hiko_vm::threaded::ThreadedRuntime::new(1);
+                let pid = runtime.spawn_root_vm(vm);
+                let output = runtime.run_to_completion().unwrap();
+                if limit == 5 {
+                    assert_eq!(output.concat(), "");
+                    assert!(runtime.failure(pid).is_none());
+                } else {
+                    assert!(runtime.failure(pid).is_some());
+                }
+            } else if limit == 5 {
+                vm.run().unwrap();
+                assert_eq!(global_int(&vm, "offset"), 1);
+                assert_eq!(vm.io_bytes_used(), 5);
+            } else {
+                assert!(vm.run().unwrap_err().message.contains("io limit"));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
 fn exec_within_limits_still_returns_output() {
     let dir = temp_dir("exec-ok");
     let script = write_script(&dir, "ok.sh", "#!/bin/sh\necho out\necho err >&2\nexit 3\n");
-    let program = compile(&format!(
-        "import __Builtin.Exec\nval (code, out, err) = BuiltinExec.exec ({:?}, [])",
+    let program = common::compile_source_hermetic(&format!(
+        "import Std.Exec\nimport Std.Result\nval (code, out, err) = case Exec.run {:?} [] of Result.Ok (Exec.Exited n, stdout, stderr) => (n, stdout, stderr) | _ => (~1, \"failed\", \"failed\")",
         script.to_string_lossy()
     ));
     let mut vm = VMBuilder::new(program)

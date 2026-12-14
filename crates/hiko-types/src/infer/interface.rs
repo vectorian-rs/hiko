@@ -559,20 +559,14 @@ fn abi_primitive(primitive: AbiPrimitive) -> Type {
         AbiPrimitive::Int => Type::int(),
         AbiPrimitive::String => Type::string(),
         AbiPrimitive::Enum(abi) => Type::Con(abi.type_key.into()),
-        AbiPrimitive::ReaderSyntax => {
-            use hiko_builtin_meta::{NativeError, SyntaxReason};
-            Type::Record(
-                [
-                    ("offset".into(), Type::int()),
-                    (
-                        "reason".into(),
-                        Type::Con(SyntaxReason::ABI.type_key.into()),
-                    ),
-                ]
-                .into_iter()
-                .collect(),
-            )
-        }
+        AbiPrimitive::OffsetEnum(name, abi) => Type::Record(
+            [
+                ("offset".into(), Type::int()),
+                (name.into(), Type::Con(abi.type_key.into())),
+            ]
+            .into_iter()
+            .collect(),
+        ),
         AbiPrimitive::OptionalInt => Type::App(
             hiko_builtin_meta::OPTION_DATATYPE.type_key.into(),
             vec![Type::int()],

@@ -12,17 +12,8 @@ use hiko_vm::config::RunConfig;
 use hiko_vm::threaded::ThreadedRuntime;
 use hiko_vm::vm::OutputSink;
 
-fn compile(source: &str) -> hiko_compile::chunk::CompiledProgram {
-    let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
-        .tokenize()
-        .expect("lex");
-    let program = hiko_syntax::parser::Parser::new(tokens)
-        .parse_program()
-        .expect("parse");
-    hiko_compile::compiler::Compiler::compile(program)
-        .expect("compile")
-        .0
-}
+mod common;
+use common::compile_source_hermetic as compile;
 
 fn temp_dir(name: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -77,7 +68,7 @@ fn config(argv: &[&str], rest: Option<&str>) -> RunConfig {
 /// Run `exec (command, args)` under `config`: the stdout, or the error.
 fn run(config: &RunConfig, command: &str, args: &[&str]) -> Result<String, String> {
     let program = compile(&format!(
-        "import __Builtin.Exec\nimport __Builtin.Stdio\nval (code, out, err) = BuiltinExec.exec ({command:?}, {})\nval _ = BuiltinStdio.print out",
+        "import Std.Exec\nimport Std.Result\nimport __Builtin.Exec\nimport __Builtin.Stdio\nval out = case BuiltinExec.exec ({command:?}, {}) of Result.Ok (_, text, _) => text | Result.Err Exec.InvalidArguments => \"invalid arguments\" | _ => \"unexpected failure\"\nval _ = BuiltinStdio.print out",
         quoted_list(args)
     ));
     let mut vm = config.apply_to_builder(VMBuilder::new(program)).build();
@@ -113,7 +104,7 @@ fn a_changed_file_is_reported_only_when_a_rule_allows_the_arguments() {
     let tool = tool(&dir, "tool");
     let config = config(&[&tool, "ok"], None);
     let program = compile(&format!(
-        "import __Builtin.Exec\nimport __Builtin.Stdio\nval (code, out, err) = BuiltinExec.exec ({tool:?}, {})\nval _ = BuiltinStdio.print out",
+        "import Std.Exec\nimport Std.Result\nimport __Builtin.Exec\nimport __Builtin.Stdio\nval out = case BuiltinExec.exec ({tool:?}, {}) of Result.Ok (_, text, _) => text | Result.Err Exec.InvalidArguments => \"invalid arguments\" | _ => \"unexpected failure\"\nval _ = BuiltinStdio.print out",
         quoted_list(&["no"])
     ));
     let mut vm = config.apply_to_builder(VMBuilder::new(program)).build();
@@ -203,12 +194,14 @@ fn the_command_matches_by_file_not_by_name() {
 }
 
 #[test]
-fn nul_in_an_argument_is_refused() {
+fn invalid_arguments_are_data_before_resolution() {
     let dir = temp_dir("nul");
     let tool = tool(&dir, "tool");
     let config = config(&[&tool], Some("any"));
-    let err = run(&config, &tool, &["a\u{0}b"]).unwrap_err();
-    assert!(err.contains("NUL"), "{err}");
+    for (command, args) in [("", vec![]), ("a\0b", vec![]), (&tool, vec!["a\0b"])] {
+        assert_eq!(run(&config, command, &args).unwrap(), "invalid arguments");
+    }
+    assert_eq!(run(&config, &tool, &[""]).unwrap(), "[]\n");
 }
 
 #[test]
@@ -276,10 +269,10 @@ fn a_spawned_child_has_the_same_rules() {
     ))
     .unwrap();
     let program = compile(&format!(
-        "import __Builtin.Exec\nimport __Builtin.Fiber\nimport __Builtin.Stdio\n\
-         val allowed = BuiltinFiber.spawn (fn () => let val (_, out, _) = BuiltinExec.exec ({tool:?}, [\"ok\"]) in out end)\n\
+        "import Std.Exec\nimport Std.Result\nimport __Builtin.Exec\nimport __Builtin.Fiber\nimport __Builtin.Stdio\n\
+         val allowed = BuiltinFiber.spawn (fn () => case BuiltinExec.exec ({tool:?}, [\"ok\"]) of Result.Ok (_, out, _) => out | _ => \"unexpected failure\")\n\
          val _ = BuiltinStdio.println (BuiltinFiber.await allowed)\n\
-         val refused = BuiltinFiber.spawn (fn () => let val (_, out, _) = BuiltinExec.exec ({tool:?}, [\"no\"]) in out end)\n\
+         val refused = BuiltinFiber.spawn (fn () => case BuiltinExec.exec ({tool:?}, [\"no\"]) of Result.Ok (_, out, _) => out | _ => \"unexpected failure\")\n\
          val _ = BuiltinStdio.println (BuiltinFiber.await refused)"
     ));
     let mut vm = config.apply_to_builder(VMBuilder::new(program)).build();

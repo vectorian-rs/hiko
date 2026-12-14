@@ -22,11 +22,17 @@ fun join_args args = case args of
     | [x] => shell_quote x
     | x :: rest => shell_quote x ^ " " ^ join_args rest
 
+fun run command args =
+  case Exec.run command args of
+      Result.Ok (Exec.Exited code, stdout, stderr) => (code, stdout, stderr)
+    | Result.Ok _ => System.panic "tla terminated by signal"
+    | Result.Err _ => System.panic "tla execution failed"
+
 fun run_check name args = let
     val command = "tla"
     val _ = Stdio.println ("TLA  " ^ name)
     val _ = Stdio.println ("  " ^ command ^ " " ^ join_args args)
-    val (code, stdout, stderr) = Exec.run command args
+    val (code, stdout, stderr) = run command args
     val _ = if String.trim stdout = "" then Result.Ok () else Stdio.print stdout
     val _ = if String.trim stderr = "" then Result.Ok () else Stdio.print stderr
   in
@@ -37,7 +43,7 @@ fun run_expect_failure name args = let
     val command = "tla"
     val _ = Stdio.println ("TLA  " ^ name ^ " (expected failure)")
     val _ = Stdio.println ("  " ^ command ^ " " ^ join_args args)
-    val (code, stdout, stderr) = Exec.run command args
+    val (code, stdout, stderr) = run command args
     val _ = if String.trim stdout = "" then Result.Ok () else Stdio.print stdout
     val _ = if String.trim stderr = "" then Result.Ok () else Stdio.print stderr
   in

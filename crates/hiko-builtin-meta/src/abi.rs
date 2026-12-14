@@ -27,7 +27,7 @@ pub enum AbiPrimitive {
     /// A closed record of two integers, in lexical field order.
     IntRecord([&'static str; 2]),
     OptionalInt,
-    ReaderSyntax,
+    OffsetEnum(&'static str, &'static DatatypeAbi),
     Enum(&'static DatatypeAbi),
 }
 
@@ -90,7 +90,7 @@ pub enum AbiScalar {
     Int(i64),
     IntRecord([i64; 2]),
     OptionalInt(Option<i64>),
-    ReaderSyntax { offset: i64, reason: u16 },
+    OffsetEnum { offset: i64, tag: u16 },
     Enum(u16),
 }
 
@@ -312,11 +312,11 @@ pub struct ReaderSyntax {
     pub reason: SyntaxReason,
 }
 impl AbiValue for ReaderSyntax {
-    const PRIMITIVE: AbiPrimitive = AbiPrimitive::ReaderSyntax;
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::OffsetEnum("reason", &SyntaxReason::ABI);
     fn into_scalar(self) -> AbiScalar {
-        AbiScalar::ReaderSyntax {
+        AbiScalar::OffsetEnum {
             offset: self.offset,
-            reason: self.reason.into_parts().0,
+            tag: self.reason.into_parts().0,
         }
     }
 }
@@ -361,6 +361,34 @@ macro_rules! io_kind {
         }
     };
 }
+io_kind!(ExecIoKind, "Std.Exec", Exec, "Exec.io_kind");
+native_error! {
+    pub enum ExecStream for "Std.Exec" Exec.Stream as "Exec.stream" { Stdout, Stderr }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecOffset {
+    pub offset: i64,
+    pub stream: ExecStream,
+}
+impl AbiValue for ExecOffset {
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::OffsetEnum("stream", &ExecStream::ABI);
+    fn into_scalar(self) -> AbiScalar {
+        AbiScalar::OffsetEnum {
+            offset: self.offset,
+            tag: self.stream.into_parts().0,
+        }
+    }
+}
+native_error! {
+    pub enum ExecStatus for "Std.Exec" Exec.Status as "Exec.status" {
+        Exited(i64), Signalled(Option<i64>)
+    }
+}
+native_error! {
+    pub enum ExecError for "Std.Exec" Exec.Error as "Exec.error" {
+        InvalidArguments, Spawn(ExecIoKind), Io(ExecIoKind), InvalidUtf8(ExecOffset)
+    }
+}
 io_kind!(TimeIoKind, "Std.Time", Time, "Time.io_kind");
 io_kind!(StdioIoKind, "Std.Stdio", Stdio, "Stdio.io_kind");
 native_error! {
@@ -385,6 +413,10 @@ pub const DATATYPE_ABIS: &[DatatypeAbi] = &[
     SyntaxReason::ABI,
     JsonReaderError::ABI,
     DateError::ABI,
+    ExecIoKind::ABI,
+    ExecStream::ABI,
+    ExecStatus::ABI,
+    ExecError::ABI,
     TimeIoKind::ABI,
     TimeError::ABI,
     StdioIoKind::ABI,

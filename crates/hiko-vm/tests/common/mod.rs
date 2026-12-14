@@ -44,6 +44,19 @@ pub fn compile_file_hermetic(path: &str) -> CompiledProgram {
 }
 
 /// Compile `source` with no imports.
+pub fn compile_source_hermetic(source: &str) -> CompiledProgram {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("inline.hml");
+    let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
+        .tokenize()
+        .expect("lex");
+    let program = hiko_syntax::parser::Parser::new(tokens)
+        .parse_program()
+        .expect("parse");
+    Compiler::compile_file_with_options(program, &path, hermetic_loader_options())
+        .expect("compile")
+        .0
+}
+
 pub fn compile_source(source: &str) -> CompiledProgram {
     let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
         .tokenize()
