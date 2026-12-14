@@ -213,33 +213,93 @@ mod thin_modules {
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
 
-    /// An environment value that is not UTF-8 fails the script, and the
-    /// error does not echo the value.
-    #[cfg(all(unix, feature = "builtin-env"))]
+    #[cfg(all(
+        feature = "builtin-env",
+        feature = "builtin-system",
+        feature = "builtin-testing"
+    ))]
     #[test]
-    fn env_value_that_is_not_utf8_fails_without_echoing_it() {
-        use std::os::unix::ffi::OsStrExt;
+    fn env_lookup_distinguishes_absence_empty_invalid_and_denied() {
+        let modules = &["Env", "Option", "Result", "System"];
+        let source = r#"import Std.Env
+import Std.Option
+import Std.Result
+import Std.System
+val actual : Result.Result(Option.Option(String), Env.Error) = Env.get "HIKO_FIXTURE_MISSING"
+val _ = case actual of Result.Ok Option.None => () | _ => System.panic "missing"
+val _ = case Env.get "HIKO_FIXTURE_EMPTY" of Result.Ok (Option.Some "") => () | _ => System.panic "empty"
+val _ = case Env.get "HIKO_λ.punct!" of Result.Ok (Option.Some " café ") => () | _ => System.panic "text"
+fun invalid name = case Env.get name of Result.Err Env.InvalidName => () | _ => System.panic "name"
+val _ = invalid ""
+val _ = invalid "a=b"
+val _ = invalid "bad\0name"
+"#;
         let project = Project::new(
-            "env-not-utf8",
-            &[],
-            "import __Builtin.Env\nval _ = BuiltinEnv.get \"HIKO_TEXT_BOUNDARY_TEST\"\n",
-            "[capabilities.env.get]\nenabled = true\n",
+            "env-outcomes",
+            modules,
+            source,
+            "[capabilities.env.get]\nenabled = true\n[capabilities.system.panic]\nenabled = true\n",
         );
         let output = project
             .command(&["run", "main.hml"])
+            .env_clear()
+            .env("HIKO_FIXTURE_EMPTY", "")
+            .env("HIKO_λ.punct!", " café ")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let denied = Project::new(
+            "env-denied",
+            modules,
+            source,
+            "[capabilities.system.panic]\nenabled = true\n",
+        );
+        let output = denied
+            .command(&["run", "main.hml"])
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("builtin 'getenv' was not registered"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    #[cfg(all(
+        unix,
+        feature = "builtin-env",
+        feature = "builtin-system",
+        feature = "builtin-testing"
+    ))]
+    #[test]
+    fn env_invalid_unicode_is_data_without_echoing_it() {
+        use std::os::unix::ffi::OsStrExt;
+        let project = Project::new(
+            "env-not-utf8",
+            &["Env", "Option", "Result", "System"],
+            r#"import Std.Env
+import Std.Result
+import Std.System
+val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
+    Result.Err Env.InvalidUnicode => ()
+  | _ => System.panic "wrong classification"
+"#,
+            "[capabilities.env.get]\nenabled = true\n[capabilities.system.panic]\nenabled = true\n",
+        );
+        let output = project
+            .command(&["run", "main.hml"])
+            .env_clear()
             .env(
                 "HIKO_TEXT_BOUNDARY_TEST",
                 std::ffi::OsStr::from_bytes(b"secret\xff"),
             )
             .output()
             .unwrap();
-        let stderr = stderr(&output);
-        assert!(!output.status.success(), "{stderr}");
-        assert!(
-            stderr.contains("getenv: value of 'HIKO_TEXT_BOUNDARY_TEST' is not valid UTF-8"),
-            "{stderr}"
-        );
-        assert!(!stderr.contains("secret"), "{stderr}");
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(!stderr(&output).contains("secret"));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("secret"));
     }
 
     #[cfg(feature = "builtin-convert")]

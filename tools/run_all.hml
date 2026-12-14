@@ -23,6 +23,7 @@
 import Std.Result
 import Std.List
 import Std.Env
+import Std.Option
 import Std.Exec
 import Std.Filesystem
 import Std.Int
@@ -36,7 +37,7 @@ fun now_ms () = case Time.monotonic_now () of Time.Monotonic ms => ms
 
 val examples = Filesystem.run (fn () => Filesystem.glob_matches "examples/*.hml")
 
-val cwd = Env.get "PWD"
+val cwd = Env.get "PWD" |> Result.unwrap_or Option.None |> Option.get_or "."
 
 val cwd_prefix = cwd ^ "/"
 

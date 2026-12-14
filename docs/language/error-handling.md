@@ -186,13 +186,30 @@ protocol failure closes all aliases. Syntax errors carry a reason and an
 absolute byte offset. `finish` validates the suffix and closes; `close`
 discards it. Further reads return `Err JsonReader.Closed`.
 
+## Environment and random input
+
+`Env.get` distinguishes `Ok None` (absent), `Ok (Some "")` (present but
+empty), and `Ok (Some text)`. After capability checks, an empty name or a
+name containing NUL or `=` gives `Err Env.InvalidName`. A value that cannot
+be represented as Unicode gives `Err Env.InvalidUnicode` without echoing it.
+`Log.from_env name` preserves an Env error in `Log.Environment`. A present
+value that does not name a level gives `Log.InvalidLevel`; callers choose
+whether to supply a default for missing configuration.
+
+`Random.seed` still accepts any bytes. `Random.bytes` and `Random.entropy`
+reject negative counts with `RandomError.InvalidCount`. `Random.int_between`
+rejects nonpositive bounds with `RandomError.InvalidBound`. A successful
+seeded draw returns `Ok (value, next_rng)`; a rejected draw does not advance
+the input generator. Entropy failure gives `RandomError.EntropyUnavailable`;
+allocation and work limits still stop the script.
+
 ## Text from outside the program
 
 A `String` is always valid UTF-8. `Filesystem.read_text` returns
 `Err (Filesystem.InvalidUtf8 offset)` for a file that is not. `Bytes.to_string`
 reports `Bytes.InvalidUtf8` with the byte offset. Other builtins
 that turn outside data into a `String` (`exec` output, HTTP bodies,
-`Env.get`, and names from `list_dir`, `walk_dir` and
+and names from `list_dir`, `walk_dir` and
 `glob`) still fail with a runtime error naming the builtin; #280 moves them
 to typed errors. Gaps also tracked in #280:
 `glob` can skip a name that is not UTF-8 instead of failing, and an HTTP

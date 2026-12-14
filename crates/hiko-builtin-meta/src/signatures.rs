@@ -100,10 +100,10 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "bytes_get" => "bytes * int -> int Option.option",
         "bytes_slice" => "bytes * int * int -> (bytes, Bytes.error) Result.result",
         "blake3" => "bytes -> string",
-        "random_bytes" => "int -> bytes",
+        "random_bytes" => "int -> (bytes, RandomError.error) Result.result",
         "rng_seed" => "bytes -> rng",
-        "rng_bytes" => "rng * int -> bytes * rng",
-        "rng_int" => "rng * int -> int * rng",
+        "rng_bytes" => "rng * int -> (bytes * rng, RandomError.error) Result.result",
+        "rng_int" => "rng * int -> (int * rng, RandomError.error) Result.result",
 
         // Regex and JSON
         "regex_match" => "string * string -> (bool, Regex.error) Result.result",
@@ -152,7 +152,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         }
 
         // Environment, time, date
-        "getenv" => "string -> string",
+        "getenv" => "string -> (string Option.option, Env.error) Result.result",
         "epoch" | "epoch_ms" | "monotonic_ms" => "unit -> int",
         "sleep" => "int -> unit",
         "date_utc_tz" | "date_utc_now" => "unit -> string",

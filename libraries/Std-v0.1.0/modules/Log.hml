@@ -1,5 +1,6 @@
 import Std.Option
-import __Builtin.Env
+import Std.Env
+import Std.Result
 import __Builtin.Int
 import __Builtin.Stdio
 import __Builtin.String
@@ -25,6 +26,8 @@ import __Builtin.Time
 structure Log = struct
   datatype Level = Trace | Debug | Info | Warn | Error
 
+  datatype Error = InvalidLevel | Environment of Env.Error
+
   fun severity level =
     case level of
         Trace => 0
@@ -46,20 +49,19 @@ structure Log = struct
 
   fun parse_level text =
     case BuiltinString.lower (BuiltinString.trim text) of
-        "trace" => Option.Some Trace
-      | "debug" => Option.Some Debug
-      | "info" => Option.Some Info
-      | "warn" => Option.Some Warn
-      | "error" => Option.Some Error
-      | _ => Option.None
+        "trace" => Result.Ok Trace
+      | "debug" => Result.Ok Debug
+      | "info" => Result.Ok Info
+      | "warn" => Result.Ok Warn
+      | "error" => Result.Ok Error
+      | _ => Result.Err InvalidLevel
 
-  (* The level named by environment variable `name` (any case), as
-     RUST_LOG does without per-target filters; `default` when it is unset
-     or names no level. *)
-  fun from_env name default =
-    case parse_level (BuiltinEnv.get name) of
-        Option.Some level => level
-      | Option.None => default
+  (* Missing configuration is distinct from an invalid level or lookup. *)
+  fun from_env name =
+    case Env.get name of
+        Result.Err cause => Result.Err (Environment cause)
+      | Result.Ok Option.None => Result.Ok Option.None
+      | Result.Ok (Option.Some text) => Result.map Option.Some (parse_level text)
 
   fun pad_right width text =
     if BuiltinString.length text >= width then text else pad_right width (text ^ " ")

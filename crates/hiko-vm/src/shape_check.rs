@@ -1172,9 +1172,9 @@ mod tests {
         vec![heap_tuple(heap, vec![bytes, Value::Int(0), Value::Int(2)])]
     }
 
-    fn rng_pair_args(heap: &mut Heap) -> Vec<Value> {
+    fn rng_pair_args(heap: &mut Heap, n: i64) -> Vec<Value> {
         let rng = Value::Heap(heap.alloc(HeapObject::Rng { state: 1, inc: 1 }).unwrap());
-        vec![heap_tuple(heap, vec![rng, Value::Int(4)])]
+        vec![heap_tuple(heap, vec![rng, Value::Int(n)])]
     }
 
     fn json_node(heap: &mut Heap, tag: u16, field: Value) -> Value {
@@ -1738,16 +1738,32 @@ mod tests {
                 args: one_int,
             },
             BuiltinShapeCase {
+                name: "random_bytes",
+                args: |_| vec![Value::Int(-1)],
+            },
+            BuiltinShapeCase {
+                name: "getenv",
+                args: |heap| vec![heap_string(heap, "=")],
+            },
+            BuiltinShapeCase {
                 name: "rng_seed",
                 args: one_bytes,
             },
             BuiltinShapeCase {
                 name: "rng_bytes",
-                args: rng_pair_args,
+                args: |heap| rng_pair_args(heap, 4),
+            },
+            BuiltinShapeCase {
+                name: "rng_bytes",
+                args: |heap| rng_pair_args(heap, -1),
             },
             BuiltinShapeCase {
                 name: "rng_int",
-                args: rng_pair_args,
+                args: |heap| rng_pair_args(heap, 4),
+            },
+            BuiltinShapeCase {
+                name: "rng_int",
+                args: |heap| rng_pair_args(heap, -1),
             },
             BuiltinShapeCase {
                 name: "regex_match",

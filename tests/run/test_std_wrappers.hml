@@ -6,6 +6,7 @@ import Std.Format
 import Std.Json
 import Std.List
 import Std.Random
+import Std.System
 import Std.Regex
 import Std.Stdio
 import Std.String
@@ -72,19 +73,35 @@ val _ = Testing.equal (Format.format "%d%% %s %b %f" [Format.INT 7, Format.STR "
 val _ = Testing.equal (Format.row_with_widths [2] []) (Result.Err Format.WidthCountMismatch) "missing column"
 val _ = Testing.equal (Format.row_with_widths [0,2] ["x","é"]) (Result.Ok ["","é "]) "widths"
 
-val entropy = Random.entropy 4
+fun draw result = Result.unwrap_or_else (fn _ => System.panic "unexpected random error") result
+
+val entropy = draw (Random.entropy 4)
+val _ = Testing.equal (Result.map Bytes.length (Random.entropy 0)) (Result.Ok 0) "empty entropy"
+val _ = Testing.equal (Random.entropy ~1) (Result.Err (RandomError.InvalidCount ~1)) "negative entropy"
 
 val _ = Testing.equal (Bytes.length entropy) 4 "Random.entropy"
 
 val rng0 = Random.seed (Bytes.of_string "seed")
 
-val (n1, rng1) = Random.int_between 100 rng0
+val _ = case Random.bytes ~1 rng0 of
+    Result.Err (RandomError.InvalidCount n) => Testing.equal n ~1 "negative count"
+  | _ => Testing.check false "invalid count accepted"
+fun invalid_bound n = case Random.int_between n rng0 of
+    Result.Err (RandomError.InvalidBound b) => Testing.equal b n "invalid bound"
+  | _ => Testing.check false "invalid bound accepted"
+val _ = invalid_bound 0
+val _ = invalid_bound ~1
+val (empty_draw, unchanged) = draw (Random.bytes 0 rng0)
+val _ = Testing.equal (Bytes.length empty_draw) 0 "zero bytes"
+val (n1, rng1) = draw (Random.int_between 100 rng0)
+val (control, _) = draw (Random.int_between 100 unchanged)
+val _ = Testing.equal n1 control "zero bytes preserves RNG state"
 
 val _ = Testing.check (n1 >= 0) "Random.int lower bound"
 
 val _ = Testing.check (n1 < 100) "Random.int upper bound"
 
-val (random_bytes, _) = Random.bytes 5 rng1
+val (random_bytes, _) = draw (Random.bytes 5 rng1)
 
 val _ = Testing.equal (Bytes.length random_bytes) 5 "Random.bytes"
 
@@ -92,7 +109,8 @@ val _ = Testing.equal (Regex.matches "^h" "hello") (Result.Ok true) "Regex.match
 
 val _ = Testing.equal (Regex.replace "l+" "L" "hello") (Result.Ok "heLo") "Regex.replace"
 
-val _ = Testing.check (String.length (Env.get "THIS_HIKO_TEST_ENV_VAR_SHOULD_NOT_EXIST") >= 0) "Env.get"
+val _ = Testing.equal (Env.get "") (Result.Err Env.InvalidName) "empty env name"
+val _ = Testing.equal (Env.get "a=b") (Result.Err Env.InvalidName) "equals in env name"
 
 val _ = Testing.equal (Regex.matches "x" "abc") (Result.Ok false) "no match"
 val _ = Testing.equal (Regex.matches "[" "abc") (Result.Err (Regex.InvalidPattern Option.None)) "bad pattern"

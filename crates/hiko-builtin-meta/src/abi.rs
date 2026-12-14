@@ -183,6 +183,18 @@ impl AbiValue for InvalidRange {
 }
 
 native_error! {
+    pub enum EnvError for "Std.Env" Env.Error as "Env.error" {
+        InvalidName, InvalidUnicode
+    }
+}
+
+native_error! {
+    pub enum RandomError for "Std.Random" RandomError.Error as "RandomError.error" {
+        InvalidCount(i64), InvalidBound(i64), EntropyUnavailable
+    }
+}
+
+native_error! {
     pub enum BytesError for "Std.Bytes" Bytes.Error as "Bytes.error" {
         InvalidUtf8(i64), InvalidRange(InvalidRange)
     }
@@ -318,6 +330,8 @@ pub const DATATYPE_ABIS: &[DatatypeAbi] = &[
     JSON_PATH_ABI,
     SyntaxReason::ABI,
     JsonReaderError::ABI,
+    EnvError::ABI,
+    RandomError::ABI,
     BytesError::ABI,
     StringError::ABI,
     IntError::ABI,

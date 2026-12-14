@@ -1,4 +1,6 @@
 import Std.Option
+import Std.Result
+import Std.Env
 import Std.Log
 import Std.String
 import Std.Testing
@@ -27,16 +29,16 @@ val _ = Testing.check (Log.enabled (Log.Info, Log.Info)) "info passes info"
 val _ = Testing.check (not (Log.enabled (Log.Info, Log.Debug))) "debug does not pass info"
 val _ =
   case Log.parse_level " WARN " of
-      Option.Some Log.Warn => ()
+      Result.Ok Log.Warn => ()
     | _ => Testing.check false "parse_level ignores case and spaces"
 val _ =
   case Log.parse_level "verbose" of
-      Option.None => ()
+      Result.Err Log.InvalidLevel => ()
     | _ => Testing.check false "parse_level rejects unknown names"
 val _ =
-  case Log.from_env "HIKO_LOG_TEST_SURELY_UNSET" Log.Debug of
-      Log.Debug => ()
-    | _ => Testing.check false "from_env falls back to the default"
+  case Log.from_env "=" of
+      Result.Err (Log.Environment Env.InvalidName) => ()
+    | _ => Testing.check false "from_env preserves the Env cause"
 
 (* The effect: a handler sees each line at or above its level, in order. *)
 fun only_info_and_up line =

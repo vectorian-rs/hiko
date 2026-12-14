@@ -1,4 +1,6 @@
 use super::*;
+use crate::outcome;
+use hiko_builtin_meta::RandomError;
 use smallvec::smallvec;
 
 // Host work in opcode-equivalents, from the host_work_calibration example
@@ -33,6 +35,14 @@ pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
 }
 
 pub(super) fn random_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
+    entropy(args, heap, getrandom::fill)
+}
+
+fn entropy(
+    args: &[Value],
+    heap: &mut Heap,
+    fill: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>,
+) -> Result<Value, String> {
     match &args[0] {
         Value::Int(n) if *n >= 0 => {
             let n = *n as usize;
@@ -47,10 +57,27 @@ pub(super) fn random_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, Str
             )?;
             let mut buf = reserve_output(heap, n, "random_bytes")?;
             buf.resize(n, 0);
-            getrandom::fill(&mut buf).map_err(|e| format!("random_bytes: {e}"))?;
-            heap_alloc(heap, HeapObject::Bytes(buf.into()))
+            if let Err(error) = fill(&mut buf) {
+                // Only an entropy source failure is data. Backend invariants and
+                // allocation failures cannot be recovered by the caller.
+                if error == getrandom::Error::UNEXPECTED
+                    || error == getrandom::Error::ERRNO_NOT_POSITIVE
+                {
+                    return Err("random_bytes: entropy backend invariant".into());
+                }
+                #[cfg(unix)]
+                if error.raw_os_error().is_some_and(|code| {
+                    std::io::Error::from_raw_os_error(code).kind()
+                        == std::io::ErrorKind::OutOfMemory
+                }) {
+                    return Err("random_bytes: out of memory".into());
+                }
+                return outcome::alloc(heap, Err(RandomError::EntropyUnavailable));
+            }
+            let bytes = heap_alloc(heap, HeapObject::Bytes(buf.into()))?;
+            outcome::alloc(heap, Ok::<_, RandomError>(bytes))
         }
-        Value::Int(_) => Err("random_bytes: length must be non-negative".into()),
+        Value::Int(n) => outcome::alloc(heap, Err(RandomError::InvalidCount(*n))),
         _ => Err("random_bytes: expected Int".into()),
     }
 }
@@ -114,7 +141,8 @@ pub(super) fn rng_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, String
     };
     let n = match v1 {
         Value::Int(n) if n >= 0 => n as usize,
-        _ => return Err("rng_bytes: expected non-negative Int".into()),
+        Value::Int(n) => return outcome::alloc(heap, Err(RandomError::InvalidCount(n))),
+        _ => return Err("rng_bytes: expected Int".into()),
     };
     charge(
         heap,
@@ -134,7 +162,8 @@ pub(super) fn rng_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, String
     }
     let bytes_val = heap_alloc(heap, HeapObject::Bytes(output.into()))?;
     let rng_val = heap_alloc(heap, HeapObject::Rng { state, inc })?;
-    heap_alloc(heap, HeapObject::Tuple(smallvec![bytes_val, rng_val]))
+    let pair = heap_alloc(heap, HeapObject::Tuple(smallvec![bytes_val, rng_val]))?;
+    outcome::alloc(heap, Ok::<_, RandomError>(pair))
 }
 
 pub(super) fn rng_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -154,7 +183,8 @@ pub(super) fn rng_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> 
     };
     let bound = match v1 {
         Value::Int(n) if n > 0 => n,
-        _ => return Err("rng_int: bound must be positive".into()),
+        Value::Int(n) => return outcome::alloc(heap, Err(RandomError::InvalidBound(n))),
+        _ => return Err("rng_int: expected Int".into()),
     };
     charge(heap, "rng_int", RNG_INT_HOST_WORK)?;
     let (word, new_state) = pcg_next(state, inc);
@@ -166,15 +196,27 @@ pub(super) fn rng_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> 
             inc,
         },
     )?;
-    heap_alloc(
+    let pair = heap_alloc(
         heap,
         HeapObject::Tuple(smallvec![Value::Int(value), rng_val]),
-    )
+    )?;
+    outcome::alloc(heap, Ok::<_, RandomError>(pair))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entropy_unavailable_is_not_a_limit_or_invariant() {
+        let mut heap = Heap::new();
+        let args = [Value::Int(1)];
+        let value = entropy(&args, &mut heap, |_| Err(getrandom::Error::UNSUPPORTED)).unwrap();
+        crate::builtins::test_helpers::failure(value, &heap, 2);
+        assert!(entropy(&args, &mut heap, |_| Err(getrandom::Error::UNEXPECTED)).is_err());
+        heap.set_max_bytes(1);
+        assert!(entropy(&args, &mut heap, |_| panic!("must admit before entropy")).is_err());
+    }
 
     #[test]
     fn random_bytes_respects_host_work_limit() {
