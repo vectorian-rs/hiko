@@ -442,6 +442,18 @@ test("VM gate subprocess execution preserves separate bytes and kills/reaps a ti
   expect(timed.timedOut).toBe(true); expect(timed.status).not.toBe(0);
 });
 
+test("example scripts live in indexed topic directories", async () => {
+  const cwd = join(root, "examples");
+  const index = await readFile(join(cwd, "README.md"), "utf8");
+  const scripts = Array.from(new Bun.Glob("**/*.hml").scanSync({ cwd }));
+  expect(scripts.length).toBeGreaterThan(0);
+  for (const script of scripts) {
+    const topic = dirname(script);
+    expect(topic, script).not.toBe(".");
+    expect(index.includes(`](${script})`) || index.includes(`](${topic}/)`), script).toBe(true);
+  }
+});
+
 test("call-path doc matches the tests/calls corpus", async () => {
   const doc = await readFile(docPath, "utf8");
   expect(await renderDoc(doc)).toBe(doc);
