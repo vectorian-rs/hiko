@@ -70,6 +70,11 @@ val _ = Testing.equal (Format.format "%d" []) (Result.Err (Format.MissingItem 0)
 val _ = Testing.equal (Format.format "%s" [Format.INT 4]) (Result.Err (Format.WrongItemKind 0)) "type"
 val _ = Testing.equal (Format.format "" [Format.INT 4,Format.BOOL true]) (Result.Err (Format.ExtraItems 2)) "extra"
 val _ = Testing.equal (Format.format "%d%% %s %b %f" [Format.INT 7, Format.STR "a", Format.BOOL true, Format.REAL 1.5]) (Result.Ok "7% a true 1.5") "render"
+val _ = Testing.equal (Format.clip 2 "éß🙃") "éß" "clip narrow Unicode"
+val _ = Testing.equal (Format.clip 4 "🙃abcd") "🙃..." "clip with ellipsis"
+val _ = Testing.equal (Format.column 2 "éß") "éß" "exact column"
+val _ = Testing.equal (Format.column (~1) "text") "" "negative column"
+val _ = Testing.equal (Format.pad_left 3 "é") "  é" "left padding"
 val _ = Testing.equal (Format.row_with_widths [2] []) (Result.Err Format.WidthCountMismatch) "missing column"
 val _ = Testing.equal (Format.row_with_widths [0,2] ["x","é"]) (Result.Ok ["","é "]) "widths"
 

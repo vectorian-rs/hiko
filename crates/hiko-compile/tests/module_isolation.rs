@@ -503,6 +503,43 @@ fn canonical_option_requires_the_exact_validated_representation_without_raw_priv
 }
 
 #[test]
+fn http_native_layout_checks_resolved_record_fields_and_nested_owners() {
+    const EXACT: &str = "structure Client = struct
+        datatype TransportCause = Connect | Tls | Protocol | OtherTransport
+        datatype Error = InvalidRequest | Transport of TransportCause | InvalidUtf8 of Int
+            | InvalidHeader | JsonDecode of {line: Int, column: Int} | MessagePackDecode
+            | HeaderInvalidUtf8 of {value_index: Int, byte_offset: Int}
+        val refused = Transport Connect end";
+    let load = |source| compile("import Http.Client", &[("Http.Client", source, &[])]);
+    load(EXACT).unwrap();
+    // Record source order is immaterial. Field names, types and the resolved
+    // (not just structurally identical) TransportCause are not.
+    load(leak(
+        EXACT.replace("line: Int, column: Int", "column: Int, line: Int"),
+    ))
+    .unwrap();
+    for (before, after) in [
+        ("Connect | Tls", "Tls | Connect"),
+        ("Transport of TransportCause", "Transport of Int"),
+        ("line: Int", "row: Int"),
+        ("byte_offset: Int", "byte_offset: String"),
+        ("value_index: Int, ", ""),
+        ("datatype Error", "datatype Error(a)"),
+    ] {
+        let error = load(leak(EXACT.replace(before, after))).unwrap_err();
+        assert!(error.contains("Http.Client"), "{error}");
+    }
+    let error = compile(
+        "import Http.Client
+datatype TransportCause = Connect | Tls | Protocol | OtherTransport
+val _ = Client.Transport Connect",
+        &[("Http.Client", EXACT, &[])],
+    )
+    .unwrap_err();
+    assert!(error.contains("type mismatch"), "{error}");
+}
+
+#[test]
 fn native_error_layouts_reject_drift_and_lookalikes() {
     const EXACT: &str = "structure Filesystem = struct datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern val missing = Io NotFound end";
     compile("import Std.Filesystem", &[("Std.Filesystem", EXACT, &[])]).unwrap();

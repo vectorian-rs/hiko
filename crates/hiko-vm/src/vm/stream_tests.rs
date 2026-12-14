@@ -48,8 +48,9 @@ fn run(source: &str, fail_at: usize, prefix: usize, verify: impl Fn(&[String])) 
             vm.set_max_io_bytes(4096);
             if threaded {
                 let runtime = ThreadedRuntime::new(1);
-                runtime.spawn_root_vm(vm);
+                let pid = runtime.spawn_root_vm(vm);
                 runtime.run_to_completion().unwrap();
+                assert_eq!(runtime.failure(pid), None);
             } else {
                 vm.run().unwrap();
                 let used: usize = sink.writes.lock().unwrap().iter().map(String::len).sum();
@@ -58,6 +59,67 @@ fn run(source: &str, fail_at: usize, prefix: usize, verify: impl Fn(&[String])) 
             }
             verify(&sink.writes.lock().unwrap());
         }
+    }
+}
+
+/// Effects declared inside a structure are private. Compile the real facade
+/// with a test provider in the same scope, not a second set of effect tags.
+#[test]
+fn filesystem_provider_resumes_public_operations_without_io() {
+    use hiko_compile::compiler::{Compiler, EmbeddedModule, EmbeddedSources, ModuleLoaderOptions};
+    use hiko_syntax::{lexer::Lexer, parser::Parser};
+    const FS: &str = include_str!("../../../../libraries/Std-v0.1.0/modules/Filesystem.hml");
+    const RESULT: &str = include_str!("../../../../libraries/Std-v0.1.0/modules/Result.hml");
+    let facade = format!(
+        r#"import Std.Result
+{}
+    fun fake f = handle f () with
+        return x => x
+      | ReadText path k => resume k (Result.Ok ("read:" ^ path))
+      | WriteText _ k => resume k (Result.Err (Io Interrupted))
+end"#,
+        FS.trim_end().strip_suffix("end").unwrap()
+    );
+    let modules =
+        [("Std.Result", RESULT), ("Std.Filesystem", facade.leak())].map(|(import_name, source)| {
+            EmbeddedModule {
+                import_name,
+                source,
+                version: "0.1.0",
+                dependencies: &[],
+                base_url: "https://example.invalid/Std-v0.1.0",
+                blake3: hiko_common::blake3_hex(source.as_bytes()).leak(),
+            }
+        });
+    let source = r#"import Std.Filesystem
+import Std.Result
+val result = Filesystem.fake (fn () =>
+  case Filesystem.read_text "virtual" of
+      Result.Ok "read:virtual" =>
+        (case Filesystem.write_text "virtual" "data" of
+            Result.Err (Filesystem.Io Filesystem.Interrupted) => true
+          | _ => false)
+    | _ => false)"#;
+    let program = Parser::new(Lexer::new(source, 0).tokenize().unwrap())
+        .parse_program()
+        .unwrap();
+    let (program, _) = Compiler::compile_embedded(
+        program,
+        ModuleLoaderOptions {
+            embedded: Some(Box::leak(Box::new(EmbeddedSources {
+                modules: Box::leak(Box::new(modules)),
+            }))),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (engine, mut vm) in vms(&program) {
+        vm.set_max_io_bytes(0);
+        vm.run().unwrap();
+        assert!(
+            matches!(vm.get_global("result"), Some(super::Value::Bool(true))),
+            "{engine}"
+        );
     }
 }
 
@@ -94,7 +156,8 @@ fn stream_report_preserves_prefix_and_stops() {
         "Report.print_all",
         "Report.report (fn _ => true)",
     ] {
-        for fail_at in [0, 1, 2] {
+        // Summary, header, separator and first data row.
+        for fail_at in 0..=3 {
             run(
                 &format!(
                     r#"import Sre.Health

@@ -1,5 +1,5 @@
+use super::extract_string_arg as string_arg;
 use super::*;
-use std::sync::Arc;
 
 pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
     &[
@@ -15,16 +15,6 @@ pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
         ("glob", glob),
         ("walk_dir", walk_dir),
     ]
-}
-
-fn string_arg(args: &[Value], heap: &Heap, name: &str) -> Result<Arc<str>, String> {
-    match args.first() {
-        Some(Value::Heap(r)) => match heap.get(*r).map_err(|e| e.to_string())? {
-            HeapObject::String(s) => Ok(s.clone()),
-            _ => Err(format!("{name}: expected String")),
-        },
-        _ => Err(format!("{name}: expected String")),
-    }
 }
 
 use crate::io_backend::{
@@ -398,22 +388,51 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
             prefix.push(component);
             continue;
         }
+        if text == "**"
+            && parts
+                .last()
+                .is_some_and(|p: &glob::Pattern| p.as_str() == "**")
+        {
+            continue;
+        }
         if !matches!(component, Component::CurDir) {
             parts.push(
                 glob::Pattern::new(text).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?,
             );
         }
     }
-    let mut pending = vec![(prefix, 0)];
-    let mut seen = std::collections::HashSet::new();
+    // Only ancestors of this branch are cycles: aliases in sibling branches
+    // must still match under their own names. A trailing ** selects descendant
+    // directories, not its literal prefix.
+    enum Step {
+        Visit(PathBuf, usize, bool),
+        Leave(PathBuf, usize),
+    }
+    let mut pending = vec![Step::Visit(prefix, 0, false)];
+    let mut active = std::collections::HashSet::new();
     let mut paths = Vec::new();
-    while let Some((path, index)) = pending.pop() {
+    while let Some(step) = pending.pop() {
+        let (path, index, descendant) = match step {
+            Step::Visit(path, index, descendant) => (path, index, descendant),
+            Step::Leave(key, index) => {
+                active.remove(&(key, index));
+                continue;
+            }
+        };
         let dir = if path.as_os_str().is_empty() {
             Path::new(".")
         } else {
             &path
         };
-        let metadata = match std::fs::metadata(dir) {
+        // A final component may be a dangling symlink. Follow links only
+        // when we need a directory, including for a trailing separator.
+        let need_dir = index < parts.len() || pattern.ends_with(std::path::is_separator);
+        let stat = if need_dir {
+            std::fs::metadata(dir)
+        } else {
+            std::fs::symlink_metadata(dir)
+        };
+        let metadata = match stat {
             Ok(m) => m,
             Err(e)
                 if matches!(
@@ -437,16 +456,18 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
             continue;
         }
         if part.as_str() == "**" {
-            if !seen.insert((std::fs::canonicalize(dir).map_err(ambient("glob"))?, index)) {
+            let key = std::fs::canonicalize(dir).map_err(ambient("glob"))?;
+            if !active.insert((key.clone(), index)) {
                 continue;
             }
+            pending.push(Step::Leave(key, index));
             if index + 1 < parts.len() {
-                pending.push((path.clone(), index + 1));
-            } else if !path.as_os_str().is_empty() {
+                pending.push(Step::Visit(path.clone(), index + 1, false));
+            } else if descendant {
                 paths.push(path.clone());
             }
         } else if !part.as_str().contains(['*', '?', '[']) {
-            pending.push((path.join(part.as_str()), index + 1));
+            pending.push(Step::Visit(path.join(part.as_str()), index + 1, false));
             continue;
         }
         let mut children = std::fs::read_dir(dir)
@@ -457,9 +478,9 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
         children.sort();
         for child in children.into_iter().rev() {
             if part.as_str() == "**" {
-                pending.push((path.join(child), index));
+                pending.push(Step::Visit(path.join(child), index, true));
             } else if matches_native(part, Path::new(&child)) {
-                pending.push((path.join(child), index + 1));
+                pending.push(Step::Visit(path.join(child), index + 1, false));
             }
         }
     }
@@ -610,6 +631,40 @@ mod tests {
             heap.alloc(HeapObject::String(text.into()))
                 .expect("allocate string"),
         )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ambient_glob_preserves_native_selection_and_directory_aliases() {
+        use std::os::unix::fs::symlink;
+        let root = std::path::PathBuf::from(temp_file("glob", ""));
+        std::fs::remove_file(&root).unwrap();
+        std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+        std::fs::write(root.join("file.txt"), "").unwrap();
+        std::fs::write(root.join("sub/deep/nested.txt"), "").unwrap();
+        symlink("sub", root.join("alias")).unwrap();
+        symlink("missing", root.join("dangling")).unwrap();
+        for suffix in [
+            "*",
+            "*/",
+            "dangling",
+            "**",
+            "**/*",
+            "**/*.txt",
+            "**/**/nested.txt",
+            "sub/*/../deep/*",
+        ] {
+            let pattern = format!("{}/{suffix}", root.display());
+            let expected = glob::glob(&pattern)
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(ambient_glob(&pattern).unwrap(), expected, "{suffix}");
+        }
+        symlink("../..", root.join("sub/deep/back")).unwrap();
+        let pattern = format!("{}/**/*.txt", root.display());
+        assert_eq!(ambient_glob(&pattern).unwrap().len(), 3);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// Linux only: macOS (APFS) refuses file names that are not UTF-8.

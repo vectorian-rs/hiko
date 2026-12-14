@@ -10,9 +10,6 @@ pub(crate) mod json_decode;
 #[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
 mod json_value;
 
-#[cfg(feature = "builtin-http")]
-mod http_args;
-
 #[cfg(any(
     feature = "builtin-filesystem",
     feature = "builtin-http",
@@ -24,11 +21,7 @@ pub(crate) use support::alloc_list;
 pub(crate) fn heap_alloc(heap: &mut Heap, obj: HeapObject) -> Result<Value, String> {
     heap.alloc(obj).map(Value::Heap).map_err(|e| e.to_string())
 }
-#[cfg(any(
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-string"
-))]
+#[cfg(any(feature = "builtin-json", all(test, feature = "builtin-string")))]
 pub(crate) use support::collect_list;
 #[cfg(any(feature = "builtin-regex", feature = "builtin-string"))]
 pub(crate) use support::string_pair;

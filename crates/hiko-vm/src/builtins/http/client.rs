@@ -40,14 +40,22 @@ pub(crate) fn prepare(
             .get(name)
             .ok_or_else(|| format!("builtin '{name}' has no HTTP permission"))?
     };
-    let request = if name == "http_get" {
-        None
-    } else {
-        Some(http_args::extract_http_arg_refs(args, heap, name)?)
+    let [Value::Heap(arg)] = args else {
+        return Err(format!("{name}: expected HTTP argument"));
     };
-    let raw = match &request {
-        None => extract_string_arg(args, heap, name)?,
-        Some(r) => r.url(heap)?.into(),
+    let (raw, request) = if name == "http_get" {
+        (extract_string_arg(args, heap, name)?, None)
+    } else {
+        let HeapObject::Tuple(fields) = heap.get(*arg).map_err(|e| e.to_string())? else {
+            return Err(format!("{name}: expected HTTP request"));
+        };
+        let [method, url, headers, body] = fields.as_slice() else {
+            return Err(format!("{name}: expected four request fields"));
+        };
+        (
+            extract_string_arg(&[*url], heap, name)?,
+            Some((*method, *headers, *body)),
+        )
     };
     let Ok(url) = raw.parse::<Uri>() else {
         return Ok(Err(Error::InvalidRequest));
@@ -66,14 +74,14 @@ pub(crate) fn prepare(
         return Ok(Err(Error::InvalidRequest));
     }
     let timeouts = heap.io_limits().http_timeouts();
-    let Some(request) = request else {
+    let Some((method, mut list, body)) = request else {
         return Ok(Ok(IoRequest::HttpGet {
             url,
             max_response: heap.http_response_limit(),
             timeouts,
         }));
     };
-    let method = request.method(heap)?.to_ascii_uppercase();
+    let method = extract_string_arg(&[method], heap, name)?.to_ascii_uppercase();
     if !matches!(
         method.as_str(),
         "GET" | "HEAD" | "DELETE" | "POST" | "PATCH" | "PUT"
@@ -81,17 +89,41 @@ pub(crate) fn prepare(
         return Ok(Err(Error::InvalidRequest));
     }
     let mut headers = Vec::new();
-    for (key, value) in request.headers(heap)? {
+    let mut string_bytes = 0usize;
+    let header_storage = |capacity: usize| capacity.saturating_mul(size_of::<(String, String)>());
+    while let Some((key, value)) = next_header(heap, &mut list)? {
+        let key = extract_string_arg(&[key], heap, name)?;
+        let value = extract_string_arg(&[value], heap, name)?;
+        let bytes = key.len().saturating_add(value.len());
+        charge(heap, name, host_work(1, 1, bytes))?;
+        string_bytes = string_bytes.saturating_add(bytes);
+        let capacity = if headers.len() == headers.capacity() {
+            headers.len().saturating_mul(2).max(4)
+        } else {
+            headers.capacity()
+        };
+        heap.ensure_can_allocate_bytes(string_bytes.saturating_add(header_storage(capacity)))
+            .map_err(|e| format!("{name}: {e}"))?;
         if HeaderName::from_bytes(key.as_bytes()).is_err()
             || HeaderValue::from_bytes(value.as_bytes()).is_err()
         {
             return Ok(Err(Error::InvalidHeader));
         }
-        headers.push((key.to_owned(), value.to_owned()));
+        headers
+            .try_reserve_exact(capacity - headers.len())
+            .map_err(|_| format!("{name}: header allocation failed"))?;
+        headers.push((key.to_string(), value.to_string()));
     }
-    heap.charge_io_bytes(request.body_len() as u64)
+    let body = extract_string_arg(&[body], heap, name)?;
+    heap.ensure_can_allocate_bytes(
+        string_bytes
+            .saturating_add(header_storage(headers.capacity()))
+            .saturating_add(body.len()),
+    )
+    .map_err(|e| format!("{name}: {e}"))?;
+    heap.charge_io_bytes(body.len() as u64)
         .map_err(|e| format!("{name}: {e}"))?;
-    let body = request.body(heap)?.to_owned();
+    let body = body.to_string();
     Ok(Ok(IoRequest::Http {
         method,
         url,
@@ -128,6 +160,25 @@ fn pair(heap: &Heap, value: Value) -> Result<(Value, Value), String> {
     Err("HTTP headers: expected pair".into())
 }
 
+// Walk both header lists in place. In particular do not materialize request
+// headers before host authorization, or truncate a malformed list to a prefix.
+fn next_header(heap: &Heap, list: &mut Value) -> Result<Option<(Value, Value)>, String> {
+    let Value::Heap(r) = *list else {
+        return Err("HTTP headers: expected list".into());
+    };
+    let HeapObject::Data { tag, fields } = heap.get(r).map_err(|e| e.to_string())? else {
+        return Err("HTTP headers: expected list".into());
+    };
+    match (*tag, fields.as_slice()) {
+        (crate::vm::TAG_NIL, []) => Ok(None),
+        (crate::vm::TAG_CONS, [item, tail]) => {
+            *list = *tail;
+            pair(heap, *item).map(Some)
+        }
+        _ => Err("HTTP headers: invalid list cell".into()),
+    }
+}
+
 fn lookup(args: &[Value], heap: &mut Heap, text: bool) -> Result<Value, String> {
     let name = if text {
         "http_header_text"
@@ -138,24 +189,7 @@ fn lookup(args: &[Value], heap: &mut Heap, text: bool) -> Result<Value, String> 
     let key = extract_string_arg(&[key], heap, name)?;
     charge(heap, name, host_work(1, 1, key.len()))?;
     let mut values = Vec::new();
-    loop {
-        let Value::Heap(r) = list else {
-            return Err(format!("{name}: expected header list"));
-        };
-        let HeapObject::Data { tag, fields } = heap.get(r).map_err(|e| e.to_string())? else {
-            return Err(format!("{name}: expected header list"));
-        };
-        if *tag == crate::vm::TAG_NIL && fields.is_empty() {
-            break;
-        }
-        let [item, tail] = fields.as_slice() else {
-            return Err(format!("{name}: invalid list cell"));
-        };
-        if *tag != crate::vm::TAG_CONS {
-            return Err(format!("{name}: invalid list tag"));
-        }
-        list = *tail;
-        let (header, value) = pair(heap, *item)?;
+    while let Some((header, value)) = next_header(heap, &mut list)? {
         let header = extract_string_arg(&[header], heap, name)?;
         charge(heap, name, host_work(1, 1, header.len()))?;
         if !key.eq_ignore_ascii_case(&header) {
@@ -196,5 +230,86 @@ fn lookup(args: &[Value], heap: &mut Heap, text: bool) -> Result<Value, String> 
         crate::outcome::alloc(heap, Ok::<_, Error>(list))
     } else {
         Ok(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builtins::test_helpers::{failure, string_arg, success, tuple2};
+
+    #[test]
+    fn request_checks_authority_before_walking_or_owning_headers() {
+        use smallvec::smallvec;
+        let mut heap = Heap::new();
+        let method = string_arg(&mut heap, "POST");
+        let url = string_arg(&mut heap, "https://example.invalid/");
+        let field = tuple2(&mut heap, method, method);
+        let list = heap_alloc(
+            &mut heap,
+            HeapObject::Data {
+                tag: crate::vm::TAG_CONS,
+                fields: smallvec![field, Value::Unit],
+            },
+        )
+        .unwrap();
+        let arg = heap_alloc(
+            &mut heap,
+            HeapObject::Tuple(smallvec![method, url, list, method]),
+        )
+        .unwrap();
+        let refusal = |heap: &mut Heap| {
+            prepare(&[arg], heap, "http", Format::Text).expect_err("terminal refusal")
+        };
+        heap.set_http_allowed_hosts(vec!["different.invalid".into()]);
+        heap.set_max_bytes(heap.live_bytes());
+        assert!(refusal(&mut heap).contains("not in allowed hosts"));
+        heap.set_http_allowed_hosts(vec!["example.invalid".into()]);
+        assert!(refusal(&mut heap).contains("memory limit"));
+        heap.set_max_bytes(4096);
+        assert!(refusal(&mut heap).contains("expected list"));
+        assert_eq!(heap.io_bytes_used(), 0);
+    }
+
+    #[test]
+    fn header_lookup_roots_both_outcomes_and_respects_limits() {
+        for bytes in [&b"valid"[..], &b"a\xff"[..]] {
+            let mut heap = Heap::new();
+            heap.set_max_io_bytes(0);
+            let name = string_arg(&mut heap, "x");
+            let value = heap_alloc(&mut heap, HeapObject::Bytes(bytes.into())).unwrap();
+            let pair = tuple2(&mut heap, name, value);
+            let headers = alloc_list(&mut heap, vec![pair]).unwrap();
+            let arg = tuple2(&mut heap, name, headers);
+            heap.set_max_bytes(heap.live_bytes());
+            for text in [false, true] {
+                assert!(
+                    lookup(&[arg], &mut heap, text)
+                        .unwrap_err()
+                        .contains("memory limit")
+                );
+            }
+            heap.set_max_bytes(4096);
+            let result = lookup(&[arg], &mut heap, true).unwrap();
+            let Value::Heap(root) = result else {
+                panic!("expected Result")
+            };
+            heap.collect(std::iter::once(root));
+            if bytes == b"valid" {
+                let list = success(result, &heap);
+                assert_eq!(
+                    crate::builtins::test_helpers::collect_string_list(list, &heap),
+                    ["valid"]
+                );
+            } else {
+                let [Value::Heap(record)] = failure(result, &heap, 6) else {
+                    panic!("expected HeaderInvalidUtf8")
+                };
+                let HeapObject::Tuple(fields) = heap.get(*record).unwrap() else {
+                    panic!("expected record")
+                };
+                assert!(matches!(fields.as_slice(), [Value::Int(1), Value::Int(0)]));
+            }
+        }
     }
 }
