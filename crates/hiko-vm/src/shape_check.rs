@@ -232,7 +232,11 @@ pub fn check_shape(value: &SendableValue, shape: &Shape) -> Result<(), String> {
         Shape::Var => Ok(()), // type variables match anything
         Shape::Domain(domain) => match value {
             SendableValue::Int(n) if domain.contains(*n) => Ok(()),
-            _ => Err(format!("expected {domain:?} integer")),
+            SendableValue::Int(_) => Err(format!("integer outside the {domain:?} range")),
+            _ => Err(format!(
+                "expected {domain:?} integer, got {}",
+                value_kind(value)
+            )),
         },
         Shape::Int => match value {
             SendableValue::Int(_) => Ok(()),
@@ -345,7 +349,11 @@ pub fn check_value_shape(value: Value, heap: &Heap, shape: &Shape) -> Result<(),
         Shape::Var => Ok(()),
         Shape::Domain(domain) => match value {
             Value::Int(n) if domain.contains(n) => Ok(()),
-            _ => Err(format!("expected {domain:?} integer")),
+            Value::Int(_) => Err(format!("integer outside the {domain:?} range")),
+            _ => Err(format!(
+                "expected {domain:?} integer, got {}",
+                vm_value_kind(value, heap)
+            )),
         },
         Shape::Int => match value {
             Value::Int(_) => Ok(()),
@@ -705,8 +713,27 @@ mod tests {
                     n >= min
                 );
             }
-            assert!(check_shape(&SendableValue::Unit, &shape).is_err());
-            assert!(check_value_shape(Value::Unit, &heap, &shape).is_err());
+            let Shape::Domain(domain) = shape else {
+                panic!("expected domain")
+            };
+            let wrong_kind = format!("expected {domain:?} integer, got unit");
+            assert_eq!(
+                check_shape(&SendableValue::Unit, &shape).unwrap_err(),
+                wrong_kind
+            );
+            assert_eq!(
+                check_value_shape(Value::Unit, &heap, &shape).unwrap_err(),
+                wrong_kind
+            );
+            let out_of_range = format!("integer outside the {domain:?} range");
+            assert_eq!(
+                check_shape(&SendableValue::Int(-1), &shape).unwrap_err(),
+                out_of_range
+            );
+            assert_eq!(
+                check_value_shape(Value::Int(-1), &heap, &shape).unwrap_err(),
+                out_of_range
+            );
         }
     }
 

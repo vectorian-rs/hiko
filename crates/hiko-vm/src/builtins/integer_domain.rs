@@ -11,23 +11,6 @@ pub(super) const ENTRIES: &[(&str, BuiltinFn)] = &[
     ("positive_to_natural", positive),
 ];
 
-#[test]
-fn natural_positive_raw_arguments_require_in_range_ints() {
-    let mut heap = Heap::new();
-    for &(name, bridge) in ENTRIES {
-        for arg in [Value::Unit, Value::Int(i64::MIN), Value::Int(-1)] {
-            assert!(bridge(&[arg], &mut heap).is_err(), "{name}");
-        }
-        assert_eq!(
-            bridge(&[Value::Int(0)], &mut heap).is_ok(),
-            name.starts_with("natural")
-        );
-        for n in [1, i64::MAX] {
-            assert!(matches!(bridge(&[Value::Int(n)], &mut heap), Ok(Value::Int(v)) if v == n));
-        }
-    }
-}
-
 fn natural(args: &[Value], _: &mut Heap) -> Result<Value, String> {
     checked(args, IntegerDomain::Natural)
 }
@@ -40,5 +23,27 @@ fn checked(args: &[Value], domain: IntegerDomain) -> Result<Value, String> {
     match args {
         [Value::Int(n)] if domain.contains(*n) => Ok(Value::Int(*n)),
         _ => Err(format!("expected an integer in the {domain:?} range")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn natural_positive_raw_arguments_require_in_range_ints() {
+        let mut heap = Heap::new();
+        for &(name, bridge) in ENTRIES {
+            for arg in [Value::Unit, Value::Int(i64::MIN), Value::Int(-1)] {
+                assert!(bridge(&[arg], &mut heap).is_err(), "{name}");
+            }
+            assert_eq!(
+                bridge(&[Value::Int(0)], &mut heap).is_ok(),
+                name.starts_with("natural")
+            );
+            for n in [1, i64::MAX] {
+                assert!(matches!(bridge(&[Value::Int(n)], &mut heap), Ok(Value::Int(v)) if v == n));
+            }
+        }
     }
 }

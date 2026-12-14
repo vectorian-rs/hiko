@@ -94,6 +94,10 @@ impl Type {
             .any(|(_, canonical)| *canonical == name)
     }
 
+    pub(crate) fn is_integer_domain(&self) -> bool {
+        matches!(self, Type::Con(name) if matches!(name.as_str(), "Natural" | "Positive"))
+    }
+
     pub fn arrow(from: Type, to: Type, row: Type) -> Type {
         Type::Arrow(Box::new(from), Box::new(to), Box::new(row))
     }

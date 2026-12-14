@@ -68,11 +68,16 @@ impl<'a> NativeType<'a> {
         }
     }
 
-    pub fn check_extension_domains(&self) -> Result<(), String> {
-        if self.mentions_domain() {
-            return Err("Natural and Positive are reserved for core native signatures".into());
+    /// Check the same signature before type binding and VM configuration.
+    pub fn parse_extension(name: &str, input: &'a str) -> Result<Self, String> {
+        let invalid = |err: &str| format!("invalid type for extension builtin '{name}': {err}");
+        let ty = Self::parse(input).map_err(|err| invalid(&err))?;
+        if ty.mentions_domain() {
+            return Err(invalid(
+                "Natural and Positive are reserved for core native signatures",
+            ));
         }
-        Ok(())
+        Ok(ty)
     }
 
     /// Index the values a native can obtain, then check each result position.

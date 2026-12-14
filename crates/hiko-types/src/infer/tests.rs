@@ -1088,6 +1088,31 @@ fn test_mutual_recursion() {
 // ── Type annotations ─────────────────────────────────────────────
 
 #[test]
+fn natural_positive_annotations_point_at_the_mismatched_value() {
+    for (input, expected) in [
+        ("val (x : Natural, y) = (3, 4)", "Natural"),
+        ("val (x, (y : Positive, z)) = (1, (3, 4))", "Positive"),
+        ("val {a = (x, y : Positive)} = {a = (4, 3)}", "Positive"),
+        ("val p : Natural * Int = (3, 4)", "Natural"),
+        ("val (x, {b = y : Positive}) = (4, {b = 3})", "Positive"),
+        ("val x = (3 : Natural)", "Natural"),
+    ] {
+        let error = infer_error(input);
+        assert!(
+            error
+                .message
+                .ends_with(&format!("type mismatch: expected {expected}, found Int")),
+            "{input}: {error:?}"
+        );
+        assert_eq!(
+            &input[error.span.start as usize..error.span.end as usize],
+            "3",
+            "{input}"
+        );
+    }
+}
+
+#[test]
 fn natural_positive_are_distinct_non_operator_primitives() {
     let ctx = infer("fun natural (x : Natural) = x fun positive (x : Positive) = x");
     assert_eq!(type_of(&ctx, "natural"), "Natural -> Natural");
@@ -1113,7 +1138,10 @@ fn natural_positive_are_distinct_non_operator_primitives() {
         }
         infer_error(&format!("type {source} = Int"));
         infer_error(&format!("datatype {source} = Fake"));
-        infer_error(&format!("fun f (x : {source}) = (x : Int)"));
+        assert_eq!(
+            infer_err(&format!("fun f (x : {source}) = (x : Int)")),
+            format!("type mismatch: expected Int, found {source}")
+        );
     }
     assert_eq!(
         infer_err("fun f (p : Positive) = let val n : Natural = p in n end"),

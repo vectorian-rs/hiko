@@ -116,7 +116,7 @@ pub struct CodegenFacts {
     pub projection_slots: HashMap<Span, usize>,
 }
 
-/// Syntax available at a type comparison, used only after a record mismatch.
+/// Syntax available at a type comparison, used only after a mismatch.
 #[derive(Clone, Copy)]
 enum RecordSite<'a> {
     Expr(&'a Expr),
@@ -130,6 +130,29 @@ impl<'a> RecordSite<'a> {
             Self::Expr(expr) => expr.span,
             Self::Pat(pat) => pat.span,
             Self::Type(ty) => ty.span,
+        }
+    }
+
+    fn child(self, step: &MismatchStep, interner: &StringInterner) -> Option<(Span, Self)> {
+        match step {
+            MismatchStep::Label(name) => self.field(name, interner),
+            MismatchStep::Value(name) => {
+                let (_, value) = self.field(name, interner)?;
+                Some((value.span(), value))
+            }
+            MismatchStep::Tuple(index) => {
+                let Self::Expr(expr) = self else { return None };
+                match &expr.kind {
+                    ExprKind::Tuple(items) => {
+                        let item = items.get(*index)?;
+                        Some((item.span, Self::Expr(item)))
+                    }
+                    ExprKind::Paren(inner) | ExprKind::Ann(inner, _) => {
+                        Self::Expr(inner).child(step, interner)
+                    }
+                    _ => None,
+                }
+            }
         }
     }
 
@@ -175,8 +198,15 @@ impl<'a> RecordSite<'a> {
     }
 }
 
-/// The path is collected from the failing field outwards, only on error.
-enum RecordMismatch {
+/// The path is collected from the failing value outwards, only on error.
+struct Mismatch {
+    annotation: bool,
+    domain: bool,
+    path: Vec<MismatchStep>,
+}
+
+enum MismatchStep {
+    Tuple(usize),
     Label(String),
     Value(String),
 }
@@ -436,9 +466,8 @@ impl InferCtx {
         if self.lookup(name).is_some() || hiko_builtin_meta::builtin_meta(name).is_some() {
             return Err(format!("extension builtin '{name}' is already defined"));
         }
+        let ty = NativeType::parse_extension(name, sig.ty)?;
         let invalid = |err| format!("invalid type for extension builtin '{name}': {err}");
-        let ty = NativeType::parse(sig.ty).map_err(invalid)?;
-        ty.check_extension_domains().map_err(invalid)?;
         let scheme = self.native_scheme(&ty, sig.vars).map_err(invalid)?;
         ty.check_result_variables(NativeHost::Extension)
             .map_err(invalid)?;
@@ -820,7 +849,7 @@ impl InferCtx {
         left: &[(String, Type)],
         right: &[(String, Type)],
         span: Span,
-        mut mismatch: Option<&mut Vec<RecordMismatch>>,
+        mut mismatch: Option<&mut Mismatch>,
     ) -> Result<(), TypeError> {
         let context = WorkContext {
             construct: WorkConstruct::Inference,
@@ -839,8 +868,8 @@ impl InferCtx {
             }
         }
         if let Some(name) = unmatched.or_else(|| right.get(left.len()).map(|(name, _)| name)) {
-            if let Some(path) = mismatch {
-                path.push(RecordMismatch::Label(name.clone()));
+            if let Some(trace) = mismatch {
+                trace.path.push(MismatchStep::Label(name.clone()));
             }
             return Err(self.err(
                 &format!("record shape mismatch: unmatched field '{name}'"),
@@ -854,8 +883,8 @@ impl InferCtx {
                     if self.work_exhausted() {
                         return error;
                     }
-                    if let Some(path) = mismatch.as_deref_mut() {
-                        path.push(RecordMismatch::Value(label.clone()));
+                    if let Some(trace) = mismatch.as_deref_mut() {
+                        trace.path.push(MismatchStep::Value(label.clone()));
                     }
                     self.err(
                         &format!("record field '{label}': {}", error.message),
@@ -874,22 +903,22 @@ impl InferCtx {
         mut actual: Option<RecordSite<'_>>,
         mut expected: Option<RecordSite<'_>>,
     ) -> Result<(), TypeError> {
-        let mut path = Vec::new();
-        self.unify_at(left, right, span, Some(&mut path))
+        let mut trace = Mismatch {
+            annotation: matches!(expected, Some(RecordSite::Pat(_) | RecordSite::Type(_))),
+            domain: false,
+            path: Vec::new(),
+        };
+        self.unify_at(left, right, span, Some(&mut trace))
             .map_err(|mut err| {
-                if path.is_empty() || self.work_exhausted() {
+                if (!trace.domain && trace.path.is_empty()) || self.work_exhausted() {
                     return err;
                 }
                 err.span = actual.or(expected).map_or(span, RecordSite::span);
-                for mismatch in path.iter().rev() {
-                    let (RecordMismatch::Label(name) | RecordMismatch::Value(name)) = mismatch;
-                    let a = actual.and_then(|site| site.field(name, &self.interner));
-                    let b = expected.and_then(|site| site.field(name, &self.interner));
-                    let Some((label, value)) = a.or(b) else { break };
-                    err.span = match mismatch {
-                        RecordMismatch::Label(_) => label,
-                        RecordMismatch::Value(_) => value.span(),
-                    };
+                for step in trace.path.iter().rev() {
+                    let a = actual.and_then(|site| site.child(step, &self.interner));
+                    let b = expected.and_then(|site| site.child(step, &self.interner));
+                    let Some((span, _)) = a.or(b) else { break };
+                    err.span = span;
                     actual = a.map(|(_, site)| site);
                     expected = b.map(|(_, site)| site);
                 }
@@ -906,7 +935,7 @@ impl InferCtx {
         t1: &Type,
         t2: &Type,
         span: Span,
-        mismatch: Option<&mut Vec<RecordMismatch>>,
+        mut mismatch: Option<&mut Mismatch>,
     ) -> Result<(), TypeError> {
         let t1 = self.apply(t1);
         let t2 = self.apply(t2);
@@ -941,8 +970,18 @@ impl InferCtx {
                 self.unify_records(left, right, span, mismatch)
             }
             (Type::Tuple(ts1), Type::Tuple(ts2)) if ts1.len() == ts2.len() => {
-                for (a, b) in ts1.iter().zip(ts2.iter()) {
-                    self.unify(a, b, span)?;
+                for (index, (a, b)) in ts1.iter().zip(ts2).enumerate() {
+                    self.unify_at(a, b, span, mismatch.as_deref_mut())
+                        .inspect_err(|_| {
+                            if let Some(trace) = mismatch.as_deref_mut() {
+                                if trace.domain {
+                                    trace.path.push(MismatchStep::Tuple(index));
+                                } else {
+                                    // Existing diagnostics stop at tuple boundaries.
+                                    trace.path.clear();
+                                }
+                            }
+                        })?;
                 }
                 Ok(())
             }
@@ -969,8 +1008,20 @@ impl InferCtx {
                 Ok(())
             }
             _ => {
+                // Use the annotation as the expectation at the failing leaf, not
+                // at the root of a potentially heterogeneous binding. Keep the
+                // established order for pre-existing diagnostics and case arms.
+                let (expected, found) = if let Some(trace) = mismatch
+                    && trace.annotation
+                    && (t1.is_integer_domain() || t2.is_integer_domain())
+                {
+                    trace.domain = true;
+                    (t2, t1)
+                } else {
+                    (t1, t2)
+                };
                 let (expected, found) =
-                    Type::display_mismatch(t1, t2, &self.extension_type_names, |name| {
+                    Type::display_mismatch(expected, found, &self.extension_type_names, |name| {
                         if let Some((id, _)) =
                             name.strip_prefix("$source").and_then(|n| n.split_once(':'))
                         {
@@ -1315,21 +1366,13 @@ impl InferCtx {
                 let bindings = self.at_inner_level(|this| {
                     let expr_ty = this.infer_expr(expr)?;
                     let (pat_ty, bindings) = this.infer_pat(pat)?;
-                    // A domain annotation is the expected type; point at the
-                    // value that needs an explicit conversion, not the binding.
-                    if let Type::Con(name) = &pat_ty
-                        && matches!(name.as_str(), "Natural" | "Positive")
-                    {
-                        this.unify(&pat_ty, &expr_ty, expr.span)?;
-                    } else {
-                        this.unify_record_sites(
-                            &expr_ty,
-                            &pat_ty,
-                            decl.span,
-                            Some(RecordSite::Expr(expr)),
-                            Some(RecordSite::Pat(pat)),
-                        )?;
-                    }
+                    this.unify_record_sites(
+                        &expr_ty,
+                        &pat_ty,
+                        decl.span,
+                        Some(RecordSite::Expr(expr)),
+                        Some(RecordSite::Pat(pat)),
+                    )?;
                     Ok::<_, TypeError>(bindings)
                 })?;
                 let can_gen = is_syntactic_value(expr);
