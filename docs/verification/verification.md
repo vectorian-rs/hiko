@@ -50,6 +50,23 @@ chunk's verified instructions as the chunk passes instead of decoding again.
 `loading_checks_each_chunk_once` (`cargo test -p hiko-vm --lib`, with and
 without `--features register-vm`) asserts one check per chunk at load.
 
+### Stack analysis
+
+After checking **all** instruction boundaries, including unreachable targets,
+the verifier follows executable edges from the entry. It processes strongly
+connected components in dependency order. Each acyclic instruction sees all
+incoming depths before it is checked. Abort edges supply two extra slots;
+provider slots are checked at the incoming depth. Terminal instructions stop
+flow, including `Panic` despite its boundary-checked successor.
+
+Inside a loop the verifier sweeps in reverse DFS finish order, keeping the
+smallest depth at each instruction. If there are F distinct internal targets
+of edges that go backwards or stay in place in this order, a simple path can
+use at most F such edges. After F sweeps, the next forward sweep accounts for
+every simple path. A backward edge still lowering a depth proves a reachable
+negative cycle: removing cycles that do not decrease depth could only lower
+or preserve the result. See the [load contract](../architecture/vm.md#stack-verification-at-load).
+
 ### What it currently checks
 
 The verifier is primarily a structural bytecode verifier. It currently checks:

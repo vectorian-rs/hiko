@@ -53,7 +53,12 @@ loop is quadratic because it copies; `string_join` is the linear route.
 | `infer.rs:614` | alias depth | 500, 1,000: 71 ms, 315 ms; 2,000 hits the limit | resolve only the head |
 | `desugar.rs:572,596` | binders in a structure | 64,000, 128,000: 620 ms, 2.1 s | scoped environment |
 
-Suspected, read but not run: `verify.rs:710` on crafted bytecode.
+Confirmed later on crafted bytecode at `a4ac040`: for n = 256, 512, 1024,
+the [untimed benchmark](https://github.com/vectorian-rs/hiko/issues/317#issuecomment-7698046117)
+counted 131841, 525825, 2100225 queue visits for joins and 66305, 263681,
+1051649 for draining loops. See [stack analysis](../verification/verification.md#stack-analysis)
+for the replacement. Complex loops with many distinct backward targets can
+still require many sweeps; this is not a bound for all compiled programs.
 
 Linear: top-level `val`s, functions, datatypes, list and string literals, the
 constant pool, verifier on compiled programs, generalization, nesting to the
