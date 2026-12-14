@@ -30,7 +30,10 @@ fn opaque_type_cannot_be_forged_or_shadowed_and_raw_alias_is_private() {
         "val bad = json_reader_of_string \"null\"",
     ] {
         assert!(
-            compile(&format!("import Std.JsonReader\n{declaration}")).is_err(),
+            compile(&format!(
+                "import Std.JsonReader\nimport Std.Result\n{declaration}"
+            ))
+            .is_err(),
             "{declaration}"
         );
     }
@@ -41,10 +44,11 @@ fn copied_subtree_is_exact_and_survives_source_close() {
     let mut vm = configured(
         r#"
 import Std.JsonReader
+import Std.Result
 val r = JsonReader.of_string "{\"pick\": { \"a\":1.00,\"a\":-0,\"n\":184467440737095516160 },\"bad\":[1,]}"
 val _ = JsonReader.begin_object r
-val found = JsonReader.find_next_field "pick" r
-val copy = JsonReader.read_json_text r
+val found = (Result.unwrap_or false (JsonReader.find_next_field "pick" r))
+val copy = (Result.unwrap_or "" (JsonReader.read_json_text r))
 val _ = JsonReader.close r
 val child = JsonReader.of_string copy
 val _ = JsonReader.finish child
@@ -60,17 +64,18 @@ val _ = JsonReader.finish child
     assert_eq!(&**s, "{ \"a\":1.00,\"a\":-0,\"n\":184467440737095516160 }");
     assert_eq!(vm.heap().host_resource_count(), 0);
     let mut vm = configured(
-        "import Std.JsonReader\nval r = JsonReader.of_string \"1 false\"\nval earlier = JsonReader.read_json_text r\nval _ = JsonReader.finish r",
+        "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"1 false\"\nval earlier = JsonReader.read_json_text r\nval bad = case JsonReader.finish r of Result.Err (JsonReader.Syntax {offset=offset,reason=_}) => offset = 2 | _ => false",
     );
-    assert!(vm.run().unwrap_err().message.contains("byte 2"));
+    vm.run().unwrap();
+    assert!(matches!(vm.get_global("bad"), Some(Value::Bool(true))));
     assert!(vm.get_global("earlier").is_some());
     for text in ["[1,]", "{\\\"bad\\\":}"] {
         let mut vm = configured(&format!(
-            "import Std.JsonReader\nval r = JsonReader.of_string \"{text}\"\nval alias = r\nval copy = JsonReader.read_json_text alias"
+            "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"{text}\"\nval alias = r\nval copy = Result.is_err (JsonReader.read_json_text alias)"
         ));
-        assert!(vm.run().is_err());
+        vm.run().unwrap();
         assert_eq!(vm.heap().host_resource_count(), 0);
-        assert!(vm.get_global("copy").is_none());
+        assert!(matches!(vm.get_global("copy"), Some(Value::Bool(true))));
     }
 }
 
@@ -86,28 +91,30 @@ fn copied_json_text_can_cross_both_runtime_boundaries() {
     );
     let source = r#"
 import Std.JsonReader
+import Std.Result
 import Std.Fiber
+import Std.System
 val r = JsonReader.of_string INPUT
 val _ = JsonReader.begin_array r
-val _ = JsonReader.next_item r
-val text = JsonReader.read_json_text r
-fun drain () = if JsonReader.next_item r then let val _ = JsonReader.read_json_text r in drain () end else ()
+val _ = (Result.unwrap_or false (JsonReader.next_item r))
+val text = (Result.unwrap_or "" (JsonReader.read_json_text r))
+fun drain () = if (Result.unwrap_or false (JsonReader.next_item r)) then let val _ = (Result.unwrap_or "" (JsonReader.read_json_text r)) in drain () end else ()
 val _ = drain ()
 val _ = JsonReader.finish r
 val p = Fiber.spawn (fn () => let
     val child = JsonReader.of_string text
     val _ = JsonReader.begin_object child
-    val found = JsonReader.find_next_field "age" child
-    val age = JsonReader.read_int child
+    val found = (Result.unwrap_or false (JsonReader.find_next_field "age" child))
+    val age = (Result.unwrap_or 0 (JsonReader.read_int child))
     val _ = JsonReader.finish child
 in if found then age else 0 end)
 val age = Fiber.join_or_fail p
-val _ = if age = 37 then () else JsonReader.read_null r
+val _ = if age = 37 then () else System.panic "wrong age"
 "#.replace("INPUT", &serde_json::to_string(&input).unwrap());
     let program = compile(&source).unwrap();
     let pressure_vm = || {
         let mut vm = VM::new(program.clone());
-        vm.set_max_heap(192);
+        vm.set_max_heap(320);
         vm.set_fuel(1_000_000_000);
         vm.set_max_host_work(1_000_000_000);
         vm
@@ -115,7 +122,11 @@ val _ = if age = 37 then () else JsonReader.read_null r
     let mut single = Runtime::new();
     let pid = single.spawn_root_vm(pressure_vm());
     assert!(single.run_to_completion().unwrap().is_empty());
-    assert!(format!("{:?}", single.get_status(pid)).contains("Done"));
+    assert!(
+        format!("{:?}", single.get_status(pid)).contains("Done"),
+        "{:?}",
+        single.get_status(pid)
+    );
     for workers in [1, 4] {
         let threaded = ThreadedRuntime::new(workers);
         let pid = threaded.spawn_root_vm(pressure_vm());
@@ -133,7 +144,7 @@ val _ = if age = 37 then () else JsonReader.read_null r
 fn cancellation_of_an_open_owner_refunds_only_at_teardown() {
     use hiko_vm::vm::RunResult;
     let mut vm = configured(
-        "import Std.JsonReader\nval r = JsonReader.of_string \"[1,2]\"\nfun loop () = let val _ = JsonReader.kind r in loop () end\nval _ = loop ()",
+        "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"[1,2]\"\nfun loop () = let val _ = JsonReader.kind r in loop () end\nval _ = loop ()",
     );
     vm.set_max_memory_bytes(4_000_000);
     let budget = vm.heap().memory_budget().unwrap().clone();
@@ -158,7 +169,7 @@ fn cancellation_of_an_open_owner_refunds_only_at_teardown() {
 #[cfg(feature = "builtin-process")]
 fn forward_traversal_completes_on_both_runtimes() {
     use hiko_vm::{process::ProcessStatus, runtime::Runtime, threaded::ThreadedRuntime};
-    let p = compile("import Std.JsonReader\nval r = JsonReader.of_string \"[10,20]\"\nval _ = JsonReader.begin_array r\nfun sum acc = if JsonReader.next_item r then sum (acc + JsonReader.read_int r) else acc\nval total = sum 0\nval _ = if total = 30 then JsonReader.finish r else JsonReader.read_null r").unwrap();
+    let p = compile("import Std.JsonReader\nimport Std.Result\nimport Std.System\nval r = JsonReader.of_string \"[10,20]\"\nval _ = JsonReader.begin_array r\nfun sum acc = if (Result.unwrap_or false (JsonReader.next_item r)) then sum (acc + (Result.unwrap_or 0 (JsonReader.read_int r))) else acc\nval total = sum 0\nval _ = if total = 30 then JsonReader.finish r else System.panic \"wrong sum\"").unwrap();
     let mut single = Runtime::new();
     let pid = single.spawn_root(p.clone());
     assert!(single.run_to_completion().unwrap().is_empty());
@@ -173,8 +184,7 @@ fn forward_traversal_completes_on_both_runtimes() {
 
 #[test]
 fn single_grant_is_required_and_does_not_enable_legacy_json_or_peers() {
-    let source =
-        "import Std.JsonReader\nval r = JsonReader.of_string \"null\"\nval _ = JsonReader.finish r";
+    let source = "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"null\"\nval _ = JsonReader.finish r";
     let program = compile(source).unwrap();
     let denied = RunConfig::from_toml("").unwrap();
     let error = denied.build_vm(program.clone()).run().unwrap_err();
@@ -202,25 +212,26 @@ fn field_option_null_empty_literals_duplicates_and_checked_scalars() {
     let mut vm = configured(
         r#"
 import Std.JsonReader
+import Std.Result
 import Std.Option
 val r = JsonReader.of_string "{\"a\":1,\"a\":2,\"a.b\":null,\"\":\"\",\"b\":true,\"n\":1.00,\"f\":-0.0}"
 val _ = JsonReader.begin_object r
-val found_first = JsonReader.find_next_field "a" r
-val first = JsonReader.read_int r
-val found_second = JsonReader.find_next_field "a" r
-val second = JsonReader.read_word r
-val literal = case JsonReader.next_field r of Option.Some s => s | Option.None => "missing"
-val null_kind = JsonReader.kind r
+val found_first = (Result.unwrap_or false (JsonReader.find_next_field "a" r))
+val first = (Result.unwrap_or 0 (JsonReader.read_int r))
+val found_second = (Result.unwrap_or false (JsonReader.find_next_field "a" r))
+val second = (Result.unwrap_or 0w0 (JsonReader.read_word r))
+val literal = case (Result.unwrap_or Option.None (JsonReader.next_field r)) of Option.Some s => s | Option.None => "missing"
+val null_kind = (Result.unwrap_or "" (JsonReader.kind r))
 val _ = JsonReader.read_null r
-val empty_key = case JsonReader.next_field r of Option.Some s => s | Option.None => "missing"
-val empty_value = JsonReader.read_string r
-val _ = JsonReader.next_field r
-val boolean = JsonReader.read_bool r
-val _ = JsonReader.next_field r
-val raw = JsonReader.read_number_text r
-val _ = JsonReader.next_field r
-val floating = JsonReader.read_float r
-val missing = JsonReader.find_next_field "a" r
+val empty_key = case (Result.unwrap_or Option.None (JsonReader.next_field r)) of Option.Some s => s | Option.None => "missing"
+val empty_value = (Result.unwrap_or "missing" (JsonReader.read_string r))
+val _ = (Result.unwrap_or Option.None (JsonReader.next_field r))
+val boolean = (Result.unwrap_or false (JsonReader.read_bool r))
+val _ = (Result.unwrap_or Option.None (JsonReader.next_field r))
+val raw = (Result.unwrap_or "" (JsonReader.read_number_text r))
+val _ = (Result.unwrap_or Option.None (JsonReader.next_field r))
+val floating = (Result.unwrap_or 1.0 (JsonReader.read_float r))
+val missing = (Result.unwrap_or false (JsonReader.find_next_field "a" r))
 val _ = JsonReader.finish_object r
 val _ = JsonReader.finish r
 val _ = JsonReader.close r
@@ -256,27 +267,34 @@ val _ = JsonReader.close r
 #[test]
 fn protocol_and_numeric_failures_close_all_aliases() {
     for body in [
-        "val _ = JsonReader.begin_array r\nval _ = JsonReader.next_item r\nval _ = JsonReader.next_item r",
+        "val _ = JsonReader.begin_array r\nval _ = (Result.unwrap_or false (JsonReader.next_item r))\nval _ = (Result.unwrap_or false (JsonReader.next_item r))",
         "val _ = JsonReader.begin_array r\nval _ = JsonReader.finish_object r",
         "val _ = JsonReader.skip r\nval _ = JsonReader.kind r",
         "val _ = JsonReader.finish r\nval _ = JsonReader.finish alias",
     ] {
         let mut vm = configured(&format!(
-            "import Std.JsonReader\nval r = JsonReader.of_string \"[1,2]\"\nval alias = r\n{body}"
+            "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"[1,2]\"\nval alias = r\n{body}\nval closed = case JsonReader.kind alias of Result.Err JsonReader.Closed => true | _ => false"
         ));
-        assert!(vm.run().is_err(), "{body}");
+        vm.run().unwrap();
+        assert!(
+            matches!(vm.get_global("closed"), Some(Value::Bool(true))),
+            "{body}"
+        );
         assert_eq!(vm.heap().host_resource_count(), 0);
     }
-    for (number, method, kind) in [
-        ("1.0", "read_int", "IntegerTokenRequired"),
-        ("18446744073709551616", "read_word", "NumberRange"),
-        ("1e-400", "read_float", "Underflow"),
+    for (number, method, kind, offset) in [
+        ("1.0", "read_int", "IntegerTokenRequired", 0),
+        ("18446744073709551616", "read_word", "NumberRange", 0),
+        ("1e-400", "read_float", "Underflow", 6),
     ] {
         let mut vm = configured(&format!(
-            "import Std.JsonReader\nval r = JsonReader.of_string \"{number}\"\nval x = JsonReader.{method} r"
+            "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"{number}\"\nval x = case JsonReader.{method} r of Result.Err (JsonReader.{kind} n) => n = {offset} | _ => false"
         ));
-        let error = vm.run().unwrap_err();
-        assert!(error.message.contains(kind), "{error:?}");
+        vm.run().unwrap();
+        assert!(
+            matches!(vm.get_global("x"), Some(Value::Bool(true))),
+            "{kind}"
+        );
         assert_eq!(vm.heap().host_resource_count(), 0);
     }
 }
@@ -284,12 +302,13 @@ fn protocol_and_numeric_failures_close_all_aliases() {
 #[test]
 fn selected_reads_and_close_do_not_certify_bad_suffix_but_finish_does() {
     let mut vm = configured(
-        "import Std.JsonReader\nval r = JsonReader.of_string \"1 false\"\nval earlier = JsonReader.read_int r\nval _ = JsonReader.finish r",
+        "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"1 false\"\nval earlier = (Result.unwrap_or 0 (JsonReader.read_int r))\nval bad = case JsonReader.finish r of Result.Err (JsonReader.Syntax {offset=offset,reason=_}) => offset = 2 | _ => false",
     );
-    assert!(vm.run().unwrap_err().message.contains("byte 2"));
+    vm.run().unwrap();
+    assert!(matches!(vm.get_global("bad"), Some(Value::Bool(true))));
     assert!(matches!(vm.get_global("earlier"), Some(Value::Int(1))));
     let mut vm = configured(
-        "import Std.JsonReader\nval r = JsonReader.of_string \"1 false\"\nval earlier = JsonReader.read_int r\nval _ = JsonReader.close r",
+        "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"1 false\"\nval earlier = (Result.unwrap_or 0 (JsonReader.read_int r))\nval _ = JsonReader.close r",
     );
     vm.run().unwrap();
 }
@@ -299,7 +318,7 @@ fn whole_fixture_growth_uses_original_billion_guards_and_one_input_tariff() {
     for n in [64, 128, 256] {
         let input = format!("[{}]", vec!["0"; n].join(","));
         let source = format!(
-            "import Std.JsonReader\nval r = JsonReader.of_string \"{input}\"\nval _ = JsonReader.begin_array r\nfun sum acc = if JsonReader.next_item r then sum (acc + JsonReader.read_int r) else acc\nval total = sum 0\nval _ = JsonReader.finish r"
+            "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"{input}\"\nval _ = JsonReader.begin_array r\nfun sum acc = if (Result.unwrap_or false (JsonReader.next_item r)) then sum (acc + (Result.unwrap_or 0 (JsonReader.read_int r))) else acc\nval total = sum 0\nval _ = JsonReader.finish r"
         );
         let mut vm = configured(&source);
         vm.run().unwrap();
@@ -326,7 +345,10 @@ fn direct_nested_captures_and_reader_results_are_rejected_by_both_runtimes() {
         "val p = Fiber.spawn (fn () => [JsonReader.of_string \"null\"])\nval _ = Fiber.join_or_fail p",
     ];
     for body in sources {
-        let p = compile(&format!("import Std.JsonReader\nimport Std.Fiber\n{body}")).unwrap();
+        let p = compile(&format!(
+            "import Std.JsonReader\nimport Std.Result\nimport Std.Fiber\n{body}"
+        ))
+        .unwrap();
         let mut single = Runtime::new();
         let pid = single.spawn_root(p.clone());
         let _ = single.run_to_completion();

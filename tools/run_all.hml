@@ -20,6 +20,7 @@
  *   ./hiko-vm-hiko-run-all-policy/target/release/hiko-vm-hiko-run-all-policy tools/run_all.hml
  *)
 
+import Std.Result
 import Std.List
 import Std.Env
 import Std.Exec
@@ -44,7 +45,7 @@ val skip = ["examples/cycle_a.hml", "examples/cycle_b.hml", "examples/should_fai
 
 fun should_skip file = List.any (fn s => String.ends_with s file) skip
 
-fun display_name file = if String.starts_with cwd_prefix file then String.substring (String.length cwd_prefix) (String.length file - String.length cwd_prefix) file else file
+fun display_name file = if String.starts_with cwd_prefix file then Result.unwrap_or file (String.substring (String.length cwd_prefix) (String.length file - String.length cwd_prefix) file) else file
 
 fun failure_suffix stderr = let
     val msg = String.trim stderr

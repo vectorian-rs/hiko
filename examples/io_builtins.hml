@@ -19,6 +19,9 @@ import Std.Int
 import Std.Stdio
 import Std.String
 import Std.Time
+import Std.System
+
+fun expect_json result = Result.unwrap_or_else (fn _ => System.panic "invalid JSON example") result
 
 
 (* ── File I/O ──────────────────────────────────────────────── *)
@@ -60,9 +63,9 @@ val _ = Stdio.println "\n--- JSON ---"
 
 val data = "{\"lang\": \"hiko\", \"version\": 4, \"typed\": true}"
 
-val parsed = Json.parse data
+val parsed = expect_json (Json.parse data)
 
-val back = Json.to_string parsed
+val back = expect_json (Json.to_string parsed)
 
 val _ = Stdio.println ("Parsed and re-serialized: " ^ back)
 

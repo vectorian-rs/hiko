@@ -71,6 +71,8 @@ pub(crate) mod json_work;
 pub(crate) mod support;
 
 #[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
+pub(crate) mod json_decode;
+#[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
 mod json_value;
 
 mod http_args;
@@ -261,6 +263,31 @@ pub(super) mod test_helpers {
         }
     }
 
+    pub fn data_fields(value: Value, heap: &Heap, expected: u16) -> &[Value] {
+        let Value::Heap(r) = value else {
+            panic!("expected data, got {value:?}")
+        };
+        let HeapObject::Data { tag, fields } = heap.get(r).unwrap() else {
+            panic!("not data")
+        };
+        assert_eq!(*tag, expected);
+        fields
+    }
+
+    pub fn success(value: Value, heap: &Heap) -> Value {
+        let [value] = data_fields(value, heap, hiko_builtin_meta::RESULT_OK_TAG) else {
+            panic!("expected one Ok field")
+        };
+        *value
+    }
+
+    pub fn failure(value: Value, heap: &Heap, tag: u16) -> &[Value] {
+        let [error] = data_fields(value, heap, hiko_builtin_meta::RESULT_ERR_TAG) else {
+            panic!("expected one Err field")
+        };
+        data_fields(*error, heap, tag)
+    }
+
     pub fn string_arg(heap: &mut Heap, text: &str) -> Value {
         heap_alloc(heap, HeapObject::String(text.into())).unwrap()
     }
@@ -397,6 +424,11 @@ mod host_work_tests {
         string_arg(heap, &format!("[{items}]"))
     }
 
+    fn parsed_array(h: &mut Heap, n: usize) -> Value {
+        let a = json_array(h, n);
+        success(call("json_parse", h, a), h)
+    }
+
     fn with_strings(heap: &mut Heap, first: Value, rest: &[&str]) -> Value {
         let mut fields = vec![first];
         fields.extend(rest.iter().map(|s| string_arg(heap, s)));
@@ -456,15 +488,21 @@ mod host_work_tests {
                 with_strings(h, s, &["a", "b"])
             }),
             ("json_parse", json_array),
-            ("json_length", json_array),
+            ("json_length", parsed_array),
             ("json_get", |h, n| {
-                let a = json_array(h, n);
-                with_strings(h, a, &["0"])
+                let a = parsed_array(h, n);
+                let index = heap_alloc(
+                    h,
+                    HeapObject::Data {
+                        tag: 1,
+                        fields: smallvec::smallvec![Value::Int(n as i64)],
+                    },
+                )
+                .unwrap();
+                let path = alloc_list(h, vec![index]).unwrap();
+                tuple2(h, a, path)
             }),
-            ("json_to_string", |h, n| {
-                let a = json_array(h, n);
-                call("json_parse", h, a)
-            }),
+            ("json_to_string", parsed_array),
             ("random_bytes", |_, n| Value::Int(n as i64)),
             ("rng_seed", bytes),
         ];

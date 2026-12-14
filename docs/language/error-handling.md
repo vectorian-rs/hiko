@@ -150,12 +150,49 @@ not expose their constructors.
 The two compose: `Result.map (List.find predicate) result` returns `Ok None`
 when a successful list has no match, and leaves an `Err` unchanged.
 
+## Ranges, formatting and JSON
+
+`Bytes.get` returns an Option. `Bytes.slice` and `String.substring` require the
+entire range to fit and return `Err (InvalidRange {start=..., count=...})`
+from their own module. Count bytes for Bytes and Unicode scalars for String.
+An empty range at the end is valid. A byte slice can split a UTF-8 scalar.
+
+`Regex.matches` returns `Ok false` for a valid pattern with no match. Both
+regex operations report `InvalidPattern` for bad syntax. `Format.format`
+reports the scalar index of the percent sign for an unknown specifier,
+missing item or wrong item kind. It reports the number of excess items as
+`ExtraItems`. `Format.row_with_widths` needs one width per cell.
+
+`Json.parse` reports `Json.InvalidSyntax {line=..., column=...}` and
+`Json.to_string` rejects nonfinite numbers. Query parsed values directly:
+
+```sml
+import Std.Json
+import Std.Result
+val selected = Result.bind (Json.get [Json.Key "a.b", Json.Index 0])
+                           (Json.parse "{\"a.b\":[null]}")
+```
+
+This returns `Ok (Some Json.JNull)`. Missing fields and out-of-bounds indices
+return `Ok None`. A key is literal; the last duplicate wins. A negative index
+is invalid. The wrong container gives `WrongKind`, as do `Json.keys` on a
+non-object and `Json.length` on a scalar other than a string. String length
+here counts UTF-8 bytes. Opening a 128th nested container stops the script.
+
+`JsonReader.of_string` creates a shared cursor without validating the whole
+input. All operations except creation and idempotent `close` return Results.
+End of an object is `Ok None`; end of an array is `Ok false`. A read or
+protocol failure closes all aliases. Syntax errors carry a reason and an
+absolute byte offset. `finish` validates the suffix and closes; `close`
+discards it. Further reads return `Err JsonReader.Closed`.
+
 ## Text from outside the program
 
 A `String` is always valid UTF-8. `Filesystem.read_text` returns
-`Err (Filesystem.InvalidUtf8 offset)` for a file that is not. Other builtins
+`Err (Filesystem.InvalidUtf8 offset)` for a file that is not. `Bytes.to_string`
+reports `Bytes.InvalidUtf8` with the byte offset. Other builtins
 that turn outside data into a `String` (`exec` output, HTTP bodies,
-`Bytes.to_string`, `Env.get`, and names from `list_dir`, `walk_dir` and
+`Env.get`, and names from `list_dir`, `walk_dir` and
 `glob`) still fail with a runtime error naming the builtin; #280 moves them
 to typed errors. Gaps also tracked in #280:
 `glob` can skip a name that is not UTF-8 instead of failing, and an HTTP

@@ -1,23 +1,25 @@
-import Std.Option (type Option)
+import Std.Result (type Result)
 import __Builtin.Numeric
+
+(* Checked operations distinguish conversion, arithmetic and division failures. *)
+structure Word32Error = struct
+  datatype Error = OutOfRange | Overflow | DivisionByZero
+end
 
 signature WORD32 = sig
   type T
   val min_value : T
   val max_value : T
-  val of_word : Word -> T
-  val checked_of_word : Word -> Option(T)
-  val of_int : Int -> T
-  val checked_of_int : Int -> Option(T)
+  val of_word : Word -> Result(T, Word32Error.Error)
+  val of_int : Int -> Result(T, Word32Error.Error)
   val to_word : T -> Word
   val to_int : T -> Int
-  val add : T -> T -> T
-  val checked_add : T -> T -> Option(T)
+  val add : T -> T -> Result(T, Word32Error.Error)
   val saturating_add : T -> T -> T
-  val sub : T -> T -> T
-  val mul : T -> T -> T
-  val div : T -> T -> T
-  val rem : T -> T -> T
+  val sub : T -> T -> Result(T, Word32Error.Error)
+  val mul : T -> T -> Result(T, Word32Error.Error)
+  val div : T -> T -> Result(T, Word32Error.Error)
+  val rem : T -> T -> Result(T, Word32Error.Error)
 end
 
 structure Word32 :> WORD32 = struct
@@ -29,21 +31,7 @@ structure Word32 :> WORD32 = struct
 
   fun of_word value = BuiltinNumeric.word32_of_word value
 
-  fun checked_of_word value =
-    let
-      val (ok, result) = BuiltinNumeric.word32_checked_of_word value
-    in
-      if ok then Option.Some result else Option.None
-    end
-
   fun of_int value = BuiltinNumeric.word32_of_int value
-
-  fun checked_of_int value =
-    let
-      val (ok, result) = BuiltinNumeric.word32_checked_of_int value
-    in
-      if ok then Option.Some result else Option.None
-    end
 
   fun to_word value = BuiltinNumeric.word32_to_word value
 
@@ -51,13 +39,6 @@ structure Word32 :> WORD32 = struct
   fun to_int value = BuiltinNumeric.word32_to_int value
 
   fun add rhs value = BuiltinNumeric.word32_add (value, rhs)
-
-  fun checked_add rhs value =
-    let
-      val (ok, result) = BuiltinNumeric.word32_checked_add (value, rhs)
-    in
-      if ok then Option.Some result else Option.None
-    end
 
   fun saturating_add rhs value = BuiltinNumeric.word32_saturating_add (value, rhs)
 

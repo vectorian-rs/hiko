@@ -1,10 +1,11 @@
 (* A loop that calls a builtin through a global 3,000,000 times: the cost of
  * GetGlobal on a hot path. *)
+import Std.Result
 import Std.Int
 import Std.Stdio
 import Std.Testing
 
-fun loop (n, acc) = if n = 0 then acc else loop (n - 1, acc + Int.abs n)
+fun loop (n, acc) = if n = 0 then acc else loop (n - 1, acc + Result.unwrap_or 0 (Int.abs n))
 
 val total = loop (3000000, 0)
 

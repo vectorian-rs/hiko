@@ -1,8 +1,11 @@
 import __Builtin.Char
+import Std.Result
 
 (* Unicode scalar conversions; of_int rejects negative, surrogate and
    out-of-range values. Grants remain capabilities.convert.* leaves. *)
 structure Char = struct
+  datatype Error = InvalidScalar of Int
+
   fun of_int value = BuiltinChar.of_int value
 
   fun to_int value = BuiltinChar.to_int value

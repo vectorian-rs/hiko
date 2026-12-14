@@ -1,11 +1,11 @@
 import __Builtin.Regex
 
-signature REGEX = sig
-  val matches : String -> String -> Bool
-  val replace : String -> String -> String -> String
-end
+import Std.Option (type Option)
+import Std.Result
 
-structure Regex :> REGEX = struct
+structure Regex = struct
+  (* The compiler reports syntax errors without a structured offset. *)
+  datatype Error = InvalidPattern of Option(Int)
   fun matches pattern text = BuiltinRegex.match (text, pattern)
 
   fun replace pattern replacement text = BuiltinRegex.replace (text, pattern, replacement)

@@ -1,7 +1,11 @@
 (* string operations *)
+import Std.Result
 import Std.Int
 import Std.Stdio
 import Std.String
+import Std.System
+
+fun expect result = Result.unwrap_or_else (fn _ => System.panic "unexpected input error") result
 
 val s = "  Hello, World!  "
 
@@ -11,7 +15,7 @@ val _ = Stdio.println trimmed
 
 val _ = Stdio.println (if String.contains "World" trimmed then "found World" else "not found")
 
-val _ = Stdio.println (String.substring 7 5 trimmed)
+val _ = Stdio.println (expect (String.substring 7 5 trimmed))
 
 val csv = "alice,bob,charlie"
 

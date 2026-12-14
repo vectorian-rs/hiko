@@ -229,10 +229,8 @@ const NUMERIC_SOURCE: &str = r#"structure BuiltinNumeric = struct
   fun int32_min_value value = numeric_int32_min_value value
   fun int32_max_value value = numeric_int32_max_value value
   fun int32_of_int value = numeric_int32_of_int value
-  fun int32_checked_of_int value = numeric_int32_checked_of_int value
   fun int32_to_int value = numeric_int32_to_int value
   fun int32_add value = numeric_int32_add value
-  fun int32_checked_add value = numeric_int32_checked_add value
   fun int32_wrapping_add value = numeric_int32_wrapping_add value
   fun int32_saturating_add value = numeric_int32_saturating_add value
   fun int32_sub value = numeric_int32_sub value
@@ -244,13 +242,10 @@ const NUMERIC_SOURCE: &str = r#"structure BuiltinNumeric = struct
   fun word32_min_value value = numeric_word32_min_value value
   fun word32_max_value value = numeric_word32_max_value value
   fun word32_of_word value = numeric_word32_of_word value
-  fun word32_checked_of_word value = numeric_word32_checked_of_word value
   fun word32_of_int value = numeric_word32_of_int value
-  fun word32_checked_of_int value = numeric_word32_checked_of_int value
   fun word32_to_word value = numeric_word32_to_word value
   fun word32_to_int value = numeric_word32_to_int value
   fun word32_add value = numeric_word32_add value
-  fun word32_checked_add value = numeric_word32_checked_add value
   fun word32_saturating_add value = numeric_word32_saturating_add value
   fun word32_sub value = numeric_word32_sub value
   fun word32_mul value = numeric_word32_mul value

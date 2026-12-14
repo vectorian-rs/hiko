@@ -663,18 +663,26 @@ fn a_foreign_option_spelling_cannot_impersonate_the_native_return_type() {
     // representation mismatch too: native None is tag0, this source's Some is0.
     let result = compile(
         r#"
-import Other.Option (type Option)
+import Other.Option (type Option, None)
+import Std.Result
 import __Builtin.JsonReader
 val r = BuiltinJsonReader.of_string "{}"
 val _ = BuiltinJsonReader.begin_object r
 val native = BuiltinJsonReader.next_field r
-val forged : Option(String) = native
+val forged : Option(String) = case native of Result.Ok field => field | Result.Err _ => None
 "#,
-        &[(
-            "Other.Option",
-            "structure Option = struct datatype Option(a) = Some of a | None end",
-            &[],
-        )],
+        &[
+            (
+                "Std.Result",
+                "structure Result = struct datatype Result(a,e) = Ok of a | Err of e end",
+                &[],
+            ),
+            (
+                "Other.Option",
+                "structure Option = struct datatype Option(a) = Some of a | None end",
+                &[],
+            ),
+        ],
     );
     assert!(
         result.unwrap_err().contains("type mismatch"),
@@ -685,21 +693,29 @@ val forged : Option(String) = native
 #[test]
 #[cfg(feature = "builtin-json-reader")]
 fn canonical_std_option_and_private_reader_import_orders_remain_valid() {
-    let modules = [(
-        "Std.Option",
-        "structure Option = struct datatype Option(a) = None | Some of a end",
-        &[][..],
-    )];
+    let modules = [
+        (
+            "Std.Result",
+            "structure Result = struct datatype Result(a,e) = Ok of a | Err of e end",
+            &[][..],
+        ),
+        (
+            "Std.Option",
+            "structure Option = struct datatype Option(a) = None | Some of a end",
+            &[][..],
+        ),
+    ];
     for imports in [
-        "import Std.Option (type Option)\nimport __Builtin.JsonReader",
-        "import __Builtin.JsonReader\nimport Std.Option (type Option)",
+        "import Std.Option (type Option, None)\nimport __Builtin.JsonReader",
+        "import __Builtin.JsonReader\nimport Std.Option (type Option, None)",
     ] {
         compile(
             &format!(
                 r#"{imports}
+import Std.Result
 val r = BuiltinJsonReader.of_string "{{}}"
 val _ = BuiltinJsonReader.begin_object r
-val field : Option(String) = BuiltinJsonReader.next_field r
+val field : Option(String) = case BuiltinJsonReader.next_field r of Result.Ok v => v | Result.Err _ => None
 val _ = BuiltinJsonReader.finish r
 "#
             ),

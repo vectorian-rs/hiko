@@ -1,4 +1,6 @@
 use super::*;
+use crate::outcome::{alloc, option};
+use hiko_builtin_meta::{BytesError, InvalidRange};
 use std::sync::Arc;
 
 // Host work in opcode-equivalents, from the host_work_calibration example
@@ -48,8 +50,11 @@ pub(super) fn bytes_to_string(args: &[Value], heap: &mut Heap) -> Result<Value, 
     match &args[0] {
         Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
             HeapObject::Bytes(b) => {
-                let text = std::str::from_utf8(b).map_err(|e| format!("bytes_to_string: {e}"))?;
-                heap_alloc(heap, HeapObject::String(text.into()))
+                let result = match std::str::from_utf8(b) {
+                    Ok(text) => Ok(heap_alloc(heap, HeapObject::String(text.into()))?),
+                    Err(e) => Err(BytesError::InvalidUtf8(e.valid_up_to() as i64)),
+                };
+                alloc(heap, result)
             }
             _ => Err("bytes_to_string: expected Bytes".into()),
         },
@@ -95,19 +100,14 @@ pub(super) fn bytes_get(args: &[Value], heap: &mut Heap) -> Result<Value, String
         },
         _ => return Err("bytes_get: expected Bytes".into()),
     };
-    let idx = match v1 {
-        Value::Int(n) if n >= 0 => n as usize,
-        Value::Int(n) => return Err(format!("bytes_get: index must be non-negative, got {n}")),
-        _ => return Err("bytes_get: expected Int for index".into()),
+    let Value::Int(index) = v1 else {
+        return Err("bytes_get: expected Int for index".into());
     };
-    if idx >= bytes.len() {
-        return Err(format!(
-            "bytes_get: index {} out of bounds (length {})",
-            idx,
-            bytes.len()
-        ));
-    }
-    Ok(Value::Int(bytes[idx] as i64))
+    let byte = usize::try_from(index)
+        .ok()
+        .and_then(|i| bytes.get(i))
+        .copied();
+    option(heap, byte.map(|n| Value::Int(n.into())))
 }
 
 pub(super) fn bytes_slice(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -126,24 +126,26 @@ pub(super) fn bytes_slice(args: &[Value], heap: &mut Heap) -> Result<Value, Stri
         },
         _ => return Err("bytes_slice: expected Bytes".into()),
     };
-    let start = match v1 {
-        Value::Int(n) if n >= 0 => n as usize,
-        Value::Int(n) => return Err(format!("bytes_slice: start must be non-negative, got {n}")),
-        _ => return Err("bytes_slice: expected Int for start".into()),
+    let (Value::Int(start), Value::Int(count)) = (v1, v2) else {
+        return Err("bytes_slice: expected Int start and count".into());
     };
-    let len = match v2 {
-        Value::Int(n) if n >= 0 => n as usize,
-        Value::Int(n) => return Err(format!("bytes_slice: length must be non-negative, got {n}")),
-        _ => return Err("bytes_slice: expected Int for length".into()),
+    let slice = usize::try_from(start)
+        .ok()
+        .and_then(|i| bytes.get(i..))
+        .and_then(|tail| tail.get(..usize::try_from(count).ok()?));
+    let Some(slice) = slice else {
+        return alloc(
+            heap,
+            Err(BytesError::InvalidRange(InvalidRange { start, count })),
+        );
     };
-    let end = (start + len).min(bytes.len());
-    let start = start.min(bytes.len());
     charge(
         heap,
         "bytes_slice",
-        host_work(0, SLICE_PER_KIB_HOST_WORK, end - start),
+        host_work(0, SLICE_PER_KIB_HOST_WORK, slice.len()),
     )?;
-    heap_alloc(heap, HeapObject::Bytes(Arc::from(&bytes[start..end])))
+    let result = heap_alloc(heap, HeapObject::Bytes(Arc::from(slice)))?;
+    alloc(heap, Ok::<_, BytesError>(result))
 }
 
 #[cfg(test)]
@@ -203,7 +205,7 @@ mod tests {
     fn bytes_to_string_valid_utf8() {
         let mut heap = Heap::new();
         let arg = bytes_arg(&mut heap, "hé👨‍👩‍👧".as_bytes());
-        let result = bytes_to_string(&[arg], &mut heap).unwrap();
+        let result = success(bytes_to_string(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_string(result, &heap), "hé👨‍👩‍👧");
     }
 
@@ -211,18 +213,15 @@ mod tests {
     fn bytes_to_string_rejects_invalid_utf8() {
         let mut heap = Heap::new();
         let arg = bytes_arg(&mut heap, &[0x66, 0xFF]);
-        let err = bytes_to_string(&[arg], &mut heap).unwrap_err();
-        assert_eq!(
-            err,
-            "bytes_to_string: invalid utf-8 sequence of 1 bytes from index 1"
-        );
+        let result = bytes_to_string(&[arg], &mut heap).unwrap();
+        assert!(matches!(failure(result, &heap, 0), [Value::Int(1)]));
     }
 
     #[test]
     fn bytes_to_string_empty() {
         let mut heap = Heap::new();
         let arg = bytes_arg(&mut heap, &[]);
-        let result = bytes_to_string(&[arg], &mut heap).unwrap();
+        let result = success(bytes_to_string(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_string(result, &heap), "");
     }
 
@@ -256,7 +255,10 @@ mod tests {
         let b = bytes_arg(&mut heap, &[10, 20, 30]);
         let arg = tuple2(&mut heap, b, Value::Int(0));
         let result = bytes_get(&[arg], &mut heap).unwrap();
-        assert_int(result, 10);
+        assert_int(
+            data_fields(result, &heap, hiko_builtin_meta::OPTION_SOME_TAG)[0],
+            10,
+        );
     }
 
     #[test]
@@ -265,7 +267,10 @@ mod tests {
         let b = bytes_arg(&mut heap, &[10, 20, 30]);
         let arg = tuple2(&mut heap, b, Value::Int(2));
         let result = bytes_get(&[arg], &mut heap).unwrap();
-        assert_int(result, 30);
+        assert_int(
+            data_fields(result, &heap, hiko_builtin_meta::OPTION_SOME_TAG)[0],
+            30,
+        );
     }
 
     #[test]
@@ -274,8 +279,7 @@ mod tests {
         let b = bytes_arg(&mut heap, &[10, 20]);
         let arg = tuple2(&mut heap, b, Value::Int(5));
         let result = bytes_get(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("out of bounds"));
+        assert!(data_fields(result.unwrap(), &heap, hiko_builtin_meta::OPTION_NONE_TAG).is_empty());
     }
 
     #[test]
@@ -284,8 +288,7 @@ mod tests {
         let b = bytes_arg(&mut heap, &[10, 20]);
         let arg = tuple2(&mut heap, b, Value::Int(-1));
         let result = bytes_get(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("non-negative"));
+        assert!(data_fields(result.unwrap(), &heap, hiko_builtin_meta::OPTION_NONE_TAG).is_empty());
     }
 
     #[test]
@@ -293,7 +296,7 @@ mod tests {
         let mut heap = Heap::new();
         let b = bytes_arg(&mut heap, &[1, 2, 3, 4, 5]);
         let arg = tuple3(&mut heap, b, Value::Int(1), Value::Int(3));
-        let result = bytes_slice(&[arg], &mut heap).unwrap();
+        let result = success(bytes_slice(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_bytes(result, &heap), vec![2, 3, 4]);
     }
 
@@ -302,18 +305,17 @@ mod tests {
         let mut heap = Heap::new();
         let b = bytes_arg(&mut heap, &[1, 2, 3]);
         let arg = tuple3(&mut heap, b, Value::Int(0), Value::Int(3));
-        let result = bytes_slice(&[arg], &mut heap).unwrap();
+        let result = success(bytes_slice(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_bytes(result, &heap), vec![1, 2, 3]);
     }
 
     #[test]
-    fn bytes_slice_past_end_clamped() {
+    fn bytes_slice_past_end_rejected() {
         let mut heap = Heap::new();
         let b = bytes_arg(&mut heap, &[1, 2, 3]);
-        // start=1, len=100 => clamped to end
+
         let arg = tuple3(&mut heap, b, Value::Int(1), Value::Int(100));
-        let result = bytes_slice(&[arg], &mut heap).unwrap();
-        assert_eq!(heap_bytes(result, &heap), vec![2, 3]);
+        failure(bytes_slice(&[arg], &mut heap).unwrap(), &heap, 1);
     }
 
     #[test]
@@ -321,7 +323,7 @@ mod tests {
         let mut heap = Heap::new();
         let b = bytes_arg(&mut heap, &[1, 2, 3]);
         let arg = tuple3(&mut heap, b, Value::Int(1), Value::Int(0));
-        let result = bytes_slice(&[arg], &mut heap).unwrap();
+        let result = success(bytes_slice(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_bytes(result, &heap), Vec::<u8>::new());
     }
 
@@ -330,8 +332,6 @@ mod tests {
         let mut heap = Heap::new();
         let b = bytes_arg(&mut heap, &[1, 2, 3]);
         let arg = tuple3(&mut heap, b, Value::Int(-1), Value::Int(2));
-        let result = bytes_slice(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("non-negative"));
+        failure(bytes_slice(&[arg], &mut heap).unwrap(), &heap, 1);
     }
 }

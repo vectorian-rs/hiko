@@ -12,23 +12,6 @@ use smallvec::smallvec;
 use std::sync::Arc;
 
 /// Allocate a heap object and wrap it as a Value, converting HeapLimitExceeded to String.
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-env",
-    feature = "builtin-filesystem",
-    feature = "builtin-hash",
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-path",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-stdio",
-    feature = "builtin-string",
-    feature = "builtin-time",
-    feature = "builtin-date"
-))]
 pub(crate) fn heap_alloc(heap: &mut Heap, obj: HeapObject) -> Result<Value, String> {
     heap.alloc(obj).map(Value::Heap).map_err(|e| e.to_string())
 }

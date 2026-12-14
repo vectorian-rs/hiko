@@ -20,41 +20,35 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         // Conversions
         "int_to_string" => "int -> string",
         "float_to_string" => "float -> string",
-        "string_to_int" => "string -> int",
+        "string_to_int" => "string -> (int, Int.error) Result.result",
         "char_to_int" => "char -> int",
-        "int_to_char" => "int -> char",
+        "int_to_char" => "int -> (char, Char.error) Result.result",
         "int_to_float" => "int -> float",
-        "word_to_int" => "word -> int",
-        "int_to_word" => "int -> word",
+        "word_to_int" => "word -> (int, Word.error) Result.result",
+        "int_to_word" => "int -> (word, Word.error) Result.result",
         "word_to_string" => "word -> string",
-        "string_to_word" => "string -> word",
+        "string_to_word" => "string -> (word, Word.error) Result.result",
 
         // Width-specific numeric builtins use the current Option A ABI:
         // packed values are represented by the host primitive type at runtime.
         "numeric_int32_min_value" | "numeric_int32_max_value" => "unit -> int",
-        "numeric_int32_of_int" | "numeric_int32_to_int" | "numeric_int32_neg" => "int -> int",
-        "numeric_int32_checked_of_int" => "int -> bool * int",
-        "numeric_int32_add"
-        | "numeric_int32_wrapping_add"
-        | "numeric_int32_saturating_add"
-        | "numeric_int32_sub"
-        | "numeric_int32_mul"
-        | "numeric_int32_div"
-        | "numeric_int32_rem" => "int * int -> int",
-        "numeric_int32_checked_add" => "int * int -> bool * int",
+        "numeric_int32_to_int" => "int -> int",
+        "numeric_int32_of_int" | "numeric_int32_neg" => {
+            "int -> (int, Int32Error.error) Result.result"
+        }
+        "numeric_int32_wrapping_add" | "numeric_int32_saturating_add" => "int * int -> int",
+        "numeric_int32_add" | "numeric_int32_sub" | "numeric_int32_mul" | "numeric_int32_div"
+        | "numeric_int32_rem" => "int * int -> (int, Int32Error.error) Result.result",
         "numeric_word32_min_value" | "numeric_word32_max_value" => "unit -> word",
-        "numeric_word32_of_word" | "numeric_word32_to_word" => "word -> word",
-        "numeric_word32_checked_of_word" => "word -> bool * word",
-        "numeric_word32_of_int" => "int -> word",
-        "numeric_word32_checked_of_int" => "int -> bool * word",
+        "numeric_word32_of_word" => "word -> (word, Word32Error.error) Result.result",
+        "numeric_word32_to_word" => "word -> word",
+        "numeric_word32_of_int" => "int -> (word, Word32Error.error) Result.result",
         "numeric_word32_to_int" => "word -> int",
-        "numeric_word32_add"
-        | "numeric_word32_saturating_add"
-        | "numeric_word32_sub"
-        | "numeric_word32_mul"
-        | "numeric_word32_div"
-        | "numeric_word32_rem" => "word * word -> word",
-        "numeric_word32_checked_add" => "word * word -> bool * word",
+        "numeric_word32_saturating_add" => "word * word -> word",
+        "numeric_word32_add" | "numeric_word32_sub" | "numeric_word32_mul"
+        | "numeric_word32_div" | "numeric_word32_rem" => {
+            "word * word -> (word, Word32Error.error) Result.result"
+        }
         "numeric_float32_of_float" | "numeric_float32_to_float" | "numeric_float32_neg" => {
             "float -> float"
         }
@@ -66,7 +60,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         // String
         "string_length" => "string -> int",
         "string_byte_length" => "string -> int",
-        "substring" => "string * int * int -> string",
+        "substring" => "string * int * int -> (string, String.error) Result.result",
         "string_contains" | "starts_with" | "ends_with" => "string * string -> bool",
         "trim" | "to_upper" | "to_lower" => "string -> string",
         "split" => "string * string -> string list",
@@ -75,8 +69,8 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
 
         // Math
         "sqrt" | "abs_float" => "float -> float",
-        "abs_int" => "int -> int",
-        "floor" | "ceil" => "float -> int",
+        "abs_int" => "int -> (int, Int.error) Result.result",
+        "floor" | "ceil" => "float -> (int, Float.error) Result.result",
 
         // Filesystem and path
         "read_file" => "string -> (string, Filesystem.error) Result.result",
@@ -101,10 +95,10 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
 
         // Bytes, hash, random
         "bytes_length" => "bytes -> int",
-        "bytes_to_string" => "bytes -> string",
+        "bytes_to_string" => "bytes -> (string, Bytes.error) Result.result",
         "string_to_bytes" => "string -> bytes",
-        "bytes_get" => "bytes * int -> int",
-        "bytes_slice" => "bytes * int * int -> bytes",
+        "bytes_get" => "bytes * int -> int Option.option",
+        "bytes_slice" => "bytes * int * int -> (bytes, Bytes.error) Result.result",
         "blake3" => "bytes -> string",
         "random_bytes" => "int -> bytes",
         "rng_seed" => "bytes -> rng",
@@ -112,32 +106,50 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "rng_int" => "rng * int -> int * rng",
 
         // Regex and JSON
-        "regex_match" => "string * string -> bool",
-        "regex_replace" => "string * string * string -> string",
-        "json_get" => "string * string -> string",
-        "json_keys" => "string -> string list",
-        "json_length" => "string -> int",
-        "json_parse" => "string -> BuiltinJson.json",
-        "json_to_string" => "BuiltinJson.json -> string",
+        "regex_match" => "string * string -> (bool, Regex.error) Result.result",
+        "regex_replace" => "string * string * string -> (string, Regex.error) Result.result",
+        "json_get" => {
+            "BuiltinJson.json * Json.path_part list -> (BuiltinJson.json Option.option, Json.error) Result.result"
+        }
+        "json_keys" => "BuiltinJson.json -> (string list, Json.error) Result.result",
+        "json_length" => "BuiltinJson.json -> (int, Json.error) Result.result",
+        "json_parse" => "string -> (BuiltinJson.json, Json.error) Result.result",
+        "json_to_string" => "BuiltinJson.json -> (string, Json.error) Result.result",
         "json_reader_of_string" => "string -> BuiltinJsonReader.reader",
         "json_reader_kind"
         | "json_reader_read_string"
         | "json_reader_read_number_text"
-        | "json_reader_read_json_text" => "BuiltinJsonReader.reader -> string",
+        | "json_reader_read_json_text" => {
+            "BuiltinJsonReader.reader -> (string, JsonReader.error) Result.result"
+        }
         "json_reader_begin_object"
         | "json_reader_begin_array"
         | "json_reader_read_null"
         | "json_reader_skip"
         | "json_reader_finish_object"
         | "json_reader_finish_array"
-        | "json_reader_finish"
-        | "json_reader_close" => "BuiltinJsonReader.reader -> unit",
-        "json_reader_next_field" => "BuiltinJsonReader.reader -> string Option.option",
-        "json_reader_find_next_field" => "string * BuiltinJsonReader.reader -> bool",
-        "json_reader_next_item" | "json_reader_read_bool" => "BuiltinJsonReader.reader -> bool",
-        "json_reader_read_int" => "BuiltinJsonReader.reader -> int",
-        "json_reader_read_word" => "BuiltinJsonReader.reader -> word",
-        "json_reader_read_float" => "BuiltinJsonReader.reader -> float",
+        | "json_reader_finish" => {
+            "BuiltinJsonReader.reader -> (unit, JsonReader.error) Result.result"
+        }
+        "json_reader_close" => "BuiltinJsonReader.reader -> unit",
+        "json_reader_next_field" => {
+            "BuiltinJsonReader.reader -> (string Option.option, JsonReader.error) Result.result"
+        }
+        "json_reader_find_next_field" => {
+            "string * BuiltinJsonReader.reader -> (bool, JsonReader.error) Result.result"
+        }
+        "json_reader_next_item" | "json_reader_read_bool" => {
+            "BuiltinJsonReader.reader -> (bool, JsonReader.error) Result.result"
+        }
+        "json_reader_read_int" => {
+            "BuiltinJsonReader.reader -> (int, JsonReader.error) Result.result"
+        }
+        "json_reader_read_word" => {
+            "BuiltinJsonReader.reader -> (word, JsonReader.error) Result.result"
+        }
+        "json_reader_read_float" => {
+            "BuiltinJsonReader.reader -> (float, JsonReader.error) Result.result"
+        }
 
         // Environment, time, date
         "getenv" => "string -> string",

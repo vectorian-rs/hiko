@@ -367,6 +367,32 @@ fn data_payload_shape<'a>(
             Some(arg)
         }
         AbiPayload::Primitive(AbiPrimitive::Int) => Some(&Shape::Int),
+        AbiPayload::Primitive(AbiPrimitive::String) => Some(&Shape::String),
+        AbiPayload::Primitive(AbiPrimitive::ReaderSyntax) => {
+            use hiko_builtin_meta::{NativeError, SyntaxReason};
+            static SYNTAX: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| {
+                Shape::Tuple(vec![
+                    Shape::Int,
+                    Shape::Data {
+                        abi: &SyntaxReason::ABI,
+                        args: vec![],
+                    },
+                ])
+            });
+            Some(&*SYNTAX)
+        }
+        AbiPayload::Primitive(AbiPrimitive::OptionalInt) => {
+            static OPTION: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| Shape::Data {
+                abi: &hiko_builtin_meta::OPTION_DATATYPE,
+                args: vec![Shape::Int],
+            });
+            Some(&*OPTION)
+        }
+        AbiPayload::Primitive(AbiPrimitive::IntRecord(_)) => {
+            static PAIR: std::sync::LazyLock<Shape> =
+                std::sync::LazyLock::new(|| Shape::Tuple(vec![Shape::Int, Shape::Int]));
+            Some(&*PAIR)
+        }
     };
     let expected = usize::from(shape.is_some());
     if fields == expected {
@@ -1151,9 +1177,24 @@ mod tests {
         vec![heap_tuple(heap, vec![rng, Value::Int(4)])]
     }
 
+    fn json_node(heap: &mut Heap, tag: u16, field: Value) -> Value {
+        Value::Heap(
+            heap.alloc(HeapObject::Data {
+                tag,
+                fields: smallvec![field],
+            })
+            .unwrap(),
+        )
+    }
+
+    fn empty_json_object(heap: &mut Heap) -> Vec<Value> {
+        let fields = crate::builtins::support::alloc_list(heap, vec![]).unwrap();
+        vec![json_node(heap, 6, fields)]
+    }
+
     fn json_path_args(heap: &mut Heap) -> Vec<Value> {
-        let json = heap_string(heap, r#"{"name":"hiko","xs":[1,2]}"#);
-        let path = heap_string(heap, "name");
+        let json = json_value_arg(heap)[0];
+        let path = crate::builtins::support::alloc_list(heap, vec![]).unwrap();
         vec![heap_tuple(heap, vec![json, path])]
     }
 
@@ -1231,6 +1272,156 @@ mod tests {
     fn sample_cases() -> Vec<BuiltinShapeCase> {
         vec![
             BuiltinShapeCase {
+                name: "string_to_int",
+                args: |heap| vec![heap_string(heap, "x")],
+            },
+            BuiltinShapeCase {
+                name: "string_to_word",
+                args: |heap| vec![heap_string(heap, "x")],
+            },
+            BuiltinShapeCase {
+                name: "word_to_int",
+                args: |_| vec![Value::Word(u64::MAX)],
+            },
+            BuiltinShapeCase {
+                name: "int_to_word",
+                args: |_| vec![Value::Int(i64::MIN)],
+            },
+            BuiltinShapeCase {
+                name: "int_to_char",
+                args: |_| vec![Value::Int(i64::MIN)],
+            },
+            BuiltinShapeCase {
+                name: "abs_int",
+                args: |_| vec![Value::Int(i64::MIN)],
+            },
+            BuiltinShapeCase {
+                name: "floor",
+                args: |_| vec![Value::Float(f64::INFINITY)],
+            },
+            BuiltinShapeCase {
+                name: "ceil",
+                args: |_| vec![Value::Float(f64::INFINITY)],
+            },
+            BuiltinShapeCase {
+                name: "substring",
+                args: |heap| {
+                    let s = heap_string(heap, "");
+                    vec![heap_tuple(heap, vec![s, Value::Int(1), Value::Int(0)])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "bytes_slice",
+                args: |heap| {
+                    let s = heap_bytes(heap, &[]);
+                    vec![heap_tuple(heap, vec![s, Value::Int(0), Value::Int(1)])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "bytes_to_string",
+                args: |heap| vec![heap_bytes(heap, &[255])],
+            },
+            BuiltinShapeCase {
+                name: "regex_match",
+                args: |heap| {
+                    let s = heap_string(heap, "[");
+                    vec![heap_tuple(heap, vec![s, s])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "regex_replace",
+                args: |heap| {
+                    let s = heap_string(heap, "[");
+                    vec![heap_tuple(heap, vec![s, s, s])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_of_int",
+                args: |_| vec![Value::Int(i64::MAX)],
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_add",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Int(i32::MAX.into()), Value::Int(1)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_sub",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Int(i32::MIN.into()), Value::Int(1)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_mul",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Int(i32::MAX.into()), Value::Int(2)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_div",
+                args: |heap| vec![heap_tuple(heap, vec![Value::Int(1), Value::Int(0)])],
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_rem",
+                args: |heap| vec![heap_tuple(heap, vec![Value::Int(1), Value::Int(0)])],
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_neg",
+                args: |_| vec![Value::Int(i32::MIN.into())],
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_of_int",
+                args: |_| vec![Value::Int(i64::MAX)],
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_add",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Word(u32::MAX.into()), Value::Word(1)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_sub",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Word(u32::MIN.into()), Value::Word(1)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_mul",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Word(u32::MAX.into()), Value::Word(2)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_div",
+                args: |heap| vec![heap_tuple(heap, vec![Value::Word(1), Value::Word(0)])],
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_rem",
+                args: |heap| vec![heap_tuple(heap, vec![Value::Word(1), Value::Word(0)])],
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_of_word",
+                args: |_| vec![Value::Word(u64::MAX)],
+            },
+            BuiltinShapeCase {
                 name: "read_stdin",
                 args: set_stdin_and_no_args,
             },
@@ -1287,19 +1478,11 @@ mod tests {
                 args: one_int,
             },
             BuiltinShapeCase {
-                name: "numeric_int32_checked_of_int",
-                args: one_int,
-            },
-            BuiltinShapeCase {
                 name: "numeric_int32_to_int",
                 args: one_int,
             },
             BuiltinShapeCase {
                 name: "numeric_int32_add",
-                args: int_pair,
-            },
-            BuiltinShapeCase {
-                name: "numeric_int32_checked_add",
                 args: int_pair,
             },
             BuiltinShapeCase {
@@ -1343,15 +1526,7 @@ mod tests {
                 args: one_word,
             },
             BuiltinShapeCase {
-                name: "numeric_word32_checked_of_word",
-                args: one_word,
-            },
-            BuiltinShapeCase {
                 name: "numeric_word32_of_int",
-                args: one_int,
-            },
-            BuiltinShapeCase {
-                name: "numeric_word32_checked_of_int",
                 args: one_int,
             },
             BuiltinShapeCase {
@@ -1364,10 +1539,6 @@ mod tests {
             },
             BuiltinShapeCase {
                 name: "numeric_word32_add",
-                args: word_pair,
-            },
-            BuiltinShapeCase {
-                name: "numeric_word32_checked_add",
                 args: word_pair,
             },
             BuiltinShapeCase {
@@ -1587,16 +1758,41 @@ mod tests {
                 args: regex_replace_args,
             },
             BuiltinShapeCase {
+                name: "json_parse",
+                args: |heap| vec![heap_string(heap, "[")],
+            },
+            BuiltinShapeCase {
+                name: "json_to_string",
+                args: |heap| vec![json_node(heap, 3, Value::Float(f64::INFINITY))],
+            },
+            BuiltinShapeCase {
+                name: "json_keys",
+                args: empty_json_object,
+            },
+            BuiltinShapeCase {
+                name: "json_length",
+                args: empty_json_object,
+            },
+            BuiltinShapeCase {
+                name: "json_get",
+                args: |heap| {
+                    let root = json_value_arg(heap)[0];
+                    let index = json_node(heap, 1, Value::Int(-1));
+                    let path = crate::builtins::support::alloc_list(heap, vec![index]).unwrap();
+                    vec![heap_tuple(heap, vec![root, path])]
+                },
+            },
+            BuiltinShapeCase {
                 name: "json_get",
                 args: json_path_args,
             },
             BuiltinShapeCase {
                 name: "json_keys",
-                args: json_string_arg,
+                args: json_value_arg,
             },
             BuiltinShapeCase {
                 name: "json_length",
-                args: json_string_arg,
+                args: json_value_arg,
             },
             BuiltinShapeCase {
                 name: "json_parse",

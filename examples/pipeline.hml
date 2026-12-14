@@ -10,10 +10,13 @@ import Std.Regex
 import Std.Result
 import Std.Stdio
 import Std.String
+import Std.System
+
+fun expect result = Result.unwrap_or_else (fn _ => System.panic "unexpected input error") result
 
 fun lines s = String.split "\n" s
 
-fun is_function_line line = Regex.matches "^\\s*(pub\\s+)?(fn|fun)\\s+" line
+fun is_function_line line = expect (Regex.matches "^\\s*(pub\\s+)?(fn|fun)\\s+" line)
 
 fun count_matches xs = List.length xs
 

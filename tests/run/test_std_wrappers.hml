@@ -1,5 +1,8 @@
+import Std.Result
+import Std.Option
 import Std.Bytes
 import Std.Env
+import Std.Format
 import Std.Json
 import Std.List
 import Std.Random
@@ -13,7 +16,7 @@ val _ = Testing.equal (String.length "café") 4 "String.length counts chars"
 
 val _ = Testing.equal (String.byte_length "café") 5 "String.byte_length counts UTF-8 bytes"
 
-val _ = Testing.equal (String.substring 1 3 "hello") "ell" "String.substring"
+val _ = Testing.equal (String.substring 1 3 "hello") (Result.Ok "ell") "String.substring"
 
 val _ = Testing.check (String.contains "ell" "hello") "String.contains"
 
@@ -35,11 +38,39 @@ val bytes = Bytes.of_string "abc"
 
 val _ = Testing.equal (Bytes.length bytes) 3 "Bytes.length"
 
-val _ = Testing.equal (Bytes.to_string bytes) "abc" "Bytes.to_string"
+val _ = Testing.equal (Bytes.to_string bytes) (Result.Ok "abc") "Bytes.to_string"
 
-val _ = Testing.equal (Bytes.get 1 bytes) 98 "Bytes.get"
+val _ = Testing.equal (Bytes.get 1 bytes) (Option.Some 98) "Bytes.get"
 
-val _ = Testing.equal (Bytes.length (Bytes.slice 1 2 bytes)) 2 "Bytes.slice"
+val _ = Testing.equal (Result.map Bytes.length (Bytes.slice 1 2 bytes)) (Result.Ok 2) "Bytes.slice"
+
+val utf8 = Bytes.of_string "éx"
+val _ = Testing.equal (Bytes.get 0 utf8) (Option.Some 195) "byte not scalar"
+val _ = Testing.equal (Bytes.get 2 utf8) (Option.Some 120) "last byte"
+val _ = Testing.equal (Bytes.get (~1) utf8) Option.None "negative index"
+val _ = Testing.equal (Bytes.get 9223372036854775807 utf8) Option.None "huge index"
+val _ = Testing.equal (Result.bind Bytes.to_string (Bytes.slice 0 1 utf8)) (Result.Err (Bytes.InvalidUtf8 0)) "partial scalar"
+val _ = Testing.equal (Result.map Bytes.length (Bytes.slice 3 0 utf8)) (Result.Ok 0) "byte end"
+val _ = Testing.equal (String.substring 0 1 "éx") (Result.Ok "é") "scalar"
+val _ = Testing.equal (String.substring 2 0 "éx") (Result.Ok "") "scalar end"
+fun bad_range i n = let
+  val _ = Testing.equal (Bytes.slice i n utf8) (Result.Err (Bytes.InvalidRange {start=i,count=n})) "invalid byte range"
+ in Testing.equal (String.substring i n "éx") (Result.Err (String.InvalidRange {start=i,count=n})) "invalid scalar range" end
+val _ = bad_range (~1) 1
+val _ = bad_range 1 (~1)
+val _ = bad_range 2 2
+val _ = bad_range 4 0
+val _ = bad_range 1 9223372036854775807
+val _ = bad_range 9223372036854775807 1
+
+val _ = Testing.equal (Format.format "é%q" []) (Result.Err (Format.UnknownSpecifier 1)) "specifier precedence"
+val _ = Testing.equal (Format.format "%%é%" []) (Result.Err (Format.UnknownSpecifier 3)) "trailing percent"
+val _ = Testing.equal (Format.format "%d" []) (Result.Err (Format.MissingItem 0)) "missing"
+val _ = Testing.equal (Format.format "%s" [Format.INT 4]) (Result.Err (Format.WrongItemKind 0)) "type"
+val _ = Testing.equal (Format.format "" [Format.INT 4,Format.BOOL true]) (Result.Err (Format.ExtraItems 2)) "extra"
+val _ = Testing.equal (Format.format "%d%% %s %b %f" [Format.INT 7, Format.STR "a", Format.BOOL true, Format.REAL 1.5]) (Result.Ok "7% a true 1.5") "render"
+val _ = Testing.equal (Format.row_with_widths [2] []) (Result.Err Format.WidthCountMismatch) "missing column"
+val _ = Testing.equal (Format.row_with_widths [0,2] ["x","é"]) (Result.Ok ["","é "]) "widths"
 
 val entropy = Random.entropy 4
 
@@ -57,20 +88,37 @@ val (random_bytes, _) = Random.bytes 5 rng1
 
 val _ = Testing.equal (Bytes.length random_bytes) 5 "Random.bytes"
 
-val _ = Testing.check (Regex.matches "^h" "hello") "Regex.matches"
+val _ = Testing.equal (Regex.matches "^h" "hello") (Result.Ok true) "Regex.matches"
 
-val _ = Testing.equal (Regex.replace "l+" "L" "hello") "heLo" "Regex.replace"
+val _ = Testing.equal (Regex.replace "l+" "L" "hello") (Result.Ok "heLo") "Regex.replace"
 
 val _ = Testing.check (String.length (Env.get "THIS_HIKO_TEST_ENV_VAR_SHOULD_NOT_EXIST") >= 0) "Env.get"
 
+val _ = Testing.equal (Regex.matches "x" "abc") (Result.Ok false) "no match"
+val _ = Testing.equal (Regex.matches "[" "abc") (Result.Err (Regex.InvalidPattern Option.None)) "bad pattern"
+val _ = Testing.equal (Regex.replace "[" "x" "abc") (Result.Err (Regex.InvalidPattern Option.None)) "bad replacement pattern"
+
 val parsed = Json.parse "{\"name\":\"hiko\",\"xs\":[1,2]}"
 
-val _ = Testing.equal (Json.get "name" "{\"name\":\"hiko\"}") "hiko" "Json.get"
+val _ = Testing.equal (Result.bind (Json.get [Json.Key "name"]) parsed) (Result.Ok (Option.Some (Json.JStr "hiko"))) "Json.get"
 
-val _ = Testing.equal (Json.length "[1,2,3]") 3 "Json.length"
+val _ = Testing.equal (Result.bind Json.length (Json.parse "[1,2,3]")) (Result.Ok 3) "Json.length"
 
-val _ = Testing.equal (List.length (Json.keys "{\"a\":1,\"b\":2}")) 2 "Json.keys"
+val _ = Testing.equal (Result.map List.length (Result.bind Json.keys parsed)) (Result.Ok 2) "Json.keys"
 
-val _ = Testing.check (String.contains "hiko" (Json.to_string parsed)) "Json.to_string"
+val _ = Testing.equal (Result.map (String.contains "hiko") (Result.bind Json.to_string parsed)) (Result.Ok true) "Json.to_string"
 
+val get : List(Json.PathPart) -> Json.Json -> Result.Result(Option.Option(Json.Json), Json.Error) = Json.get
+val obj = Json.JObject [("a.b",Json.JNull),("",Json.JStr ""),("0",Json.JInt 1),("0",Json.JInt 2)]
+val _ = Testing.equal (get [] Json.JNull) (Result.Ok (Option.Some Json.JNull)) "empty path"
+val _ = Testing.equal (get [Json.Key "a.b"] obj) (Result.Ok (Option.Some Json.JNull)) "literal key"
+val _ = Testing.equal (get [Json.Key ""] obj) (Result.Ok (Option.Some (Json.JStr ""))) "empty key and value"
+val _ = Testing.equal (get [Json.Key "0"] obj) (Result.Ok (Option.Some (Json.JInt 2))) "last duplicate"
+val _ = Testing.equal (get [Json.Key "missing"] obj) (Result.Ok Option.None) "absent"
+val _ = Testing.equal (get [Json.Index 0] obj) (Result.Err Json.WrongKind) "wrong container"
+val _ = Testing.equal (get [Json.Index (~1)] (Json.JArray [])) (Result.Err (Json.InvalidIndex (~1))) "negative index"
+val _ = Testing.equal (get [Json.Index 0] (Json.JArray [])) (Result.Ok Option.None) "array end"
+val _ = Testing.equal (Json.keys Json.JNull) (Result.Err Json.WrongKind) "scalar keys"
+val _ = Testing.equal (Json.length Json.JNull) (Result.Err Json.WrongKind) "scalar length"
+val _ = Testing.equal (Json.length (Json.JStr "é")) (Result.Ok 2) "UTF-8 length"
 val _ = Stdio.println "std wrapper tests passed"

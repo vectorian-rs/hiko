@@ -23,6 +23,11 @@ pub enum AbiPayload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbiPrimitive {
     Int,
+    String,
+    /// A closed record of two integers, in lexical field order.
+    IntRecord([&'static str; 2]),
+    OptionalInt,
+    ReaderSyntax,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +87,9 @@ pub const RESULT_ERR_TAG: u16 = 1;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AbiScalar {
     Int(i64),
+    IntRecord([i64; 2]),
+    OptionalInt(Option<i64>),
+    ReaderSyntax { offset: i64, reason: u16 },
 }
 
 /// A Rust type usable as a native error payload, with its Hiko type.
@@ -161,11 +169,163 @@ macro_rules! native_error {
     (@value $value:ident $payload:ty) => { Some($crate::AbiValue::into_scalar($value)) };
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidRange {
+    pub start: i64,
+    pub count: i64,
+}
+
+impl AbiValue for InvalidRange {
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::IntRecord(["count", "start"]);
+    fn into_scalar(self) -> AbiScalar {
+        AbiScalar::IntRecord([self.count, self.start])
+    }
+}
+
+native_error! {
+    pub enum BytesError for "Std.Bytes" Bytes.Error as "Bytes.error" {
+        InvalidUtf8(i64), InvalidRange(InvalidRange)
+    }
+}
+
+native_error! {
+    pub enum StringError for "Std.String" String.Error as "String.error" {
+        InvalidRange(InvalidRange)
+    }
+}
+
+native_error! {
+    pub enum IntError for "Std.Int" Int.Error as "Int.error" {
+        InvalidSyntax, OutOfRange, Overflow
+    }
+}
+
+native_error! {
+    pub enum WordError for "Std.Word" Word.Error as "Word.error" {
+        InvalidSyntax, OutOfRange
+    }
+}
+
+native_error! {
+    pub enum CharError for "Std.Char" Char.Error as "Char.error" {
+        InvalidScalar(i64)
+    }
+}
+
+native_error! {
+    pub enum FloatError for "Std.Float" Float.Error as "Float.error" {
+        NonFinite, OutOfRange
+    }
+}
+
+native_error! {
+    pub enum Int32Error for "Std.Int32" Int32Error.Error as "Int32Error.error" {
+        OutOfRange, Overflow, DivisionByZero
+    }
+}
+
+native_error! {
+    pub enum Word32Error for "Std.Word32" Word32Error.Error as "Word32Error.error" {
+        OutOfRange, Overflow, DivisionByZero
+    }
+}
+
+impl AbiValue for Option<i64> {
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::OptionalInt;
+    fn into_scalar(self) -> AbiScalar {
+        AbiScalar::OptionalInt(self)
+    }
+}
+
+native_error! {
+    pub enum RegexError for "Std.Regex" Regex.Error as "Regex.error" {
+        InvalidPattern(Option<i64>)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonPosition {
+    pub line: i64,
+    pub column: i64,
+}
+
+impl AbiValue for JsonPosition {
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::IntRecord(["column", "line"]);
+    fn into_scalar(self) -> AbiScalar {
+        AbiScalar::IntRecord([self.column, self.line])
+    }
+}
+
+native_error! {
+    pub enum JsonError for "Std.Json" Json.Error as "Json.error" {
+        InvalidSyntax(JsonPosition), NonFinite, WrongKind, InvalidIndex(i64)
+    }
+}
+
+const JSON_PATH_ABI: DatatypeAbi = DatatypeAbi {
+    module: "Std.Json",
+    source_name: "Json.PathPart",
+    type_name: "Json.path_part",
+    type_key: "$abi:Json.path_part",
+    parameters: 0,
+    constructors: &[
+        AbiConstructor {
+            name: "Json.Key",
+            payload: AbiPayload::Primitive(AbiPrimitive::String),
+        },
+        AbiConstructor {
+            name: "Json.Index",
+            payload: AbiPayload::Primitive(AbiPrimitive::Int),
+        },
+    ],
+};
+
+native_error! {
+    pub enum SyntaxReason for "Std.JsonReader" JsonReader.SyntaxReason as "JsonReader.syntax_reason" {
+        UnexpectedEnd, UnexpectedToken, InvalidString, InvalidNumber, OtherSyntax
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReaderSyntax {
+    pub offset: i64,
+    pub reason: SyntaxReason,
+}
+impl AbiValue for ReaderSyntax {
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::ReaderSyntax;
+    fn into_scalar(self) -> AbiScalar {
+        AbiScalar::ReaderSyntax {
+            offset: self.offset,
+            reason: self.reason.into_parts().0,
+        }
+    }
+}
+
+native_error! {
+    pub enum JsonReaderError for "Std.JsonReader" JsonReader.Error as "JsonReader.error" {
+        Syntax(ReaderSyntax), WrongKind(i64), NumberRange(i64), IntegerTokenRequired(i64),
+        NonFinite(i64), Underflow(i64), Consumed(i64), UnconsumedChild(i64), Closed
+    }
+}
+
 /// Every layout the type checker validates.
 pub const DATATYPE_ABIS: &[DatatypeAbi] = &[
     OPTION_DATATYPE,
     RESULT_ABI,
     <FilesystemError as NativeError>::ABI,
+    RegexError::ABI,
+    JsonError::ABI,
+    JSON_PATH_ABI,
+    SyntaxReason::ABI,
+    JsonReaderError::ABI,
+    BytesError::ABI,
+    StringError::ABI,
+    IntError::ABI,
+    WordError::ABI,
+    CharError::ABI,
+    FloatError::ABI,
+    Int32Error::ABI,
+    Word32Error::ABI,
 ];
 
 /// The module that may declare native layouts, if `module` is one and its

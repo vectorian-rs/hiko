@@ -8,6 +8,9 @@ import Std.Result
 import Std.Stdio
 import Std.String
 import Std.Testing
+import Std.System
+
+fun expect_json result = Result.unwrap_or_else (fn _ => System.panic "invalid JSON example") result
 
 val _ = Testing.check true "true should be true"
 
@@ -57,22 +60,22 @@ val _ = Testing.equal (area (Rect (3, 4))) 12 "rect area"
 
 val original = "{\"name\":\"test\",\"value\":42}"
 
-val parsed = Json.parse original
+val parsed = expect_json (Json.parse original)
 
-val serialized = Json.to_string parsed
+val serialized = expect_json (Json.to_string parsed)
 
-val reparsed = Json.parse serialized
+val reparsed = expect_json (Json.parse serialized)
 
-val reserialized = Json.to_string reparsed
+val reserialized = expect_json (Json.to_string reparsed)
 
 val _ = Testing.check (serialized = reserialized) "json round-trip"
 
 (* ── Regex ────────────────────────────────────────────────────────── *)
-val _ = Testing.check (Regex.matches "\\d+" "hello123") "regex digits"
+val _ = Testing.equal (Regex.matches "\\d+" "hello123") (Result.Ok true) "regex digits"
 
-val _ = Testing.check (not (Regex.matches "\\d+" "hello")) "regex no digits"
+val _ = Testing.equal (Regex.matches "\\d+" "hello") (Result.Ok false) "regex no digits"
 
-val _ = Testing.check (Regex.replace "-" "_" "a-b-c" = "a_b_c") "regex replace"
+val _ = Testing.equal (Regex.replace "-" "_" "a-b-c") (Result.Ok "a_b_c") "regex replace"
 
 (* ── Error handling with Result ──────────────────────────────────── *)
 

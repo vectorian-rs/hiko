@@ -557,6 +557,31 @@ impl InferCtx {
 fn abi_primitive(primitive: AbiPrimitive) -> Type {
     match primitive {
         AbiPrimitive::Int => Type::int(),
+        AbiPrimitive::String => Type::string(),
+        AbiPrimitive::ReaderSyntax => {
+            use hiko_builtin_meta::{NativeError, SyntaxReason};
+            Type::Record(
+                [
+                    ("offset".into(), Type::int()),
+                    (
+                        "reason".into(),
+                        Type::Con(SyntaxReason::ABI.type_key.into()),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            )
+        }
+        AbiPrimitive::OptionalInt => Type::App(
+            hiko_builtin_meta::OPTION_DATATYPE.type_key.into(),
+            vec![Type::int()],
+        ),
+        AbiPrimitive::IntRecord(names) => Type::Record(
+            names
+                .into_iter()
+                .map(|name| (name.into(), Type::int()))
+                .collect(),
+        ),
     }
 }
 

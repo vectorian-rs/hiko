@@ -1,8 +1,11 @@
 import __Builtin.Int
+import Std.Result
 
 (* Primitive integer conversions. Non-strict calls require only the invoked
    convert leaf; --strict checks both imported function bodies. *)
 structure Int = struct
+  datatype Error = InvalidSyntax | OutOfRange | Overflow
+
   fun abs value = BuiltinInt.abs value
 
   fun of_string text = BuiltinInt.of_string text

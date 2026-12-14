@@ -1,8 +1,11 @@
 import __Builtin.Word
+import Std.Result
 
 (* Unsigned word conversions. Negative integers, overflowing words and invalid
-   strings preserve raw errors; --strict requires all four noun leaves. *)
+   strings return typed errors; --strict requires all four noun leaves. *)
 structure Word = struct
+  datatype Error = InvalidSyntax | OutOfRange
+
   fun of_int value = BuiltinWord.of_int value
 
   fun to_int value = BuiltinWord.to_int value

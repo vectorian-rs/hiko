@@ -262,11 +262,11 @@ mod thin_modules {
         }
         let project = Project::new(
             "runtime-alias-shadow",
-            &[],
-            "import __Builtin.Numeric\n\
+            &["Result"],
+            "import Std.Result\nimport __Builtin.Numeric\n\
              val numeric_int32_add = fn (x : Int) => x\n\
              val answer = BuiltinNumeric.int32_add (2, 3)\n\
-             val _ = if answer = 5 then () else let val fail = 1 / 0 in () end",
+             val _ = case answer of Result.Ok 5 => () | _ => let val fail = 1 / 0 in () end",
             "",
         );
         let output = project.hiko(&["run", "main.hml"]);
@@ -439,7 +439,7 @@ mod thin_modules {
                     .collect::<String>();
                 let project = Project::new(
                     &format!("strict-{module}-{omitted}"),
-                    &[module],
+                    &[module, "Result"],
                     &format!("import Std.{module}\nval x = 1"),
                     &policy,
                 );
@@ -473,7 +473,7 @@ mod thin_modules {
         let project = Project::new(
             "signatures",
             &[
-                "Int", "Float", "Char", "Word", "Path", "System", "Stdio", "Testing",
+                "Int", "Float", "Char", "Word", "Path", "System", "Stdio", "Testing", "Result",
             ],
             include_str!("../../../tests/run/test_thin_modules.hml"),
             "",

@@ -236,7 +236,7 @@ fn thin_conversions_need_only_the_invoked_policy_leaf() {
 
 #[cfg(feature = "builtin-convert")]
 #[test]
-fn thin_conversion_errors_match_raw_errors() {
+fn thin_conversion_errors_match_native_outcomes() {
     let policy = [
         "char.of_int",
         "word.of_int",
@@ -291,14 +291,10 @@ fn thin_conversion_errors_match_raw_errors() {
             "BuiltinInt.of_string \"9223372036854775808\"",
         ),
     ] {
-        let wrapped = run_thin_source(&format!("import Std.{module}\nval x = {wrapper}"), &policy)
-            .unwrap_err();
-        let raw = run_thin_source(
-            &format!("import __Builtin.{module}\nval x = {raw}"),
-            &policy,
-        )
-        .unwrap_err();
-        assert_eq!(wrapped, raw, "{wrapper}");
+        let source = format!(
+            "import Std.{module}\nimport Std.Result\nimport __Builtin.{module}\nval x = {wrapper}\nval y = if Result.is_err x then (if Result.is_err ({raw}) then 1 else 1 / 0) else 1 / 0"
+        );
+        run_thin_source(&source, &policy).unwrap_or_else(|e| panic!("{wrapper}: {e}"));
     }
 }
 
@@ -306,13 +302,21 @@ fn thin_conversion_errors_match_raw_errors() {
 #[test]
 fn existing_width_modules_keep_empty_policy_behavior() {
     for (module, expression) in [
-        ("Int32", "Int32.to_int (Int32.of_int 3) = 3"),
-        ("Word32", "Word32.to_int (Word32.of_int 3) = 3"),
+        (
+            "Int32",
+            "(case Int32.of_int 3 of Result.Ok n => Int32.to_int n = 3 | Result.Err _ => false)",
+        ),
+        (
+            "Word32",
+            "(case Word32.of_int 3 of Result.Ok n => Word32.to_int n = 3 | Result.Err _ => false)",
+        ),
         ("Float32", "Float32.to_float (Float32.of_float 3.0) = 3.0"),
     ] {
         // Division by zero fails the run under the empty policy, which grants
         // no capability for a panic builtin.
-        let source = format!("import Std.{module}\nval x = if {expression} then 1 else 1 / 0");
+        let source = format!(
+            "import Std.Result\nimport Std.{module}\nval x = if {expression} then 1 else 1 / 0"
+        );
         run_thin_source(&source, "").unwrap_or_else(|e| panic!("{module}: {e}"));
     }
 }

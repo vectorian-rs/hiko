@@ -6,11 +6,15 @@ import Std.Int
 import Std.Stdio
 import Std.String
 import Std.Time
+import Std.Result
+import Std.System
+
+fun expect_json result = Result.unwrap_or_else (fn _ => System.panic "invalid JSON example") result
 
 (* ── Functional test ────────────────────────────────────────────────── *)
 val data = "{\"name\": \"hiko\", \"version\": \"0.2.0\", \"stars\": 42, \"pi\": 3.14, \"active\": true, \"features\": [\"effects\", \"types\", \"vm\"], \"repo\": {\"url\": \"github.com\", \"private\": false}, \"legacy\": null}"
 
-val parsed = Json.parse data
+val parsed = expect_json (Json.parse data)
 
 (* Pattern match on the top level *)
 val _ =
@@ -85,14 +89,14 @@ val _ =
     | _ => ()
 
 (* ── Round-trip test ────────────────────────────────────────────────── *)
-val serialized = Json.to_string parsed
+val serialized = expect_json (Json.to_string parsed)
 
 val _ = Stdio.println ("\nRound-trip: " ^ serialized)
 
 (* Parse it again and verify *)
-val reparsed = Json.parse serialized
+val reparsed = expect_json (Json.parse serialized)
 
-val reserialized = Json.to_string reparsed
+val reserialized = expect_json (Json.to_string reparsed)
 
 val _ = Stdio.println ("Re-serialized: " ^ reserialized)
 
@@ -106,7 +110,7 @@ val large = "[{\"id\":0,\"name\":\"item0\",\"values\":[1,2,3],\"nested\":{\"a\":
 
 val t0 = Time.to_epoch_ms (Time.now ())
 
-val parsed_large = Json.parse large
+val parsed_large = expect_json (Json.parse large)
 
 val t1 = Time.to_epoch_ms (Time.now ())
 
@@ -115,7 +119,7 @@ val _ =
       Json.JArray items => Stdio.println ("\nParsed " ^ Int.to_string (List.length items) ^ " items")
     | _ => Stdio.println "ERROR"
 
-val serialized_large = Json.to_string parsed_large
+val serialized_large = expect_json (Json.to_string parsed_large)
 
 val t2 = Time.to_epoch_ms (Time.now ())
 
