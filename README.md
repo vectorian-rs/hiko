@@ -32,10 +32,10 @@ cargo build --release -p hiko-cli --features builtin-all
 cargo build --release -p hiko-cli --features ext-github,ext-aws
 
 # Run a program
-cargo run -- run --config hiko.toml --policy core examples/factorial.hml
+cargo run -- run --config hiko.toml --policy core examples/basics/factorial.hml
 
 # Type-check without executing
-cargo run -- check examples/closures.hml
+cargo run -- check examples/functional/closures.hml
 ```
 
 ## Language Overview
@@ -122,7 +122,7 @@ fun describe xs = case xs of
 
 Generators and state need no special feature: a datatype and closures are
 enough. A generator returns the next item and a function for the rest, so it
-can be infinite and runs in constant stack (see `examples/generator.hml`):
+can be infinite and runs in constant stack (see `examples/functional/generator.hml`):
 
 ```sml
 datatype Stream(a) = Done | Next of a * (Unit -> Stream(a))
@@ -137,7 +137,7 @@ fun sfold f acc s =
 val total = sfold (fn (acc, x) => acc + x) 0 (range 1 10)   (* total = 55 *)
 ```
 
-State is passed along as an argument and returned (see `examples/state.hml`).
+State is passed along as an argument and returned (see `examples/functional/state.hml`).
 
 ### Algebraic Effects (Research)
 
@@ -206,7 +206,7 @@ fun lines s = String.split "\n" s
 fun count xs = List.length xs
 
 val fn_count =
-  Filesystem.run (fn () => Filesystem.read_text "examples/pipeline.hml")
+  Filesystem.run (fn () => Filesystem.read_text "examples/filesystem/pipeline.hml")
   |> lines
   |> List.filter (Regex.matches "^fun ")
   |> count
