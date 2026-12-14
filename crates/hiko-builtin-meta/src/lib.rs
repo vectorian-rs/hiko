@@ -3,8 +3,8 @@ mod audit_tests;
 
 mod abi;
 pub use abi::{
-    AbiConstructor, AbiPayload, AbiScalar, AbiValue, DATATYPE_ABIS, DatatypeAbi, NativeError,
-    RESULT_ABI, RESULT_ERR_TAG, RESULT_OK_TAG, canonical_layout_module, datatype_abi,
+    AbiConstructor, AbiPayload, AbiPrimitive, AbiScalar, AbiValue, DATATYPE_ABIS, DatatypeAbi,
+    NativeError, RESULT_ABI, RESULT_ERR_TAG, RESULT_OK_TAG, canonical_layout_module, datatype_abi,
     datatype_abi_by_key,
 };
 mod bytes;

@@ -345,7 +345,7 @@ fn data_payload_shape(
     tag: u16,
     fields: usize,
 ) -> Result<Option<Shape>, String> {
-    use hiko_builtin_meta::AbiPayload;
+    use hiko_builtin_meta::{AbiPayload, AbiPrimitive};
     let constructor = abi
         .constructors
         .get(usize::from(tag))
@@ -353,7 +353,7 @@ fn data_payload_shape(
     let shape = match constructor.payload {
         AbiPayload::None => None,
         AbiPayload::Param(i) => Some(args[i].clone()),
-        AbiPayload::Primitive(name) => Some(ShapeParser::new(name).parse()?),
+        AbiPayload::Primitive(AbiPrimitive::Int) => Some(Shape::Int),
     };
     let expected = usize::from(shape.is_some());
     if fields == expected {
@@ -1738,7 +1738,6 @@ mod tests {
         // A builtin that returns `Result.result` needs an `Ok` and an `Err`
         // sample, so both branches it encodes are checked against its
         // signature.
-        let mut results = HashSet::new();
         let mut sampled_tags = HashSet::new();
         for case in sample_cases() {
             let Some(func) = entries.get(case.name).copied() else {
@@ -1759,31 +1758,24 @@ mod tests {
                     case.name, sig.ty
                 )
             });
-            if matches!(&shape, Shape::Data { abi, .. } if **abi == hiko_builtin_meta::RESULT_ABI) {
-                results.insert(case.name);
-                if let Value::Heap(r) = value
-                    && let Ok(HeapObject::Data { tag, .. }) = heap.get(r)
-                {
-                    sampled_tags.insert((case.name, *tag));
-                }
+            if matches!(&shape, Shape::Data { abi, .. } if **abi == hiko_builtin_meta::RESULT_ABI)
+                && let Value::Heap(r) = value
+                && let Ok(HeapObject::Data { tag, .. }) = heap.get(r)
+            {
+                sampled_tags.insert((case.name, *tag));
             }
         }
-        let missing: Vec<_> = results
-            .iter()
-            .flat_map(|name| {
-                [
-                    hiko_builtin_meta::RESULT_OK_TAG,
-                    hiko_builtin_meta::RESULT_ERR_TAG,
-                ]
-                .into_iter()
-                .filter(|tag| !sampled_tags.contains(&(*name, *tag)))
-                .map(move |tag| (*name, tag))
-            })
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "Result builtins need Ok (tag 0) and Err (tag 1) samples: {missing:?}"
-        );
+        for &(name, _) in &sampled_tags {
+            for tag in [
+                hiko_builtin_meta::RESULT_OK_TAG,
+                hiko_builtin_meta::RESULT_ERR_TAG,
+            ] {
+                assert!(
+                    sampled_tags.contains(&(name, tag)),
+                    "{name} returns Result.result and needs Ok and Err samples"
+                );
+            }
+        }
     }
 
     #[test]

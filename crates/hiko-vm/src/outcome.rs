@@ -11,8 +11,9 @@ use crate::sendable::SendableValue;
 use hiko_builtin_meta::{AbiScalar, NativeError, RESULT_ERR_TAG, RESULT_OK_TAG};
 #[cfg(any(test, feature = "builtin-filesystem"))]
 use {
+    crate::builtins::heap_alloc,
     crate::heap::Heap,
-    crate::value::{Fields, HeapObject, Value},
+    crate::value::{HeapObject, Value},
     smallvec::smallvec,
 };
 
@@ -44,17 +45,19 @@ pub(crate) fn alloc<E: NativeError>(
         Err(error) => {
             let (tag, payload) = error.into_parts();
             let fields = payload.map(value_scalar).into_iter().collect();
-            (RESULT_ERR_TAG, data(heap, tag, fields)?)
+            (
+                RESULT_ERR_TAG,
+                heap_alloc(heap, HeapObject::Data { tag, fields })?,
+            )
         }
     };
-    data(heap, tag, smallvec![field])
-}
-
-#[cfg(any(test, feature = "builtin-filesystem"))]
-fn data(heap: &mut Heap, tag: u16, fields: Fields) -> Result<Value, String> {
-    heap.alloc(HeapObject::Data { tag, fields })
-        .map(Value::Heap)
-        .map_err(|e| e.to_string())
+    heap_alloc(
+        heap,
+        HeapObject::Data {
+            tag,
+            fields: smallvec![field],
+        },
+    )
 }
 
 fn sendable_scalar(scalar: AbiScalar) -> SendableValue {

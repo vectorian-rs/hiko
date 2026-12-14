@@ -959,11 +959,8 @@ pub(crate) fn read_to_string_limited<R: Read>(
 
 fn mock_read_text(path: &str) -> IoResult {
     let text = format!("mock contents of {path}");
-    let io_bytes = SendableValue::String(text.as_str().into()).estimated_bytes() as u64;
-    IoResult::Ok {
-        value: encode_text((Ok(text), io_bytes)).0,
-        io_bytes,
-    }
+    let io_bytes = text.len() as u64;
+    Ok(encode_text((Ok(text), io_bytes))).into()
 }
 
 /// A text read: the outer `Err` stops the script, the inner result is what

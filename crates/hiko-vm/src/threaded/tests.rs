@@ -1845,26 +1845,13 @@ fn invalid_utf8_is_charged_on_both_paths() {
         (run.output, run.failure, run.io_bytes),
         (vec![printed.to_string()], None, budget)
     );
-    // Over budget: the read stops the script and the charge stays in budget.
+    // Over budget: the budget caps the read itself, so no outcome is built,
+    // and the charge stays in budget. The async path also charges the stop
+    // message, which can be what trips.
     for path in [ReadPath::Direct, ReadPath::Async] {
         let run = run_read(path, body, Some(&root), Some(4));
-        assert!(
-            run.output.is_empty() && run.failure.is_some(),
-            "{path:?}: {run:?}"
-        );
-        assert!(run.io_bytes <= 4, "{path:?}: {run:?}");
-    }
-    let _ = std::fs::remove_dir_all(root);
-}
-
-#[test]
-fn exhausted_io_budget_wins_over_invalid_utf8_on_both_paths() {
-    let root = read_fixture("read-budget");
-    for path in [ReadPath::Direct, ReadPath::Async] {
-        let run = run_read(path, "val _ = show \"bad.txt\"\n", Some(&root), Some(4));
         assert!(run.output.is_empty(), "{path:?}: {run:?}");
-        // The budget caps the read itself, so no outcome is ever built. The
-        // async path also charges the stop message, which can be what trips.
+        assert!(run.io_bytes <= 4, "{path:?}: {run:?}");
         let failure = run.failure.unwrap_or_default();
         assert!(
             failure.contains("max_io_bytes") || failure.contains("io limit exceeded"),

@@ -15,8 +15,14 @@ pub enum AbiPayload {
     None,
     /// The datatype's type parameter at this position.
     Param(usize),
-    /// A primitive type, such as `int`.
-    Primitive(&'static str),
+    /// A primitive type.
+    Primitive(AbiPrimitive),
+}
+
+/// A primitive payload type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbiPrimitive {
+    Int,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,15 +84,14 @@ pub enum AbiScalar {
     Int(i64),
 }
 
-/// A Rust type usable as a native error payload, with its type in native
-/// signatures.
+/// A Rust type usable as a native error payload, with its Hiko type.
 pub trait AbiValue {
-    const HIKO_TYPE: &'static str;
+    const PRIMITIVE: AbiPrimitive;
     fn into_scalar(self) -> AbiScalar;
 }
 
 impl AbiValue for i64 {
-    const HIKO_TYPE: &'static str = "int";
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::Int;
     fn into_scalar(self) -> AbiScalar {
         AbiScalar::Int(self)
     }
@@ -148,7 +153,7 @@ macro_rules! native_error {
     };
     (@payload) => { $crate::AbiPayload::None };
     (@payload $payload:ty) => {
-        $crate::AbiPayload::Primitive(<$payload as $crate::AbiValue>::HIKO_TYPE)
+        $crate::AbiPayload::Primitive(<$payload as $crate::AbiValue>::PRIMITIVE)
     };
     (@pattern $variant:ident $value:ident) => { Self::$variant };
     (@pattern $variant:ident $value:ident $payload:ty) => { Self::$variant($value) };
@@ -233,7 +238,10 @@ mod tests {
             assert_eq!(abi.constructors[usize::from(tag)].name, name);
             assert_eq!(value, payload);
         }
-        assert_eq!(abi.constructors[2].payload, AbiPayload::Primitive("int"));
+        assert_eq!(
+            abi.constructors[2].payload,
+            AbiPayload::Primitive(AbiPrimitive::Int)
+        );
     }
 
     #[test]

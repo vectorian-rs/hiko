@@ -3050,10 +3050,8 @@ impl Compiler {
             .as_ref()
             .and_then(PackageOwner::locked_identity)
             .map(|(name, _, _)| name);
-        let canonical_module = is_remote
-            .then(|| hiko_builtin_meta::canonical_layout_module(&display_name, package))
-            .flatten()
-            .map(str::to_string);
+        let canonical_module = hiko_builtin_meta::canonical_layout_module(&display_name, package)
+            .filter(|_| is_remote);
         let mut importer_names = SourceNames::for_source(
             if builtin_module.is_some() {
                 None

@@ -128,39 +128,35 @@ impl<'a> Parser<'a> {
     }
 
     fn app(&mut self) -> Result<NativeType<'a>, String> {
-        let mut args = self.atom()?;
-        while let Some((word, key, arity)) =
-            postfix_constructors().find(|(word, ..)| self.consume_word(word))
-        {
-            if args.len() != arity {
-                return Err(format!(
-                    "'{word}' takes {arity} type arguments, found {}",
-                    args.len()
-                ));
-            }
-            args = vec![NativeType::App(key, args)];
+        let mut ty = self.atom()?;
+        while let Some((word, key, arity)) = self.constructor() {
+            check_arity(word, arity, 1)?;
+            ty = NativeType::App(key, vec![ty]);
         }
-        match <[_; 1]>::try_from(args) {
-            Ok([ty]) => Ok(ty),
-            Err(args) => Err(format!(
-                "expected a type constructor after {} type arguments at byte {}",
-                args.len(),
-                self.pos
-            )),
-        }
+        Ok(ty)
     }
 
-    /// One type, or the arguments of `(a, b) T`.
-    fn atom(&mut self) -> Result<Vec<NativeType<'a>>, String> {
+    fn atom(&mut self) -> Result<NativeType<'a>, String> {
         if self.consume("(") {
-            let mut args = vec![self.arrow()?];
+            let first = self.arrow()?;
+            if !self.consume(",") {
+                return self.close(first);
+            }
+            // `(a, b) T`: only a constructor takes several arguments.
+            let mut args = vec![first, self.arrow()?];
             while self.consume(",") {
                 args.push(self.arrow()?);
             }
-            if !self.consume(")") {
-                return Err("expected ')'".into());
-            }
-            return Ok(args);
+            let args = self.close(args)?;
+            let (word, key, arity) = self.constructor().ok_or_else(|| {
+                format!(
+                    "expected a type constructor after {} type arguments at byte {}",
+                    args.len(),
+                    self.pos
+                )
+            })?;
+            check_arity(word, arity, args.len())?;
+            return Ok(NativeType::App(key, args));
         }
         let var = self.consume("'");
         self.skip_ws();
@@ -173,11 +169,11 @@ impl<'a> Parser<'a> {
             return Err(format!("expected identifier at byte {}", self.pos));
         }
         self.pos += len;
-        Ok(vec![if var {
+        Ok(if var {
             NativeType::Var(&name[..len])
         } else {
             NativeType::Named(&name[..len])
-        }])
+        })
     }
 
     fn rest(&self) -> &'a str {
@@ -198,6 +194,19 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The postfix constructor that follows: its spelling, identity and arity.
+    fn constructor(&mut self) -> Option<(&'static str, &'static str, usize)> {
+        postfix_constructors().find(|(word, ..)| self.consume_word(word))
+    }
+
+    fn close<T>(&mut self, inner: T) -> Result<T, String> {
+        if self.consume(")") {
+            Ok(inner)
+        } else {
+            Err("expected ')'".into())
+        }
+    }
+
     fn consume_word(&mut self, word: &str) -> bool {
         self.skip_ws();
         let whole = self
@@ -208,6 +217,16 @@ impl<'a> Parser<'a> {
             self.pos += word.len();
         }
         whole
+    }
+}
+
+fn check_arity(word: &str, arity: usize, found: usize) -> Result<(), String> {
+    if arity == found {
+        Ok(())
+    } else {
+        Err(format!(
+            "'{word}' takes {arity} type arguments, found {found}"
+        ))
     }
 }
 
@@ -233,6 +252,36 @@ fn postfix_constructors() -> impl Iterator<Item = (&'static str, &'static str, u
 #[cfg(test)]
 mod tests {
     use super::{NativeHost, NativeType};
+
+    #[test]
+    fn constructors_take_their_arity() {
+        let app = |key, args| NativeType::App(key, args);
+        assert_eq!(
+            NativeType::parse("(int, string) Result.result list").unwrap(),
+            app(
+                "list",
+                vec![app(
+                    "$abi:Result.result",
+                    vec![NativeType::Named("int"), NativeType::Named("string")]
+                )]
+            )
+        );
+        for (signature, error) in [
+            (
+                "int Result.result",
+                "'Result.result' takes 2 type arguments, found 1",
+            ),
+            ("(int, int) list", "'list' takes 1 type arguments, found 2"),
+            (
+                "(int, int)",
+                "expected a type constructor after 2 type arguments",
+            ),
+            ("(int, int", "expected ')'"),
+        ] {
+            let found = NativeType::parse(signature).unwrap_err();
+            assert!(found.starts_with(error), "{signature}: {found}");
+        }
+    }
 
     #[test]
     fn arguments_only_supply_values_in_their_output_positions() {

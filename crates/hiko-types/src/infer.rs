@@ -65,7 +65,7 @@ pub struct SourceNames {
     effect_declarations: HashMap<Span, (Type, Type)>,
     source_id: Option<u64>,
     /// The verified Std module this source is, if it declares native layouts.
-    canonical_module: Option<String>,
+    canonical_module: Option<&'static str>,
     runtime_module: Option<hiko_builtin_meta::InternalBuiltinModule>,
     type_identities: HashMap<String, String>,
     value_origins: HashMap<String, u64>,
@@ -1645,23 +1645,29 @@ impl InferCtx {
         let payload_row = self.annotation_row(&mut ann);
         all_vars.push(payload_row);
 
-        let mut payloads = Vec::with_capacity(dt.constructors.len());
+        // Only a native layout's declaration keeps its resolved payloads.
+        let mut payloads = abi.map(|_| Vec::with_capacity(dt.constructors.len()));
         for con in &dt.constructors {
             let con_name = self.interner.resolve(con.name).to_string();
             if self.names.constructors.contains_key(&con_name) {
                 return Err(self.err(&format!("duplicate constructor name: {con_name}"), con.span));
             }
             let mut vars = all_vars.clone();
-            let con_ty = if let Some(ref payload_texpr) = con.payload {
-                let payload_ty = self.resolve_type_expr_strict(payload_texpr, &mut ann)?;
-                payloads.push(Some(payload_ty.clone()));
+            let payload_ty = con
+                .payload
+                .as_ref()
+                .map(|payload| self.resolve_type_expr_strict(payload, &mut ann))
+                .transpose()?;
+            if let Some(payloads) = &mut payloads {
+                payloads.push(payload_ty.clone());
+            }
+            let con_ty = if let Some(payload_ty) = payload_ty {
                 // A constructor performs nothing: its own row is open and
                 // quantified, separate from the rows inside the payload.
                 let row = self.fresh_id();
                 vars.push(row);
                 Type::arrow(payload_ty, result_ty.clone(), Type::open_row(row))
             } else {
-                payloads.push(None);
                 result_ty.clone()
             };
             let scheme = Scheme { vars, ty: con_ty };
@@ -1670,7 +1676,7 @@ impl InferCtx {
                 .insert(con_name.clone(), scheme.clone());
             self.bind(con_name, scheme);
         }
-        if let Some(abi) = abi {
+        if let (Some(abi), Some(payloads)) = (abi, payloads) {
             self.validate_abi_layout(dt, abi, &payloads, &all_vars[..arity])?;
         }
         // Store metadata for exhaustiveness checking

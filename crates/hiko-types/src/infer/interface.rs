@@ -1,6 +1,6 @@
 //! Source-visible interfaces. No private namespace or type arena is copied.
 use super::*;
-use hiko_builtin_meta::{AbiConstructor, AbiPayload, DatatypeAbi};
+use hiko_builtin_meta::{AbiPayload, AbiPrimitive, DatatypeAbi};
 
 type Alias = (Vec<u32>, Option<u32>, Type);
 
@@ -64,7 +64,7 @@ impl SourceNames {
     /// source, including the entry, gets a compilation-unique identity.
     /// `canonical_module` names the verified Std module this source is, so its
     /// datatypes can take their native layouts after validation.
-    pub fn for_source(source_id: Option<u64>, canonical_module: Option<String>) -> Self {
+    pub fn for_source(source_id: Option<u64>, canonical_module: Option<&'static str>) -> Self {
         Self {
             source_id,
             canonical_module,
@@ -76,7 +76,7 @@ impl SourceNames {
     pub(super) fn canonical_abis(&self) -> impl Iterator<Item = &'static DatatypeAbi> + '_ {
         hiko_builtin_meta::DATATYPE_ABIS
             .iter()
-            .filter(|abi| self.canonical_module.as_deref() == Some(abi.module))
+            .filter(|abi| self.canonical_module == Some(abi.module))
     }
 
     /// The native layout a datatype with this name must match, if any.
@@ -505,25 +505,11 @@ impl InferCtx {
         payloads: &[Option<Type>],
         params: &[u32],
     ) -> Result<(), TypeError> {
-        let mut expected_payloads = Vec::with_capacity(abi.constructors.len());
-        for con in abi.constructors {
-            expected_payloads.push(match con.payload {
-                AbiPayload::None => None,
-                // A missing parameter is drift, reported by the count check.
-                AbiPayload::Param(i) => params.get(i).map(|&var| Type::Var(var)),
-                AbiPayload::Primitive(name) => Some(Type::primitive(name).ok_or_else(|| {
-                    self.err(
-                        &format!("native layout {}: unknown primitive '{name}'", con.name),
-                        dt.span,
-                    )
-                })?),
-            });
-        }
-        let matches = |con: &ConDecl,
-                       payload: &Option<Type>,
-                       expected: &AbiConstructor,
-                       expected_payload: &Option<Type>| {
-            self.interner.resolve(con.name) == expected.name && payload == expected_payload
+        // Checked only after the counts match, so each parameter exists.
+        let expected = |payload| match payload {
+            AbiPayload::None => None,
+            AbiPayload::Param(i) => Some(Type::Var(params[i])),
+            AbiPayload::Primitive(primitive) => Some(abi_primitive(primitive)),
         };
         let valid = dt.tyvars.len() == abi.parameters
             && dt.constructors.len() == abi.constructors.len()
@@ -531,9 +517,10 @@ impl InferCtx {
                 .constructors
                 .iter()
                 .zip(payloads)
-                .zip(abi.constructors.iter().zip(&expected_payloads))
-                .all(|((con, payload), (expected, expected_payload))| {
-                    matches(con, payload, expected, expected_payload)
+                .zip(abi.constructors)
+                .all(|((con, payload), layout)| {
+                    self.interner.resolve(con.name) == layout.name
+                        && *payload == expected(layout.payload)
                 });
         if valid {
             return Ok(());
@@ -550,11 +537,9 @@ impl InferCtx {
             .map(|con| match con.payload {
                 AbiPayload::None => short(con.name).to_string(),
                 AbiPayload::Param(i) => format!("{} of {}", short(con.name), param(i)),
-                AbiPayload::Primitive(ty) => format!(
-                    "{} of {}",
-                    short(con.name),
-                    Type::primitive(ty).map_or_else(|| ty.to_string(), |ty| ty.to_string())
-                ),
+                AbiPayload::Primitive(primitive) => {
+                    format!("{} of {}", short(con.name), abi_primitive(primitive))
+                }
             })
             .collect();
         Err(self.err(
@@ -566,6 +551,12 @@ impl InferCtx {
             ),
             dt.span,
         ))
+    }
+}
+
+fn abi_primitive(primitive: AbiPrimitive) -> Type {
+    match primitive {
+        AbiPrimitive::Int => Type::int(),
     }
 }
 
