@@ -222,16 +222,16 @@ cutover and name their replacement when used.
 
 | Function | Type | Description |
 |---|---|---|
-| `Stdio.print` / `Stdio.println` | `String -> Unit` | Output to stdout |
+| `Stdio.print` / `Stdio.println` | `String -> Result.Result(Unit, Stdio.Error)` | Output to stdout |
 | `Int.to_string` | `Int -> String` | Convert int to string |
 | `Float.to_string` | `Float -> String` | Convert float to string |
-| `Int.of_string` | `String -> Int` | Parse string to int |
+| `Int.of_string` | `String -> Result.Result(Int, Int.Error)` | Parse string to int |
 | `String.length` | `String -> Int` | Character count |
-| `String.substring` | `Int -> Int -> String -> String` | Extract substring |
+| `String.substring` | `Int -> Int -> String -> Result.Result(String, String.Error)` | Extract substring |
 | `String.split` | `String -> String -> List(String)` | Split by delimiter |
 | `String.trim` | `String -> String` | Trim whitespace |
 | `Filesystem.read_text` / `Filesystem.write_text` | effectful, under `Filesystem.run` | Read/write file contents |
-| `Client.get` (`Http.Client`) | `String -> Int * List(String * String) * String` | HTTP GET returning `(status, headers, body)` |
+| `Client.get` (`Http.Client`) | `String -> Result.Result(Int * Client.Headers * String, Client.Error)` | HTTP GET returning `(status, headers, body)` |
 | `Testing.check` / `Testing.equal` | `Bool -> String -> Unit` / `a -> a -> String -> Unit` | Runtime assertions |
 
 ## Architecture
