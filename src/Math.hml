@@ -1,4 +1,4 @@
-(* Helper module imported by examples/import_test.hml. *)
+(* Helper module imported by examples/modules/import_test.hml. *)
 structure Math = struct
   fun square (x : Int) = x * x
 

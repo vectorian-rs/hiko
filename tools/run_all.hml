@@ -5,6 +5,9 @@
  * regex, JSON and dates, which some examples use:
  *
  *   cargo build --release -p hiko-cli --features builtin-all
+ *   ./target/release/hiko-cli run --policy test-runner tools/run_all.hml
+ *
+ * See examples/README.md for the module cache and local HTTP server.
  *
  * Requires an exec-enabled VM. The checked-in run config at
  * `policies/test-runner.policy.toml` already allows:
@@ -33,16 +36,11 @@ import Std.Time
 (* Milliseconds from the monotonic clock, for interval arithmetic. *)
 fun now_ms () = case Time.monotonic_now () of Time.Monotonic ms => ms
 
-val examples = Filesystem.run (fn () => Filesystem.glob_matches "examples/*.hml")
+val examples = Filesystem.run (fn () => Filesystem.glob_matches "examples/**/*.hml")
 
 val cwd = Env.get "PWD"
 
 val cwd_prefix = cwd ^ "/"
-
-(* Skip examples that are intentionally failing or externally flaky. *)
-val skip = ["examples/cycle_a.hml", "examples/cycle_b.hml", "examples/should_fail_io_stdout.hml", "examples/should_fail_io_stdin.hml", "examples/should_fail_io_read_file.hml", "examples/should_fail_io_read_file_bytes.hml", "examples/should_fail_io_write_file.hml", "examples/should_fail_io_list_dir.hml", "examples/should_fail_io_glob.hml", "examples/should_fail_io_walk_dir.hml"]
-
-fun should_skip file = List.any (fn s => String.ends_with s file) skip
 
 fun display_name file = if String.starts_with cwd_prefix file then String.substring (String.length cwd_prefix) (String.length file - String.length cwd_prefix) file else file
 
@@ -56,7 +54,20 @@ val runtime_runner_root = "./hiko-vm-hiko-run-all-policy/target/release/hiko-vm-
 
 val runtime_runner_local = "./target/release/hiko-vm-hiko-run-all-policy"
 
-fun example_exec file = if Filesystem.run (fn () => Filesystem.exists runtime_runner_root) then (runtime_runner_root, [file]) else if Filesystem.run (fn () => Filesystem.exists runtime_runner_local) then (runtime_runner_local, [file]) else ("./target/release/hiko-cli", ["run", file])
+(* CLI tests check the intentional failures. CloudWatch requires a live AWS account. *)
+fun should_skip name =
+  String.starts_with "examples/limits/should_fail_io_" name orelse
+  name = "examples/modules/cycle_a.hml" orelse
+  name = "examples/sre/cloudwatch_alarms.hml" orelse
+  (name = "examples/benchmarks/benchmark.hml" andalso
+   not (Filesystem.run (fn () => Filesystem.exists ".git/objects")))
+
+fun example_exec file =
+  if Filesystem.run (fn () => Filesystem.exists runtime_runner_root) then (runtime_runner_root, [file])
+  else if Filesystem.run (fn () => Filesystem.exists runtime_runner_local) then (runtime_runner_local, [file])
+  else if String.starts_with "examples/language-design/" (display_name file) then
+    ("./target/release/hiko-cli", ["run", "--policy", "core", file])
+  else ("./target/release/hiko-cli", ["run", file])
 
 fun run_example file = let
     val name = display_name file
@@ -71,7 +82,7 @@ fun run_example file = let
 
 fun run_examples files run skipped failed child_ms = case files of
       [] => (run, skipped, failed, child_ms)
-    | file :: rest => if should_skip file then let
+    | file :: rest => if should_skip (display_name file) then let
         val _ = Stdio.println ("  SKIP  " ^ display_name file)
       in
         run_examples rest run (skipped + 1) failed child_ms

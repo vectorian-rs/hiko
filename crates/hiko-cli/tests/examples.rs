@@ -1,5 +1,5 @@
 //! The examples that must fail: the `should_fail_io_*` scripts under the
-//! `should-fail-io` policy, and the `use` cycle in `cycle_a.hml`.
+//! `should-fail-io` policy, and the import cycle in `cycle_a.hml`.
 //! `tools/run_all.hml` skips them, so this is what checks them.
 
 use std::io::Write;
@@ -109,7 +109,7 @@ fn should_fail_io_examples_fail_on_the_io_limit() {
     let _ = std::fs::remove_file(&output);
 
     for (name, expected) in cases {
-        let script = format!("examples/should_fail_io_{name}.hml");
+        let script = format!("examples/limits/should_fail_io_{name}.hml");
         let (ok, stderr) = run(&script, "should-fail-io", b"abcdef");
         assert!(!ok, "{script} should fail");
         assert!(stderr.contains(expected), "{script}: {stderr}");
@@ -118,8 +118,8 @@ fn should_fail_io_examples_fail_on_the_io_limit() {
 }
 
 #[test]
-fn use_cycle_example_fails() {
-    let (ok, stderr) = run("examples/cycle_a.hml", "test-runner", b"");
+fn import_cycle_example_fails() {
+    let (ok, stderr) = run("examples/modules/cycle_a.hml", "test-runner", b"");
     assert!(!ok, "cycle_a.hml should fail");
     assert!(stderr.contains("circular import detected"), "{stderr}");
 }
@@ -127,9 +127,9 @@ fn use_cycle_example_fails() {
 #[test]
 fn formerly_core_only_examples_use_the_named_core_policy() {
     for script in [
-        "examples/hello.hml",
-        "examples/factorial.hml",
-        "examples/closures.hml",
+        "examples/basics/hello.hml",
+        "examples/basics/factorial.hml",
+        "examples/functional/closures.hml",
     ] {
         let (ok, stderr) = run(script, "core", b"");
         assert!(ok, "{script}: {stderr}");
@@ -142,7 +142,7 @@ fn formerly_core_only_examples_use_the_named_core_policy() {
 fn string_example_passes_strict_check_under_the_default_policy() {
     let (ok, stderr) = run_with(
         &["check", "--strict"],
-        "examples/string_utils.hml",
+        "examples/strings/string_utils.hml",
         "software-developer-role",
         b"",
     );

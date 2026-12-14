@@ -59,7 +59,7 @@ export async function benchmarks(args = process.argv.slice(2)) {
       }
     }
     await mkdir(join(root, "target"), { recursive: true });
-    for (const file of ["benchmarks/fanout_hash.hml", "examples/benchmark.hml", "examples/benchmark.py"]) {
+    for (const file of ["benchmarks/fanout_hash.hml", "examples/benchmarks/benchmark.hml", "examples/benchmarks/benchmark.py"]) {
       const source = await readFile(join(root, file), "utf8");
       await writeFile(join(root, "target", `bench-${basename(file)}`), source.replaceAll('".git"', JSON.stringify(gitDir)));
     }

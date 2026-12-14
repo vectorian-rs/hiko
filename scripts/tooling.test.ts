@@ -53,7 +53,7 @@ async function fixture(options: { jit?: boolean; worktree?: boolean } = {}) {
   const repo = join(temp, "repo with spaces");
   const bin = join(temp, "tools with spaces");
   const commonGit = join(temp, "common.git");
-  for (const directory of ["scripts", "benchmarks/compare", "examples"]) {
+  for (const directory of ["scripts", "benchmarks/compare", "examples/benchmarks"]) {
     await mkdir(join(repo, directory), { recursive: true });
   }
   await mkdir(bin);
@@ -65,7 +65,7 @@ async function fixture(options: { jit?: boolean; worktree?: boolean } = {}) {
   for (const file of ["common.ts", "lint.ts", "bench.ts", "compare.ts"]) {
     await copyFile(join(import.meta.dir, file), join(repo, "scripts", file));
   }
-  for (const file of ["benchmarks/fanout_hash.hml", "examples/benchmark.hml", "examples/benchmark.py"]) {
+  for (const file of ["benchmarks/fanout_hash.hml", "examples/benchmarks/benchmark.hml", "examples/benchmarks/benchmark.py"]) {
     await writeFile(join(repo, file), 'root = ".git"\n');
   }
   for (const name of ["fib", "tak"]) await writeFile(join(repo, `benchmarks/compare/${name}.hml`), "fixture\n");

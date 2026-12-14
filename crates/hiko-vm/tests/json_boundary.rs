@@ -38,9 +38,9 @@ fn public_json_surface_rejects_unrelated_types() {
 #[cfg(feature = "builtin-regex")]
 fn typed_json_examples_compile_hermetically() {
     for path in [
-        "../../examples/json_typed.hml",
-        "../../examples/io_builtins.hml",
-        "../../examples/testing.hml",
+        "../../examples/json/json_typed.hml",
+        "../../examples/filesystem/io_builtins.hml",
+        "../../examples/testing/testing.hml",
     ] {
         common::compile_file_hermetic(path);
     }

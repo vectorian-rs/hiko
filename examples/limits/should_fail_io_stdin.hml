@@ -1,6 +1,6 @@
 (* Expected to fail under policies/should-fail-io.policy.toml.
  * Example:
- *   printf 'abcdef' | hiko run --config hiko.toml --policy should-fail-io examples/should_fail_io_stdin.hml
+ *   printf 'abcdef' | hiko run --config hiko.toml --policy should-fail-io examples/limits/should_fail_io_stdin.hml
  *)
 import Std.Stdio
 
