@@ -1008,31 +1008,27 @@ pub(crate) fn classify_ambient(
     }
 }
 
-/// Run `open` beneath each allowed folder; the first folder where it
-/// succeeds decides. Otherwise the path is `NotFound` only if every folder
-/// reported it missing: under a policy, any other refusal may come from the
-/// sandbox, so it stops the script.
+/// Run `open` beneath each allowed folder in order. Only a miss moves on to
+/// the next folder; the path is `NotFound` if every folder missed. Under a
+/// policy any other refusal may come from the sandbox, so it stops the
+/// script, even when a later folder would open the path.
 #[cfg(feature = "builtin-filesystem")]
 pub(crate) fn open_beneath<T>(
     builtin: &str,
     candidates: &[CapFsCandidate],
     open: impl Fn(&cap_std::fs::Dir, &std::path::Path) -> std::io::Result<T>,
 ) -> Result<Result<T, FilesystemError>, String> {
-    let mut refusal = None;
+    if candidates.is_empty() {
+        return Err(format!("{builtin}: no allowed folder matched"));
+    }
     for candidate in candidates {
         match open(&candidate.dir, &candidate.relative_path) {
             Ok(value) => return Ok(Ok(value)),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => {
-                refusal.get_or_insert(err);
-            }
+            Err(err) => return Err(format!("{builtin}: {err}")),
         }
     }
-    match refusal {
-        Some(err) => Err(format!("{builtin}: {err}")),
-        None if candidates.is_empty() => Err(format!("{builtin}: no allowed folder matched")),
-        None => Ok(Err(FilesystemError::NotFound)),
-    }
+    Ok(Err(FilesystemError::NotFound))
 }
 
 /// Read failures and the read limit stop the script; invalid UTF-8 is data.
@@ -1200,6 +1196,51 @@ mod tests {
         max_bytes: 3,
         limit_name: "max_file_read_bytes",
     };
+
+    #[cfg(feature = "builtin-filesystem")]
+    #[test]
+    fn a_refusal_stops_before_a_later_folder_is_tried() {
+        use std::io::{Error, ErrorKind};
+        let dir = || {
+            std::sync::Arc::new(
+                cap_std::fs::Dir::open_ambient_dir(".", cap_std::ambient_authority()).unwrap(),
+            )
+        };
+        let candidates: Vec<_> = ["first", "second", "third"]
+            .into_iter()
+            .map(|name| CapFsCandidate {
+                root: name.into(),
+                dir: dir(),
+                relative_path: name.into(),
+            })
+            .collect();
+        let run = |first: ErrorKind, second: ErrorKind| {
+            let tried = std::cell::RefCell::new(Vec::new());
+            let result = open_beneath("read_file", &candidates, |_, path| {
+                tried.borrow_mut().push(path.to_owned());
+                match path.to_str() {
+                    Some("first") => Err(Error::from(first)),
+                    Some("second") => Err(Error::from(second)),
+                    _ => Ok(()),
+                }
+            });
+            (result, tried.into_inner().len())
+        };
+        // Misses move on, and the first folder that opens decides.
+        let (result, tried) = run(ErrorKind::NotFound, ErrorKind::NotFound);
+        assert_eq!((result, tried), (Ok(Ok(())), 3));
+        // A refusal stops at once, even though "third" would open.
+        for (first, second, at) in [
+            (ErrorKind::PermissionDenied, ErrorKind::NotFound, 1),
+            (ErrorKind::NotFound, ErrorKind::PermissionDenied, 2),
+            (ErrorKind::NotFound, ErrorKind::Other, 2),
+        ] {
+            let (result, tried) = run(first, second);
+            assert!(result.is_err(), "{first:?} {second:?}: {result:?}");
+            assert_eq!(tried, at, "{first:?} {second:?}");
+        }
+        assert!(open_beneath("read_file", &[], |_, _| Ok(())).is_err());
+    }
 
     #[test]
     fn read_to_bytes_limited_rejects_over_limit() {
