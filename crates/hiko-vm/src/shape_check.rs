@@ -323,7 +323,7 @@ pub fn check_shape(value: &SendableValue, shape: &Shape) -> Result<(), String> {
                 let shape = data_payload_shape(abi, args, *tag, fields.len())?;
                 match (fields.first(), shape) {
                     (Some(payload), Some(shape)) => {
-                        check_shape(payload, &shape).map_err(|e| format!("{}: {e}", abi.type_name))
+                        check_shape(payload, shape).map_err(|e| format!("{}: {e}", abi.type_name))
                     }
                     _ => Ok(()),
                 }
@@ -339,21 +339,34 @@ pub fn check_shape(value: &SendableValue, shape: &Shape) -> Result<(), String> {
 
 /// The payload shape of constructor `tag` of a native layout, if it has
 /// one, after checking the tag and the field count.
-fn data_payload_shape(
+fn data_payload_shape<'a>(
     abi: &hiko_builtin_meta::DatatypeAbi,
-    args: &[Shape],
+    args: &'a [Shape],
     tag: u16,
     fields: usize,
-) -> Result<Option<Shape>, String> {
+) -> Result<Option<&'a Shape>, String> {
     use hiko_builtin_meta::{AbiPayload, AbiPrimitive};
+    if args.len() != abi.parameters {
+        return Err(format!(
+            "{} expected {} type arguments, got {}",
+            abi.type_name,
+            abi.parameters,
+            args.len()
+        ));
+    }
     let constructor = abi
         .constructors
         .get(usize::from(tag))
         .ok_or_else(|| format!("{} has no constructor with tag {tag}", abi.type_name))?;
     let shape = match constructor.payload {
         AbiPayload::None => None,
-        AbiPayload::Param(i) => Some(args[i].clone()),
-        AbiPayload::Primitive(AbiPrimitive::Int) => Some(Shape::Int),
+        AbiPayload::Param(i) => {
+            let arg = args.get(i).ok_or_else(|| {
+                format!("{} references missing type argument {i}", constructor.name)
+            })?;
+            Some(arg)
+        }
+        AbiPayload::Primitive(AbiPrimitive::Int) => Some(&Shape::Int),
     };
     let expected = usize::from(shape.is_some());
     if fields == expected {
@@ -500,7 +513,7 @@ pub fn check_value_shape(value: Value, heap: &Heap, shape: &Shape) -> Result<(),
                 fields.first(),
                 data_payload_shape(abi, args, *tag, fields.len())?,
             ) {
-                (Some(payload), Some(shape)) => check_value_shape(*payload, heap, &shape)
+                (Some(payload), Some(shape)) => check_value_shape(*payload, heap, shape)
                     .map_err(|e| format!("{}: {e}", abi.type_name)),
                 _ => Ok(()),
             }
@@ -692,6 +705,36 @@ mod tests {
                 args: vec![Shape::String, error],
             }
         );
+    }
+
+    #[test]
+    fn malformed_data_shapes_return_errors_on_both_paths() {
+        use hiko_builtin_meta::{
+            AbiConstructor, AbiPayload, DatatypeAbi, RESULT_ABI, RESULT_OK_TAG,
+        };
+        const BAD_INDEX: DatatypeAbi = DatatypeAbi {
+            constructors: &[AbiConstructor {
+                name: "Result.Ok",
+                payload: AbiPayload::Param(2),
+            }],
+            ..RESULT_ABI
+        };
+        let ok = SendableValue::Data {
+            tag: RESULT_OK_TAG,
+            fields: vec![SendableValue::Int(7)],
+        };
+        let mut heap = Heap::new();
+        let value = crate::sendable::deserialize(&ok, &mut heap).unwrap();
+        for (abi, args) in [
+            (&RESULT_ABI, vec![]),
+            (&RESULT_ABI, vec![Shape::Int]),
+            (&RESULT_ABI, vec![Shape::Int; 3]),
+            (&BAD_INDEX, vec![Shape::Int; 2]),
+        ] {
+            let shape = Shape::Data { abi, args };
+            assert!(check_shape(&ok, &shape).is_err());
+            assert!(check_value_shape(value, &heap, &shape).is_err());
+        }
     }
 
     #[test]

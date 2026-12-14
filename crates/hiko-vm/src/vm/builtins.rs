@@ -305,6 +305,7 @@ impl VM {
                                 })?;
                         Some(crate::io_backend::IoRequest::CapReadFile {
                             candidates,
+                            preopen_error: self.heap.read_preopen_error(),
                             path: path.to_string(),
                             max_bytes: self.heap.file_read_limit(),
                         })

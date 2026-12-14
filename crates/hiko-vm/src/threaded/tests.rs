@@ -1735,6 +1735,10 @@ fn run_read(path: ReadPath, body: &str, root: Option<&Path>, max_io_bytes: Optio
     if let Some(max) = max_io_bytes {
         vm.set_max_io_bytes(max);
     }
+    run_read_vm(path, vm)
+}
+
+fn run_read_vm(path: ReadPath, mut vm: VM) -> ReadRun {
     match path {
         ReadPath::Direct => {
             let failure = vm.run().err().map(|e| e.message);
@@ -1857,6 +1861,46 @@ fn invalid_utf8_is_charged_on_both_paths() {
             failure.contains("max_io_bytes") || failure.contains("io limit exceeded"),
             "{path:?}: {failure}"
         );
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(all(unix, feature = "builtin-filesystem"))]
+#[test]
+fn read_text_honors_preopen_failures_in_folder_order() {
+    let root = read_fixture("read-preopen");
+    let refused = root.join("loop");
+    std::os::unix::fs::symlink("loop", &refused).unwrap();
+    let empty = root.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let program = crate::test_support::compile_source_hermetic(&format!(
+        "{SHOW_READ}val _ = show \"ok.txt\"\n"
+    ));
+    for path in [ReadPath::Direct, ReadPath::Async] {
+        let run = |folders: &[&Path]| {
+            let mut vm = VM::new(program.clone());
+            vm.enable_output_capture();
+            let folders = folders
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            vm.set_fs_builtin_folders([("read_file".into(), folders)].into());
+            run_read_vm(path, vm)
+        };
+        for result in [run(&[&refused, &root]), run(&[&empty, &refused, &root])] {
+            assert!(
+                result
+                    .failure
+                    .as_deref()
+                    .is_some_and(|e| e.contains("preopen")),
+                "{path:?}: {result:?}"
+            );
+            assert!(result.output.is_empty());
+        }
+        // Proven misses can advance; a later refusal cannot mask a success.
+        let result = run(&[&root.join("missing"), &empty, &root, &refused]);
+        assert!(result.failure.is_none(), "{path:?}: {result:?}");
+        assert_eq!(result.output, ["Ok hello\n"]);
     }
     let _ = std::fs::remove_dir_all(root);
 }

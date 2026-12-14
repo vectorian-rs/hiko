@@ -96,7 +96,7 @@ pub(super) fn read_file(args: &[Value], heap: &mut Heap) -> Result<Value, String
         let candidates = heap
             .cap_candidates_for("read_file", &path)
             .map_err(|e| format!("read_file: {e}"))?;
-        crate::io_backend::read_text_in(&candidates, max_bytes)?
+        crate::io_backend::read_text_in(&candidates, heap.read_preopen_error(), max_bytes)?
     } else {
         crate::io_backend::read_text_file(&path, max_bytes)?
     };

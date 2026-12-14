@@ -71,6 +71,8 @@ pub enum IoRequest {
     #[cfg(feature = "builtin-filesystem")]
     CapReadFile {
         candidates: Vec<CapFsCandidate>,
+        /// The next configured folder failed to open. Only reached on all misses.
+        preopen_error: Option<std::io::ErrorKind>,
         path: String,
         max_bytes: ReadLimit,
     },
@@ -920,9 +922,12 @@ fn execute_io_request(request: IoRequest) -> IoResult {
         #[cfg(feature = "builtin-filesystem")]
         IoRequest::CapReadFile {
             candidates,
+            preopen_error,
             max_bytes,
             ..
-        } => read_text_in(&candidates, max_bytes).map(encode_text).into(),
+        } => read_text_in(&candidates, preopen_error, max_bytes)
+            .map(encode_text)
+            .into(),
     }
 }
 
@@ -983,10 +988,18 @@ pub(crate) fn read_text_file(path: &str, max_bytes: ReadLimit) -> TextRead {
 
 /// Read a UTF-8 file beneath the policy's allowed folders.
 #[cfg(feature = "builtin-filesystem")]
-pub(crate) fn read_text_in(candidates: &[CapFsCandidate], max_bytes: ReadLimit) -> TextRead {
-    match open_beneath("read_file", candidates, crate::heap::open_for_read)? {
-        Ok(file) => read_text_from(file, max_bytes),
-        Err(error) => Ok((Err(error), 0)),
+pub(crate) fn read_text_in(
+    candidates: &[CapFsCandidate],
+    preopen_error: Option<std::io::ErrorKind>,
+    max_bytes: ReadLimit,
+) -> TextRead {
+    let opened = open_beneath("read_file", candidates, crate::heap::open_for_read)?;
+    match (opened, preopen_error) {
+        (Ok(file), _) => read_text_from(file, max_bytes),
+        (Err(FilesystemError::NotFound), Some(err)) => {
+            Err(format!("read_file: cannot preopen allowed folder: {err}"))
+        }
+        (Err(error), _) => Ok((Err(error), 0)),
     }
 }
 

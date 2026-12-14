@@ -93,6 +93,10 @@ struct FsPolicy {
     /// Preopened per-builtin filesystem directory capabilities.
     #[cfg(feature = "builtin-filesystem")]
     builtin_dirs: HashMap<String, Vec<CapAllowedDir>>,
+    /// For read_file, only folders before the first refusal are candidates.
+    /// If they all miss, report that refusal instead of a recoverable miss.
+    #[cfg(feature = "builtin-filesystem")]
+    read_preopen_error: Option<std::io::ErrorKind>,
 }
 
 #[cfg(feature = "builtin-filesystem")]
@@ -456,6 +460,11 @@ impl Heap {
             .get(builtin)
             .ok_or_else(|| format!("builtin '{builtin}' has no filesystem permission"))?;
         if dirs.is_empty() {
+            if builtin == "read_file"
+                && let Some(err) = self.fs.read_preopen_error
+            {
+                return Err(format!("cannot preopen allowed folder: {err}"));
+            }
             return Err(format!("builtin '{builtin}' has no allowed folders"));
         }
         let mut candidates = Vec::new();
@@ -476,9 +485,15 @@ impl Heap {
     }
 
     #[cfg(feature = "builtin-filesystem")]
+    pub(crate) fn read_preopen_error(&self) -> Option<std::io::ErrorKind> {
+        self.fs.read_preopen_error
+    }
+
+    #[cfg(feature = "builtin-filesystem")]
     fn rebuild_cap_dirs(&mut self) {
         let fs = Arc::make_mut(&mut self.fs);
         fs.builtin_dirs.clear();
+        fs.read_preopen_error = None;
         if fs.builtin_folders.is_empty() {
             if !fs.root.is_empty()
                 && let Ok((root, dir)) = open_cap_dir(&fs.root)
@@ -496,15 +511,22 @@ impl Heap {
         }
 
         for (builtin, folders) in &fs.builtin_folders {
-            let dirs = folders
-                .iter()
-                .filter_map(|folder| {
-                    open_cap_dir(folder).ok().map(|(root, dir)| CapAllowedDir {
+            let mut dirs = Vec::new();
+            for folder in folders {
+                match open_cap_dir(folder) {
+                    Ok((root, dir)) => dirs.push(CapAllowedDir {
                         root,
                         dir: Arc::new(dir),
-                    })
-                })
-                .collect();
+                    }),
+                    Err(err)
+                        if builtin == "read_file" && err.kind() != std::io::ErrorKind::NotFound =>
+                    {
+                        fs.read_preopen_error = Some(err.kind());
+                        break;
+                    }
+                    Err(_) => continue,
+                }
+            }
             fs.builtin_dirs.insert(builtin.clone(), dirs);
         }
     }
