@@ -15,12 +15,11 @@
 //! targets, before calls, and before a local that something still refers to
 //! is overwritten.
 
-use std::collections::BTreeSet;
-
-use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
+use hiko_compile::chunk::{Chunk, CompiledProgram, Constant};
+use hiko_compile::decode::Operands;
 use hiko_compile::op::Op;
 
-use crate::verify::{DecodedInst, StackRule};
+use crate::verify::{StackRule, VerificationError, VerifiedInst, verify_program_map};
 
 use super::dispatch::{Flow, error, error_fmt};
 use super::*;
@@ -151,28 +150,16 @@ pub(super) struct RegisterCode {
 }
 
 impl RegisterCode {
-    pub(super) fn translate(program: &CompiledProgram) -> Self {
-        let effect_tags: BTreeSet<u16> = program.effects.iter().map(|e| e.tag).collect();
-        let translate = |chunk: &Chunk, n_locals: u16, proto: Option<&FunctionProto>| {
-            let decoded = crate::verify::decode_chunk(
-                chunk,
-                n_locals as usize,
-                proto,
-                &program.functions,
-                &effect_tags,
-                program.globals.len(),
-            )
-            .ok()?;
-            translate(chunk, &decoded, proto.map_or(0, |p| p.arity))
-        };
-        let main = translate(&program.main, program.main_n_locals, None);
-        let protos = program
-            .functions
-            .iter()
-            .map(|p| translate(&p.chunk, p.n_locals, Some(p)));
-        RegisterCode {
-            functions: std::iter::once(main).chain(protos).collect(),
-        }
+    /// Verify `program` and translate each chunk from the verifier's own
+    /// instructions as soon as it passes: one decode per chunk. A program
+    /// that fails verification gets no register code.
+    pub(super) fn verify_and_translate(
+        program: &CompiledProgram,
+    ) -> Result<Self, VerificationError> {
+        let functions = verify_program_map(program, |chunk, proto, verified| {
+            translate(chunk, verified, proto.map_or(0, |p| p.arity))
+        })?;
+        Ok(RegisterCode { functions })
     }
 
     #[inline(always)]
@@ -281,14 +268,14 @@ fn cmp_op(op: Op) -> Option<Cmp> {
 
 /// Translate one function from its verifier decoding. Its first `arity`
 /// stack slots are its arguments.
-fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunction> {
+fn translate(chunk: &Chunk, insts: &[VerifiedInst], arity: u8) -> Option<RegFunction> {
     if insts.is_empty() {
         return None;
     }
     // Instruction index by stack bytecode offset.
     let mut index = vec![usize::MAX; chunk.code.len() + 1];
     for (i, inst) in insts.iter().enumerate() {
-        index[inst.start] = i;
+        index[inst.instr.offset] = i;
     }
     let at = |offset: usize| index.get(offset).copied().filter(|&i| i != usize::MAX);
 
@@ -314,7 +301,11 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
 
     // Offsets that jumps land on.
     let mut is_target = vec![false; chunk.code.len() + 1];
-    for target in insts.iter().filter_map(|inst| inst.jump_target) {
+    // Branch targets only: abort clauses enter through the VM's handler.
+    for target in insts
+        .iter()
+        .filter_map(|inst| inst.instr.operands.jump_target())
+    {
         is_target[target] = true;
     }
 
@@ -336,8 +327,9 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
             reachable_prev = false;
             continue;
         };
-        b.current_ip = inst.start as u32;
-        if is_target[inst.start] {
+        let (start, op) = (inst.instr.offset, inst.instr.op);
+        b.current_ip = start as u32;
+        if is_target[start] {
             if reachable_prev {
                 b.materialize(&mut stack);
                 if b.pending > 0 {
@@ -345,7 +337,7 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
                 }
             }
             stack = (0..d).map(|k| Entry::Reg(k as Reg)).collect();
-            pc_of[inst.start] = b.code.len() as u32;
+            pc_of[start] = b.code.len() as u32;
         } else if !reachable_prev {
             stack = (0..d).map(|k| Entry::Reg(k as Reg)).collect();
         }
@@ -359,24 +351,15 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
         }
         reachable_prev = true;
 
-        // The u16 operand right after the opcode, for ops that have one.
-        let operand = || -> Option<u16> {
-            let bytes = chunk.code.get(inst.start + 1..inst.start + 3)?;
-            Some(u16::from_le_bytes([bytes[0], bytes[1]]))
-        };
-        let local = || -> Option<usize> {
-            Some(match inst.op {
-                Op::GetLocal0 | Op::SetLocal0 => 0,
-                Op::GetLocal1 | Op::SetLocal1 => 1,
-                Op::GetLocal2 | Op::SetLocal2 => 2,
-                Op::GetLocal3 | Op::SetLocal3 => 3,
-                _ => operand()? as usize,
-            })
+        // The index operand, for ops that have one.
+        let operand = match inst.instr.operands {
+            Operands::Index(index) => Some(index),
+            _ => None,
         };
 
-        match inst.op {
+        match op {
             Op::Const => {
-                let idx = operand()? as usize;
+                let idx = operand? as usize;
                 let value = match chunk.constants.get(idx)? {
                     Constant::Int(n) => Value::Int(*n),
                     Constant::Float(f) => Value::Float(*f),
@@ -408,10 +391,10 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
             )?)),
             Op::GetLocal | Op::GetLocal0 | Op::GetLocal1 | Op::GetLocal2 | Op::GetLocal3 => {
                 // The value currently in that slot (a register or constant).
-                stack.push(*stack.get(local()?)?);
+                stack.push(*stack.get(inst.instr.local_slot()?)?);
             }
             Op::SetLocal | Op::SetLocal0 | Op::SetLocal1 | Op::SetLocal2 | Op::SetLocal3 => {
-                let slot = local()?;
+                let slot = inst.instr.local_slot()?;
                 let value = stack.pop()?;
                 if slot >= stack.len() {
                     return None;
@@ -450,7 +433,7 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
                 let a = b.operand(lhs, pos);
                 let bb = b.operand(rhs, pos + 1);
                 let dst = pos as Reg;
-                b.emit(match (int_op(inst.op), cmp_op(inst.op)) {
+                b.emit(match (int_op(op), cmp_op(op)) {
                     (Some(op), _) => RegOp::Int { op, dst, a, b: bb },
                     (_, Some(cmp)) => RegOp::CmpInt { cmp, dst, a, b: bb },
                     _ => return None,
@@ -464,9 +447,9 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
                 b.materialize(&mut stack);
                 let a = b.operand(lhs, pos);
                 let bb = b.operand(rhs, pos + 1);
-                patches.push((b.code.len(), inst.jump_target?));
+                patches.push((b.code.len(), inst.instr.operands.jump_target()?));
                 b.emit(RegOp::JumpIfNotCmpInt {
-                    cmp: cmp_op(inst.op)?,
+                    cmp: cmp_op(op)?,
                     a,
                     b: bb,
                     target: 0,
@@ -477,12 +460,12 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
                 let pos = stack.len();
                 b.materialize(&mut stack);
                 let cond = b.operand(cond, pos);
-                patches.push((b.code.len(), inst.jump_target?));
+                patches.push((b.code.len(), inst.instr.operands.jump_target()?));
                 b.emit(RegOp::JumpIfFalse { cond, target: 0 });
             }
             Op::Jump => {
                 b.materialize(&mut stack);
-                patches.push((b.code.len(), inst.jump_target?));
+                patches.push((b.code.len(), inst.instr.operands.jump_target()?));
                 b.emit(RegOp::Jump { target: 0 });
                 reachable_prev = false;
             }
@@ -496,21 +479,21 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
                 let first = stack.len().checked_sub(n_args)?;
                 let first_arg = first as Reg;
                 let n_args = u8::try_from(n_args).ok()?;
-                b.emit(match inst.op {
+                b.emit(match op {
                     Op::CallSelf => RegOp::CallSelf { first_arg, n_args },
                     Op::TailCallSelf => RegOp::TailCallSelf { first_arg, n_args },
                     Op::CallDirect => RegOp::CallDirect {
-                        proto: operand()?,
+                        proto: operand?,
                         first_arg,
                         n_args,
                     },
                     _ => RegOp::TailCallDirect {
-                        proto: operand()?,
+                        proto: operand?,
                         first_arg,
                         n_args,
                     },
                 });
-                if matches!(inst.op, Op::CallDirect | Op::CallSelf) {
+                if matches!(op, Op::CallDirect | Op::CallSelf) {
                     stack.truncate(first);
                     stack.push(Entry::Reg(first_arg));
                 } else {
@@ -524,7 +507,7 @@ fn translate(chunk: &Chunk, insts: &[DecodedInst], arity: u8) -> Option<RegFunct
                 reachable_prev = false;
             }
             Op::Panic => {
-                let Constant::String(message) = chunk.constants.get(operand()? as usize)? else {
+                let Constant::String(message) = chunk.constants.get(operand? as usize)? else {
                     return None;
                 };
                 let msg = u16::try_from(messages.len()).ok()?;
@@ -861,7 +844,7 @@ mod tests {
     /// highest arity.
     fn translates(src: &str, name: &str) -> bool {
         let program = compile(src);
-        let code = RegisterCode::translate(&program);
+        let code = RegisterCode::verify_and_translate(&program).expect("verifies");
         let (idx, _) = program
             .functions
             .iter()

@@ -2764,28 +2764,29 @@ fn tuple_with_more_than_255_elements_is_rejected() {
     }
 }
 
-/// Flags of the clauses of the first `InstallHandler` in a function
-/// chunk. A function whose body is a `handle` starts with one
-/// `MakeClosure` per provider clause, then `InstallHandler`.
+/// Flags of the clauses of the first `InstallHandler` in function `r`:
+/// `HANDLER_CLAUSE_PROVIDER` for a provider clause, 0 for an abort.
 fn handler_clause_flags(source: &str) -> Vec<u8> {
+    use crate::decode::{HandlerClause, Operands, decode_chunk};
     let (program, _) = Compiler::compile(parse_program(source)).expect("compile");
-    let install_at = |code: &[u8]| {
-        let mut ip = 0;
-        while code.get(ip) == Some(&(Op::MakeClosure as u8)) {
-            let n_captures = code[ip + 3] as usize;
-            ip += 4 + 3 * n_captures;
-        }
-        (code.get(ip) == Some(&(Op::InstallHandler as u8))).then_some(ip)
-    };
-    let (code, start) = program
+    program
         .functions
         .iter()
-        .find_map(|f| install_at(&f.chunk.code).map(|ip| (&f.chunk.code, ip)))
-        .expect("a function chunk with InstallHandler after its provider closures");
-    let n_clauses = u16::from_le_bytes([code[start + 1], code[start + 2]]) as usize;
-    (0..n_clauses)
-        .map(|i| code[start + 3 + i * crate::op::HANDLER_CLAUSE_BYTES + 2])
-        .collect()
+        .filter(|f| f.name.as_deref() == Some("r"))
+        .flat_map(|f| decode_chunk(&f.chunk).expect("decodes"))
+        .find_map(|instr| match instr.operands {
+            Operands::Handler(clauses) => Some(
+                clauses
+                    .iter()
+                    .map(|clause| match clause {
+                        HandlerClause::Provider { .. } => crate::op::HANDLER_CLAUSE_PROVIDER,
+                        HandlerClause::Abort { .. } => 0,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .expect("function r with an InstallHandler")
 }
 
 #[test]
