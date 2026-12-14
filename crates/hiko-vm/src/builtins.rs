@@ -181,7 +181,6 @@ pub(crate) fn builtin_entries() -> Vec<(&'static str, BuiltinFn)> {
 }
 
 fn append_builtin_entries(_entries: &mut Vec<(&'static str, BuiltinFn)>) {
-    _entries.extend(integer_domain::ENTRIES);
     #[cfg(feature = "builtin-stdio")]
     _entries.extend(stdio::entries());
 
@@ -244,6 +243,8 @@ fn append_builtin_entries(_entries: &mut Vec<(&'static str, BuiltinFn)>) {
 
     #[cfg(feature = "builtin-json-reader")]
     _entries.extend(crate::vm::json_reader::entries());
+
+    _entries.extend(integer_domain::ENTRIES);
 }
 
 #[cfg(test)]

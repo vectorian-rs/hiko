@@ -170,7 +170,6 @@ const INTEGER_DOMAINS: &[BuiltinMeta] = &[
 ];
 
 const BUILTIN_FAMILIES: &[&[BuiltinMeta]] = &[
-    INTEGER_DOMAINS,
     #[cfg(feature = "builtin-stdio")]
     stdio::BUILTINS,
     #[cfg(feature = "builtin-convert")]
@@ -211,10 +210,10 @@ const BUILTIN_FAMILIES: &[&[BuiltinMeta]] = &[
     testing::BUILTINS,
     #[cfg(feature = "builtin-json-reader")]
     json_reader::BUILTINS,
+    INTEGER_DOMAINS,
 ];
 
-/// Every builtin family with the Cargo feature that compiles it in, whether
-/// or not this build enables that feature.
+/// All builtin families, keyed by Cargo feature or `always` for core bridges.
 const ALL_FAMILIES: &[(&str, &[BuiltinMeta])] = &[
     ("always", INTEGER_DOMAINS),
     ("builtin-stdio", stdio::BUILTINS),

@@ -34,7 +34,7 @@ without imports. Import `Std.Natural` or `Std.Positive` to use these functions:
   `of_int`, returning `Result.Ok` or `Result.Err (OutOfRange n)` with the original input.
 - `Positive.to_natural` widens explicitly. `Natural` also provides `zero` and `to_int`.
 - `Natural.add` and `mul` stop on Int overflow. `Natural.sub a b` returns
-  `Option.None` if a < b, otherwise `Option.Some` of a − b.
+  `Option.None` if `a < b`, otherwise `Option.Some` of `a - b`.
 - `Natural.div n p` and `rem n p` use a Positive divisor and return a Natural.
   `Natural.eq`, `lt` and `le` compare two Naturals in argument order.
 
