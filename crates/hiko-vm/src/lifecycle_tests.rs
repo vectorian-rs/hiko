@@ -413,14 +413,12 @@ fn parent_exit_cancels_unawaited_children() {
     assert_scenario(source, Io::Stuck, &["7\n"], "Done");
 }
 
-/// Reading a directory stops the child on Unix. Windows reports an access
-/// denial with an OS code instead, which is `Err PermissionDenied`.
+/// A symlink resolution loop is not a proven ordinary read failure.
 #[cfg(unix)]
 #[test]
 fn child_failing_during_io_is_observed_by_awaiters() {
-    // On the threaded runtime the failure arrives as an I/O completion; on
-    // the single-threaded runtime the builtin fails inline. Reading a
-    // directory is not a handled failure (a missing file would be data).
+    let link = std::env::temp_dir().join(format!("hiko-loop-{}", std::process::id()));
+    std::os::unix::fs::symlink(&link, &link).unwrap();
     let source = "\
         import __Builtin.Fiber\n\
         import __Builtin.String\n\
@@ -437,7 +435,7 @@ fn child_failing_during_io_is_observed_by_awaiters() {
         val nested = BuiltinFiber.spawn (fn () => BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/\")))\n\
         val _ = BuiltinStdio.println (show (BuiltinFiber.await_result nested))\n\
         val _ = BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/\"))\n";
-    let program = compile(source);
+    let program = compile(&source.replace("\"/\"", &format!("{:?}", link)));
     let single = run_single(&program);
     assert_eq!(single.output, vec!["io error\n", "io error\n"]);
     assert!(
@@ -454,6 +452,7 @@ fn child_failing_during_io_is_observed_by_awaiters() {
         );
         assert!(threaded.leftovers.is_empty(), "run {run}: {threaded:?}");
     }
+    std::fs::remove_file(link).unwrap();
 }
 
 /// Spawn and await 100,000 children in sequence, alternating raw and

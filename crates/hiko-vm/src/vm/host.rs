@@ -20,22 +20,7 @@ pub trait OutputSink: Send + Sync {
     }
 }
 
-fn stream_output(
-    mut writer: impl std::io::Write,
-    text: &str,
-) -> Result<(), (usize, std::io::Error)> {
-    let mut written = 0;
-    while written < text.len() {
-        let count = writer
-            .write(&text.as_bytes()[written..])
-            .map_err(|e| (written, e))?;
-        if count == 0 {
-            return Err((written, std::io::ErrorKind::WriteZero.into()));
-        }
-        written += count;
-    }
-    writer.flush().map_err(|e| (written, e))
-}
+use crate::io_backend::stream_output;
 
 #[derive(Default)]
 pub struct StdoutOutputSink {

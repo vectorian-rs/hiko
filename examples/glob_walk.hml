@@ -1,36 +1,39 @@
 (* glob_walk.hml -- File discovery with glob patterns and recursive walk *)
 import Std.List
 import Std.Filesystem
+import Std.System
 import Std.Int
 import Std.Result
 import Std.Stdio
 import Std.String
 
+fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem operation failed") result
+
 (* Find all Rust source files *)
 val _ = Stdio.println "=== Rust files in crates/ ==="
 
-val rs_files = Filesystem.run (fn () => Filesystem.glob_matches "crates/**/*.rs")
+val rs_files = require_fs (Filesystem.run (fn () => Filesystem.glob_matches "crates/**/*.rs"))
 
 val _ = List.map Stdio.println rs_files
 
 (* Find all hml files in examples *)
 val _ = Stdio.println "\n=== Example scripts ==="
 
-val examples = Filesystem.run (fn () => Filesystem.glob_matches "examples/*.hml")
+val examples = require_fs (Filesystem.run (fn () => Filesystem.glob_matches "examples/*.hml"))
 
 val _ = Stdio.println (Int.to_string (List.length examples) ^ " examples found")
 
 (* Recursive directory walk *)
 val _ = Stdio.println "\n=== All files under libraries/Std-v0.1.0/ ==="
 
-val stdlib_files = Filesystem.run (fn () => Filesystem.walk "libraries/Std-v0.1.0")
+val stdlib_files = require_fs (Filesystem.run (fn () => Filesystem.walk "libraries/Std-v0.1.0"))
 
 val _ = List.map Stdio.println stdlib_files
 
 (* Combine glob with file reading *)
 val _ = Stdio.println "\n=== Cargo.toml files ==="
 
-val toml_files = Filesystem.run (fn () => Filesystem.glob_matches "crates/*/Cargo.toml")
+val toml_files = require_fs (Filesystem.run (fn () => Filesystem.glob_matches "crates/*/Cargo.toml"))
 
 fun crate_name content =
   case List.filter (fn l => String.starts_with "name" l) (String.split "\n" content) of

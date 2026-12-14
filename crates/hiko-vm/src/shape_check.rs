@@ -765,7 +765,7 @@ mod tests {
             .shape;
         let err = |fields| SendableValue::Data {
             tag: hiko_builtin_meta::RESULT_ERR_TAG,
-            fields: vec![SendableValue::Data { tag: 2, fields }],
+            fields: vec![SendableValue::Data { tag: 1, fields }],
         };
         assert!(check_shape(&err(vec![SendableValue::Int(3)]), &shape).is_ok());
         assert!(check_shape(&err(vec![]), &shape).is_err());
@@ -1105,6 +1105,12 @@ mod tests {
         let path = temp_path("read-file.txt");
         std::fs::write(&path, "hello").unwrap();
         vec![heap_string(heap, &path)]
+    }
+
+    fn below_file_arg(heap: &mut Heap) -> Vec<Value> {
+        let file = temp_path("not-a-dir");
+        std::fs::write(&file, "text").unwrap();
+        vec![heap_string(heap, &format!("{file}/child"))]
     }
 
     fn read_file_bytes_arg(heap: &mut Heap) -> Vec<Value> {
@@ -1667,6 +1673,49 @@ mod tests {
             BuiltinShapeCase {
                 name: "read_file",
                 args: read_file_missing_arg,
+            },
+            BuiltinShapeCase {
+                name: "read_file_bytes",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "write_file",
+                args: |h| {
+                    let p = below_file_arg(h)[0];
+                    vec![heap_tuple(h, vec![p, p])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "file_exists",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "list_dir",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "remove_file",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "create_dir",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "is_dir",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "is_file",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "glob",
+                args: |h| vec![heap_string(h, "[")],
+            },
+            BuiltinShapeCase {
+                name: "walk_dir",
+                args: below_file_arg,
             },
             BuiltinShapeCase {
                 name: "read_file_bytes",

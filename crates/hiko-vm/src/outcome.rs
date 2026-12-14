@@ -72,7 +72,9 @@ mod tests {
     fn encode_and_alloc_build_the_same_values() {
         for outcome in [
             Ok(7),
-            Err(FilesystemError::NotFound),
+            Err(FilesystemError::Io(
+                hiko_builtin_meta::FilesystemIoKind::NotFound,
+            )),
             Err(FilesystemError::InvalidUtf8(3)),
         ] {
             let mut heap = Heap::new();
@@ -97,8 +99,16 @@ mod tests {
         }
         // Room for the error case but not the Result around it.
         let mut heap = Heap::new();
-        heap.set_max_objects(1);
-        assert!(alloc(&mut heap, Err::<Value, _>(FilesystemError::NotFound)).is_err());
+        heap.set_max_objects(2);
+        assert!(
+            alloc(
+                &mut heap,
+                Err::<Value, _>(FilesystemError::Io(
+                    hiko_builtin_meta::FilesystemIoKind::NotFound
+                ))
+            )
+            .is_err()
+        );
     }
 
     /// Outcomes survive a collection once they are rooted, as a builtin's
@@ -125,7 +135,7 @@ mod tests {
             panic!("not data")
         };
         assert_eq!(tag, RESULT_ERR_TAG);
-        let [SendableValue::Data { tag: 2, fields }] = fields.as_slice() else {
+        let [SendableValue::Data { tag: 1, fields }] = fields.as_slice() else {
             panic!("not InvalidUtf8: {fields:?}")
         };
         assert!(matches!(fields.as_slice(), [SendableValue::Int(3)]));

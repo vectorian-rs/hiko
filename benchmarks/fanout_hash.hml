@@ -6,8 +6,12 @@ import Hash.Blake3
 import Std.Bytes
 import Std.Fiber
 import Std.Filesystem
+import Std.Result
+import Std.System
 import Std.Int
 import Std.Stdio
+
+fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem operation failed") result
 
 val target_dir = ".git"
 
@@ -18,7 +22,7 @@ fun hash_all (paths, acc) =
       [] => acc
     | path :: rest =>
       let
-        val bytes = Filesystem.read_bytes path
+        val bytes = require_fs (Filesystem.read_bytes path)
         val _ = Blake3.hash bytes
       in
         hash_all (rest, acc + Bytes.length bytes)
@@ -47,7 +51,7 @@ fun await_all (pids, acc : Int) =
       [] => acc
     | pid :: rest => await_all (rest, acc + Fiber.join_or_fail pid)
 
-val files = Filesystem.run (fn () => Filesystem.walk target_dir)
+val files = require_fs (Filesystem.run (fn () => Filesystem.walk target_dir))
 
 val size = (length (files, 0) + chunks - 1) / chunks
 

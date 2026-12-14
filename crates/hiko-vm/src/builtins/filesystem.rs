@@ -27,63 +27,80 @@ fn string_arg(args: &[Value], heap: &Heap, name: &str) -> Result<Arc<str>, Strin
     }
 }
 
-/// A path or name from the OS as text; one that is not valid UTF-8 is an
-/// error, never replaced.
-fn os_text(builtin: &str, text: impl Into<std::ffi::OsString>) -> Result<String, String> {
+use crate::io_backend::{
+    classify_ambient, classify_rooted, open_beneath, read_counted, stream_output,
+};
+use hiko_builtin_meta::{FilesystemError as Error, FilesystemIoKind as Kind};
+use std::{io, path::Path};
+
+// Keep terminal failures separate while walking nested directories. Only
+// explicit operation boundaries may construct an ordinary filesystem error.
+#[derive(Debug)]
+enum Failure {
+    Terminal(String),
+    Ordinary(Error),
+}
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Terminal(message)
+    }
+}
+type Operation<T> = Result<T, Failure>;
+
+fn cause(classified: Result<Error, String>) -> Failure {
+    match classified {
+        Ok(e) => Failure::Ordinary(e),
+        Err(e) => Failure::Terminal(e),
+    }
+}
+fn rooted(name: &str) -> impl Fn(io::Error) -> Failure + '_ {
+    move |e| cause(classify_rooted(name, e))
+}
+fn ambient(name: &str) -> impl Fn(io::Error) -> Failure + '_ {
+    move |e| cause(classify_ambient(name, e))
+}
+fn deliver(heap: &mut Heap, result: Operation<Value>) -> Result<Value, String> {
+    let outcome = match result {
+        Ok(value) => Ok(value),
+        Err(Failure::Ordinary(e)) => Err(e),
+        Err(Failure::Terminal(msg)) => return Err(msg),
+    };
+    crate::outcome::alloc(heap, outcome)
+}
+fn os_text(text: impl Into<std::ffi::OsString>) -> Operation<String> {
     text.into()
         .into_string()
-        .map_err(|text| format!("{builtin}: {text:?} is not valid UTF-8"))
+        .map_err(|_| Failure::Ordinary(Error::InvalidPathEncoding))
 }
-
-fn cap_io<T>(
-    builtin: &str,
-    path: &str,
+fn candidates(heap: &Heap, name: &str, path: &str) -> Operation<Vec<crate::heap::CapFsCandidate>> {
+    Ok(heap
+        .cap_candidates_for(name, path)
+        .map_err(|e| format!("{name}: {e}"))?)
+}
+fn check_preopens(heap: &Heap, name: &str) -> Operation<()> {
+    if let Some(err) = heap.preopen_error(name) {
+        return Err(Failure::Terminal(format!(
+            "{name}: cannot preopen allowed folder: {err}"
+        )));
+    }
+    Ok(())
+}
+fn lookup<T>(
     heap: &Heap,
-    f: impl Fn(&cap_std::fs::Dir, &std::path::Path) -> std::io::Result<T>,
-) -> Result<T, String> {
-    let candidates = heap
-        .cap_candidates_for(builtin, path)
-        .map_err(|e| format!("{builtin}: {e}"))?;
-    let mut last_err = None;
-    for candidate in candidates {
-        match f(&candidate.dir, &candidate.relative_path) {
-            Ok(value) => return Ok(value),
-            Err(err) => last_err = Some(err),
+    name: &str,
+    path: &str,
+    open: impl Fn(&cap_std::fs::Dir, &Path) -> io::Result<T>,
+) -> Operation<T> {
+    let dirs = candidates(heap, name, path)?;
+    match open_beneath(name, &dirs, open)? {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            if error == Error::Io(Kind::NotFound) {
+                check_preopens(heap, name)?;
+            }
+            Err(Failure::Ordinary(error))
         }
     }
-    Err(format!(
-        "{builtin}: {}",
-        last_err
-            .map(|e| e.to_string())
-            .unwrap_or_else(|| "no allowed folder matched".into())
-    ))
-}
-
-fn cap_read_limited(
-    builtin: &str,
-    path: &str,
-    heap: &Heap,
-    max_bytes: crate::io_limits::ReadLimit,
-) -> Result<(Vec<u8>, u64), String> {
-    let candidates = heap
-        .cap_candidates_for(builtin, path)
-        .map_err(|e| format!("{builtin}: {e}"))?;
-    let mut last_err = None;
-    for candidate in candidates {
-        match crate::heap::open_for_read(&candidate.dir, &candidate.relative_path) {
-            Ok(file) => match crate::io_backend::read_to_bytes_limited(file, max_bytes, builtin) {
-                Ok(value) => return Ok(value),
-                Err(err) => last_err = Some(std::io::Error::other(err)),
-            },
-            Err(err) => last_err = Some(err),
-        }
-    }
-    Err(format!(
-        "{builtin}: {}",
-        last_err
-            .map(|e| e.to_string())
-            .unwrap_or_else(|| "no allowed folder matched".into())
-    ))
 }
 
 /// `string -> (string, Filesystem.error) Result.result`. The same read as
@@ -96,7 +113,7 @@ pub(super) fn read_file(args: &[Value], heap: &mut Heap) -> Result<Value, String
         let candidates = heap
             .cap_candidates_for("read_file", &path)
             .map_err(|e| format!("read_file: {e}"))?;
-        crate::io_backend::read_text_in(&candidates, heap.read_preopen_error(), max_bytes)?
+        crate::io_backend::read_text_in(&candidates, heap.preopen_error("read_file"), max_bytes)?
     } else {
         crate::io_backend::read_text_file(&path, max_bytes)?
     };
@@ -111,388 +128,472 @@ pub(super) fn read_file(args: &[Value], heap: &mut Heap) -> Result<Value, String
 
 pub(super) fn read_file_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let path = string_arg(args, heap, "read_file_bytes")?;
-    let max_bytes = heap.file_read_limit();
-    let (contents, io_bytes) = if heap.has_cap_fs_policy() {
-        cap_read_limited("read_file_bytes", &path, heap, max_bytes)?
-    } else {
-        let file = std::fs::File::open(&*path).map_err(|e| format!("read_file_bytes: {e}"))?;
-        crate::io_backend::read_to_bytes_limited(file, max_bytes, "read_file_bytes")?
-    };
-    heap.charge_io_bytes(io_bytes)
-        .map_err(|e| format!("read_file_bytes: {e}"))?;
-    heap_alloc(heap, HeapObject::Bytes(contents.into()))
+    let name = "read_file_bytes";
+    let result = (|| {
+        let file = if heap.has_cap_fs_policy() {
+            lookup(heap, name, &path, crate::heap::open_for_read)?.into_std()
+        } else {
+            std::fs::File::open(&*path).map_err(ambient(name))?
+        };
+        let (bytes, count) = read_counted(file, heap.file_read_limit(), name)?;
+        heap.charge_io_bytes(count)
+            .map_err(|e| format!("{name}: {e}"))?;
+        Ok(heap_alloc(
+            heap,
+            HeapObject::Bytes(bytes.map_err(ambient(name))?.into()),
+        )?)
+    })();
+    deliver(heap, result)
 }
 
 pub(super) fn write_file(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let (v0, v1) = match &args[0] {
-        Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
-            HeapObject::Tuple(t) => (t[0], t[1]),
-            _ => return Err("write_file: expected (String, String)".into()),
-        },
-        _ => return Err("write_file: expected (String, String)".into()),
+    let Some(Value::Heap(r)) = args.first() else {
+        return Err("write_file: expected pair".into());
     };
-    let path = match v0 {
-        Value::Heap(r) => match heap.get(r).map_err(|e| e.to_string())? {
-            HeapObject::String(s) => s.to_string(),
-            _ => return Err("write_file: expected String".into()),
-        },
-        _ => return Err("write_file: expected String".into()),
+    let HeapObject::Tuple(pair) = heap.get(*r).map_err(|e| e.to_string())? else {
+        return Err("write_file: expected pair".into());
     };
-    let contents = match v1 {
-        Value::Heap(r) => match heap.get(r).map_err(|e| e.to_string())? {
-            HeapObject::String(s) => s.to_string(),
-            _ => return Err("write_file: expected String".into()),
-        },
-        _ => return Err("write_file: expected String".into()),
+    let [path, text] = pair.as_slice() else {
+        return Err("write_file: expected pair".into());
     };
-    heap.charge_io_bytes(contents.len() as u64)
-        .map_err(|e| format!("write_file: {e}"))?;
-    if heap.has_cap_fs_policy() {
-        cap_io("write_file", &path, heap, |dir, path| {
-            dir.write(path, &contents)
-        })?;
+    let path = string_arg(&[*path], heap, "write_file")?;
+    let text = string_arg(&[*text], heap, "write_file")?;
+    let name = "write_file";
+    heap.charge_io_bytes(text.len() as u64)
+        .map_err(|e| format!("{name}: {e}"))?;
+    let file = if heap.has_cap_fs_policy() {
+        lookup(heap, name, &path, |dir, path| dir.create(path)).map(|f| f.into_std())
     } else {
-        std::fs::write(&path, &contents).map_err(|e| format!("write_file: {e}"))?;
-    }
-    Ok(Value::Unit)
+        std::fs::File::create(&*path).map_err(ambient(name))
+    };
+    finish_write(heap, file, &text)
 }
 
-pub(super) fn file_exists(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let path = string_arg(args, heap, "file_exists")?;
-    if heap.has_cap_fs_policy() {
-        let candidates = heap
-            .cap_candidates_for("file_exists", &path)
-            .map_err(|e| format!("file_exists: {e}"))?;
-        Ok(Value::Bool(candidates.iter().any(|candidate| {
-            candidate.dir.exists(&candidate.relative_path)
-        })))
-    } else {
-        Ok(Value::Bool(std::path::Path::new(&*path).exists()))
+fn finish_write(
+    heap: &mut Heap,
+    file: Operation<impl io::Write>,
+    text: &str,
+) -> Result<Value, String> {
+    let result = match file {
+        Err(e) => {
+            heap.release_unwritten(text.len() as u64);
+            Err(e)
+        }
+        Ok(file) => match stream_output(file, text) {
+            Ok(()) => Ok(Value::Unit),
+            Err((written, error)) => {
+                heap.release_unwritten((text.len() - written) as u64);
+                Err(ambient("write_file")(error))
+            }
+        },
+    };
+    deliver(heap, result)
+}
+
+fn predicate_results(results: impl Iterator<Item = Operation<bool>>) -> Operation<bool> {
+    let mut first = None;
+    for result in results {
+        match result {
+            Ok(true) => return Ok(true),
+            Ok(false) | Err(Failure::Ordinary(Error::Io(Kind::NotFound))) => {}
+            Err(Failure::Ordinary(error)) => {
+                first.get_or_insert(error);
+            }
+            Err(e) => return Err(e),
+        }
     }
+    match first {
+        None => Ok(false),
+        Some(err) => Err(Failure::Ordinary(err)),
+    }
+}
+fn predicate(
+    args: &[Value],
+    heap: &mut Heap,
+    name: &str,
+    test: fn(bool, bool) -> bool,
+) -> Result<Value, String> {
+    let path = string_arg(args, heap, name)?;
+    let result = if heap.has_cap_fs_policy() {
+        let dirs = heap
+            .cap_candidates_for(name, &path)
+            .map_err(|e| format!("{name}: {e}"))?;
+        predicate_results(
+            dirs.iter()
+                .map(|c| {
+                    c.dir
+                        .metadata(&c.relative_path)
+                        .map(|m| test(m.is_dir(), m.is_file()))
+                        .map_err(rooted(name))
+                })
+                .chain(std::iter::once_with(|| {
+                    check_preopens(heap, name).map(|()| false)
+                })),
+        )
+    } else {
+        predicate_results(std::iter::once(
+            std::fs::metadata(&*path)
+                .map(|m| test(m.is_dir(), m.is_file()))
+                .map_err(ambient(name)),
+        ))
+    };
+    deliver(heap, result.map(Value::Bool))
+}
+pub(super) fn file_exists(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
+    predicate(args, heap, "file_exists", |_, _| true)
+}
+pub(super) fn is_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
+    predicate(args, heap, "is_dir", |dir, _| dir)
+}
+pub(super) fn is_file(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
+    predicate(args, heap, "is_file", |_, file| file)
 }
 
 pub(super) fn list_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let path = string_arg(args, heap, "list_dir")?;
-    let mut read_dir = if heap.has_cap_fs_policy() {
-        cap_io("list_dir", &path, heap, |dir, path| dir.read_dir(path))?
-    } else {
-        cap_std::fs::Dir::open_ambient_dir(".", cap_std::ambient_authority())
-            .and_then(|dir| dir.read_dir(&*path))
-            .map_err(|e| format!("list_dir: {e}"))?
-    };
-    let mut entries = Vec::new();
-    for entry in &mut read_dir {
-        let entry = entry.map_err(|e| format!("list_dir: {e}"))?;
-        let text = os_text("list_dir", entry.file_name())?;
-        heap.charge_io_bytes(text.len() as u64)
-            .map_err(|e| format!("list_dir: {e}"))?;
-        entries.push(heap_alloc(heap, HeapObject::String(text.into()))?);
-    }
-    alloc_list(heap, entries)
+    let name = "list_dir";
+    let path = string_arg(args, heap, name)?;
+    let result = (|| {
+        let mut entries = Vec::new();
+        let names: Box<dyn Iterator<Item = Operation<std::ffi::OsString>>> =
+            if heap.has_cap_fs_policy() {
+                let dir = lookup(heap, name, &path, |dir, path| dir.read_dir(path))?;
+                Box::new(dir.map(|e| e.map(|e| e.file_name()).map_err(rooted("list_dir"))))
+            } else {
+                let dir = std::fs::read_dir(&*path).map_err(ambient(name))?;
+                Box::new(dir.map(|e| e.map(|e| e.file_name()).map_err(ambient("list_dir"))))
+            };
+        for raw in names {
+            let raw = raw?;
+            heap.charge_io_bytes(raw.as_encoded_bytes().len() as u64)
+                .map_err(|e| format!("{name}: {e}"))?;
+            entries.push(heap_alloc(heap, HeapObject::String(os_text(raw)?.into()))?);
+        }
+        Ok(alloc_list(heap, entries)?)
+    })();
+    deliver(heap, result)
 }
 
 pub(super) fn remove_file(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let path = string_arg(args, heap, "remove_file")?;
-    if heap.has_cap_fs_policy() {
-        cap_io("remove_file", &path, heap, |dir, path| {
-            dir.remove_file(path)
-        })?;
+    let name = "remove_file";
+    let path = string_arg(args, heap, name)?;
+    let result = if heap.has_cap_fs_policy() {
+        lookup(heap, name, &path, |dir, path| dir.remove_file(path))
     } else {
-        std::fs::remove_file(&*path).map_err(|e| format!("remove_file: {e}"))?;
-    }
-    Ok(Value::Unit)
+        std::fs::remove_file(&*path).map_err(ambient(name))
+    };
+    deliver(heap, result.map(|()| Value::Unit))
 }
-
 pub(super) fn create_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let path = string_arg(args, heap, "create_dir")?;
-    if heap.has_cap_fs_policy() {
-        cap_io("create_dir", &path, heap, |dir, path| {
-            dir.create_dir_all(path)
-        })?;
+    let name = "create_dir";
+    let path = string_arg(args, heap, name)?;
+    let result = if heap.has_cap_fs_policy() {
+        // create_dir_all may already have changed the tree: never retry it.
+        let dirs = heap
+            .cap_candidates_for(name, &path)
+            .map_err(|e| format!("{name}: {e}"))?;
+        let first = dirs.first().ok_or("create_dir: no allowed folders")?;
+        first
+            .dir
+            .create_dir_all(&first.relative_path)
+            .map_err(rooted(name))
     } else {
-        std::fs::create_dir_all(&*path).map_err(|e| format!("create_dir: {e}"))?;
-    }
-    Ok(Value::Unit)
+        std::fs::create_dir_all(&*path).map_err(ambient(name))
+    };
+    deliver(heap, result.map(|()| Value::Unit))
 }
 
-pub(super) fn is_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let path = string_arg(args, heap, "is_dir")?;
-    if heap.has_cap_fs_policy() {
-        let candidates = heap
-            .cap_candidates_for("is_dir", &path)
-            .map_err(|e| format!("is_dir: {e}"))?;
-        Ok(Value::Bool(candidates.iter().any(|candidate| {
-            candidate.dir.is_dir(&candidate.relative_path)
-        })))
-    } else {
-        Ok(Value::Bool(std::path::Path::new(&*path).is_dir()))
+// Preserve native path components through authorization and cycle detection.
+// Both rooted enumerators visit entries in sorted, depth-first order.
+fn collect_rooted(
+    name: &str,
+    candidate: &crate::heap::CapFsCandidate,
+    include_dirs: bool,
+) -> Operation<Vec<std::path::PathBuf>> {
+    let mut visited = std::collections::HashSet::new();
+    let mut paths = Vec::new();
+    let mut pending = vec![(candidate.relative_path.clone(), None)];
+    while let Some((child, kind)) = pending.pop() {
+        let relative = child.strip_prefix(".").unwrap_or(&child);
+        let mut absolute = candidate.root.join(relative);
+        let (dir, file) = match kind {
+            None => (true, false),
+            Some((is_dir, is_file, false)) => (is_dir, is_file),
+            Some((_, _, true)) => {
+                absolute = std::fs::canonicalize(absolute).map_err(rooted(name))?;
+                let relative = absolute
+                    .strip_prefix(&candidate.root)
+                    .map_err(|_| format!("{name}: path contains symlink outside allowed root"))?;
+                let target = candidate
+                    .dir
+                    .metadata(if relative.as_os_str().is_empty() {
+                        Path::new(".")
+                    } else {
+                        relative
+                    })
+                    .map_err(rooted(name))?;
+                (target.is_dir(), target.is_file())
+            }
+        };
+        if kind.is_some() && (include_dirs || file) {
+            paths.push(absolute.clone());
+        }
+        if !dir || !visited.insert(absolute.clone()) {
+            continue;
+        }
+        let relative = absolute
+            .strip_prefix(&candidate.root)
+            .map_err(|_| format!("{name}: outside allowed root"))?;
+        let relative = if relative.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            relative
+        };
+        let mut entries = candidate
+            .dir
+            .read_dir(relative)
+            .map_err(rooted(name))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(rooted(name))?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries.into_iter().rev() {
+            let ty = entry.file_type().map_err(rooted(name))?;
+            pending.push((
+                relative.join(entry.file_name()),
+                Some((ty.is_dir(), ty.is_file(), ty.is_symlink())),
+            ));
+        }
     }
+    Ok(paths)
 }
 
-pub(super) fn is_file(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let path = string_arg(args, heap, "is_file")?;
-    if heap.has_cap_fs_policy() {
-        let candidates = heap
-            .cap_candidates_for("is_file", &path)
-            .map_err(|e| format!("is_file: {e}"))?;
-        Ok(Value::Bool(candidates.iter().any(|candidate| {
-            candidate.dir.is_file(&candidate.relative_path)
-        })))
-    } else {
-        Ok(Value::Bool(std::path::Path::new(&*path).is_file()))
+fn path_list(heap: &mut Heap, name: &str, paths: Vec<std::path::PathBuf>) -> Operation<Value> {
+    let mut values = Vec::with_capacity(paths.len());
+    for path in paths {
+        heap.charge_io_bytes(path.as_os_str().as_encoded_bytes().len() as u64)
+            .map_err(|e| format!("{name}: {e}"))?;
+        values.push(heap_alloc(heap, HeapObject::String(os_text(path)?.into()))?);
     }
+    Ok(alloc_list(heap, values)?)
+}
+
+// Glob's Paths iterator silently skips non-Unicode names. Keep paths native
+// instead. For an invalid name use byte symbols for *both* operands solely
+// for selection (ASCII glob syntax is preserved). Never expose that alphabet.
+fn matches_native(pattern: &glob::Pattern, path: &Path) -> bool {
+    if let Some(text) = path.to_str() {
+        return pattern.matches(text);
+    }
+    let symbols = |bytes: &[u8]| bytes.iter().copied().map(char::from).collect::<String>();
+    glob::Pattern::new(&symbols(pattern.as_str().as_bytes()))
+        .is_ok_and(|p| p.matches(&symbols(path.as_os_str().as_encoded_bytes())))
+}
+
+fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
+    use std::path::{Component, PathBuf};
+    let mut prefix = PathBuf::new();
+    let mut parts = Vec::new();
+    for component in Path::new(pattern).components() {
+        let text = component.as_os_str().to_str().expect("pattern is Unicode");
+        if parts.is_empty() && !text.contains(['*', '?', '[']) {
+            prefix.push(component);
+            continue;
+        }
+        if !matches!(component, Component::CurDir) {
+            parts.push(
+                glob::Pattern::new(text).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?,
+            );
+        }
+    }
+    let mut pending = vec![(prefix, 0)];
+    let mut seen = std::collections::HashSet::new();
+    let mut paths = Vec::new();
+    while let Some((path, index)) = pending.pop() {
+        let dir = if path.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            &path
+        };
+        let metadata = match std::fs::metadata(dir) {
+            Ok(m) => m,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(ambient("glob")(e)),
+        };
+        let Some(part) = parts.get(index) else {
+            if !pattern.is_empty()
+                && (!pattern.ends_with(std::path::is_separator) || metadata.is_dir())
+            {
+                paths.push(path);
+            }
+            continue;
+        };
+        if !metadata.is_dir() {
+            continue;
+        }
+        if part.as_str() == "**" {
+            if !seen.insert((std::fs::canonicalize(dir).map_err(ambient("glob"))?, index)) {
+                continue;
+            }
+            if index + 1 < parts.len() {
+                pending.push((path.clone(), index + 1));
+            } else if !path.as_os_str().is_empty() {
+                paths.push(path.clone());
+            }
+        } else if !part.as_str().contains(['*', '?', '[']) {
+            pending.push((path.join(part.as_str()), index + 1));
+            continue;
+        }
+        let mut children = std::fs::read_dir(dir)
+            .map_err(ambient("glob"))?
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(ambient("glob"))?;
+        children.sort();
+        for child in children.into_iter().rev() {
+            if part.as_str() == "**" {
+                pending.push((path.join(child), index));
+            } else if matches_native(part, Path::new(&child)) {
+                pending.push((path.join(child), index + 1));
+            }
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+fn glob_paths(heap: &mut Heap, pattern: &str) -> Operation<Value> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut paths = Vec::new();
+    if heap.has_cap_fs_policy() {
+        let absolute = Path::new(pattern).is_absolute();
+        if !absolute {
+            crate::heap::validate_cap_relative_path(pattern).map_err(|e| format!("glob: {e}"))?;
+        }
+        let dirs = candidates(heap, "glob", ".")?;
+        if absolute && !dirs.iter().any(|c| Path::new(pattern).starts_with(&c.root)) {
+            return Err(format!("glob: path '{pattern}' is outside allowed root/folders").into());
+        }
+        check_preopens(heap, "glob")?;
+        for candidate in dirs {
+            let text = os_text(candidate.root.join(pattern))?;
+            let matcher =
+                glob::Pattern::new(&text).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?;
+            for path in collect_rooted("glob", &candidate, true)? {
+                if matches_native(&matcher, &path) && seen.insert(path.clone()) {
+                    paths.push(path);
+                }
+            }
+        }
+    } else {
+        for path in ambient_glob(pattern)? {
+            if seen.insert(path.clone()) {
+                paths.push(path);
+            }
+        }
+    }
+    path_list(heap, "glob", paths)
 }
 
 pub(super) fn glob(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let pattern = match &args[0] {
-        Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
-            HeapObject::String(s) => s.to_string(),
-            _ => return Err("glob: expected String".into()),
-        },
-        _ => return Err("glob: expected String".into()),
-    };
-    let mut seen = std::collections::BTreeSet::new();
-    let mut paths = Vec::new();
-
-    if heap.has_cap_fs_policy() {
-        fn collect_cap_paths(
-            root: &std::path::Path,
-            cap_dir: &cap_std::fs::Dir,
-            dir: &std::path::Path,
-            visited: &mut std::collections::HashSet<std::path::PathBuf>,
-            out: &mut Vec<std::path::PathBuf>,
-        ) -> Result<(), String> {
-            if !visited.insert(dir.to_path_buf()) {
-                return Ok(());
-            }
-            let mut entries = cap_dir
-                .read_dir(dir)
-                .map_err(|e| format!("glob: {e}"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("glob: {e}"))?;
-            entries.sort_by_key(|entry| entry.file_name());
-
-            for entry in entries {
-                let name = entry.file_name();
-                let child = dir.join(&name);
-                let file_type = entry.file_type().map_err(|e| format!("glob: {e}"))?;
-                if file_type.is_symlink() {
-                    let target = std::fs::canonicalize(root.join(&child))
-                        .map_err(|e| format!("glob: {e}"))?;
-                    let relative_target = target.strip_prefix(root).map_err(|_| {
-                        "glob: path contains symlink outside allowed root".to_string()
-                    })?;
-                    out.push(target.clone());
-                    if target.is_dir() {
-                        let relative_target = if relative_target.as_os_str().is_empty() {
-                            std::path::Path::new(".")
-                        } else {
-                            relative_target
-                        };
-                        collect_cap_paths(root, cap_dir, relative_target, visited, out)?;
-                    }
-                } else {
-                    let display_child = child.strip_prefix(".").unwrap_or(&child);
-                    let absolute = root.join(display_child);
-                    out.push(absolute.clone());
-                    if file_type.is_dir() {
-                        collect_cap_paths(root, cap_dir, &child, visited, out)?;
-                    }
-                }
-            }
-            Ok(())
-        }
-
-        if !std::path::Path::new(&pattern).is_absolute() {
-            crate::heap::validate_cap_relative_path(&pattern).map_err(|e| format!("glob: {e}"))?;
-        }
-        let candidates = heap
-            .cap_candidates_for("glob", ".")
-            .map_err(|e| format!("glob: {e}"))?;
-        if std::path::Path::new(&pattern).is_absolute()
-            && !candidates
-                .iter()
-                .any(|candidate| std::path::Path::new(&pattern).starts_with(&candidate.root))
-        {
-            return Err(format!(
-                "glob: path '{pattern}' is outside allowed root/folders"
-            ));
-        }
-        for candidate in candidates {
-            let pattern_text = if std::path::Path::new(&pattern).is_absolute() {
-                pattern.clone()
-            } else {
-                os_text("glob", candidate.root.join(&pattern))?
-            };
-            let pattern = glob::Pattern::new(&pattern_text).map_err(|e| format!("glob: {e}"))?;
-            let mut all_paths = Vec::new();
-            let mut visited = std::collections::HashSet::new();
-            collect_cap_paths(
-                &candidate.root,
-                &candidate.dir,
-                &candidate.relative_path,
-                &mut visited,
-                &mut all_paths,
-            )?;
-            for path in all_paths {
-                // Lossy text only decides the match; a selected path that is
-                // not UTF-8 is an error, not a result.
-                if !pattern.matches(&path.to_string_lossy()) {
-                    continue;
-                }
-                let text = os_text("glob", path)?;
-                if seen.insert(text.clone()) {
-                    heap.charge_io_bytes(text.len() as u64)
-                        .map_err(|e| format!("glob: {e}"))?;
-                    paths.push(heap_alloc(heap, HeapObject::String(text.into()))?);
-                }
-            }
-        }
-        return alloc_list(heap, paths);
-    }
-
-    // Without a filesystem policy the pattern is used as given.
-    for entry in glob::glob(&pattern).map_err(|e| format!("glob: {e}"))? {
-        let path = entry.map_err(|e| format!("glob: {e}"))?;
-        let text = os_text("glob", path)?;
-        if seen.insert(text.clone()) {
-            heap.charge_io_bytes(text.len() as u64)
-                .map_err(|e| format!("glob: {e}"))?;
-            paths.push(heap_alloc(heap, HeapObject::String(text.into()))?);
-        }
-    }
-    alloc_list(heap, paths)
+    let pattern = string_arg(args, heap, "glob")?;
+    let result = glob_paths(heap, &pattern);
+    deliver(heap, result)
 }
 
-pub(super) fn walk_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let dir = match &args[0] {
-        Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
-            HeapObject::String(s) => s.to_string(),
-            _ => return Err("walk_dir: expected String".into()),
-        },
-        _ => return Err("walk_dir: expected String".into()),
-    };
+fn walk_paths(heap: &mut Heap, dir: &str) -> Operation<Value> {
     let mut files = Vec::new();
+    let mut visited = std::collections::HashSet::new();
     if heap.has_cap_fs_policy() {
-        fn walk_cap(
-            root: &std::path::Path,
-            cap_dir: &cap_std::fs::Dir,
-            dir: &std::path::Path,
-            visited: &mut std::collections::HashSet<std::path::PathBuf>,
-            out: &mut Vec<std::path::PathBuf>,
-        ) -> Result<(), String> {
-            if !visited.insert(dir.to_path_buf()) {
-                return Ok(());
-            }
-
-            let mut entries = cap_dir
-                .read_dir(dir)
-                .map_err(|e| format!("walk_dir: {e}"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("walk_dir: {e}"))?;
-            entries.sort_by_key(|entry| entry.file_name());
-
-            for entry in entries {
-                let name = entry.file_name();
-                let child = dir.join(&name);
-                let file_type = entry.file_type().map_err(|e| format!("walk_dir: {e}"))?;
-                if file_type.is_symlink() {
-                    let target = std::fs::canonicalize(root.join(&child))
-                        .map_err(|e| format!("walk_dir: {e}"))?;
-                    let relative_target = target.strip_prefix(root).map_err(|_| {
-                        "walk_dir: path contains symlink outside allowed root".to_string()
-                    })?;
-                    if target.is_dir() {
-                        let relative_target = if relative_target.as_os_str().is_empty() {
-                            std::path::Path::new(".")
-                        } else {
-                            relative_target
-                        };
-                        walk_cap(root, cap_dir, relative_target, visited, out)?;
-                    } else if target.is_file() {
-                        out.push(target);
-                    }
-                } else if file_type.is_dir() {
-                    walk_cap(root, cap_dir, &child, visited, out)?;
-                } else if file_type.is_file() {
-                    let display_child = child.strip_prefix(".").unwrap_or(&child);
-                    out.push(root.join(display_child));
-                }
-            }
-            Ok(())
-        }
-
-        let candidates = heap
-            .cap_candidates_for("walk_dir", &dir)
-            .map_err(|e| format!("walk_dir: {e}"))?;
-        let mut seen = std::collections::BTreeSet::new();
-        for candidate in candidates {
-            let mut candidate_files = Vec::new();
-            let mut visited = std::collections::HashSet::new();
-            walk_cap(
-                &candidate.root,
-                &candidate.dir,
-                &candidate.relative_path,
-                &mut visited,
-                &mut candidate_files,
-            )?;
-            for file in candidate_files {
-                if seen.insert(file.clone()) {
-                    files.push(file);
+        let dirs = candidates(heap, "walk_dir", dir)?;
+        check_preopens(heap, "walk_dir")?;
+        for candidate in dirs {
+            for path in collect_rooted("walk_dir", &candidate, false)? {
+                if visited.insert(path.clone()) {
+                    files.push(path);
                 }
             }
         }
     } else {
-        let checked_dir = heap
-            .check_fs_path_for("walk_dir", &dir)
-            .map_err(|e| format!("walk_dir: {e}"))?;
-        fn walk(
-            dir: &std::path::Path,
-            heap: &Heap,
-            visited: &mut std::collections::HashSet<std::path::PathBuf>,
-            out: &mut Vec<std::path::PathBuf>,
-        ) -> Result<(), String> {
-            let canonical_dir = std::fs::canonicalize(dir).map_err(|e| format!("walk_dir: {e}"))?;
-            if !visited.insert(canonical_dir) {
-                return Ok(());
-            }
-
-            let mut entries = std::fs::read_dir(dir)
-                .map_err(|e| format!("walk_dir: {e}"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("walk_dir: {e}"))?;
-            entries.sort_by_key(|entry| entry.path());
-
-            for entry in entries {
-                let entry_path = os_text("walk_dir", entry.path())?;
-                let checked_path = heap
-                    .check_fs_path_for("walk_dir", &entry_path)
-                    .map_err(|e| format!("walk_dir: {e}"))?;
-                if checked_path.is_dir() {
-                    walk(&checked_path, heap, visited, out)?;
-                } else if checked_path.is_file() {
-                    out.push(checked_path);
+        let mut pending = vec![std::path::PathBuf::from(dir)];
+        while let Some(path) = pending.pop() {
+            let metadata = std::fs::metadata(&path).map_err(ambient("walk_dir"))?;
+            if !metadata.is_dir() && path != Path::new(dir) {
+                if metadata.is_file() {
+                    files.push(path);
                 }
+                continue;
             }
-            Ok(())
+            if !visited.insert(std::fs::canonicalize(&path).map_err(ambient("walk_dir"))?) {
+                continue;
+            }
+            let mut entries = std::fs::read_dir(path)
+                .map_err(ambient("walk_dir"))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(ambient("walk_dir"))?;
+            entries.sort_by_key(|e| e.path());
+            pending.extend(entries.into_iter().rev().map(|e| e.path()));
         }
-        let mut visited = std::collections::HashSet::new();
-        walk(&checked_dir, heap, &mut visited, &mut files)?;
     }
-    let mut values = Vec::with_capacity(files.len());
-    for f in files {
-        let f = os_text("walk_dir", f)?;
-        heap.charge_io_bytes(f.len() as u64)
-            .map_err(|e| format!("walk_dir: {e}"))?;
-        values.push(heap_alloc(heap, HeapObject::String(f.into()))?);
-    }
-    alloc_list(heap, values)
+    path_list(heap, "walk_dir", files)
+}
+
+pub(super) fn walk_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
+    let path = string_arg(args, heap, "walk_dir")?;
+    let result = walk_paths(heap, &path);
+    deliver(heap, result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn predicate_requires_all_negatives_and_stops_at_first_true_or_denial() {
+        let miss = || Err(Failure::Ordinary(Error::Io(Kind::NotFound)));
+        let failed = || Err(Failure::Ordinary(Error::Io(Kind::Interrupted)));
+        let denial = || Err(rooted("predicate")(io::ErrorKind::PermissionDenied.into()));
+        assert!(!predicate_results([miss(), Ok(false)].into_iter()).unwrap());
+        assert!(predicate_results([failed(), Ok(true), denial()].into_iter()).unwrap());
+        assert!(matches!(
+            predicate_results([failed(), miss(), Ok(false)].into_iter()),
+            Err(Failure::Ordinary(Error::Io(Kind::Interrupted)))
+        ));
+        assert!(matches!(
+            predicate_results([failed(), denial(), Ok(true)].into_iter()),
+            Err(Failure::Terminal(_))
+        ));
+    }
+
+    #[test]
+    fn partial_file_write_and_flush_charge_only_emitted_bytes() {
+        struct Prefix(usize);
+        impl io::Write for Prefix {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(std::mem::take(&mut self.0).min(bytes.len()))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        for count in 0..=3 {
+            let mut heap = Heap::new();
+            heap.set_max_io_bytes(10);
+            heap.charge_io_bytes(3).unwrap();
+            let result = finish_write(&mut heap, Ok(Prefix(count)), "abc").unwrap();
+            super::super::test_helpers::failure(result, &heap, 0);
+            assert_eq!(heap.remaining_io_bytes(), Some(10 - count as u64));
+        }
+    }
 
     fn temp_file(prefix: &str, contents: &str) -> String {
         let nanos = SystemTime::now()
@@ -526,7 +627,10 @@ mod tests {
             .expect("write file with a non-UTF-8 name");
         let dir = dir.to_str().expect("temp dir is UTF-8").to_owned();
 
-        let cases: [(&str, BuiltinFn, &str, bool); 4] = [
+        let pattern = format!("{dir}/*");
+        let cases: [(&str, BuiltinFn, &str, bool); 6] = [
+            ("list_dir", list_dir, &dir, false),
+            ("glob", glob, &pattern, false),
             ("walk_dir", walk_dir, &dir, false),
             ("list_dir", list_dir, ".", true),
             ("walk_dir", walk_dir, ".", true),
@@ -538,18 +642,18 @@ mod tests {
                 heap.set_fs_root(dir.clone());
             }
             let arg = string_value(&mut heap, path);
-            let err = f(&[arg], &mut heap).unwrap_err();
-            assert!(
-                err.starts_with(&format!("{builtin}: "))
-                    && err.ends_with(r#"bad\xFF" is not valid UTF-8"#),
-                "{builtin} (policy: {policy}): {err}"
-            );
+            let value = f(&[arg], &mut heap).unwrap_or_else(|e| panic!("{builtin}: {e}"));
+            assert!(super::super::test_helpers::failure(value, &heap, 2).is_empty());
         }
         // A glob that does not select the name ignores it.
         let mut heap = Heap::new();
         heap.set_fs_root(dir.clone());
         let arg = string_value(&mut heap, "*.txt");
-        assert!(glob(&[arg], &mut heap).is_ok());
+        let outcome = glob(&[arg], &mut heap).unwrap();
+        super::super::test_helpers::success(outcome, &heap);
+        let arg = string_value(&mut heap, "good*");
+        let outcome = glob(&[arg], &mut heap).unwrap();
+        super::super::test_helpers::success(outcome, &heap);
         let _ = std::fs::remove_dir_all(dir);
     }
 

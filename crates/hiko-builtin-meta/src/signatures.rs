@@ -77,11 +77,13 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
 
         // Filesystem and path
         "read_file" => "string -> (string, Filesystem.error) Result.result",
-        "read_file_bytes" => "string -> bytes",
-        "write_file" => "string * string -> unit",
-        "file_exists" | "is_dir" | "is_file" => "string -> bool",
-        "list_dir" | "glob" | "walk_dir" => "string -> string list",
-        "remove_file" | "create_dir" => "string -> unit",
+        "read_file_bytes" => "string -> (bytes, Filesystem.error) Result.result",
+        "write_file" => "string * string -> (unit, Filesystem.error) Result.result",
+        "file_exists" | "is_dir" | "is_file" => "string -> (bool, Filesystem.error) Result.result",
+        "list_dir" | "glob" | "walk_dir" => {
+            "string -> (string list, Filesystem.error) Result.result"
+        }
+        "remove_file" | "create_dir" => "string -> (unit, Filesystem.error) Result.result",
         "path_join" => "string * string -> string",
 
         // HTTP

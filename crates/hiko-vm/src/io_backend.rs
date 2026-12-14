@@ -940,6 +940,27 @@ fn execute_io_request(request: IoRequest) -> IoResult {
     }
 }
 
+/// Write the entire UTF-8 payload once, reporting the emitted prefix on error.
+pub(crate) fn stream_output(
+    mut writer: impl std::io::Write,
+    text: &str,
+) -> Result<(), (usize, std::io::Error)> {
+    let mut written = 0;
+    while written < text.len() {
+        let count = writer
+            .write(&text.as_bytes()[written..])
+            .map_err(|e| (written, e))?;
+        if count > text.len() - written {
+            return Err((written, std::io::Error::other("impossible write count")));
+        }
+        if count == 0 {
+            return Err((written, std::io::ErrorKind::WriteZero.into()));
+        }
+        written += count;
+    }
+    writer.flush().map_err(|e| (written, e))
+}
+
 /// Read until EOF, stopping one byte past the limit so an oversized source is
 /// never buffered in full.
 pub(crate) fn read_counted<R: Read>(
@@ -1012,26 +1033,36 @@ pub(crate) fn read_text_in(
     let opened = open_beneath("read_file", candidates, crate::heap::open_for_read)?;
     match (opened, preopen_error) {
         (Ok(file), _) => read_text_from(file, max_bytes),
-        (Err(FilesystemError::NotFound), Some(err)) => {
+        (Err(FilesystemError::Io(hiko_builtin_meta::FilesystemIoKind::NotFound)), Some(err)) => {
             Err(format!("read_file: cannot preopen allowed folder: {err}"))
         }
         (Err(error), _) => Ok((Err(error), 0)),
     }
 }
 
-/// Classify an OS error with no sandbox policy in force: a missing path, or
-/// a refusal that carries an OS error code. Anything else stops the script.
+/// Only a known OS operation outside path mediation establishes provenance
+/// for permission failures. Never infer a sandbox decision from Display.
 pub(crate) fn classify_ambient(
     builtin: &str,
     err: std::io::Error,
 ) -> Result<FilesystemError, String> {
-    match err.kind() {
-        std::io::ErrorKind::NotFound => Ok(FilesystemError::NotFound),
-        std::io::ErrorKind::PermissionDenied if err.raw_os_error().is_some() => {
-            Ok(FilesystemError::PermissionDenied)
-        }
-        _ => Err(format!("{builtin}: {err}")),
+    hiko_builtin_meta::FilesystemIoKind::operational(err.kind())
+        .map(FilesystemError::Io)
+        .ok_or_else(|| format!("{builtin}: {err}"))
+}
+
+#[cfg(feature = "builtin-filesystem")]
+pub(crate) fn classify_rooted(
+    builtin: &str,
+    err: std::io::Error,
+) -> Result<FilesystemError, String> {
+    if matches!(
+        err.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::InvalidInput
+    ) {
+        return Err(format!("{builtin}: {err}"));
     }
+    classify_ambient(builtin, err)
 }
 
 /// Run `open` beneath each allowed folder in order. Only a miss moves on to
@@ -1051,15 +1082,20 @@ pub(crate) fn open_beneath<T>(
         match open(&candidate.dir, &candidate.relative_path) {
             Ok(value) => return Ok(Ok(value)),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(format!("{builtin}: {err}")),
+            Err(err) => return Ok(Err(classify_rooted(builtin, err)?)),
         }
     }
-    Ok(Err(FilesystemError::NotFound))
+    Ok(Err(FilesystemError::Io(
+        hiko_builtin_meta::FilesystemIoKind::NotFound,
+    )))
 }
 
-/// Read failures and the read limit stop the script; invalid UTF-8 is data.
 fn read_text_from(file: impl Read, max_bytes: ReadLimit) -> TextRead {
-    let (bytes, io_bytes) = read_to_bytes_limited(file, max_bytes, "read_file")?;
+    let (result, io_bytes) = read_counted(file, max_bytes, "read_file")?;
+    let bytes = match result {
+        Ok(data) => data,
+        Err(err) => return Ok((Err(classify_ambient("read_file", err)?), io_bytes)),
+    };
     let text = String::from_utf8(bytes).map_err(|err| {
         // The offset is below the read limit, so it fits.
         FilesystemError::InvalidUtf8(

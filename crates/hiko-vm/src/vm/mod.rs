@@ -1216,10 +1216,11 @@ mod tests {
     #[cfg(feature = "builtin-filesystem")]
     fn global_string_list(vm: &VM, name: &str) -> Vec<String> {
         let mut values = Vec::new();
-        let mut current = *vm
+        let outcome = *vm
             .get_global(name)
             .unwrap_or_else(|| panic!("no global: {name}"));
 
+        let mut current = crate::builtins::test_helpers::success(outcome, &vm.heap);
         loop {
             match current {
                 Value::Heap(r) => match vm.heap.get(r).unwrap() {

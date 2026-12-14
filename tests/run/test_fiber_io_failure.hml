@@ -3,9 +3,7 @@ import Std.Result (Ok, Err)
 import Std.Filesystem
 import Std.Stdio
 
-(* A child that fails while blocked on I/O must still be joinable. Reading a
-   directory is not a handled failure, so the child stops; a missing file
-   would be Err NotFound, a normal result. *)
+(* An operational I/O failure is data, not a failed child. *)
 val f = Fiber.spawn (fn () => Filesystem.run (fn () => Filesystem.read_text "/"))
-val r = case Fiber.join f of Ok _ => "ok" | Err _ => "err" | _ => "other"
+val r = case Fiber.join f of Ok (Err (Filesystem.Io _)) => "err" | _ => "unexpected"
 val _ = Stdio.println r

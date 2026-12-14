@@ -5,10 +5,9 @@ structure Filesystem = struct
   (* A file operation failure the caller can handle. Every other failure,
      such as a sandbox denial, a read limit or an exhausted budget, stops
      the script. *)
-  datatype Error =
-      NotFound
-    | PermissionDenied
-    | InvalidUtf8 of Int
+  datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other
+
+  datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern
 
   effect ReadText of String
 
@@ -32,7 +31,7 @@ structure Filesystem = struct
 
   effect Walk of String
 
-  (* Read a UTF-8 text file. Err NotFound: no such file. Err PermissionDenied:
+  (* Read a UTF-8 text file. Err (Io NotFound): no such file. Err (Io PermissionDenied):
      the operating system refused, with no sandbox policy in force.
      Err (InvalidUtf8 offset): the byte offset of the first invalid sequence;
      the bytes read still count against the I/O budget. *)

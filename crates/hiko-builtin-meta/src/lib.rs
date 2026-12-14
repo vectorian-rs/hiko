@@ -5,10 +5,11 @@ mod abi;
 pub use abi::{
     AbiConstructor, AbiPayload, AbiPrimitive, AbiScalar, AbiValue, BytesError, CharError,
     DATATYPE_ABIS, DatatypeAbi, DateError, EnvError, ExecError, ExecIoKind, ExecOffset, ExecStatus,
-    ExecStream, FloatError, Int32Error, IntError, InvalidRange, JsonError, JsonPosition,
-    JsonReaderError, NativeError, RESULT_ABI, RESULT_ERR_TAG, RESULT_OK_TAG, RandomError,
-    ReaderSyntax, RegexError, StdioError, StdioIoKind, StringError, SyntaxReason, TimeError,
-    TimeIoKind, Word32Error, WordError, canonical_layout_module, datatype_abi, datatype_abi_by_key,
+    ExecStream, FilesystemIoKind, FloatError, Int32Error, IntError, InvalidRange, JsonError,
+    JsonPosition, JsonReaderError, NativeError, RESULT_ABI, RESULT_ERR_TAG, RESULT_OK_TAG,
+    RandomError, ReaderSyntax, RegexError, StdioError, StdioIoKind, StringError, SyntaxReason,
+    TimeError, TimeIoKind, Word32Error, WordError, canonical_layout_module, datatype_abi,
+    datatype_abi_by_key,
 };
 mod bytes;
 mod convert;

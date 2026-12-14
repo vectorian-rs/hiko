@@ -635,11 +635,10 @@ fn test_stdlib_fiber_both_and_all_fail_fast() {
     runtime.check_invariants().unwrap();
 }
 
-/// Reading a directory stops the child on Unix. Windows reports an access
-/// denial with an OS code instead, which is `Err PermissionDenied`.
+/// A directory read resumes the fiber with a typed operational error.
 #[cfg(unix)]
 #[test]
-fn test_join_on_child_that_fails_during_io_returns_error() {
+fn test_join_on_child_preserves_ordinary_io_error() {
     let program = compile_file(&test_program_path("test_fiber_io_failure.hml"));
     let runtime = ThreadedRuntime::new(1);
     let pid = runtime.spawn_root(program);
@@ -1719,9 +1718,10 @@ const SHOW_READ: &str = "import Std.Filesystem\n\
       Stdio.println (\n\
         case Filesystem.run (fn () => Filesystem.read_text path) of\n\
             Result.Ok text => \"Ok \" ^ text\n\
-          | Result.Err Filesystem.NotFound => \"Err NotFound\"\n\
-          | Result.Err Filesystem.PermissionDenied => \"Err PermissionDenied\"\n\
-          | Result.Err (Filesystem.InvalidUtf8 offset) => \"Err InvalidUtf8 \" ^ Int.to_string offset)\n";
+          | Result.Err (Filesystem.Io Filesystem.NotFound) => \"Err NotFound\"\n\
+          | Result.Err (Filesystem.Io Filesystem.PermissionDenied) => \"Err PermissionDenied\"\n\
+          | Result.Err (Filesystem.InvalidUtf8 offset) => \"Err InvalidUtf8 \" ^ Int.to_string offset\n\
+          | Result.Err _ => \"unexpected failure\")\n";
 
 /// Run `body` after [`SHOW_READ`] on one path, optionally under a
 /// filesystem root and an I/O budget.

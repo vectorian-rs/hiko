@@ -22,6 +22,8 @@ import Std.String
 import Std.Time
 import Std.System
 
+fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem operation failed") result
+
 fun expect_json result = Result.unwrap_or_else (fn _ => System.panic "invalid JSON example") result
 
 
@@ -30,7 +32,7 @@ val _ = Stdio.println "--- File I/O ---"
 
 val path = "target/hiko_io_demo.txt"
 
-val _ = Filesystem.run (fn () => Filesystem.write_text path "line one\nline two\nline three\n")
+val _ = require_fs (Filesystem.run (fn () => Filesystem.write_text path "line one\nline two\nline three\n"))
 
 (* A file this script just wrote should read back; an empty text if not. *)
 val contents = Filesystem.run (fn () => Filesystem.read_text path) |> Result.unwrap_or ""
@@ -46,7 +48,7 @@ fun count_nonempty xs =
 
 val _ = Stdio.println ("Non-empty lines: " ^ Int.to_string (count_nonempty lines))
 
-val _ = Filesystem.run (fn () => Filesystem.remove path)
+val _ = require_fs (Filesystem.run (fn () => Filesystem.remove path))
 
 (* ── Environment and time ──────────────────────────────────── *)
 val _ = Stdio.println "\n--- Environment ---"

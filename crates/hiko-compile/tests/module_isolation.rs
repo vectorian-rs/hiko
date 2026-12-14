@@ -504,18 +504,18 @@ fn canonical_option_requires_the_exact_validated_representation_without_raw_priv
 
 #[test]
 fn native_error_layouts_reject_drift_and_lookalikes() {
-    const EXACT: &str = "structure Filesystem = struct datatype Error = NotFound | PermissionDenied | InvalidUtf8 of Int val missing = NotFound end";
+    const EXACT: &str = "structure Filesystem = struct datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern val missing = Io NotFound end";
     compile("import Std.Filesystem", &[("Std.Filesystem", EXACT, &[])]).unwrap();
-    // Each drift from the Rust layout is a compile error in the Std module.
-    for source in [
-        "structure Filesystem = struct datatype Error = PermissionDenied | NotFound | InvalidUtf8 of Int end",
-        "structure Filesystem = struct datatype Error = NotFound | PermissionDenied | InvalidUtf8 of String end",
-        "structure Filesystem = struct datatype Error = NotFound | PermissionDenied | InvalidUtf8 end",
-        "structure Filesystem = struct datatype Error = NotFound | PermissionDenied end",
-        "structure Filesystem = struct datatype Error = NotFound | Denied | InvalidUtf8 of Int end",
-        "structure Filesystem = struct datatype Error(a) = NotFound | PermissionDenied | InvalidUtf8 of Int end",
-        "structure Filesystem = struct val missing = 0 end",
+    for (before, after) in [
+        ("NotFound | PermissionDenied", "PermissionDenied | NotFound"),
+        ("Io of IoKind", "Io of Int"),
+        ("InvalidUtf8 of Int", "InvalidUtf8 of String"),
+        ("InvalidUtf8 of Int", "InvalidUtf8"),
+        (" | InvalidPattern", ""),
+        ("InvalidPathEncoding", "OtherEncoding"),
+        ("datatype Error =", "datatype Error(a) ="),
     ] {
+        let source = leak(EXACT.replace(before, after));
         let error = compile("import Std.Filesystem", &[("Std.Filesystem", source, &[])])
             .expect_err("drifted native layout accepted");
         assert!(error.contains("Std.Filesystem"), "{error}");

@@ -109,9 +109,9 @@ The usual pattern is:
 ```sml
 fun render_config_error err =
   case err of
-    Config.ReadFile (path, Filesystem.PermissionDenied _) =>
+    Config.ReadFile (path, Filesystem.Io Filesystem.PermissionDenied) =>
       "permission denied: could not open " ^ path
-  | Config.ReadFile (path, Filesystem.NotFound _) =>
+  | Config.ReadFile (path, Filesystem.Io Filesystem.NotFound) =>
       "config file not found: " ^ path
   | Config.ReadFile (path, _) =>
       "could not read config file: " ^ path
@@ -422,3 +422,14 @@ errors are `Spawn` or `Io`. `InvalidUtf8 {stream, offset}` identifies the
 captured stream and zero-based byte offset. Both streams count toward the
 I/O budget even when decoding fails. Limits, deadlines and cancellation are
 terminal; execution is never retried.
+
+## Filesystem outcomes
+
+The Filesystem effects resume with Results; `Filesystem.run` preserves the
+body's value. A required missing file gives `Err (Filesystem.Io Filesystem.NotFound)`.
+Predicates follow links and return `Ok false` only for proven negatives, including
+dangling links. They stop at the first positive; otherwise the first operational
+failure wins. A sandbox refusal or ambiguous permission failure stops the script.
+Invalid glob syntax returns `InvalidPattern`; unrepresentable selected names
+return `InvalidPathEncoding`, never a partial list. A failed write or remove may
+have already changed the filesystem; there is no rollback or automatic retry.

@@ -361,6 +361,12 @@ macro_rules! io_kind {
         }
     };
 }
+io_kind!(
+    FilesystemIoKind,
+    "Std.Filesystem",
+    Filesystem,
+    "Filesystem.io_kind"
+);
 io_kind!(ExecIoKind, "Std.Exec", Exec, "Exec.io_kind");
 native_error! {
     pub enum ExecStream for "Std.Exec" Exec.Stream as "Exec.stream" { Stdout, Stderr }
@@ -406,7 +412,8 @@ native_error! {
 pub const DATATYPE_ABIS: &[DatatypeAbi] = &[
     OPTION_DATATYPE,
     RESULT_ABI,
-    <FilesystemError as NativeError>::ABI,
+    FilesystemIoKind::ABI,
+    FilesystemError::ABI,
     RegexError::ABI,
     JsonError::ABI,
     JSON_PATH_ABI,
@@ -487,10 +494,24 @@ mod tests {
         assert_eq!(abi.type_key, "$abi:Filesystem.error");
         assert_eq!(abi.package(), "Std");
         for (error, name, payload) in [
-            (FilesystemError::NotFound, "Filesystem.NotFound", None),
             (
-                FilesystemError::PermissionDenied,
-                "Filesystem.PermissionDenied",
+                FilesystemError::Io(FilesystemIoKind::NotFound),
+                "Filesystem.Io",
+                Some(AbiScalar::Enum(0)),
+            ),
+            (
+                FilesystemError::Io(FilesystemIoKind::PermissionDenied),
+                "Filesystem.Io",
+                Some(AbiScalar::Enum(1)),
+            ),
+            (
+                FilesystemError::InvalidPathEncoding,
+                "Filesystem.InvalidPathEncoding",
+                None,
+            ),
+            (
+                FilesystemError::InvalidPattern,
+                "Filesystem.InvalidPattern",
                 None,
             ),
             (
@@ -504,7 +525,7 @@ mod tests {
             assert_eq!(value, payload);
         }
         assert_eq!(
-            abi.constructors[2].payload,
+            abi.constructors[1].payload,
             AbiPayload::Primitive(AbiPrimitive::Int)
         );
     }

@@ -917,10 +917,10 @@ fn list_literal_compiles_like_the_cons_chain_it_stands_for() {
     };
     assert_eq!(
         code(
-            "import __Builtin.Stdio\nval xs = [BuiltinStdio.print \"a\", BuiltinStdio.print \"b\", ()]\n"
+            "import __Builtin.Stdio\nval xs = [BuiltinStdio.print \"a\", BuiltinStdio.print \"b\", BuiltinStdio.print \"c\"]\n"
         ),
         code(
-            "import __Builtin.Stdio\nval xs = BuiltinStdio.print \"a\" :: BuiltinStdio.print \"b\" :: () :: []\n"
+            "import __Builtin.Stdio\nval xs = BuiltinStdio.print \"a\" :: BuiltinStdio.print \"b\" :: BuiltinStdio.print \"c\" :: []\n"
         )
     );
 }

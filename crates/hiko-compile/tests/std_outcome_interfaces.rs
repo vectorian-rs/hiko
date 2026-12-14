@@ -45,8 +45,51 @@ fn changed_filesystem_exports_have_canonical_types() {
             "Filesystem.read_text",
             "String -> Result.Result(String, Filesystem.Error)",
         ),
-        ("Filesystem.NotFound", "Filesystem.Error"),
-        ("Filesystem.PermissionDenied", "Filesystem.Error"),
+        (
+            "Filesystem.read_bytes",
+            "String -> Result.Result(Bytes, Filesystem.Error)",
+        ),
+        (
+            "Filesystem.write_text",
+            "String -> String -> Result.Result(Unit, Filesystem.Error)",
+        ),
+        (
+            "Filesystem.exists",
+            "String -> Result.Result(Bool, Filesystem.Error)",
+        ),
+        (
+            "Filesystem.is_directory",
+            "String -> Result.Result(Bool, Filesystem.Error)",
+        ),
+        (
+            "Filesystem.is_regular_file",
+            "String -> Result.Result(Bool, Filesystem.Error)",
+        ),
+        (
+            "Filesystem.remove",
+            "String -> Result.Result(Unit, Filesystem.Error)",
+        ),
+        (
+            "Filesystem.create_directory",
+            "String -> Result.Result(Unit, Filesystem.Error)",
+        ),
+        (
+            "Filesystem.list_entries",
+            "String -> Result.Result(List(String), Filesystem.Error)",
+        ),
+        (
+            "Filesystem.glob_matches",
+            "String -> Result.Result(List(String), Filesystem.Error)",
+        ),
+        (
+            "Filesystem.walk",
+            "String -> Result.Result(List(String), Filesystem.Error)",
+        ),
+        ("Filesystem.InvalidPattern", "Filesystem.Error"),
+        ("Filesystem.InvalidPathEncoding", "Filesystem.Error"),
+        ("Filesystem.NotFound", "Filesystem.IoKind"),
+        ("Filesystem.Io", "Filesystem.IoKind -> Filesystem.Error"),
+        ("Filesystem.PermissionDenied", "Filesystem.IoKind"),
         ("Filesystem.InvalidUtf8", "Int -> Filesystem.Error"),
     ] {
         assert_eq!(type_of("import Std.Filesystem", expr), ty, "{expr}");
@@ -57,7 +100,7 @@ fn changed_filesystem_exports_have_canonical_types() {
          val read : String -> Result(String, Filesystem.Error) = Filesystem.read_text",
     )
     .unwrap();
-    check("import Std.Filesystem (type Error, NotFound)\nval e : Error = NotFound").unwrap();
+    check("import Std.Filesystem (type Error, Io, NotFound)\nval e : Error = Io NotFound").unwrap();
     // The old type no longer fits.
     let error = check("import Std.Filesystem\nval read : String -> String = Filesystem.read_text")
         .unwrap_err();
@@ -71,7 +114,7 @@ fn lookalikes_and_raw_calls_get_no_native_identity() {
         // An importer's own Error is a different type.
         "import Std.Filesystem\n\
          datatype Error = NotFound | PermissionDenied | InvalidUtf8 of Int\n\
-         val e : Error = Filesystem.NotFound",
+         val e : Error = Filesystem.Io Filesystem.NotFound",
         // So is an importer's own Result.
         "import Std.Filesystem\n\
          datatype R(a, e) = Ok of a | Err of e\n\
