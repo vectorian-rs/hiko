@@ -28,7 +28,7 @@ An effect operation is a named request made by ordinary code and answered by
 surrounding code.
 
 ```hiko
-effect AskName of unit
+effect AskName of Unit
 
 fun greet () =
   "hello " ^ perform AskName ()
@@ -50,9 +50,9 @@ the end of a clause.
 An effect declaration states the payload type:
 
 ```hiko
-effect Ask of unit
-effect Log of string
-effect Fail of string
+effect Ask of Unit
+effect Log of String
+effect Fail of String
 ```
 
 Perform an effect:
@@ -73,7 +73,7 @@ fun with_settings limit f = handle
   | Log msg k => let val _ = println msg in resume k () end
 ```
 
-`effect Fail of string` means that the payload of `Fail` is a `string`. It does
+`effect Fail of String` means that the payload of `Fail` is a `String`. It does
 **not** say what `perform Fail ...` returns. An effect operation has two types:
 
 ```text
@@ -95,7 +95,7 @@ The paths go through `let` bodies, both branches of `if`, and every branch of
 `case`.
 
 ```hiko
-effect Log of string
+effect Log of String
 
 fun with_console_log f =
   handle
@@ -121,7 +121,7 @@ The rules:
   an outer handler:
 
   ```hiko
-  effect Ask of int
+  effect Ask of Int
 
   val result =
     handle
@@ -138,8 +138,8 @@ The rules:
   and the `perform` site still handles its effects after the provider answers:
 
   ```hiko
-  effect Ask of int
-  effect Fail of int
+  effect Ask of Int
+  effect Fail of Int
 
   fun body () =
     let val a = perform Ask 1 val _ = perform Fail (a + 5) in 1000 end
@@ -163,7 +163,7 @@ then runs the clause in the frame that installed the handler. The clause's
 value is the value of the `handle` expression.
 
 ```hiko
-effect Found of int
+effect Found of Int
 
 fun scan xs =
   case xs of
@@ -205,7 +205,7 @@ produces the rest. It needs only a datatype and closures, it can be infinite,
 and it runs in constant stack:
 
 ```hiko
-datatype 'a stream = Done | Next of 'a * (unit -> 'a stream)
+datatype Stream(a) = Done | Next of a * (Unit -> Stream(a))
 
 fun range lo hi () = if lo > hi then Done else Next (lo, range (lo + 1) hi)
 
@@ -265,7 +265,7 @@ Hiko does not put effect sets in function types. A function that may perform
 function type like:
 
 ```text
-string -> Report ! { Clock.now, Log.write }
+String -> Report ! { Clock.now, Log.write }
 ```
 
 This means:

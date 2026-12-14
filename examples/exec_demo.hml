@@ -7,11 +7,13 @@
  *
  * This example demonstrates the API shape:
  *
- *   val (code, stdout, stderr) = exec ("/bin/ls", ["-la"])
- *   val _ = println stdout
+ *   import Std.Exec
+ *   import Std.Stdio
+ *   val (code, stdout, stderr) = Exec.run "/bin/ls" ["-la"]
+ *   val _ = Stdio.println stdout
  *
  * To run with exec enabled, build a VM with:
- *   [capabilities.exec.exec]
+ *   [capabilities.exec.run]
  *   enabled = true
  *   allowed_commands = ["/bin/ls", "/usr/bin/git", "/bin/echo"]
  *)
@@ -19,16 +21,16 @@
 (* Show the exec type signature *)
 import Std.Stdio
 
-val _ = Stdio.println "exec : (string, string list) -> (int, string, string)"
+val _ = Stdio.println "Exec.run : String -> List(String) -> Int * String * String"
 
 val _ = Stdio.println ""
 
 val _ = Stdio.println "Usage:"
 
-val _ = Stdio.println "  val (code, stdout, stderr) = exec (\"/bin/ls\", [\"-la\"])"
+val _ = Stdio.println "  val (code, stdout, stderr) = Exec.run \"/bin/ls\" [\"-la\"]"
 
 val _ = Stdio.println ""
 
-val _ = Stdio.println "Requires a run config with [capabilities.exec.exec] allowed commands."
+val _ = Stdio.println "Requires a run config with [capabilities.exec.run] allowed commands."
 
-val _ = Stdio.println "See examples/agent.policy.toml"
+val _ = Stdio.println "See policies/software-developer-role.policy.toml"

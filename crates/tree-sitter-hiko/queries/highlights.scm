@@ -54,21 +54,13 @@
 (handler_variable
   (identifier) @variable)
 
-(type_argument
-  (name
-    (identifier) @type))
+(type_name (upper_identifier) @type)
+(qualified_type_name (upper_identifier) @type)
 
-(type_argument
-  (name
-    (upper_identifier) @type))
-
-(type_application
-  constructor: (name
-    (identifier) @type))
-
-(type_application
-  constructor: (name
-    (upper_identifier) @type))
+(datatype_declaration name: (upper_identifier) @type.definition)
+(type_alias_declaration name: (upper_identifier) @type.definition)
+(signature_specification name: (upper_identifier) @type.definition)
+(exposed_import_type name: (upper_identifier) @type)
 
 (constructor_declaration
   name: (upper_identifier) @constructor)
@@ -108,14 +100,6 @@
 (qualified_name
   head: (upper_identifier) @namespace)
 
-(qualified_name
-  tail: (name
-    (upper_identifier) @module))
-
-(qualified_name
-  tail: (name
-    (identifier) @variable.member))
-
 ; A qualified value in an expression has bare segments.
 (qualified_name
   tail: (upper_identifier) @module)
@@ -140,15 +124,3 @@
 
 (signature_specification
   name: (identifier) @function)
-
-(type_alias_declaration
-  name: (name
-    (identifier) @type))
-
-(datatype_declaration
-  name: (name
-    (identifier) @type))
-
-(datatype_declaration
-  name: (name
-    (upper_identifier) @type))

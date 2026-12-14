@@ -1,12 +1,12 @@
 import __Builtin.Stdio
 
 signature STDIO = sig
-  val print : string -> unit
-  val println : string -> unit
-  val eprint : string -> unit
-  val eprintln : string -> unit
-  val read_line : unit -> string
-  val read_stdin : unit -> string
+  val print : String -> Unit
+  val println : String -> Unit
+  val eprint : String -> Unit
+  val eprintln : String -> Unit
+  val read_line : Unit -> String
+  val read_stdin : Unit -> String
 end
 
 structure Stdio :> STDIO = struct

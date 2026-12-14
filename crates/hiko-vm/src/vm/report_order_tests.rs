@@ -67,7 +67,7 @@ import Sre.Report
 import Sre.Health
 import Std.List
 import __Builtin.Int
-fun same_records ((left, right) : Health.check list * Health.check list) =
+fun same_records ((left, right) : List(Health.Check) * List(Health.Check)) =
   case (left, right) of
       ([], []) => true
     | ((a, sa, ta, da) :: xs, (b, sb, tb, db) :: ys) =>
@@ -164,7 +164,7 @@ val checks = [("h1", Health.Healthy, "", ""), ("w1", Health.Warning, "", ""),
               ("u1", Health.Unknown, "", ""), ("c1", Health.Critical, "", ""),
               ("h2", Health.Healthy, "", ""), ("c2", Health.Critical, "", ""),
               ("u2", Health.Unknown, "", ""), ("w2", Health.Warning, "", "")]
-fun names ((checks, expected) : Health.check list * string list) =
+fun names ((checks, expected) : List(Health.Check) * List(String)) =
   case (checks, expected) of
       ([], []) => true
     | ((name, _, _, _) :: xs, first :: rest) => name = first andalso names (xs, rest)

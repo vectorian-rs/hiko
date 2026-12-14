@@ -4,14 +4,37 @@
 
 ### Typed Std Outcomes (#280, in progress)
 
-- **`Filesystem.read_text`** returns `(string, Filesystem.error) Result.result`:
+- **`Filesystem.read_text`** returns `Result.Result(String, Filesystem.Error)`:
   `Err NotFound`, `Err PermissionDenied` (the OS refused, no sandbox policy)
   or `Err (InvalidUtf8 offset)`. Sandbox denials, limits, budgets and
   unclassified read errors still stop the script. **Breaking**: callers
   match on the result.
 - **Native layouts**: `Std.Result` and each native error type are checked
-  against one Rust declaration, like `Option.option`; drift is a compile
+  against one Rust declaration, like `Option.Option`; drift is a compile
   error in the Std module.
+
+### Typed HTTP Decode Results (#311)
+
+- **Breaking source change**: `Http.Client.request_json` and `request_msgpack`
+  return the canonical JSON body type, not a caller-chosen type. With
+  `builtin-json` enabled, import `Std.Json` to inspect the body as `Json.Json`.
+  HTTP-only builds can carry the body without inspecting it. Direct and
+  threaded execution return the same JSON constructors.
+- **Breaking extension change**: an extension signature is rejected when a
+  type variable in its result does not come from argument data. Extensions
+  can forward a typed PID unchanged, but cannot obtain its result by
+  awaiting it or use a callback to supply a result.
+
+### Canonical Type Syntax (#305)
+
+- **Breaking source change**: write `Int`, `List(a)`, `Result(a, e)`, and
+  `M.Box(a)`. Type variables are lowercase without a tick. Type applications
+  and declaration parameters use parentheses. Products `a * b` and
+  right-associative function types `a -> b -> c` keep their meaning.
+- **Selective type imports**: `import Std.Result (type Result, Ok)` lets you
+  write `val answer : Result(Int, String) = Ok 42`. Type selection does not
+  import constructors or change module initialization. Migrate source and
+  dependency pins together when upgrading.
 
 ### String Templates (#285)
 

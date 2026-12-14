@@ -12,7 +12,6 @@ use hiko_syntax::lexer::Lexer;
 use hiko_syntax::parser::Parser;
 
 use super::{RegisterCode, RunResult, VM};
-use crate::verify::verify_program;
 
 /// Fuel for one run; it bounds generated programs that never finish.
 const FUEL: u64 = 20_000;
@@ -183,7 +182,7 @@ fn program_from_bytes(bytes: &[u8]) -> String {
         let params: Vec<String> = (0..g.arities[f]).map(|i| format!("p{i}")).collect();
         let typed = params
             .iter()
-            .map(|p| format!("{p} : int"))
+            .map(|p| format!("{p} : Int"))
             .collect::<Vec<_>>()
             .join(", ");
         let keyword = if f == 0 { "fun" } else { "and" };
@@ -196,7 +195,7 @@ fn program_from_bytes(bytes: &[u8]) -> String {
         g.out.push_str(" else ");
         g.calls = true;
         g.expr(3);
-        g.out.push_str(" : int)\n");
+        g.out.push_str(" : Int)\n");
     }
     g.scope.clear();
     g.calls = false;
@@ -232,8 +231,9 @@ pub(super) fn vm(program: &CompiledProgram, code: &Arc<RegisterCode>) -> VM {
 /// the checks compare them: stack VM first. `Err` when `program` does not
 /// verify; only verified code is translated.
 pub(super) fn both_codes(program: &CompiledProgram) -> Result<[Arc<RegisterCode>; 2], String> {
-    verify_program(program).map_err(|e| format!("does not verify: {e}"))?;
-    Ok([Arc::default(), Arc::new(RegisterCode::translate(program))])
+    let code =
+        RegisterCode::verify_and_translate(program).map_err(|e| format!("does not verify: {e}"))?;
+    Ok([Arc::default(), Arc::new(code)])
 }
 
 /// `Err` naming `what` when the stack VM's result differs from the
@@ -363,7 +363,7 @@ mod tests {
                 })
                 .collect();
             let program = compile(&program_from_bytes(&bytes)).expect("compiles");
-            let code = RegisterCode::translate(&program);
+            let code = RegisterCode::verify_and_translate(&program).expect("verifies");
             // Count only the generated `f<n>` functions: the __Builtin module
             // members the imports add are alias shapes, not generated ones.
             let generated = |i: usize| {

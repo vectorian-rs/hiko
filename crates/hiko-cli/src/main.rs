@@ -18,7 +18,7 @@ use hiko_compile::compiler::{
     CompileError, Compiler, ExtensionSurface, ModuleLoaderOptions, bounded_lockfile_path,
     bounded_project_path, toml_error_text,
 };
-use hiko_compile::disasm::{Operands, decode};
+use hiko_compile::decode::{Operands, decode_chunk};
 use hiko_compile::op::Op;
 use hiko_syntax::ast::DeclKind;
 use hiko_syntax::format::{FormatError, format_source};
@@ -739,7 +739,7 @@ fn scan_chunk_globals(
     defs: &mut HashSet<String>,
     reads: &mut Vec<(String, Option<Span>)>,
 ) -> Result<(), String> {
-    for instr in decode(chunk)? {
+    for instr in decode_chunk(chunk).map_err(|e| e.to_string())? {
         match (instr.op, instr.operands) {
             (Op::GetGlobal, Operands::Index(slot)) => {
                 reads.push((
@@ -918,7 +918,7 @@ impl WorkInspection {
 }
 
 fn count_chunk_opcodes(chunk: &Chunk) -> Result<usize, String> {
-    Ok(decode(chunk)?.len())
+    Ok(decode_chunk(chunk).map_err(|e| e.to_string())?.len())
 }
 
 fn inspect_program_work(program: &CompiledProgram) -> Result<WorkInspection, String> {

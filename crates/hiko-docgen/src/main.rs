@@ -1065,7 +1065,7 @@ mod tests {
     fn extract_exports_finds_functions_and_datatypes() {
         let source = "\
 structure Option = struct
-  datatype 'a option = None | Some of 'a
+  datatype Option(a) = None | Some of a
   fun is_some x = true
   val default = None
 end
@@ -1074,7 +1074,7 @@ end
         assert!(
             exports
                 .iter()
-                .any(|item| item.kind == "datatype" && item.name.contains("option"))
+                .any(|item| item.kind == "datatype" && item.name == "Option")
         );
         assert!(
             exports
@@ -1091,7 +1091,7 @@ end
     #[test]
     fn extract_exports_includes_constructor_reexports() {
         let source = "structure Json = struct
-            type json = BuiltinJson.json
+            type Json = BuiltinJson.Json
             val JNull = BuiltinJson.JNull
             val JInt = BuiltinJson.JInt
             end";
@@ -1113,7 +1113,7 @@ structure FiberInternal = struct
 end
 
 structure Fiber = struct
-  type 'a t = pid
+  type T(a) = Pid(a)
   fun spawn f = f ()
 end
 ";
@@ -1121,7 +1121,7 @@ end
         assert!(
             exports
                 .iter()
-                .any(|item| item.kind == "type" && item.name == "t")
+                .any(|item| item.kind == "type" && item.name == "T")
         );
         assert!(
             exports

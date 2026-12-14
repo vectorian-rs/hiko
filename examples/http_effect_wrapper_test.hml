@@ -20,7 +20,7 @@ import Std.Time
 (* Milliseconds from the monotonic clock, for interval arithmetic. *)
 fun now_ms () = case Time.monotonic_now () of Time.Monotonic ms => ms
 
-effect HttpGet of string
+effect HttpGet of String
 
 (* ── Business logic ────────────────────────────────────────── *)
 fun fetch url =

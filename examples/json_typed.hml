@@ -46,7 +46,7 @@ val _ =
       end
 
 (* Extract nested values via pattern matching *)
-fun lookup (key : string) (fields : (string * Json.json) list) =
+fun lookup (key : String) (fields : List(String * Json.Json)) =
   case fields of
       [] => Json.JNull
     | (k, v) :: rest => if k = key then v else lookup key rest

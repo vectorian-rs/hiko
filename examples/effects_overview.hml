@@ -30,11 +30,11 @@ val _ =
     | Result.Err e => Stdio.println ("Caught: " ^ e)
 
 (* ── 1. Provider ───────────────────────────────────────────── *)
-effect Config of string
+effect Config of String
 
 fun greeting () = perform Config "greeting" ^ ", " ^ perform Config "name"
 
-fun lookup (key : string) table =
+fun lookup (key : String) table =
   case table of
       [] => "?"
     | (k, v) :: rest => if k = key then v else lookup key rest
@@ -60,7 +60,7 @@ val _ = Stdio.println japanese
 val _ = Testing.equal english "hello, world" "provider"
 
 (* ── 2. Abort ──────────────────────────────────────────────── *)
-effect Found of int
+effect Found of Int
 
 (* Stop at the first negative number *)
 fun scan xs =

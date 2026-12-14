@@ -23,10 +23,10 @@ fn configured(source: &str) -> VM {
 #[test]
 fn opaque_type_cannot_be_forged_or_shadowed_and_raw_alias_is_private() {
     for declaration in [
-        "val bad : JsonReader.reader = 7",
+        "val bad : JsonReader.Reader = 7",
         "val bad = JsonReader.kind 7",
         "val bad = JsonReader.read_json_text 7",
-        "structure BuiltinJsonReader = struct datatype reader = Fake end",
+        "structure BuiltinJsonReader = struct datatype Reader = Fake end",
         "val bad = json_reader_of_string \"null\"",
     ] {
         assert!(

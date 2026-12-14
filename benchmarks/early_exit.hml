@@ -9,7 +9,7 @@ import Std.Int
 import Std.Stdio
 import Std.Testing
 
-effect Fail of int
+effect Fail of Int
 
 fun dive n =
   if n = 0 then perform Fail 1

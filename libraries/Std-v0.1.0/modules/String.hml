@@ -1,18 +1,18 @@
 import __Builtin.String
 
 signature STRING = sig
-  val length : string -> int
-  val byte_length : string -> int
-  val substring : int -> int -> string -> string
-  val contains : string -> string -> bool
-  val starts_with : string -> string -> bool
-  val ends_with : string -> string -> bool
-  val trim : string -> string
-  val split : string -> string -> string list
-  val replace : string -> string -> string -> string
-  val join : string -> string list -> string
-  val upper : string -> string
-  val lower : string -> string
+  val length : String -> Int
+  val byte_length : String -> Int
+  val substring : Int -> Int -> String -> String
+  val contains : String -> String -> Bool
+  val starts_with : String -> String -> Bool
+  val ends_with : String -> String -> Bool
+  val trim : String -> String
+  val split : String -> String -> List(String)
+  val replace : String -> String -> String -> String
+  val join : String -> List(String) -> String
+  val upper : String -> String
+  val lower : String -> String
 end
 
 structure String :> STRING = struct

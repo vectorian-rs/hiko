@@ -119,6 +119,8 @@ pub(crate) use support::{collect_list, extract_pid_list_arg, extract_string_arg}
 
 #[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
 pub(crate) use json_value::json_to_hiko;
+#[cfg(feature = "builtin-http")]
+pub(crate) use json_value::json_value_to_sendable;
 
 #[cfg(feature = "builtin-json")]
 pub(crate) use json_value::hiko_to_json_string;

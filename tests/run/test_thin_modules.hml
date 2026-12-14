@@ -7,20 +7,20 @@ import Std.System
 import Std.Stdio
 import Std.Testing
 
-val int_of_string : string -> int = Int.of_string
-val int_to_text : int -> string = Int.to_string
-val float_of_int : int -> float = Float.of_int
-val float_to_text : float -> string = Float.to_string
-val char_of_int : int -> char = Char.of_int
-val char_to_int : char -> int = Char.to_int
-val word_of_int : int -> word = Word.of_int
-val word_to_int : word -> int = Word.to_int
-val word_of_string : string -> word = Word.of_string
-val word_to_text : word -> string = Word.to_string
-val path_join_pair : string * string -> string = Path.join
-val exit_unit : int -> unit = System.exit
-val panic_int : string -> int = System.panic
-val panic_bool : string -> bool = System.panic
+val int_of_string : String -> Int = Int.of_string
+val int_to_text : Int -> String = Int.to_string
+val float_of_int : Int -> Float = Float.of_int
+val float_to_text : Float -> String = Float.to_string
+val char_of_int : Int -> Char = Char.of_int
+val char_to_int : Char -> Int = Char.to_int
+val word_of_int : Int -> Word = Word.of_int
+val word_to_int : Word -> Int = Word.to_int
+val word_of_string : String -> Word = Word.of_string
+val word_to_text : Word -> String = Word.to_string
+val path_join_pair : String * String -> String = Path.join
+val exit_unit : Int -> Unit = System.exit
+val panic_int : String -> Int = System.panic
+val panic_bool : String -> Bool = System.panic
 
 val _ = Testing.equal (Int.of_string " 42 ") (Int.of_string " 42 ") "Int.of_string"
 val _ = Testing.equal (Int.to_string (~42)) (Int.to_string (~42)) "Int.to_string"

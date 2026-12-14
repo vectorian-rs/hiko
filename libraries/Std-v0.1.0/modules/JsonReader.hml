@@ -5,7 +5,7 @@ import __Builtin.JsonReader
  * close discards without validation. Errors invalidate the shared cursor.
  * Readers cannot cross process boundaries. Requires capabilities.json_reader. *)
 structure JsonReader = struct
-  type reader = BuiltinJsonReader.reader
+  type Reader = BuiltinJsonReader.Reader
 
   fun of_string value = BuiltinJsonReader.of_string value
   fun kind value = BuiltinJsonReader.kind value

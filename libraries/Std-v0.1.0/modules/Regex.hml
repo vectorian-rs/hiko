@@ -1,8 +1,8 @@
 import __Builtin.Regex
 
 signature REGEX = sig
-  val matches : string -> string -> bool
-  val replace : string -> string -> string -> string
+  val matches : String -> String -> Bool
+  val replace : String -> String -> String -> String
 end
 
 structure Regex :> REGEX = struct

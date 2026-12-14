@@ -20,8 +20,8 @@ pub static GITHUB: Extension = Extension {
 };
 ```
 
-Each `ExtensionBuiltin` has a name, a Hiko signature in the same syntax as
-core builtin signatures, and a function:
+Each `ExtensionBuiltin` has a name, a host type signature in the same dialect
+as the core Rust builtin signatures, and a function:
 
 - `ExtensionFn::Sync(fn(&[Value], &mut Heap) -> Result<Value, String>)` runs
   on the VM thread, like a core builtin.
@@ -31,6 +31,16 @@ core builtin signatures, and a function:
   suspends, like `http_get`; otherwise it runs inline. The job gets no heap
   and returns a `SendableValue`, which is charged as I/O.
 
+Result type variables must come from argument data. Extensions can read
+values directly or inside tuples, lists, options and await results. They
+cannot invoke Hiko callbacks or await processes. The compiler therefore
+rejects `string -> 'a`, `(unit -> 'a) -> 'a` and `'a pid -> 'a`.
+
+An extension can forward a process handle with its exact type, as in
+`'a pid -> 'a pid` or `'a pid list -> 'a pid list`. Forwarding supplies
+only the handle: neither `'a pid -> 'a pid * 'a` nor `'a pid -> 'b pid`
+is valid.
+
 ### Compiler-visible native ownership
 
 `Extension::compile_surface` retains each native builtin and opaque type's
@@ -38,6 +48,12 @@ extension owner in `ExtensionSurface::provenance`. A synthetic extension module
 gets only that proven owner's raw basis, plus its explicit imports. Ordinary
 library and project modules do not inherit the entry's linked native surface,
 and an imported extension module does not re-export its raw basis.
+
+Opaque types keep their Rust signature keys and handle kinds. Hiko source
+uses the PascalCase spelling (for example, `host_handle` becomes `HostHandle`).
+Choose keys whose source spellings are distinct in the configured native
+basis: `foo_bar` and `fooBar` both produce `FooBar`, so they cannot coexist
+there.
 
 Rust embedders constructing `ExtensionSurface` directly must supply
 `ExtensionProvenance` for native members used by their synthetic modules;

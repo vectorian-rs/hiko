@@ -3,11 +3,11 @@ import __Builtin.Time
 import __Builtin.SystemPanic
 
 structure Time = struct
-  datatype instant = Instant of int
+  datatype Instant = Instant of Int
 
-  datatype monotonic = Monotonic of int
+  datatype Monotonic = Monotonic of Int
 
-  datatype duration = Dur of int
+  datatype Duration = Dur of Int
 
   fun now () = Instant (BuiltinTime.epoch_ms ())
 

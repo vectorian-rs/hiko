@@ -6,6 +6,7 @@ use crate::{AbiConstructor, AbiPayload, DatatypeAbi};
 pub const OPTION_DATATYPE: DatatypeAbi = DatatypeAbi {
     module: "Std.Option",
     type_name: "Option.option",
+    source_name: "Option.Option",
     type_key: "$abi:Option.option",
     parameters: 1,
     constructors: &[

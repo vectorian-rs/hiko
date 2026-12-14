@@ -3,9 +3,9 @@ import Std.Time
 import __Builtin.Date
 
 structure Date = struct
-  datatype timezone = Tz of string
+  datatype Timezone = Tz of String
 
-  datatype date = Dt of string
+  datatype Date = Dt of String
 
   val utc = Tz (BuiltinDate.utc_tz ())
 

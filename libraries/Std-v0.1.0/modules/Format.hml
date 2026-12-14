@@ -2,11 +2,11 @@ import __Builtin.Int
 import __Builtin.Float
 import __Builtin.String
 structure Format = struct
-  datatype fmt_item =
-      INT of int
-    | BOOL of bool
-    | STR of string
-    | REAL of float
+  datatype FmtItem =
+      INT of Int
+    | BOOL of Bool
+    | STR of String
+    | REAL of Float
 
   fun bool_to_string value = if value then "true" else "false"
 

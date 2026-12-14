@@ -508,7 +508,7 @@ fn stdlib_callback_failure_order() {
         let program = compile_source_hermetic(&format!(
             "import __Builtin.Stdio\nimport __Builtin.Int\nimport __Builtin.Testing\n\
              import Std.List\nimport Std.Result\n\
-             fun visit (x : int) = let val _ = BuiltinStdio.println (BuiltinInt.to_string x) in\n\
+             fun visit (x : Int) = let val _ = BuiltinStdio.println (BuiltinInt.to_string x) in\n\
              if x = 2 then BuiltinTesting.panic \"sentinel\" else x end\n\
              val answer = {call}"
         ));
@@ -719,7 +719,7 @@ fn stdlib_named_translation_coverage() {
             "missing coverage row: {name}"
         );
     }
-    let scalar = compile_source_hermetic("fun scalar (x : int) = x + 1\nval answer = scalar 41");
+    let scalar = compile_source_hermetic("fun scalar (x : Int) = x + 1\nval answer = scalar 41");
     let codes = register_check::both_codes(&scalar).unwrap();
     let index = scalar
         .functions

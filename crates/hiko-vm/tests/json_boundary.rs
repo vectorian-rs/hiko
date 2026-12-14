@@ -25,8 +25,8 @@ fn compile(source: &str) -> Result<CompiledProgram, CompileError> {
 #[test]
 fn public_json_surface_rejects_unrelated_types() {
     for declaration in [
-        "val x : int = Json.parse \"7\"",
-        "val x = Json.to_string (fn (x : int) => x)",
+        "val x : Int = Json.parse \"7\"",
+        "val x = Json.to_string (fn (x : Int) => x)",
         "val x = Json.JArray [42]",
     ] {
         let error = compile(&format!("import Std.Json\n{declaration}")).unwrap_err();
@@ -68,7 +68,7 @@ fn json_constructor_aliases_round_trip_on_both_runtimes() {
         fun check xs = case xs of [] => () | value :: rest =>
             let
                 val encoded = Json.to_string value
-                val decoded : Json.json = Json.parse encoded
+                val decoded : Json.Json = Json.parse encoded
                 val _ = BuiltinTesting.assert_eq (Json.to_string decoded, encoded, "JSON round trip")
                 val _ = BuiltinStdio.println (describe decoded)
             in check rest end
@@ -97,8 +97,8 @@ fn trusted_json_converters_ignore_and_restore_user_bindings() {
         import Std.Json
         import __Builtin.Stdio
         import __Builtin.Testing
-        fun json_parse (_ : string) = 99
-        fun json_to_string (_ : int) = "user serializer"
+        fun json_parse (_ : String) = 99
+        fun json_to_string (_ : Int) = "user serializer"
         val _ = BuiltinTesting.assert_eq (Json.to_string (Json.parse "[7]"), "[7]", "trusted converters")
         val _ = BuiltinTesting.assert_eq (json_parse "ignored", 99, "user parser survives import")
         val _ = BuiltinTesting.assert_eq (json_to_string 1, "user serializer", "user serializer survives import")

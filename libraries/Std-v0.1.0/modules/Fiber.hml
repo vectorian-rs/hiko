@@ -32,7 +32,7 @@ structure FiberInternal = struct
           cancel_all rest
         end
 
-  fun remove_first (target : 'a pid) fibers =
+  fun remove_first (target : Pid(a)) fibers =
     case fibers of
         [] => []
       | fiber :: rest => if fiber = target then rest else fiber :: remove_first target rest
@@ -51,9 +51,9 @@ end
 
 structure Fiber = struct
   (* A fiber that returns an 'a: joining it gives back an 'a. *)
-  type 'a t = 'a pid
+  type T(a) = Pid(a)
 
-  type error = BuiltinFiber.error
+  type Error = BuiltinFiber.Error
 
   fun render_error err =
     case err of

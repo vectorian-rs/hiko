@@ -15,11 +15,11 @@ const FIXTURES: &str = include_str!("../../../tests/fixtures/json-reader/evaluat
 const HELPERS: &str = r#"
 import Std.Json
 import Std.JsonReader
-fun lookup (key : string) fields = case fields of [] => Json.JNull | (k,v)::rest => if k = key then v else lookup key rest
+fun lookup (key : String) fields = case fields of [] => Json.JNull | (k,v)::rest => if k = key then v else lookup key rest
 fun node path value = case path of [] => value | key::keys => (case value of Json.JObject fields => node keys (lookup key fields) | _ => Json.JNull)
 fun answer value = case value of Json.JInt n => if n = 42 then "42" else "wrong" | Json.JNull => "" | _ => "wrong"
 fun selected path r = case path of [] => JsonReader.read_json_text r | key::keys => let val _ = JsonReader.begin_object r in if JsonReader.find_next_field key r then selected keys r else "" end
-fun repeat n (expected : string) getone = if n = 0 then true else let val actual = getone () in actual = expected andalso repeat (n - 1) expected getone end
+fun repeat n (expected : String) getone = if n = 0 then true else let val actual = getone () in actual = expected andalso repeat (n - 1) expected getone end
 "#;
 fn quote(s: &str) -> String {
     serde_json::to_string(s).unwrap()

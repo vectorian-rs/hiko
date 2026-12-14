@@ -22,7 +22,7 @@ val count = 6000
 
 fun spawn_many n acc = if n = 0 then acc else spawn_many (n - 1) (Fiber.spawn (fn () => n) :: acc)
 
-fun await_all pids (acc : int) =
+fun await_all pids (acc : Int) =
   case pids of
       [] => acc
     | pid :: rest => await_all rest (acc + Fiber.join_or_fail pid)

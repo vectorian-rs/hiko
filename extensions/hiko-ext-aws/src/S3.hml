@@ -5,10 +5,10 @@ import Std.Result
  * `[extensions.aws]`.
  *)
 structure S3 = struct
-  type client = aws_s3_client
+  type Client = AwsS3Client
 
   (*! Bucket name, creation date and ARN. *)
-  type bucket = string * string * string
+  type Bucket = String * String * String
 
   (*! A reusable client. *)
   fun client config = aws_s3_client config

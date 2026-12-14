@@ -1,7 +1,7 @@
 import __Builtin.Exec
 
 signature EXEC = sig
-  val run : string -> string list -> int * string * string
+  val run : String -> List(String) -> Int * String * String
 end
 
 structure Exec :> EXEC = struct

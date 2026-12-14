@@ -70,9 +70,9 @@ pub const BUILTINS: &[BuiltinMeta] = &[
 ];
 
 crate::native_error! {
-    /// `Std.Filesystem.error`: the failures a caller can handle. Anything else
+    /// `Std.Filesystem.Error`: the failures a caller can handle. Anything else
     /// stops the script.
-    pub enum FilesystemError for "Std.Filesystem" Filesystem.error {
+    pub enum FilesystemError for "Std.Filesystem" Filesystem.Error as "Filesystem.error" {
         /// The path does not exist.
         NotFound,
         /// The operating system refused access, with no sandbox policy.

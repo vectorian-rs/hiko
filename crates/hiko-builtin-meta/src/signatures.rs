@@ -96,9 +96,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
             "string * string * (string * string) list * string -> int * (string * string) list * bytes"
         }
         "http_json" | "http_msgpack" => {
-            return poly_a(
-                "string * string * (string * string) list * string -> int * (string * string) list * 'a",
-            );
+            "string * string * (string * string) list * string -> int * (string * string) list * BuiltinJson.json"
         }
 
         // Bytes, hash, random
@@ -212,6 +210,27 @@ mod tests {
         assert!(
             missing.is_empty(),
             "missing builtin signatures: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn returning_native_results_only_use_supplied_type_variables() {
+        // panic never returns. This exception is limited to the compiler's
+        // own builtin table, not a name an extension can choose.
+        let mut invalid = Vec::new();
+        for meta in crate::ALL_FAMILIES.iter().flat_map(|(_, family)| *family) {
+            let signature = super::builtin_type_signature(meta.name)
+                .unwrap_or_else(|| panic!("missing signature for {}", meta.name));
+            let ty = crate::NativeType::parse(signature.ty).unwrap();
+            if meta.name != "panic"
+                && let Err(err) = ty.check_result_variables(crate::NativeHost::Builtin)
+            {
+                invalid.push((meta.name, err));
+            }
+        }
+        assert!(
+            invalid.is_empty(),
+            "invalid native result variables: {invalid:?}"
         );
     }
 }

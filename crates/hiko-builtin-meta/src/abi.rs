@@ -31,8 +31,10 @@ pub struct DatatypeAbi {
     /// The module whose locked package source must declare this datatype.
     /// Its first segment names the package.
     pub module: &'static str,
-    /// The declared name as the type checker sees it, such as `Result.result`.
+    /// The name in native signatures, such as `Result.result`.
     pub type_name: &'static str,
+    /// The name the Std declaration has, such as `Result.Result`.
+    pub source_name: &'static str,
     /// The identity shared by builtin signatures and the checked declaration.
     pub type_key: &'static str,
     pub parameters: usize,
@@ -53,6 +55,7 @@ impl DatatypeAbi {
 pub const RESULT_ABI: DatatypeAbi = DatatypeAbi {
     module: "Std.Result",
     type_name: "Result.result",
+    source_name: "Result.Result",
     type_key: "$abi:Result.result",
     parameters: 2,
     constructors: &[
@@ -75,7 +78,8 @@ pub enum AbiScalar {
     Int(i64),
 }
 
-/// A Rust type usable as a native error payload, with its Hiko type.
+/// A Rust type usable as a native error payload, with its type in native
+/// signatures.
 pub trait AbiValue {
     const HIKO_TYPE: &'static str;
     fn into_scalar(self) -> AbiScalar;
@@ -98,12 +102,13 @@ pub trait NativeError {
 
 /// Declare a native error type once: the Rust enum and its `NativeError`
 /// layout. A case's tag is its position. The owning module declares the
-/// same `datatype`, which the type checker validates against the layout.
+/// same `datatype`, which the type checker validates against the layout;
+/// native signatures spell the type with the `as` name.
 #[macro_export]
 macro_rules! native_error {
     (
         $(#[$meta:meta])*
-        pub enum $name:ident for $module:literal $structure:ident . $ty:ident {
+        pub enum $name:ident for $module:literal $structure:ident . $ty:ident as $type_name:literal {
             $( $(#[$vmeta:meta])* $variant:ident $(($payload:ty))? ),+ $(,)?
         }
     ) => {
@@ -116,8 +121,9 @@ macro_rules! native_error {
         impl $crate::NativeError for $name {
             const ABI: $crate::DatatypeAbi = $crate::DatatypeAbi {
                 module: $module,
-                type_name: concat!(stringify!($structure), ".", stringify!($ty)),
-                type_key: concat!("$abi:", stringify!($structure), ".", stringify!($ty)),
+                type_name: $type_name,
+                source_name: concat!(stringify!($structure), ".", stringify!($ty)),
+                type_key: concat!("$abi:", $type_name),
                 parameters: 0,
                 constructors: &[$(
                     $crate::AbiConstructor {
@@ -179,7 +185,7 @@ pub fn datatype_abi_by_key(key: &str) -> Option<&'static DatatypeAbi> {
     DATATYPE_ABIS.iter().find(|abi| abi.type_key == key)
 }
 
-/// The layout with this declared name and number of parameters, if any.
+/// The layout with this native signature name and number of parameters, if any.
 pub fn datatype_abi(name: &str, parameters: usize) -> Option<&'static DatatypeAbi> {
     DATATYPE_ABIS
         .iter()
@@ -207,6 +213,7 @@ mod tests {
     fn native_error_tags_follow_declaration_order() {
         let abi = FilesystemError::ABI;
         assert_eq!(abi.type_name, "Filesystem.error");
+        assert_eq!(abi.source_name, "Filesystem.Error");
         assert_eq!(abi.type_key, "$abi:Filesystem.error");
         assert_eq!(abi.package(), "Std");
         for (error, name, payload) in [
@@ -235,6 +242,7 @@ mod tests {
         const HTTP: &[DatatypeAbi] = &[DatatypeAbi {
             module: "Http.Client",
             type_name: "Client.error",
+            source_name: "Client.Error",
             type_key: "$abi:Client.error",
             parameters: 0,
             constructors: &[],
@@ -261,6 +269,7 @@ mod tests {
             for b in &DATATYPE_ABIS[i + 1..] {
                 assert_ne!(a.type_key, b.type_key);
                 assert_ne!(a.type_name, b.type_name);
+                assert_ne!(a.source_name, b.source_name);
             }
         }
     }

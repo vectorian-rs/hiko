@@ -5,32 +5,32 @@ structure Filesystem = struct
   (* A file operation failure the caller can handle. Every other failure,
      such as a sandbox denial, a read limit or an exhausted budget, stops
      the script. *)
-  datatype error =
+  datatype Error =
       NotFound
     | PermissionDenied
-    | InvalidUtf8 of int
+    | InvalidUtf8 of Int
 
-  effect ReadText of string
+  effect ReadText of String
 
-  effect ReadBytes of string
+  effect ReadBytes of String
 
-  effect WriteText of string * string
+  effect WriteText of String * String
 
-  effect Exists of string
+  effect Exists of String
 
-  effect ListEntries of string
+  effect ListEntries of String
 
-  effect Remove of string
+  effect Remove of String
 
-  effect CreateDirectory of string
+  effect CreateDirectory of String
 
-  effect IsDirectory of string
+  effect IsDirectory of String
 
-  effect IsRegularFile of string
+  effect IsRegularFile of String
 
-  effect GlobMatches of string
+  effect GlobMatches of String
 
-  effect Walk of string
+  effect Walk of String
 
   (* Read a UTF-8 text file. Err NotFound: no such file. Err PermissionDenied:
      the operating system refused, with no sandbox policy in force.

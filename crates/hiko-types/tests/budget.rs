@@ -19,14 +19,14 @@ fn check(source: &str, limit: u64) -> (u64, Result<(), TypeError>, usize) {
 fn aliases(parameterized: bool, depth: usize) -> String {
     let mut source = String::from("structure Outer = struct\nval value = let\n");
     if parameterized {
-        source.push_str("type 'a dup = 'a * 'a\n");
+        source.push_str("type Dup(a) = a * a\n");
     }
-    source.push_str("type t0 = int\n");
+    source.push_str("type T0 = Int\n");
     for i in 1..=depth {
         if parameterized {
-            source.push_str(&format!("type t{i} = t{} dup\n", i - 1));
+            source.push_str(&format!("type T{i} = Dup(T{})\n", i - 1));
         } else {
-            source.push_str(&format!("type t{i} = t{} * t{}\n", i - 1, i - 1));
+            source.push_str(&format!("type T{i} = T{} * T{}\n", i - 1, i - 1));
         }
     }
     source.push_str("in () end\nend\n");
@@ -75,10 +75,10 @@ fn budget_child() {
             // the diagnostic's text or a slice selected by its own span.
         }
         "exact-span" => {
-            let source = "structure Outer = struct\ntype pair = int * int\nval value = let\n  type localpair = pair\nin () end\nend\n";
+            let source = "structure Outer = struct\ntype Pair = Int * Int\nval value = let\n  type Localpair = Pair\nin () end\nend\n";
             // The first expanded copy is this alias use. Budget zero refuses
             // its root, then the error crosses type/let/val/structure cleanup.
-            let start = source.find("= pair\n").unwrap() as u32 + 2;
+            let start = source.find("= Pair\n").unwrap() as u32 + 2;
             let expected = Span::new(17, start, start + 4);
             let (used, result, _) = check(source, 0);
             let error = result.expect_err("first alias copy must be refused");
@@ -90,7 +90,7 @@ fn budget_child() {
             );
         }
         "boundaries" => {
-            let source = "type 'a dup = 'a * 'a\ntype t = int dup\nval x : t = (1, 2)";
+            let source = "type Dup(a) = a * a\ntype T = Dup(Int)\nval x : T = (1, 2)";
             let (exact, result, _) = check(source, u64::MAX);
             result.unwrap();
             let (used, result, _) = check(source, exact);

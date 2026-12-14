@@ -2,7 +2,7 @@ import __Builtin.Json
 
 structure Json = struct
   (* JSON values share the runtime-owned type and constructor layout. *)
-  type json = BuiltinJson.json
+  type Json = BuiltinJson.Json
   val JNull = BuiltinJson.JNull
   val JBool = BuiltinJson.JBool
   val JInt = BuiltinJson.JInt

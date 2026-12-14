@@ -60,16 +60,16 @@
     <section class="panel">
       <h2>Public surface</h2>
       <ul class="siglist">
-        <li><code>spawn : (unit -&gt; 'a) -&gt; 'a Fiber.t</code></li>
-        <li><code>join : 'a Fiber.t -&gt; ('a, Fiber.error) Result.result</code></li>
-        <li><code>join_or_fail : 'a Fiber.t -&gt; 'a</code></li>
-        <li><code>join_all : 'a Fiber.t list -&gt; ('a list, Fiber.error) Result.result</code></li>
-        <li><code>cancel : 'a Fiber.t -&gt; unit</code></li>
-        <li><code>render_error : Fiber.error -&gt; string</code></li>
-        <li><code>both : ((unit -&gt; 'a) * (unit -&gt; 'b)) -&gt; (('a * 'b), Fiber.error) Result.result</code></li>
-        <li><code>all : (unit -&gt; 'a) list -&gt; ('a list, Fiber.error) Result.result</code></li>
-        <li><code>first : ((unit -&gt; 'a) * (unit -&gt; 'a)) -&gt; ('a, Fiber.error) Result.result</code></li>
-        <li><code>any : (unit -&gt; 'a) list -&gt; ('a, Fiber.error) Result.result</code></li>
+        <li><code>spawn : (Unit -&gt; a) -&gt; Fiber.T(a)</code></li>
+        <li><code>join : Fiber.T(a) -&gt; Result.Result(a, Fiber.Error)</code></li>
+        <li><code>join_or_fail : Fiber.T(a) -&gt; a</code></li>
+        <li><code>join_all : List(Fiber.T(a)) -&gt; Result.Result(List(a), Fiber.Error)</code></li>
+        <li><code>cancel : Fiber.T(a) -&gt; Unit</code></li>
+        <li><code>render_error : Fiber.Error -&gt; String</code></li>
+        <li><code>both : ((Unit -&gt; a) * (Unit -&gt; b)) -&gt; Result.Result((a * b), Fiber.Error)</code></li>
+        <li><code>all : List((Unit -&gt; a)) -&gt; Result.Result(List(a), Fiber.Error)</code></li>
+        <li><code>first : ((Unit -&gt; a) * (Unit -&gt; a)) -&gt; Result.Result(a, Fiber.Error)</code></li>
+        <li><code>any : List((Unit -&gt; a)) -&gt; Result.Result(a, Fiber.Error)</code></li>
       </ul>
     </section>
 

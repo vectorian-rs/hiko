@@ -48,7 +48,7 @@ fn result_taps_reject_non_unit_callbacks() {
         for returned in ["true", "Result.Ok 2"] {
             let error = compile_thin_source(&source(returned)).unwrap_err();
             assert!(
-                error.contains("type mismatch") && error.contains("unit"),
+                error.contains("type mismatch") && error.contains("Unit"),
                 "{error}"
             );
         }

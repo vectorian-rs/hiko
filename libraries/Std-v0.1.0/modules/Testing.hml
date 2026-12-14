@@ -1,9 +1,9 @@
 import __Builtin.Testing
 
 signature TESTING = sig
-  val check : bool -> string -> unit
-  val equal : 'a -> 'a -> string -> unit
-  val fail : string -> 'a
+  val check : Bool -> String -> Unit
+  val equal : a -> a -> String -> Unit
+  val fail : String -> a
 end
 
 structure Testing :> TESTING = struct

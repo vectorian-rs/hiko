@@ -56,7 +56,7 @@ val _ = Stdio.println "validate"
 val _ = check (Result.validate_traverse (fn x => if visit x mod 2 = 1 then Result.Err x else Result.Ok x) [1, 2, 3, 4, 5], Result.Err [1, 3, 5])
 
 (* Resumable callback effects remain in input order and execute exactly once. *)
-effect Visit of int
+effect Visit of Int
 fun with_visits f =
   handle f () with
     return result => result

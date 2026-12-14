@@ -23,7 +23,7 @@ import __Builtin.Time
    and string.trim for from_env. The module reaches those builtins through
    `__Builtin` members and calls only these leaves. *)
 structure Log = struct
-  datatype level = Trace | Debug | Info | Warn | Error
+  datatype Level = Trace | Debug | Info | Warn | Error
 
   fun severity level =
     case level of
@@ -127,7 +127,7 @@ structure Log = struct
 
   (* Logger values *)
 
-  datatype logger = Logger of level * string
+  datatype Logger = Logger of Level * String
 
   (* A logger for `target` that writes lines at `min` or above. *)
   fun make (min, target) = Logger (min, target)
@@ -149,7 +149,7 @@ structure Log = struct
 
   (* The effect: (level, target, message) *)
 
-  effect LogEvent of level * string * string
+  effect LogEvent of Level * String * String
 
   fun emit level target message = perform LogEvent (level, target, message)
 
