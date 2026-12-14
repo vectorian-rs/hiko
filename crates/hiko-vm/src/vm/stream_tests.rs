@@ -150,6 +150,46 @@ fn stream_partial_write_flush_and_success() {
 }
 
 #[test]
+fn stream_capture_retains_only_complete_scalars_even_on_terminal_failure() {
+    struct Partial(ErrorKind);
+    impl OutputSink for Partial {
+        fn write(&self, _: &str) -> io::Result<()> {
+            panic!("expected counted write")
+        }
+        fn write_counted(&self, text: &str) -> Result<(), (usize, io::Error)> {
+            assert_eq!(text, "aé");
+            Err((2, self.0.into()))
+        }
+    }
+    let program = compile_source_hermetic(
+        r#"import Std.Stdio
+        import Std.Result
+        val result = case Stdio.print "aé" of
+            Result.Err (Stdio.Io Stdio.Interrupted) => true | _ => false"#,
+    );
+    for kind in [ErrorKind::Interrupted, ErrorKind::Other] {
+        for (_, mut vm) in vms(&program) {
+            vm.enable_output_capture();
+            vm.set_output_sink(Arc::new(Partial(kind)));
+            vm.set_max_io_bytes(3);
+            let run = vm.run();
+            if kind == ErrorKind::Other {
+                assert!(run.unwrap_err().message.contains("stdout"));
+            } else {
+                run.unwrap();
+                assert!(matches!(
+                    vm.get_global("result"),
+                    Some(super::Value::Bool(true))
+                ));
+            }
+            assert_eq!(vm.get_output(), ["a"]);
+            assert_eq!(vm.io_bytes_used(), 2);
+            assert_eq!(vm.heap.remaining_io_bytes(), Some(1));
+        }
+    }
+}
+
+#[test]
 fn stream_report_preserves_prefix_and_stops() {
     for call in [
         "Report.print",

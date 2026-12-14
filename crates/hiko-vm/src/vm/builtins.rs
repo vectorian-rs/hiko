@@ -371,9 +371,7 @@ impl VM {
                 // Capture is text-only; do not fabricate a replacement scalar
                 // for a write interrupted within a UTF-8 sequence.
                 displayed.truncate(displayed.floor_char_boundary(written));
-                let cause = hiko_builtin_meta::StdioIoKind::operational(error.kind())
-                    .ok_or_else(|| write_error(&error))?;
-                Err(hiko_builtin_meta::StdioError::Io(cause))
+                Err(error)
             }
             _ => Ok(Value::Unit),
         };
@@ -383,6 +381,15 @@ impl VM {
         {
             output.push(displayed);
         }
+        // Even a terminal sink failure may have emitted a prefix.
+        let result = match result {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                let cause = hiko_builtin_meta::StdioIoKind::operational(error.kind())
+                    .ok_or_else(|| write_error(&error))?;
+                Err(hiko_builtin_meta::StdioError::Io(cause))
+            }
+        };
         let result = crate::outcome::alloc(&mut self.heap, result)
             .map_err(|message| RuntimeError { message })?;
         self.push(result)

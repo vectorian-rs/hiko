@@ -12,7 +12,7 @@ fn apply_headers<State>(
     request: ureq::RequestBuilder<State>,
     headers: &[(&str, &str)],
     timeouts: HttpTimeouts,
-) -> ureq::RequestBuilder<State> {
+) -> Result<ureq::RequestBuilder<State>, ureq::Error> {
     let mut request = request
         .config()
         .max_redirects(0)
@@ -23,7 +23,16 @@ fn apply_headers<State>(
     for (key, value) in headers {
         request = request.header(*key, *value);
     }
-    request
+    // ureq adds headers after the builder (body type/framing, Host,
+    // Authorization, Cookie, Accept, Accept-Encoding and User-Agent). Its
+    // debug view inserts the combined set into a HeaderMap infallibly.
+    // Check capacity by distinct name before dispatch, not by value count.
+    if let Some(map) = request.headers_mut()
+        && !map.is_empty()
+    {
+        map.try_reserve(8).map_err(ureq::http::Error::from)?;
+    }
+    Ok(request)
 }
 
 pub fn dispatch_ureq(
@@ -46,12 +55,12 @@ pub fn dispatch_client(
     timeouts: HttpTimeouts,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     match method.to_ascii_uppercase().as_str() {
-        "GET" => apply_headers(ureq::get(uri), headers, timeouts).call(),
-        "HEAD" => apply_headers(ureq::head(uri), headers, timeouts).call(),
-        "DELETE" => apply_headers(ureq::delete(uri), headers, timeouts).call(),
-        "POST" => apply_headers(ureq::post(uri), headers, timeouts).send(body.as_bytes()),
-        "PATCH" => apply_headers(ureq::patch(uri), headers, timeouts).send(body.as_bytes()),
-        "PUT" => apply_headers(ureq::put(uri), headers, timeouts).send(body.as_bytes()),
+        "GET" => apply_headers(ureq::get(uri), headers, timeouts)?.call(),
+        "HEAD" => apply_headers(ureq::head(uri), headers, timeouts)?.call(),
+        "DELETE" => apply_headers(ureq::delete(uri), headers, timeouts)?.call(),
+        "POST" => apply_headers(ureq::post(uri), headers, timeouts)?.send(body.as_bytes()),
+        "PATCH" => apply_headers(ureq::patch(uri), headers, timeouts)?.send(body.as_bytes()),
+        "PUT" => apply_headers(ureq::put(uri), headers, timeouts)?.send(body.as_bytes()),
         _ => Err(ureq::Error::Other("unsupported HTTP method".into())),
     }
 }
@@ -281,6 +290,22 @@ mod tests {
         ] {
             assert!(request_host(url).is_err(), "{url} should be rejected");
         }
+    }
+
+    #[test]
+    fn header_capacity_includes_transport_headers_before_dispatch() {
+        let names = (0..24_576).map(|i| format!("x-{i}")).collect::<Vec<_>>();
+        let mut headers = names
+            .iter()
+            .map(|name| (name.as_str(), "a"))
+            .collect::<Vec<_>>();
+        let request = || ureq::get("https://example.invalid/");
+        assert!(matches!(
+            apply_headers(request(), &headers, TEST_TIMEOUTS),
+            Err(ureq::Error::Http(_))
+        ));
+        headers.fill(("x-repeat", "b"));
+        assert!(apply_headers(request(), &headers, TEST_TIMEOUTS).is_ok());
     }
 
     #[test]

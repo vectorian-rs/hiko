@@ -2,16 +2,24 @@
 
 ## Unreleased
 
-### Typed Std Outcomes (#280, in progress)
+### Typed library outcomes (#280)
 
-- **`Filesystem.read_text`** returns `Result.Result(String, Filesystem.Error)`:
-  `Err NotFound`, `Err PermissionDenied` (the OS refused, no sandbox policy)
-  or `Err (InvalidUtf8 offset)`. Sandbox denials, limits, budgets and
-  unclassified read errors still stop the script. **Breaking**: callers
-  match on the result.
-- **Native layouts**: `Std.Result` and each native error type are checked
-  against one Rust declaration, like `Option.Option`; drift is a compile
-  error in the Std module.
+- **Breaking:** use `import Std.Result (Ok, Err)` and match the result of
+  fallible Std, Http.Client and Sre.Report calls. The compiler checks native
+  constructor order and payload types against the owning module. Policy denials,
+  runtime limits, cancellation, deadlines and internal failures still stop execution.
+- Numeric conversions, exact string and byte ranges, regexes, formatting,
+  randomness, dates and durations report specific errors. `Bytes.get` returns
+  an option. JSON queries take a parsed value and distinguish missing paths
+  from JSON null. A reader error closes the reader and its aliases.
+- Environment lookup and line input distinguish absence or EOF from empty
+  text. A missing file is `Err (Filesystem.Io Filesystem.NotFound)`; invalid
+  text reports the byte offset. Exec distinguishes exits from signals, and
+  Fiber distinguishes invalid input from a child failure. Log and Report
+  propagate output failures; an emitted prefix is not rolled back.
+- HTTP responses include non-2xx statuses and byte-valued headers. Use
+  `Client.header_bytes` for ordered matches or `Client.header_text` for strict
+  UTF-8 decoding. See [handling errors](docs/language/error-handling.md).
 
 ### Typed HTTP Decode Results (#311)
 

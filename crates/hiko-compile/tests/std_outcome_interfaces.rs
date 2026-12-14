@@ -58,7 +58,19 @@ val _ : Int -> Result(Word, Word.Error) = Word.of_int
 val _ : Word -> Result(Int, Word.Error) = Word.to_int
 val _ : Float -> Result(Int, Float.Error) = Float.ceil
 val _ : Float -> Result(Int, Float.Error) = Float.floor
-val _ : Float -> Float = Float.sqrt
+val _ : List(Float -> Float) = [Float.abs, Float.sqrt]
+val _ : Int -> Float = Float.of_int
+val _ : Bytes -> Random.T = Random.seed
+val _ : List(Int -> String -> String) = [Format.clip, Format.column, Format.pad_left, Format.pad_right]
+val _ : Unit -> Time.Monotonic = Time.monotonic_now
+val _ : Int -> Time.Instant = Time.of_epoch_ms
+val _ : Time.Instant -> Int = Time.to_epoch_ms
+val _ : List(Time.Duration -> Int) = [Time.to_ms, Time.to_s]
+val _ : Fiber.Error -> String = Fiber.render_error
+val _ : Fiber.ChildError -> Fiber.Error = Fiber.Child
+val _ : String -> Fiber.ChildError = Fiber.RuntimeError
+val _ : Int * Int -> Fiber.ChildError = Fiber.HeapObjectLimitExceeded
+val _ : List(Fiber.ChildError) = [Fiber.Cancelled, Fiber.AlreadyJoined, Fiber.FuelExhausted]
 val _ : Int32.T -> Int32.T -> Int32.T = Int32.wrapping_add
 val _ : Word32.T -> Word32.T -> Word32.T = Word32.saturating_add
 val _ : Int -> Result(Int32.T, Int32Error.Error) = Int32.of_int
@@ -137,6 +149,9 @@ val _ : Time.Instant * Date.Timezone -> Result(Date.Date, Date.Error) = Date.fro
 val _ : Date.Date -> Result(Time.Instant, Date.Error) = Date.to_instant
 val _ : Date.Date -> Result(Date.Timezone, Date.Error) = Date.to_timezone
 val _ : Date.Date * Date.Timezone -> Result(Date.Date, Date.Error) = Date.in_timezone
+val _ : Date.Timezone = Date.utc
+val _ : Date.Timezone -> String = Date.timezone_name
+val _ : List(Date.Date -> Int) = [Date.year, Date.month, Date.day, Date.hour, Date.minute, Date.second, Date.millisecond, Date.weekday]
 val _ : Date.Date -> String = Date.to_rfc9557
 val _ : List(Date.Date -> Result(String, Date.Error)) = [Date.to_rfc3339, Date.to_rfc2822]
 val _ : String * Date.Date -> Result(String, Date.Error) = Date.format
@@ -261,12 +276,41 @@ fn lookalikes_and_raw_calls_get_no_native_identity() {
     assert!(error.contains("internal"), "{error}");
 }
 
-#[cfg(not(feature = "builtin-filesystem"))]
 #[test]
-fn filesystem_needs_its_feature() {
-    let error = check("import Std.Filesystem").unwrap_err();
-    assert!(
-        error.contains("enable cargo feature 'builtin-filesystem'"),
-        "{error}"
-    );
+fn missing_features_are_reported_by_the_owning_facade() {
+    for (module, feature, enabled) in [
+        (
+            "Std.Filesystem",
+            "builtin-filesystem",
+            cfg!(feature = "builtin-filesystem"),
+        ),
+        (
+            "Http.Client",
+            "builtin-http",
+            cfg!(feature = "builtin-http"),
+        ),
+        ("Std.Json", "builtin-json", cfg!(feature = "builtin-json")),
+        (
+            "Std.JsonReader",
+            "builtin-json-reader",
+            cfg!(feature = "builtin-json-reader"),
+        ),
+        (
+            "Std.Regex",
+            "builtin-regex",
+            cfg!(feature = "builtin-regex"),
+        ),
+        ("Std.Exec", "builtin-exec", cfg!(feature = "builtin-exec")),
+        ("Std.Time", "builtin-time", cfg!(feature = "builtin-time")),
+        #[cfg(feature = "builtin-time")]
+        ("Std.Date", "builtin-date", cfg!(feature = "builtin-date")),
+    ] {
+        if !enabled {
+            let error = check(&format!("import {module}")).unwrap_err();
+            assert!(
+                error.contains(&format!("enable cargo feature '{feature}'")),
+                "{module}: {error}"
+            );
+        }
+    }
 }
