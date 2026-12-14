@@ -1314,10 +1314,19 @@ impl InferCtx {
                 let bindings = self.at_inner_level(|this| {
                     let expr_ty = this.infer_expr(expr)?;
                     let (pat_ty, bindings) = this.infer_pat(pat)?;
+                    // Domain annotations never reinterpret an integer literal.
+                    let span = match (&expr.kind, &pat_ty) {
+                        (ExprKind::IntLit(_), Type::Con(name))
+                            if matches!(name.as_str(), "Natural" | "Positive") =>
+                        {
+                            expr.span
+                        }
+                        _ => decl.span,
+                    };
                     this.unify_record_sites(
                         &expr_ty,
                         &pat_ty,
-                        decl.span,
+                        span,
                         Some(RecordSite::Expr(expr)),
                         Some(RecordSite::Pat(pat)),
                     )?;

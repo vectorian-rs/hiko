@@ -25,6 +25,8 @@ pub enum Type {
 /// `Type::Con` both use the canonical names.
 pub const PRIMITIVE_TYPES: &[(&str, &str)] = &[
     ("int", "Int"),
+    ("natural", "Natural"),
+    ("positive", "Positive"),
     ("float", "Float"),
     ("word", "Word"),
     ("bool", "Bool"),

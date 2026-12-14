@@ -11,7 +11,7 @@ const IMPORT_POSITION: &str =
 /// Editor grammars must reject these without reserving them as value names.
 pub const RESERVED_LOWERCASE_TYPES: &[&str] = &[
     "int", "float", "word", "bool", "string", "char", "unit", "bytes", "rng", "list", "pid",
-    "option", "result",
+    "option", "result", "natural", "positive",
 ];
 
 #[derive(Debug, Clone)]

@@ -1088,6 +1088,34 @@ fn test_mutual_recursion() {
 // ── Type annotations ─────────────────────────────────────────────
 
 #[test]
+fn natural_positive_are_distinct_non_operator_primitives() {
+    let ctx = infer("fun natural (x : Natural) = x fun positive (x : Positive) = x");
+    assert_eq!(type_of(&ctx, "natural"), "Natural -> Natural");
+    assert_eq!(type_of(&ctx, "positive"), "Positive -> Positive");
+    for (host, source) in [("natural", "Natural"), ("positive", "Positive")] {
+        assert_eq!(Type::primitive(host), Some(Type::Con(source.into())));
+        assert!(InferCtx::new().add_opaque_type(host).is_err());
+        let literal = format!("val x : {source} = 3");
+        let span = infer_error(&literal).span;
+        assert_eq!(&literal[span.start as usize..span.end as usize], "3");
+        for expr in [
+            "x + x",
+            "x < x",
+            "x = x",
+            "~x",
+            "case x of 0 => true | _ => false",
+        ] {
+            infer_error(&format!("fun f (x : {source}) = {expr}"));
+        }
+        infer_error(&format!("type {source} = Int"));
+        infer_error(&format!("datatype {source} = Fake"));
+        infer_error(&format!("fun f (x : {source}) = (x : Int)"));
+    }
+    infer_error("fun f (p : Positive) = (p : Natural)");
+    infer_error("fun f (n : Natural) = (n : Positive)");
+}
+
+#[test]
 fn test_annotation() {
     let ctx = infer("val x = (42 : Int)");
     assert_eq!(type_of(&ctx, "x"), "Int");
