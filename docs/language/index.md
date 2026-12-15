@@ -23,4 +23,4 @@ Language semantics, source syntax, public surface conventions, and deliberate di
 - Changing formatter behavior or comment placement: start with [`formatting.md`](formatting.md).
 - Changing `effect`, `perform`, `handle`, or `resume`: start with [`effects.md`](effects.md).
 - Changing errors or stdlib conventions: start with [`error-handling.md`](error-handling.md).
-- Changing arithmetic or numeric conversions: start with [`numerics.md`](numerics.md).
+- Changing arithmetic or numeric conversions: start with [`numerics.md`](numerics.md). For the proposed hierarchy and phases, see [constrained integers](../rnd/integer-ranges.md).

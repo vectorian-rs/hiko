@@ -1,8 +1,8 @@
 # Natural and Positive
 
-**Proposal only; no code change.** It adds two builtin types but no syntax. Scope and timing are
-settled in the next plan revision of [#280](https://github.com/vectorian-rs/hiko/issues/280), and
-implementation needs Gate 1.
+**Earlier proposal, not current behavior.** This design adds two distinct builtin types without
+new syntax. Compare the [constrained integer proposal](integer-ranges.md) under review in
+[#315 rev 2](https://github.com/vectorian-rs/hiko/issues/315) before using this note for planning.
 
 ## Rule
 
