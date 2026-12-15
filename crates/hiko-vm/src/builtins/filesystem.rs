@@ -586,8 +586,10 @@ fn walk_paths(heap: &mut Heap, dir: &str) -> Operation<Value> {
             let metadata = match std::fs::metadata(&path) {
                 Ok(metadata) => metadata,
                 Err(e)
-                    if e.kind() == io::ErrorKind::NotFound
-                        && path != Path::new(dir)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                    ) && path != Path::new(dir)
                         && path.is_symlink() =>
                 {
                     continue;
@@ -711,6 +713,7 @@ mod tests {
             matches!(glob_paths(&mut heap,"*"),Err(Failure::Terminal(msg)) if msg.contains("io limit exceeded"))
         );
         std::os::unix::fs::symlink("missing", first.join("dangling")).unwrap();
+        std::os::unix::fs::symlink("a/child", first.join("not-dir")).unwrap();
         let mut heap = Heap::new();
         walk_paths(&mut heap, first.to_str().unwrap()).unwrap();
         assert_eq!(

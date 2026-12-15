@@ -223,6 +223,34 @@ mod tests {
     }
 
     #[test]
+    fn nonfinite_charges_eagerly_collected_tail() {
+        let mut heap = Heap::new();
+        let infinity = heap_alloc(
+            &mut heap,
+            HeapObject::Data {
+                tag: 3,
+                fields: smallvec::smallvec![Value::Float(f64::INFINITY)],
+            },
+        )
+        .unwrap();
+        let list = alloc_list(&mut heap, vec![infinity; 4096]).unwrap();
+        let array = heap_alloc(
+            &mut heap,
+            HeapObject::Data {
+                tag: TAG_JARRAY,
+                fields: smallvec::smallvec![list],
+            },
+        )
+        .unwrap();
+        heap.set_max_host_work(JSON_SERIALIZE_HOST_WORK + JSON_SERIALIZE_PER_KIB_HOST_WORK);
+        assert!(
+            json_to_string(&[array], &mut heap)
+                .unwrap_err()
+                .contains("host work")
+        );
+    }
+
+    #[test]
     fn nonfinite_still_charges_the_serialized_prefix() {
         let mut heap = Heap::new();
         let text = string_arg(&mut heap, &"x".repeat(4096));

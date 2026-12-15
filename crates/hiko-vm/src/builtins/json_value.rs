@@ -284,19 +284,20 @@ fn json_string_at_depth(
                 TAG_JARRAY => {
                     let list_val = fields.first().copied().unwrap_or(Value::Unit);
                     let elems = collect_list(heap, list_val)?;
+                    // Collection visits every cell, even if the first value is
+                    // non-finite. Success replaces this with the exact output size.
+                    *written = written.saturating_add(elems.len());
                     check_string_vec_capacity(heap, "json_to_string", elems.len())?;
                     let items: Result<Vec<String>, WriteError> = elems
                         .into_iter()
-                        .map(|v| {
-                            *written = written.saturating_add(1);
-                            json_string_at_depth(v, heap, depth + 1, written)
-                        })
+                        .map(|v| json_string_at_depth(v, heap, depth + 1, written))
                         .collect();
                     check_json_output(heap, "json_to_string", format!("[{}]", items?.join(",")))
                 }
                 TAG_JOBJECT => {
                     let list_val = fields.first().copied().unwrap_or(Value::Unit);
                     let pairs = collect_list(heap, list_val)?;
+                    *written = written.saturating_add(pairs.len());
                     check_string_vec_capacity(heap, "json_to_string", pairs.len())?;
                     let mut entries = Vec::with_capacity(pairs.len());
                     for pair_val in pairs {
@@ -312,7 +313,7 @@ fn json_string_at_depth(
                                         }
                                         _ => return Err("json_to_string: bad key".into()),
                                     };
-                                    *written = written.saturating_add(key.len()).saturating_add(2);
+                                    *written = written.saturating_add(key.len()).saturating_add(1);
                                     let val_str =
                                         json_string_at_depth(pair[1], heap, depth + 1, written)?;
                                     entries.push(format!("{key}:{val_str}"));

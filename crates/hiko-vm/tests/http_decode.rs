@@ -43,6 +43,9 @@ fn response(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let call = match format {
+        "early" => format!(
+            r#"Client.request ("POST", "http://{addr}/", [("Expect", "100-continue")], "data")"#
+        ),
         "get" => format!("Client.get \"http://{addr}/\""),
         "text" => format!("Client.request (\"GET\", \"http://{addr}/\", [], \"\")"),
         _ => format!("Client.request_{format} (\"GET\", \"http://{addr}/\", [], \"\")"),
@@ -191,6 +194,16 @@ fn header_helpers_and_one_http_leaf_need_no_peer_grant() {
             .build()
             .run();
         assert_eq!(result.is_ok(), allowed, "{leaf}: {result:?}");
+    }
+}
+
+#[test]
+fn final_response_before_upload_can_use_the_unsent_body_budget() {
+    for mode in [Mode::Sync, Mode::Threaded] {
+        response(mode, "early", b"x", IGNORE, 417, b"", |vm| {
+            vm.set_max_io_bytes(4)
+        })
+        .unwrap();
     }
 }
 

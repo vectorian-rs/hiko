@@ -77,9 +77,11 @@ pub fn dispatch_counted(
                 _ => ureq::put(uri),
             };
             let mut request = apply_headers(request, headers, timeouts)?;
-            if !headers.iter().any(|(key, _)| {
+            // Match ureq-proto’s known-length fallback for non-chunked bodies.
+            if !headers.iter().any(|(key, value)| {
                 key.eq_ignore_ascii_case("content-length")
-                    || key.eq_ignore_ascii_case("transfer-encoding")
+                    || (key.eq_ignore_ascii_case("transfer-encoding")
+                        && value.eq_ignore_ascii_case("chunked"))
             }) {
                 request = request.header("Content-Length", body.len().to_string());
             }
@@ -334,36 +336,38 @@ mod tests {
 
     #[test]
     fn upload_tracks_consumed_bytes_and_preserves_fixed_length() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let uri = format!("http://{}/", listener.local_addr().unwrap())
-            .parse()
-            .unwrap();
-        let server = std::thread::spawn(move || {
-            use std::io::BufRead;
-            let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(TEST_TIMEOUTS.global)).unwrap();
-            let mut reader = std::io::BufReader::new(&stream);
-            let mut headers = String::new();
-            while !headers.ends_with("\r\n\r\n") {
-                assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
-            }
-            assert!(
-                headers
-                    .to_ascii_lowercase()
-                    .contains("\r\ncontent-length: 4\r\n"),
-                "{headers}"
-            );
-            let mut body = [0; 4];
-            reader.read_exact(&mut body).unwrap();
-            assert_eq!(&body, b"data");
-            stream
-                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+        for extra in [&[][..], &[("Transfer-Encoding", "identity")][..]] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let uri = format!("http://{}/", listener.local_addr().unwrap())
+                .parse()
                 .unwrap();
-        });
-        let mut body = &b"data"[..];
-        dispatch_counted("POST", uri, &[], &mut body, TEST_TIMEOUTS).unwrap();
-        server.join().unwrap();
-        assert!(body.is_empty());
+            let server = std::thread::spawn(move || {
+                use std::io::BufRead;
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(TEST_TIMEOUTS.global)).unwrap();
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+                }
+                assert!(
+                    headers
+                        .to_ascii_lowercase()
+                        .contains("\r\ncontent-length: 4\r\n"),
+                    "{headers}"
+                );
+                let mut body = [0; 4];
+                reader.read_exact(&mut body).unwrap();
+                assert_eq!(&body, b"data");
+                stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            });
+            let mut body = &b"data"[..];
+            dispatch_counted("POST", uri, extra, &mut body, TEST_TIMEOUTS).unwrap();
+            server.join().unwrap();
+            assert!(body.is_empty());
+        }
     }
 
     #[test]

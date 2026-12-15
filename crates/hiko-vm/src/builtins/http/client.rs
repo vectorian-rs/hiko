@@ -119,6 +119,7 @@ pub(crate) fn prepare(
             .saturating_add(body.len()),
     )
     .map_err(|e| format!("{name}: {e}"))?;
+    let max_response = heap.http_response_limit();
     heap.charge_io_bytes(body.len() as u64)
         .map_err(|e| format!("{name}: {e}"))?;
     let body = body.to_string();
@@ -126,9 +127,12 @@ pub(crate) fn prepare(
         method,
         url,
         headers,
+        reservation: heap.io_budget().filter(|_| !body.is_empty()).map(|budget| {
+            crate::io_backend::UploadReservation::new(budget.clone(), body.len() as u64)
+        }),
         body,
         format,
-        max_response: heap.http_response_limit(),
+        max_response,
         timeouts,
     }))
 }
@@ -235,7 +239,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         drop(listener);
-        for threaded in [false, true] {
+        for cancel in [false, true] {
             let mut heap = Heap::new();
             heap.set_max_io_bytes(4);
             let method = string_arg(&mut heap, "POST");
@@ -250,10 +254,16 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(heap.remaining_io_bytes(), Some(0));
-            let completion = crate::io_backend::execute_io_request(request);
-            completion
-                .deliver(&mut heap, (!threaded).then_some("http"))
-                .unwrap();
+            if cancel {
+                let queued = request.clone();
+                drop(request);
+                assert_eq!(heap.remaining_io_bytes(), Some(0));
+                drop(queued);
+            } else {
+                let completion = crate::io_backend::execute_io_request(request);
+                completion.deliver(&mut heap, Some("http")).unwrap();
+                assert_eq!(heap.io_bytes_used(), 0);
+            }
             assert_eq!(heap.remaining_io_bytes(), Some(4));
         }
     }

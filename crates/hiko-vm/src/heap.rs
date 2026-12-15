@@ -435,6 +435,11 @@ impl Heap {
         if let Some(budget) = &self.io_budget {
             budget.refund(bytes);
         }
+        self.release_local_unwritten(bytes);
+    }
+
+    /// Shared upload reservations settle independently of VM resumption.
+    pub(crate) fn release_local_unwritten(&mut self, bytes: u64) {
         self.io_bytes_used -= bytes;
     }
 

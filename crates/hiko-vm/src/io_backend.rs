@@ -47,6 +47,36 @@ impl HttpResponseFormat {
     }
 }
 
+/// One shared reservation per request, including any backend queue copies.
+/// Dropping an undispatched request must return the entire shared debit even
+/// when the owning process has already been cancelled and cannot resume.
+#[derive(Debug)]
+pub struct UploadReservation {
+    budget: Arc<crate::budget::SharedBudget>,
+    pending: std::sync::atomic::AtomicU64,
+}
+
+impl UploadReservation {
+    #[cfg(feature = "builtin-http")]
+    pub(crate) fn new(budget: Arc<crate::budget::SharedBudget>, bytes: u64) -> Arc<Self> {
+        Arc::new(Self {
+            budget,
+            pending: bytes.into(),
+        })
+    }
+
+    fn settle(&self, unread: u64) {
+        let pending = self.pending.swap(0, std::sync::atomic::Ordering::Relaxed);
+        self.budget.refund(unread.min(pending));
+    }
+}
+
+impl Drop for UploadReservation {
+    fn drop(&mut self) {
+        self.budget.refund(*self.pending.get_mut());
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum IoRequest {
     /// Delay for a duration (async sleep).
@@ -65,6 +95,7 @@ pub enum IoRequest {
         url: HttpUri,
         headers: Vec<(String, String)>,
         body: String,
+        reservation: Option<Arc<UploadReservation>>,
         format: HttpResponseFormat,
         max_response: ReadLimit,
         timeouts: HttpTimeouts,
@@ -95,6 +126,8 @@ pub enum IoResult {
     Upload(UploadCompletion),
     /// Extension output size is an estimate, not a completed byte transfer.
     Estimated { value: SendableValue, io_bytes: u64 },
+    /// A terminal file read; retain the prior diagnostic precedence on resume.
+    ReadErr { message: String, io_bytes: u64 },
     /// A terminal failure after a measured transfer, e.g. a decoder guard.
     CountedErr { message: String, io_bytes: u64 },
     /// The operation stops the process, with this message.
@@ -115,11 +148,21 @@ impl IoResult {
     ) -> Result<SendableValue, String> {
         let (debit, result) = match self {
             Self::Upload(upload) => {
-                heap.release_unwritten(upload.unread);
+                heap.release_local_unwritten(upload.unread);
                 return upload.result.deliver(heap, builtin);
             }
             Self::Ok { value, io_bytes } => (heap.charge_transferred_bytes(io_bytes), Ok(value)),
             Self::Estimated { value, io_bytes } => (heap.charge_io_bytes(io_bytes), Ok(value)),
+            Self::ReadErr { message, io_bytes } => {
+                // The old resume path reported the read error if its diagnostic
+                // fit. Preserve that choice, but debit the actual transfer once.
+                if let Err(e) = heap.charge_transferred_bytes(io_bytes)
+                    && e.limit_bytes.saturating_sub(e.used_bytes) < message.len() as u64
+                {
+                    return Err(e.to_string());
+                }
+                return Err(message);
+            }
             Self::CountedErr { message, io_bytes } => {
                 (heap.charge_transferred_bytes(io_bytes), Err(message))
             }
@@ -259,8 +302,14 @@ impl IoBackend for MockIoBackend {
                 url,
                 method,
                 format,
+                reservation,
                 ..
-            } => mock_http(format!("mock {method} {url}"), format),
+            } => {
+                if let Some(reservation) = reservation {
+                    reservation.settle(0);
+                }
+                mock_http(format!("mock {method} {url}"), format)
+            }
             IoRequest::ReadFile { path, .. } => mock_read_text(&path),
             #[cfg(feature = "builtin-filesystem")]
             IoRequest::CapReadFile { path, .. } => mock_read_text(&path),
@@ -985,6 +1034,7 @@ pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
             url,
             headers,
             body,
+            reservation,
             format,
             max_response,
             timeouts,
@@ -994,6 +1044,7 @@ pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
             &url,
             &headers,
             &body,
+            reservation.as_deref(),
             format,
             max_response,
             timeouts,
@@ -1063,7 +1114,7 @@ impl From<TextRead> for IoResult {
                 message,
                 io_bytes: 0,
             }) => Self::Err(message),
-            Err(ReadFailure { message, io_bytes }) => Self::CountedErr { message, io_bytes },
+            Err(ReadFailure { message, io_bytes }) => Self::ReadErr { message, io_bytes },
         }
     }
 }
@@ -1241,6 +1292,7 @@ fn aio_http_get(
         url,
         &[],
         "",
+        None,
         HttpResponseFormat::Text,
         max_response,
         timeouts,
@@ -1333,6 +1385,7 @@ fn aio_http(
     url: &HttpUri,
     req_headers: &[(String, String)],
     body: &str,
+    reservation: Option<&UploadReservation>,
     format: HttpResponseFormat,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
@@ -1345,6 +1398,18 @@ fn aio_http(
     let mut unread = body.as_bytes();
     let response =
         hiko_common::dispatch_counted(method, url.clone(), &request_headers, &mut unread, timeouts);
+    // An early final response (Expect: 100-continue) can leave the entire
+    // body unread. Release it before bounding the response, not at resume.
+    let max_response = if let Some(reservation) = reservation {
+        reservation.settle(unread.len() as u64);
+        ReadLimit::new(
+            max_response.max_bytes,
+            max_response.limit_name,
+            Some(reservation.budget.remaining()),
+        )
+    } else {
+        max_response
+    };
     let result = match response {
         Ok(response) => finish_response(builtin, format, max_response, response),
         Err(error) => transport(builtin, error).map(|cause| IoResult::Ok {
@@ -1426,6 +1491,7 @@ fn aio_http(
     url: &str,
     req_headers: &[(String, String)],
     body: &str,
+    _reservation: Option<&UploadReservation>,
     format: HttpResponseFormat,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
@@ -1495,6 +1561,20 @@ mod tests {
             assert_eq!(tried, at, "{first:?} {second:?}");
         }
         assert!(open_beneath("read_file", &[], |_, _| Ok(())).is_err());
+    }
+
+    #[test]
+    fn file_limit_diagnostic_survives_competing_shared_debit() {
+        let mut heap = crate::heap::Heap::new();
+        heap.set_max_io_bytes(1025);
+        let limit = ReadLimit::new(1024, "max_file_read_bytes", heap.remaining_io_bytes());
+        let completion = IoResult::from(read_text_from(&[0; 1025][..], limit));
+        heap.io_budget().unwrap().try_charge(1).unwrap();
+        assert_eq!(
+            completion.deliver(&mut heap, None).unwrap_err(),
+            limit.exceeded_message("read_file")
+        );
+        assert_eq!(heap.remaining_io_bytes(), Some(0));
     }
 
     #[test]
