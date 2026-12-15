@@ -1,0 +1,17 @@
+(* A big-endian unsigned 16-bit field represented as two octets. *)
+import Std.Option (Some, None)
+import Std.Testing
+
+fun encode n =
+  if n < 0 orelse n > 65535 then None else Some (n / 256, n mod 256)
+
+fun decode (hi, lo) =
+  if 0 <= hi andalso hi <= 255 andalso 0 <= lo andalso lo <= 255 then
+    Some (hi * 256 + lo)
+  else None
+
+val _ = Testing.equal (encode 443) (Some (1, 187)) "high octet first"
+val _ = Testing.equal (decode (1, 187)) (Some 443) "read port"
+val _ = Testing.equal (encode 65535) (Some (255, 255)) "maximum"
+val _ = Testing.equal (encode 65536) None "overflow"
+val _ = Testing.equal (decode (256, 0)) None "bad octet"

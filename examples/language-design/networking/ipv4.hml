@@ -1,0 +1,42 @@
+(* A /26 has 64 addresses. Find the first and last, including both ends. *)
+import Std.Option (Some, None)
+import Std.Testing
+
+type Octet = Int
+datatype Ipv4 = Ipv4 of Octet * Octet * Octet * Octet
+type Cidr4 = {address : Ipv4, prefix : Int}
+
+fun octet n = 0 <= n andalso n <= 255
+
+fun pack (Ipv4 (a, b, c, d)) =
+  if octet a andalso octet b andalso octet c andalso octet d then
+    Some (((a * 256 + b) * 256 + c) * 256 + d)
+  else None
+
+fun unpack n =
+  Ipv4 (n / 16777216, n / 65536 mod 256, n / 256 mod 256, n mod 256)
+
+fun pow2 n = if n = 0 then 1 else 2 * pow2 (n - 1)
+
+fun bounds (net : Cidr4) =
+  case pack net.address of
+      None => None
+    | Some n =>
+      if net.prefix < 0 orelse net.prefix > 32 then None else
+        let
+          val size = pow2 (32 - net.prefix)
+          val base = n / size * size
+        in
+          Some {first = unpack base, last = unpack (base + size - 1)}
+        end
+
+val host = Ipv4 (192, 0, 2, 130)
+fun check prefix first last =
+  Testing.equal (bounds {address = host, prefix = prefix}) (Some {first = first, last = last}) "bounds"
+
+val _ = check 26 (Ipv4 (192, 0, 2, 128)) (Ipv4 (192, 0, 2, 191))
+val _ = check 0 (Ipv4 (0, 0, 0, 0)) (Ipv4 (255, 255, 255, 255))
+val _ = check 31 host (Ipv4 (192, 0, 2, 131))
+val _ = check 32 host host
+val _ = Testing.equal (bounds {address = host, prefix = 33}) None "prefix too long"
+val _ = Testing.equal (pack (Ipv4 (192, 0, 2, 256))) None "octet too large"

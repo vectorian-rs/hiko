@@ -1,0 +1,15 @@
+(* Encode one CSV row, quoting commas, double quotes and line breaks. *)
+import Std.List
+import Std.String
+import Std.Testing
+
+fun field text =
+  if List.any (fn c => String.contains c text) [",", "\"", "\n", "\r"] then
+    "\"" ^ String.replace "\"" "\"\"" text ^ "\""
+  else text
+
+fun row fields = String.join "," (List.map field fields)
+
+val _ = Testing.equal (row ["Ada", "", "Paris"]) "Ada,,Paris" "empty field"
+val _ = Testing.equal (row ["x,y", "a\"b"]) "\"x,y\",\"a\"\"b\"" "escape quotes"
+val _ = Testing.equal (row ["first\nsecond"]) "\"first\nsecond\"" "embedded newline"

@@ -1,0 +1,11 @@
+(* Split elapsed seconds without wrapping at midnight. *)
+import Std.Option (Some, None)
+import Std.Testing
+
+fun split seconds =
+  if seconds < 0 then None else
+    Some {hours = seconds / 3600, minutes = seconds / 60 mod 60, seconds = seconds mod 60}
+
+val _ = Testing.equal (split 90061) (Some {hours = 25, minutes = 1, seconds = 1}) "over a day"
+val _ = Testing.equal (split 60) (Some {hours = 0, minutes = 1, seconds = 0}) "minute boundary"
+val _ = Testing.equal (split (~1)) None "negative elapsed time"

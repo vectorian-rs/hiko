@@ -1,0 +1,18 @@
+(* Count readings below, inside and above an inclusive interval. *)
+import Std.List
+import Std.Option (Some, None)
+import Std.Testing
+
+fun histogram (low : Int) high readings =
+  let
+    fun tally ((below, inside, above), x) =
+      if x < low then (below + 1, inside, above)
+      else if x > high then (below, inside, above + 1)
+      else (below, inside + 1, above)
+  in
+    if low > high then None else Some (List.foldl tally (0, 0, 0) readings)
+  end
+
+val _ = Testing.equal (histogram 0 10 [~1, 0, 3, 10, 11]) (Some (1, 3, 1)) "inclusive ends"
+val _ = Testing.equal (histogram 0 0 []) (Some (0, 0, 0)) "empty batch"
+val _ = Testing.equal (histogram 10 0 [2]) None "inverted interval"

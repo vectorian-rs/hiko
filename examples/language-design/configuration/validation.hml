@@ -1,0 +1,18 @@
+(* Keep the rejected value for a negative limit and both values for an inverted pair. *)
+import Std.Result (Ok, Err)
+import Std.Testing
+
+type Limits = {soft : Int, hard : Int}
+datatype Problem = Negative of Int | Inverted of Limits
+
+fun validate (limits : Limits) =
+  if limits.soft < 0 then Err (Negative limits.soft)
+  else if limits.hard < 0 then Err (Negative limits.hard)
+  else if limits.soft > limits.hard then Err (Inverted limits)
+  else Ok limits
+
+val equal = {soft = 5, hard = 5}
+val reversed = {soft = 10, hard = 5}
+val _ = Testing.equal (validate equal) (Ok equal) "equal thresholds"
+val _ = Testing.equal (validate reversed) (Err (Inverted reversed)) "threshold order"
+val _ = Testing.equal (validate {soft = ~1, hard = 2}) (Err (Negative (~1))) "negative limit"

@@ -1,0 +1,16 @@
+(* Report the range of a batch of readings. An empty batch has no extrema. *)
+import Std.List
+import Std.Option (Some, None)
+import Std.Testing
+
+fun extend ({low = lo, high = hi}, n : Int) =
+  {low = if n < lo then n else lo, high = if n > hi then n else hi}
+
+fun extrema readings =
+  case readings of
+      [] => None
+    | x :: rest => Some (List.foldl extend {low = x, high = x} rest)
+
+val _ = Testing.equal (extrema [4, ~2, 8, 1]) (Some {low = ~2, high = 8}) "signed readings"
+val _ = Testing.equal (extrema [7]) (Some {low = 7, high = 7}) "one reading"
+val _ = Testing.equal (extrema []) None "no readings"

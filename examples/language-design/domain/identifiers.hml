@@ -1,0 +1,13 @@
+(* A user and an order may have the same number but are not interchangeable. *)
+import Std.Testing
+
+datatype UserId = UserId of Int
+datatype OrderId = OrderId of Int
+type Order = {id : OrderId, owner : UserId}
+
+fun owned_by (UserId wanted) ({id = _, owner = UserId actual} : Order) =
+  wanted = actual
+
+val order = {id = OrderId 42, owner = UserId 7}
+val _ = Testing.check (owned_by (UserId 7) order) "owner"
+val _ = Testing.equal (owned_by (UserId 42) order) false "order number is not owner"
