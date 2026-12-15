@@ -42,7 +42,25 @@ claim; "partial" means important gaps remain.
 
 The bytecode verifier lives in
 [`crates/hiko-vm/src/verify.rs`](../../crates/hiko-vm/src/verify.rs). VM
-construction calls it before executing compiled programs.
+construction calls it before executing compiled programs. It reads
+instructions through the shared decoder in
+[`crates/hiko-compile/src/decode.rs`](../../crates/hiko-compile/src/decode.rs),
+which `hiko disasm` also uses. With `register-vm`, the translator takes each
+chunk's verified instructions as the chunk passes instead of decoding again.
+`loading_checks_each_chunk_once` (`cargo test -p hiko-vm --lib`, with and
+without `--features register-vm`) asserts one check per chunk at load.
+
+### Stack analysis
+
+After checking **all** instruction boundaries, including unreachable targets,
+the verifier follows executable edges from the entry. It processes strongly
+connected components in dependency order. Each acyclic instruction sees all
+incoming depths before it is checked. Abort edges supply two extra slots;
+provider slots are checked at the incoming depth. Terminal instructions stop
+flow, including `Panic` despite its boundary-checked successor.
+
+The verifier can [report a stack-draining cycle](../architecture/vm.md#stack-verification-at-load)
+directly instead of waiting for an instruction to underflow.
 
 ### What it currently checks
 
@@ -50,6 +68,10 @@ The verifier is primarily a structural bytecode verifier. It currently checks:
 
 - opcode bytes decode to valid `Op` variants,
 - operands are not truncated,
+- relative jumps land inside the chunk,
+- encoding discriminants are exact: handler clause flags are 0 or the
+  provider flag, and capture sources are `REC_CAPTURE_*` values
+  (`MakeClosure` allows only upvalue and local),
 - constant-pool index bounds for `Const` and `Panic`,
 - string-constant requirement for `Panic`,
 - global slot bounds for `GetGlobal` and `SetGlobal` (the program's global
@@ -63,6 +85,7 @@ The verifier is primarily a structural bytecode verifier. It currently checks:
 - relative jump targets stay within the chunk,
 - jump and handler targets point to instruction boundaries,
 - stack depth does not underflow along reachable control-flow paths,
+- no reachable cycle can decrease the stack depth on every lap,
 - verifier stack-depth arithmetic does not overflow,
 - handler-clause entry stack depth is modeled as the post-install-handler depth
   plus the handler payload values,
@@ -238,8 +261,8 @@ These are focused traces/examples for specific interleavings.
 - Loom: `RUSTFLAGS="--cfg loom" cargo test -p hiko-vm --release loom` (a few
   seconds).
 
-There is no CI in this repository yet; run these before merging changes to
-`threaded.rs`, `threaded/`, `scheduler.rs` or `sync.rs`.
+CI does not run these TLA+ and Loom checks. Run them before merging
+changes to `threaded.rs`, `threaded/`, `scheduler.rs` or `sync.rs`.
 
 ## Loom
 

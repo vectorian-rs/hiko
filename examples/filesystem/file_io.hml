@@ -1,0 +1,41 @@
+(* Read, write, and check files *)
+import Std.Filesystem
+import Std.System
+import Std.Result
+import Std.Stdio
+import Std.String
+import Std.Testing
+
+fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem operation failed") result
+
+val path = "target/hiko_example.txt"
+
+val _ = require_fs (Filesystem.run (fn () => Filesystem.write_text path "Hello from Hiko!\nLine 2\n"))
+
+val contents =
+  case Filesystem.run (fn () => Filesystem.read_text path) of
+      Result.Ok text => text
+    | Result.Err _ => Testing.fail ("cannot read " ^ path)
+
+val _ = Stdio.println contents
+
+val lines = String.split "\n" contents
+
+fun print_lines xs =
+  case xs of
+      [] => ()
+    | x :: rest => if String.length x > 0 then let
+        val _ = Stdio.println ("  > " ^ x)
+      in
+        print_lines rest
+      end else print_lines rest
+
+val _ = print_lines lines
+
+val _ = Testing.check (require_fs (Filesystem.run (fn () => Filesystem.exists path))) "file should exist"
+
+val _ = require_fs (Filesystem.run (fn () => Filesystem.remove path))
+
+val _ = Testing.check (not (require_fs (Filesystem.run (fn () => Filesystem.exists path)))) "file should be gone"
+
+val _ = Stdio.println "file_io test passed"

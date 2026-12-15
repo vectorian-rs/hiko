@@ -306,8 +306,10 @@ fn test_wait_any_returns_only_completed_child_pid() {
     assert_eq!(output, vec!["20\n"]);
 }
 
+/// A directory read resumes the fiber with a typed operational error.
+#[cfg(unix)]
 #[test]
-fn test_join_on_child_that_fails_during_io_returns_error() {
+fn test_join_on_child_preserves_ordinary_io_error() {
     let program = compile_file(&test_program_path("test_fiber_io_failure.hml"));
     let runtime = ThreadedRuntime::new(1);
     let pid = runtime.spawn_root(program);

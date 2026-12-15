@@ -3,7 +3,7 @@
 import Std.Int
 import Std.Stdio
 
-datatype elem = Nil | Elem of int * elem
+datatype Elem = Nil | Elem of Int * Elem
 
 fun make_list n = if n = 0 then Nil else Elem (n, make_list (n - 1))
 

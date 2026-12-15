@@ -44,7 +44,67 @@ fn placeholder(_: &[Value], _: &mut Heap) -> Result<Value, String> {
     Err("JSON reader requires VM dispatch".into())
 }
 
+use hiko_builtin_meta::{JsonReaderError as Failure, ReaderSyntax, SyntaxReason};
+
+fn classify(error: hiko_json::Error) -> Result<Failure, String> {
+    use hiko_json::{ErrorKind as E, JiterErrorType as J, JsonErrorType as S};
+    let offset = i64::try_from(error.offset).map_err(|_| "JSON reader offset overflow")?;
+    Ok(match &error.kind {
+        E::Syntax(J::WrongType { .. }) | E::WrongKind => Failure::WrongKind(offset),
+        E::Syntax(J::JsonError(kind)) => {
+            let reason = match kind {
+                S::EofWhileParsingList
+                | S::EofWhileParsingObject
+                | S::EofWhileParsingString
+                | S::EofWhileParsingValue => SyntaxReason::UnexpectedEnd,
+                S::ExpectedColon
+                | S::ExpectedListCommaOrEnd
+                | S::ExpectedObjectCommaOrEnd
+                | S::ExpectedSomeIdent
+                | S::ExpectedSomeValue
+                | S::KeyMustBeAString
+                | S::TrailingComma
+                | S::TrailingCharacters => SyntaxReason::UnexpectedToken,
+                S::InvalidEscape
+                | S::InvalidUnicodeCodePoint
+                | S::ControlCharacterWhileParsingString
+                | S::LoneLeadingSurrogateInHexEscape
+                | S::UnexpectedEndOfHexEscape => SyntaxReason::InvalidString,
+                S::FloatExpectingInt | S::InvalidNumber | S::NumberOutOfRange => {
+                    SyntaxReason::InvalidNumber
+                }
+                S::DuplicateKey(_) => SyntaxReason::OtherSyntax,
+                S::RecursionLimitExceeded | S::InternalError(_) => {
+                    return Err("JSON reader depth or internal failure".into());
+                }
+            };
+            Failure::Syntax(ReaderSyntax { offset, reason })
+        }
+        E::NumberRange => Failure::NumberRange(offset),
+        E::IntegerTokenRequired => Failure::IntegerTokenRequired(offset),
+        E::NonFinite => Failure::NonFinite(offset),
+        E::Underflow => Failure::Underflow(offset),
+        E::Consumed => Failure::Consumed(offset),
+        E::UnconsumedChild => Failure::UnconsumedChild(offset),
+        E::InputLimit
+        | E::ScratchLimit
+        | E::WorkLimit
+        | E::DepthLimit
+        | E::Allocation
+        | E::Poisoned
+        | E::InternalInvariant
+        | E::InvalidUtf8 => return Err(error.to_string()),
+    })
+}
+
 impl VM {
+    fn reader_output(&mut self, output: Output<'_>) -> Result<Value, String> {
+        let (objects, bytes) = output.layout()?;
+        self.allocation_safepoint_for(objects, bytes, false)
+            .map_err(|e| e.message)?;
+        let admission = self.heap.reserve_json_output(objects, bytes)?;
+        self.heap.alloc_json_output(output, admission)
+    }
     fn reader_string(&self, value: Value) -> Result<Arc<str>, String> {
         if let Value::Heap(r) = value
             && let HeapObject::String(s) = self.heap.get(r).map_err(str::to_owned)?
@@ -101,9 +161,15 @@ impl VM {
             charged?;
             return Ok(Value::Unit);
         }
+        if self.heap.json_handle(reader)?.1.0 == 0 {
+            self.gc_failed().map_err(|e| e.message)?;
+            self.heap.charge_host_work(JSON_PARSE_HOST_WORK)?;
+            return self.reader_output(Output::Error(Failure::Closed));
+        }
         // No heap borrow survives parsing/GC. Arguments remain VM roots, keeping
         // this handle's payload charge/slot alive while its owner is local.
         let mut owners = self.heap.take_json_reader(reader)?;
+        let mut keep = false;
         let result = (|| {
             self.gc_failed().map_err(|e| e.message)?;
             self.heap.charge_host_work(JSON_PARSE_HOST_WORK)?;
@@ -136,23 +202,19 @@ impl VM {
                 ReaderOp::OfString | ReaderOp::Close => {
                     return Err("invalid JSON reader dispatch".into());
                 }
-            }
-            .map_err(|e| e.to_string())?;
-            if let Output::Scalar(value) = output {
-                return Ok(value); // Allocates nothing: no safepoint or admission.
-            }
-            // Text already lives in accounted owner scratch/input (or static
-            // kind names). Do not copy it or reserve the unread input. GC cannot
-            // invalidate this local owner or the rooted handle's ledger slot.
-            let (objects, bytes) = output.layout()?;
-            self.allocation_safepoint_for(objects, bytes, false)
-                .map_err(|e| e.message)?;
-            let admission = self.heap.reserve_json_output(objects, bytes)?;
-            self.heap.alloc_json_output(output, admission)
+            };
+            let output = match output {
+                Ok(output) => {
+                    keep = op != ReaderOp::Finish;
+                    output
+                }
+                Err(error) => Output::Error(classify(error)?),
+            };
+            self.reader_output(output)
         })();
-        let cleanup =
-            self.heap
-                .end_json_reader(reader, owners, result.is_ok() && op != ReaderOp::Finish);
+        let cleanup = self
+            .heap
+            .end_json_reader(reader, owners, result.is_ok() && keep);
         // Always clean up, but never replace the operation's original error.
         result.and_then(|value| cleanup.map(|()| value))
     }

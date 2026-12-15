@@ -155,22 +155,22 @@ fn lease_error_drops_owner_then_closes_aliases_and_refunds_once() {
 fn output_admission_transfers_without_double_charging_or_partial_failure() {
     let mut heap = Heap::new();
     heap.set_max_bytes(1_000_000);
-    heap.set_max_objects(2);
+    heap.set_max_objects(3);
     let (objects, bound) = Heap::json_output_bound(100, true).unwrap();
     let admission = heap.reserve_json_output(objects, bound).unwrap();
     assert_eq!(heap.memory_budget().unwrap().used(), bound as u64);
     let output = heap
         .alloc_json_output(Output::Field(Some("key")), admission)
         .unwrap();
-    assert_eq!(heap.live_count(), 2);
-    assert_eq!(heap.current_bytes, 2 * size_of::<HeapObject>() + 3);
+    assert_eq!(heap.live_count(), 3);
+    assert_eq!(heap.current_bytes, 3 * size_of::<HeapObject>() + 3);
     assert_eq!(
         heap.memory_budget().unwrap().used(),
         heap.current_bytes as u64
     );
     let Value::Heap(r) = output else { panic!() };
     heap.collect(std::iter::once(r));
-    assert_eq!(heap.live_count(), 2);
+    assert_eq!(heap.live_count(), 3);
     heap.collect(std::iter::empty());
     assert_eq!(heap.memory_budget().unwrap().used(), 0);
     let admission = heap.reserve_json_output(1, 1).unwrap();

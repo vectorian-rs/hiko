@@ -6,6 +6,7 @@
 import Sre.Health
 import Sre.Report
 import Std.Int
+import Std.Result
 import Std.Stdio
 
 val checks = [
@@ -15,4 +16,7 @@ val checks = [
 
 val status = Report.print ("demo", checks)
 
-val _ = Stdio.println (Int.to_string (Health.exit_code status))
+val _ =
+  case status of
+      Result.Ok overall => Stdio.println (Int.to_string (Health.exit_code overall))
+    | Result.Err _ => Stdio.eprintln "report output failed"

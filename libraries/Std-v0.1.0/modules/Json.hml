@@ -1,8 +1,13 @@
 import __Builtin.Json
+import Std.Result
+import Std.Option
 
 structure Json = struct
   (* JSON values share the runtime-owned type and constructor layout. *)
-  type json = BuiltinJson.json
+  datatype Error = InvalidSyntax of {line: Int, column: Int} | NonFinite | WrongKind | InvalidIndex of Int
+  datatype PathPart = Key of String | Index of Int
+
+  type Json = BuiltinJson.Json
   val JNull = BuiltinJson.JNull
   val JBool = BuiltinJson.JBool
   val JInt = BuiltinJson.JInt
@@ -11,15 +16,15 @@ structure Json = struct
   val JArray = BuiltinJson.JArray
   val JObject = BuiltinJson.JObject
 
-  (* Parse text into a JSON value; malformed text raises a runtime error. *)
+  (* Parse text into a JSON value; malformed text returns Err (InvalidSyntax position). *)
   fun parse text = BuiltinJson.parse text
 
   (* Serialize a JSON value. Other Hiko types must be converted explicitly. *)
   fun to_string value = BuiltinJson.to_string value
 
-  fun get path text = BuiltinJson.get (text, path)
+  fun get path value = BuiltinJson.get (value, path)
 
-  fun keys text = BuiltinJson.keys text
+  fun keys value = BuiltinJson.keys value
 
-  fun length text = BuiltinJson.length text
+  fun length value = BuiltinJson.length value
 end

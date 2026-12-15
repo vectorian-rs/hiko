@@ -1,0 +1,94 @@
+(* http_effect_wrapper_test.hml
+ *
+ * Same business logic (fetch_all), two different handlers:
+ *   1. Mock — no network, instant, deterministic
+ *   2. Real — actual HTTP via builtin http_get
+ *
+ * Demonstrates the effect wrapper pattern:
+ *   - HttpGet = user-defined effect (not a runtime primitive)
+ *   - Handlers bridge the effect to builtins or test data
+ *   - Business logic doesn't know which handler is installed
+ *   - Each handler answers a request and resumes at once, so it also
+ *     receives the next request
+ *)
+import Http.Client
+import Std.Int
+import Std.Result
+import Std.System
+import Std.Stdio
+import Std.String
+import Std.Time
+
+(* Milliseconds from the monotonic clock, for interval arithmetic. *)
+fun now_ms () = case Time.monotonic_now () of Time.Monotonic ms => ms
+
+effect HttpGet of String
+
+(* ── Business logic ────────────────────────────────────────── *)
+fun fetch url =
+  let
+    val (status, _, body) = Result.unwrap_or_else (fn _ => System.panic "HTTP request failed") (perform HttpGet url)
+  in
+    (url, status, String.length body)
+  end
+
+fun fetch_all () =
+  let
+    val a = fetch "http://127.0.0.1:8000/index.html"
+    val b = fetch "http://127.0.0.1:8000/Std-v0.1.0/package.toml"
+    val c = fetch "http://127.0.0.1:8000/Std-v0.1.0/modules/Result.hml"
+  in
+    [a, b, c]
+  end
+
+(* ── Display ───────────────────────────────────────────────── *)
+fun show xs =
+  case xs of
+      [] => ()
+    | (url, status, len) :: rest =>
+      let
+        val _ = Stdio.println ("    " ^ url)
+        val _ = Stdio.println ("      status: " ^ Int.to_string status ^ "  body: " ^ Int.to_string len ^ " bytes")
+      in
+        show rest
+      end
+
+(* ── 1. Mock handler ───────────────────────────────────────── *)
+fun with_mock_http f =
+  handle
+    f ()
+  with
+    return x => x
+  | HttpGet url k => resume k (Result.Ok (200, [], "fake body from " ^ url))
+
+val _ = Stdio.println "1. Mock handler (no network)"
+
+val t0 = now_ms ()
+
+val mock_results = with_mock_http fetch_all
+
+val mock_time = now_ms () - t0
+
+val _ = show mock_results
+
+val _ = Stdio.println ("    time: " ^ Int.to_string mock_time ^ " ms\n")
+
+(* ── 2. Real handler ───────────────────────────────────────── *)
+fun with_real_http f =
+  handle
+    f ()
+  with
+    return x => x
+  | HttpGet url k => resume k (Client.get url)
+
+val _ = Stdio.println "2. Real handler (network)"
+
+val t1 = now_ms ()
+
+val real_results = with_real_http fetch_all
+
+val real_time = now_ms () - t1
+
+val _ = show real_results
+
+val _ = Stdio.println ("    time: " ^ Int.to_string real_time ^ " ms")

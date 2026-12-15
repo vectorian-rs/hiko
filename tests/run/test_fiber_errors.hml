@@ -6,21 +6,22 @@ import Std.System
 import Std.Testing
 import Std.Time
 
+val _ = case Fiber.any [] of Err Fiber.EmptyInput => () | _ => System.panic "empty any"
+val _ = case Fiber.all [] of Ok [] => () | _ => System.panic "empty all"
+val fuel : Fiber.ChildError = Fiber.FuelExhausted
+val _ = Testing.equal (Fiber.render_error (Fiber.Child fuel)) "fuel exhausted" "fuel cause"
+
 val cancelled = Fiber.spawn (fn () => let
-  val _ = Time.sleep (Time.from_ms 999999)
+  val _ = Result.bind Time.sleep (Time.from_ms 999999)
 in
   42
 end)
 
 val _ = Fiber.cancel cancelled
 
-fun is_error_message expected result =
-  case result of
-      Ok _ => 0
-    | Err err => if Fiber.render_error err = expected then 1 else 0
-    | _ => 0
-
-val cancelled_status = is_error_message "cancelled" (Fiber.join cancelled)
+val cancelled_status = case Fiber.join cancelled of
+    Err (Fiber.Child Fiber.Cancelled) => 1
+  | _ => 0
 
 val _ = Testing.equal cancelled_status 1 "cancelled join"
 
@@ -32,7 +33,9 @@ val first_join_status =
     | Err _ => 0
     | _ => 0
 
-val second_join_status = is_error_message "result unavailable/reaped; ownership no longer known" (Fiber.join joined_twice)
+val second_join_status = case Fiber.join joined_twice of
+    Err (Fiber.Child Fiber.AlreadyJoined) => 1
+  | _ => 0
 
 val _ = Testing.equal first_join_status 1 "first join ok"
 
@@ -43,7 +46,7 @@ val failed = Fiber.spawn (fn () => System.panic "boom")
 val after_failure =
   case Fiber.join failed of
       Ok _ => 0
-    | Err err => if String.contains "boom" (Fiber.render_error err) then 41 else 0
+    | Err (Fiber.Child (Fiber.RuntimeError msg)) => if String.contains "boom" msg then 41 else 0
     | _ => 0
 
 val _ = Testing.equal (after_failure + 1) 42 "parent continues after child failure"

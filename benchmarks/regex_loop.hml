@@ -1,5 +1,6 @@
 (* 10,000 regex_match calls with one pattern and 2,000 regex_replace calls:
  * the cost of compiling a pattern that is used again and again. *)
+import Std.Result
 import Std.Int
 import Std.Regex
 import Std.Stdio
@@ -8,11 +9,11 @@ import Std.Testing
 
 fun count (n, acc) =
   if n = 0 then acc
-  else count (n - 1, if Regex.matches "^order-[0-9]+$" ("order-" ^ Int.to_string n) then acc + 1 else acc)
+  else count (n - 1, if Result.unwrap_or false (Regex.matches "^order-[0-9]+$" ("order-" ^ Int.to_string n)) then acc + 1 else acc)
 
 fun replace_all (n, acc) =
   if n = 0 then acc
-  else replace_all (n - 1, acc + String.length (Regex.replace "[0-9]+" "#" "a1b22c333"))
+  else replace_all (n - 1, acc + String.length (Result.unwrap_or "" (Regex.replace "[0-9]+" "#" "a1b22c333")))
 
 val total = count (10000, 0) + replace_all (2000, 0)
 

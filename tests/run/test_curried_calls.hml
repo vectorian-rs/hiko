@@ -4,7 +4,7 @@ import Std.List
 import Std.Stdio
 import Std.Testing
 
-fun add (a : int) b c = a + b + c
+fun add (a : Int) b c = a + b + c
 fun pow b e = if e = 0 then 1 else b * pow b (e - 1)
 fun k a b = fn c => a * 100 + b * 10 + c
 fun count_down n acc = if n = 0 then acc else count_down (n - 1) (acc + 1)
@@ -19,7 +19,7 @@ val _ = Testing.equal (k 1 2 3) 123 "over-saturated"
 val _ = Testing.equal (count_down 1000000 0) 1000000 "tail recursion keeps constant stack"
 
 (* Arguments still evaluate left to right: the test prints 1 then 2. *)
-effect Visit of int
+effect Visit of Int
 fun with_visits f =
   handle f () with
     return result => result

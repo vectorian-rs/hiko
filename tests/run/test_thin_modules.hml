@@ -1,3 +1,4 @@
+import Std.Result
 import Std.Int
 import Std.Float
 import Std.Char
@@ -7,36 +8,45 @@ import Std.System
 import Std.Stdio
 import Std.Testing
 
-val int_of_string : string -> int = Int.of_string
-val int_to_text : int -> string = Int.to_string
-val float_of_int : int -> float = Float.of_int
-val float_to_text : float -> string = Float.to_string
-val char_of_int : int -> char = Char.of_int
-val char_to_int : char -> int = Char.to_int
-val word_of_int : int -> word = Word.of_int
-val word_to_int : word -> int = Word.to_int
-val word_of_string : string -> word = Word.of_string
-val word_to_text : word -> string = Word.to_string
-val path_join_pair : string * string -> string = Path.join
-val exit_unit : int -> unit = System.exit
-val panic_int : string -> int = System.panic
-val panic_bool : string -> bool = System.panic
+val int_of_string : String -> Result.Result(Int, Int.Error) = Int.of_string
+val int_to_text : Int -> String = Int.to_string
+val float_of_int : Int -> Float = Float.of_int
+val float_to_text : Float -> String = Float.to_string
+val char_of_int : Int -> Result.Result(Char, Char.Error) = Char.of_int
+val char_to_int : Char -> Int = Char.to_int
+val word_of_int : Int -> Result.Result(Word, Word.Error) = Word.of_int
+val word_to_int : Word -> Result.Result(Int, Word.Error) = Word.to_int
+val word_of_string : String -> Result.Result(Word, Word.Error) = Word.of_string
+val word_to_text : Word -> String = Word.to_string
+val path_join_pair : String * String -> String = Path.join
+val exit_unit : Int -> Unit = System.exit
+val panic_int : String -> Int = System.panic
+val panic_bool : String -> Bool = System.panic
 
-val _ = Testing.equal (Int.of_string " 42 ") (Int.of_string " 42 ") "Int.of_string"
-val _ = Testing.equal (Int.to_string (~42)) (Int.to_string (~42)) "Int.to_string"
-val _ = Testing.equal (Float.of_int 42) (Float.of_int 42) "Float.of_int"
-val _ = Testing.equal (Float.to_string 2.75) (Float.to_string 2.75) "Float.to_string"
-val _ = Testing.equal (Char.of_int 128512) (Char.of_int 128512) "Char.of_int"
-val _ = Testing.equal (Char.to_int (Char.of_int 65)) 65 "Char round trip"
-val _ = Testing.equal (Word.to_int (Word.of_int 42)) 42 "Word round trip"
-val _ = Testing.equal (Word.of_string "42") (Word.of_string "42") "Word.of_string"
-val _ = Testing.equal (Word.of_string "  42  ") (Word.of_string "  42  ") "Word whitespace"
-val _ = Testing.equal (Word.to_string (Word.of_int 42)) (Word.to_string (Word.of_int 42)) "Word.to_string"
+val _ = Testing.equal (int_of_string " +12 ") (Result.Ok 12) "trim and plus"
+val _ = Testing.equal (int_of_string "") (Result.Err Int.InvalidSyntax) "empty"
+val _ = Testing.equal (int_of_string "12x") (Result.Err Int.InvalidSyntax) "malformed"
+val _ = Testing.equal (int_of_string "9223372036854775808") (Result.Err Int.OutOfRange) "overflow"
+val _ = Testing.equal (int_to_text (~42)) "-42" "negative sign"
+val _ = Testing.equal (float_of_int 42) 42.0 "Float.of_int"
+val _ = Testing.equal (float_to_text 2.75) "2.75" "Float.to_string"
+val _ = Testing.equal (Result.map char_to_int (char_of_int 128512)) (Result.Ok 128512) "emoji"
+val _ = Testing.equal (Result.map char_to_int (char_of_int 1114111)) (Result.Ok 1114111) "Unicode maximum"
+fun invalid_scalar n = Testing.equal (char_of_int n) (Result.Err (Char.InvalidScalar n)) "not a scalar"
+val _ = invalid_scalar (~1)
+val _ = invalid_scalar 55296
+val _ = invalid_scalar 1114112
+val _ = Testing.equal (Result.bind word_to_int (word_of_int 42)) (Result.Ok 42) "Word round trip"
+val _ = Testing.equal (word_of_string "  +42  ") (Result.Ok 0w42) "Word whitespace"
+val _ = Testing.equal (word_of_string "-1") (Result.Err Word.InvalidSyntax) "Word syntax"
+val _ = Testing.equal (word_of_string "18446744073709551616") (Result.Err Word.OutOfRange) "Word overflow"
+val _ = Testing.equal (Result.map word_to_text (word_of_string "18446744073709551615")) (Result.Ok "18446744073709551615") "Word maximum"
 val _ = Testing.equal (Path.join ("a", "b")) (path_join_pair ("a", "b")) "Path.join"
-val _ = Testing.equal (Int.of_string "-9223372036854775808") (Int.of_string "-9223372036854775808") "Int minimum"
-val _ = Testing.equal (Int.of_string "9223372036854775807") (Int.of_string "9223372036854775807") "Int maximum"
-val _ = Testing.equal (Word.of_string "18446744073709551615") (Word.of_string "18446744073709551615") "Word maximum"
-val _ = Testing.equal (Char.of_int 1114111) (Char.of_int 1114111) "Unicode maximum"
-val _ = Testing.equal (Float.of_int 9223372036854775807) (Float.of_int 9223372036854775807) "Float rounding"
-val _ = Testing.equal (Float.to_string (~0.0)) (Float.to_string (~0.0)) "Float negative zero"
+val minimum = int_of_string "-9223372036854775808"
+val _ = Testing.equal (Result.map int_to_text minimum) (Result.Ok "-9223372036854775808") "Int minimum"
+val _ = Testing.equal (Result.bind Int.abs minimum) (Result.Err Int.Overflow) "abs min"
+val _ = Testing.equal (int_of_string "9223372036854775807") (Result.Ok 9223372036854775807) "Int maximum"
+val _ = Testing.equal (Float.ceil (float_of_int 9223372036854775807)) (Result.Err Float.OutOfRange) "Float upper bound"
+val _ = Testing.equal (Float.floor (~2.25)) (Result.Ok (~3)) "floor"
+val _ = Testing.equal (float_to_text (~0.0)) "-0" "Float negative zero"
 val _ = Stdio.println "thin module tests passed"

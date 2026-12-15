@@ -1,41 +1,64 @@
 # Hiko
 
-A strict, statically typed, ML-family scripting language implemented in Rust with a bytecode VM.
+Hiko is a statically typed scripting language derived from Standard ML. It runs on a bytecode VM written in Rust.
 
-Hiko's semantics are anchored in Core SML (Standard ML), with Hindley-Milner type inference, algebraic data types, and exhaustive pattern matching. Algebraic effects are a small research feature, kept separate from the core language. Hiko is SML-derived, but it deliberately repairs or omits several historically messy parts of the SML specification; see [docs/language/sml-deltas.md](docs/language/sml-deltas.md).
+## Why Hiko?
 
-## Current Snapshot
+A script that checks a build report might need to read one file. It shouldn't
+need permission to run a shell command or make an HTTP request. Hiko lets you
+check the script's types before running it and choose what it can do at runtime.
 
-Hiko today is a short-lived scripting/runtime system optimized for agent and
-tooling workloads where correctness, sandboxing, and debuggability matter more
-than daemon-style runtime tuning.
+That separation is useful for short-lived tools and agent-written scripts.
+You can review the code and its permissions independently, then run the same
+script under a different policy without editing it.
 
-- Stack-based bytecode VM with 16-byte `Copy` values and `GcRef(u32)` heap references
-- Mark-and-sweep GC with iterative marking, free-list reuse, and adaptive thresholds
-- Two cooperative runtimes: simple single-threaded execution and multi-worker threaded execution with async I/O
-- Local algebraic effects (research): provider and abort handlers, kept local to each process
-- Capability-based sandboxing at the VM boundary for filesystem, HTTP, and `exec`
-- `hiko-vm` uses zero `unsafe`
+## Features
 
-For the runtime model and VM/process creation details, start with
-[docs/architecture/runtime.md](docs/architecture/runtime.md) and [docs/architecture/vm.md](docs/architecture/vm.md).
+- **Type inference.** Write functions without annotating every parameter. Use
+  `check` to catch type errors without executing the script.
+- **Data types and pattern matching.** Model the cases your tool handles with
+  datatypes. Hiko reports missing cases and redundant patterns.
+- **Explicit permissions and limits.** Control filesystem access, HTTP requests
+  and command execution. Set fuel and heap limits to bound a run.
+- **Concurrent tasks.** Spawn and join Hiko processes. Choose a
+  single-threaded runtime or multiple workers with asynchronous I/O.
+- **Local effects (research).** A handler can answer an operation where it was
+  requested or abort to the handler. Handlers stay local to the process.
+
+Coming from Standard ML? See [what changes in Hiko](docs/language/sml-deltas.md).
+For implementation details, see the [runtime](docs/architecture/runtime.md)
+and [VM](docs/architecture/vm.md).
 
 ## Quick Start
 
+From the repository root, try a script that needs no downloaded modules:
+
 ```bash
-cargo build --release
+example=$(mktemp -d)/jobs.hml
+cat > "$example" <<'HIKO'
+datatype Status = Pending | Finished of Int
+fun succeeded Pending = false
+  | succeeded (Finished code) = code = 0
+val ok = succeeded (Finished 0)
+HIKO
+
+cargo run -p hiko-cli -- check "$example"
+cargo run -p hiko-cli -- run --config hiko.toml --policy core "$example"
+```
+
+The checker reports `OK`. The script computes `ok` without printing anything.
+In `$example`, change `Finished 0` to `Finished "0"` and run the checker again.
+
+### Optional release builds
+
+```bash
+cargo build --release -p hiko-cli
 
 # Regex, JSON and date builtins are not in the default build
 cargo build --release -p hiko-cli --features builtin-all
 
 # GitHub and AWS are extensions (docs/architecture/extensions.md)
 cargo build --release -p hiko-cli --features ext-github,ext-aws
-
-# Run a program
-cargo run -- run --config hiko.toml --policy core examples/factorial.hml
-
-# Type-check without executing
-cargo run -- check examples/closures.hml
 ```
 
 ## Language Overview
@@ -62,7 +85,7 @@ Builtins live in modules: `import Std.Stdio` provides `Stdio.println`.
 fun double x = x * 2
 
 (* Multi-argument (curried) *)
-fun add (a : int) b = a + b
+fun add (a : Int) b = a + b
 
 (* Anonymous functions *)
 val inc = fn x => x + 1
@@ -78,13 +101,29 @@ and odd 0 = false
   | odd n = even (n - 1)
 ```
 
+### Types and Selective Imports
+
+Named types start uppercase, type variables start lowercase, and type
+applications use parentheses. Imports can select a type and its constructors
+independently:
+
+```sml
+import Std.Result (type Result, Ok)
+import Std.Option (type Option)
+
+val answer : Result(Int, String) = Ok 42
+val count : Option(Int) = Option.Some 42
+```
+
+`type Result` makes the type name unqualified. `Err` is still `Result.Err`.
+
 ### Algebraic Data Types
 
 ```sml
-datatype 'a option = None | Some of 'a
+datatype Option(a) = None | Some of a
 
-datatype shape = Circle of float
-               | Rect of float * float
+datatype Shape = Circle of Float
+               | Rect of Float * Float
 
 fun area s = case s of
     Circle r => 3.14159 *. r *. r
@@ -106,10 +145,10 @@ fun describe xs = case xs of
 
 Generators and state need no special feature: a datatype and closures are
 enough. A generator returns the next item and a function for the rest, so it
-can be infinite and runs in constant stack (see `examples/generator.hml`):
+can be infinite and runs in constant stack (see `examples/functional/generator.hml`):
 
 ```sml
-datatype 'a stream = Done | Next of 'a * (unit -> 'a stream)
+datatype Stream(a) = Done | Next of a * (Unit -> Stream(a))
 
 fun range lo hi () = if lo > hi then Done else Next (lo, range (lo + 1) hi)
 
@@ -121,7 +160,7 @@ fun sfold f acc s =
 val total = sfold (fn (acc, x) => acc + x) 0 (range 1 10)   (* total = 55 *)
 ```
 
-State is passed along as an argument and returned (see `examples/state.hml`).
+State is passed along as an argument and returned (see `examples/functional/state.hml`).
 
 ### Algebraic Effects (Research)
 
@@ -131,7 +170,7 @@ supported: a **provider** answers a request and resumes at once, and an
 use `Std.Result`. See [docs/language/effects.md](docs/language/effects.md):
 
 ```sml
-effect Log of string
+effect Log of String
 
 (* Provider: the caller decides where log messages go *)
 fun with_console_log f =
@@ -139,7 +178,7 @@ fun with_console_log f =
   with return x => x
      | Log msg k => let val _ = Stdio.println msg in resume k () end
 
-effect Found of int
+effect Found of Int
 
 fun scan xs =
   case xs of
@@ -160,10 +199,10 @@ Hindley-Milner with the value restriction:
 ```sml
 (* Types are inferred *)
 fun compose f g = fn x => f (g x)
-(* compose : ('a -> 'b) -> ('c -> 'a) -> 'c -> 'b *)
+(* compose : (a -> b) -> (c -> a) -> c -> b *)
 
 (* Type annotations supported *)
-val x : int = 42
+val x : Int = 42
 
 (* Monomorphic operators, SML-97 style *)
 val sum = 1 + 2          (* int arithmetic: + - * / mod *)
@@ -186,14 +225,20 @@ imports resolve through `hiko.toml` and the lockfile.
 ### Pipelines
 
 ```sml
+import Std.Filesystem
+import Std.List
+import Std.Result
+import Std.String
+
 fun lines s = String.split "\n" s
 fun count xs = List.length xs
 
+(* Ok n, or Err with a Filesystem.Error if the file cannot be read *)
 val fn_count =
-  Filesystem.run (fn () => Filesystem.read_text "examples/pipeline.hml")
-  |> lines
-  |> List.filter (Regex.matches "^fun ")
-  |> count
+  Filesystem.run (fn () => Filesystem.read_text "examples/filesystem/pipeline.hml")
+  |> Result.map lines
+  |> Result.map (List.filter (String.starts_with "fun "))
+  |> Result.map count
 ```
 
 `|>` is left-associative and desugars to ordinary application, so `x |> f` means `f x`.
@@ -205,19 +250,22 @@ cutover and name their replacement when used.
 
 | Function | Type | Description |
 |---|---|---|
-| `Stdio.print` / `Stdio.println` | `string -> unit` | Output to stdout |
-| `Int.to_string` | `int -> string` | Convert int to string |
-| `Float.to_string` | `float -> string` | Convert float to string |
-| `Int.of_string` | `string -> int` | Parse string to int |
-| `String.length` | `string -> int` | Character count |
-| `String.substring` | `int -> int -> string -> string` | Extract substring |
-| `String.split` | `string -> string -> string list` | Split by delimiter |
-| `String.trim` | `string -> string` | Trim whitespace |
+| `Stdio.print` / `Stdio.println` | `String -> Result.Result(Unit, Stdio.Error)` | Output to stdout |
+| `Int.to_string` | `Int -> String` | Convert int to string |
+| `Float.to_string` | `Float -> String` | Convert float to string |
+| `Int.of_string` | `String -> Result.Result(Int, Int.Error)` | Parse string to int |
+| `String.length` | `String -> Int` | Character count |
+| `String.substring` | `Int -> Int -> String -> Result.Result(String, String.Error)` | Extract substring |
+| `String.split` | `String -> String -> List(String)` | Split by delimiter |
+| `String.trim` | `String -> String` | Trim whitespace |
 | `Filesystem.read_text` / `Filesystem.write_text` | effectful, under `Filesystem.run` | Read/write file contents |
-| `Client.get` (`Http.Client`) | `string -> int * (string * string) list * string` | HTTP GET returning `(status, headers, body)` |
-| `Testing.check` / `Testing.equal` | `bool -> string -> unit` / `'a -> 'a -> string -> unit` | Runtime assertions |
+| `Client.get` (`Http.Client`) | `String -> Result.Result(Int * Client.Headers * String, Client.Error)` | HTTP GET returning `(status, headers, body)` |
+| `Testing.check` / `Testing.equal` | `Bool -> String -> Unit` / `a -> a -> String -> Unit` | Runtime assertions |
 
 ## Architecture
+
+The `hiko-vm` crate uses no `unsafe` Rust. Both cooperative runtimes share
+the same bytecode VM.
 
 ```
 Source (.hml)

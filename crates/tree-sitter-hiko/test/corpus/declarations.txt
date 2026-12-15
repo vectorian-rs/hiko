@@ -5,7 +5,7 @@ Imports and values
 import Std.Option
 import Proj.Net.Client
 import __Builtin.Filesystem
-import Std.Result (Ok, Err, map)
+import Std.Result (type Result, Ok, Err, map)
 val answer = 42
 val rec inc = fn x => x + 1
 
@@ -26,6 +26,9 @@ val rec inc = fn x => x + 1
     (upper_identifier)
     (upper_identifier)
     (import_exposure_list
+      (exposed_import_name
+        (exposed_import_type
+          (upper_identifier)))
       (exposed_import_name
         (upper_identifier))
       (exposed_import_name
@@ -90,8 +93,8 @@ and choose xs fallback =
       [] => fallback
     | x :: _ => x
 
-datatype 'a option = None | Some of 'a
-type pair = int * int
+datatype Option(a) = None | Some of a
+type Pair = Int * Int
 
 ---
 
@@ -187,134 +190,159 @@ type pair = int * int
                                                     (application_atom
                                                       (identifier)))))))))))))))))))))))))))
   (datatype_declaration
+    (upper_identifier)
     (type_parameters
       (type_variable))
-    (name
-      (identifier))
     (constructor_declaration
       (upper_identifier))
     (constructor_declaration
       (upper_identifier)
       (arrow_type
         (tuple_type
-          (type_application
-            (type_argument
-              (type_variable)))))))
+          (type_variable)))))
   (type_alias_declaration
-    (name
-      (identifier))
+    (upper_identifier)
     (arrow_type
       (tuple_type
         (tuple_type
-          (type_application
-            (type_argument
-              (name
-                (identifier)))))
-        (type_application
-          (type_argument
-            (name
-              (identifier))))))))
+          (type_name
+            (upper_identifier)))
+        (type_name
+          (upper_identifier))))))
 
 ==================
 Nested type applications
 ==================
 
-type a = int list list
-type b = 'a pid list
-type c = int box list
-type d = (int * int) list list
-type e = (int, string) result list
+type A = List(List(Int))
+type B = List(Pid(a))
+type C = List(Box(Int))
+type D = List(List((Int * Int)))
+type E = List(Result(Int, String))
+type F(a) = Queue.Box({ value : a }) * Int -> a -> List(a)
 
 ---
 
 (source_file
   (type_alias_declaration
-    name: (name
-      (identifier))
+    name: (upper_identifier)
     value: (arrow_type
       (tuple_type
         (type_application
-          argument: (type_application
-            argument: (type_argument
-              (name
-                (identifier)))
-            constructor: (name
-              (identifier)))
-          constructor: (name
-            (identifier))))))
-  (type_alias_declaration
-    name: (name
-      (identifier))
-    value: (arrow_type
-      (tuple_type
-        (type_application
-          argument: (type_application
-            argument: (type_argument
-              (type_variable))
-            constructor: (name
-              (identifier)))
-          constructor: (name
-            (identifier))))))
-  (type_alias_declaration
-    name: (name
-      (identifier))
-    value: (arrow_type
-      (tuple_type
-        (type_application
-          argument: (type_application
-            argument: (type_argument
-              (name
-                (identifier)))
-            constructor: (name
-              (identifier)))
-          constructor: (name
-            (identifier))))))
-  (type_alias_declaration
-    name: (name
-      (identifier))
-    value: (arrow_type
-      (tuple_type
-        (type_application
-          argument: (type_application
-            argument: (type_argument
-              (parenthesized_type
-                (arrow_type
+          constructor: (type_name
+            (upper_identifier))
+          argument: (arrow_type
+            (tuple_type
+              (type_application
+                constructor: (type_name
+                  (upper_identifier))
+                argument: (arrow_type
                   (tuple_type
-                    left: (tuple_type
-                      (type_application
-                        (type_argument
-                          (name
-                            (identifier)))))
-                    right: (type_application
-                      (type_argument
-                        (name
-                          (identifier))))))))
-            constructor: (name
-              (identifier)))
-          constructor: (name
-            (identifier))))))
+                    (type_name
+                      (upper_identifier)))))))))))
   (type_alias_declaration
-    name: (name
-      (identifier))
+    name: (upper_identifier)
     value: (arrow_type
       (tuple_type
         (type_application
-          argument: (type_application
-            argument: (type_argument
-              (type_tuple_arguments
-                first: (arrow_type
+          constructor: (type_name
+            (upper_identifier))
+          argument: (arrow_type
+            (tuple_type
+              (type_application
+                constructor: (type_name
+                  (upper_identifier))
+                argument: (arrow_type
                   (tuple_type
-                    (type_application
-                      (type_argument
-                        (name
-                          (identifier))))))
-                second: (arrow_type
+                    (type_variable))))))))))
+  (type_alias_declaration
+    name: (upper_identifier)
+    value: (arrow_type
+      (tuple_type
+        (type_application
+          constructor: (type_name
+            (upper_identifier))
+          argument: (arrow_type
+            (tuple_type
+              (type_application
+                constructor: (type_name
+                  (upper_identifier))
+                argument: (arrow_type
                   (tuple_type
-                    (type_application
-                      (type_argument
-                        (name
-                          (identifier))))))))
-            constructor: (name
-              (identifier)))
-          constructor: (name
-            (identifier)))))))
+                    (type_name
+                      (upper_identifier)))))))))))
+  (type_alias_declaration
+    name: (upper_identifier)
+    value: (arrow_type
+      (tuple_type
+        (type_application
+          constructor: (type_name
+            (upper_identifier))
+          argument: (arrow_type
+            (tuple_type
+              (type_application
+                constructor: (type_name
+                  (upper_identifier))
+                argument: (arrow_type
+                  (tuple_type
+                    (parenthesized_type
+                      (arrow_type
+                        (tuple_type
+                          left: (tuple_type
+                            (type_name
+                              (upper_identifier)))
+                          right: (type_name
+                            (upper_identifier))))))))))))))
+  (type_alias_declaration
+    name: (upper_identifier)
+    value: (arrow_type
+      (tuple_type
+        (type_application
+          constructor: (type_name
+            (upper_identifier))
+          argument: (arrow_type
+            (tuple_type
+              (type_application
+                constructor: (type_name
+                  (upper_identifier))
+                argument: (arrow_type
+                  (tuple_type
+                    (type_name
+                      (upper_identifier))))
+                argument: (arrow_type
+                  (tuple_type
+                    (type_name
+                      (upper_identifier)))))))))))
+  (type_alias_declaration
+    name: (upper_identifier)
+    type_parameters: (type_parameters
+      parameter: (type_variable))
+    value: (arrow_type
+      domain: (tuple_type
+        left: (tuple_type
+          (type_application
+            constructor: (type_name
+              (qualified_type_name
+                (upper_identifier)
+                (upper_identifier)))
+            argument: (arrow_type
+              (tuple_type
+                (record_type
+                  (type_field
+                    label: (record_label)
+                    value: (arrow_type
+                      (tuple_type
+                        (type_variable)))))))))
+        right: (type_name
+          (upper_identifier)))
+      codomain: (arrow_type
+        domain: (tuple_type
+          (type_variable))
+        codomain: (arrow_type
+          (tuple_type
+            (type_application
+              constructor: (type_name
+                (upper_identifier))
+              argument: (arrow_type
+                (tuple_type
+                  (type_variable))))))))))

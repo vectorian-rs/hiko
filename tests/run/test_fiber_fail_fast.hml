@@ -16,7 +16,7 @@ fun is_error_message expected result =
    for a minute, and the test checks that the file finishes well before. *)
 fun slow () =
   let
-    val _ = Time.sleep (Time.from_ms 60000)
+    val _ = Result.bind Time.sleep (Time.from_ms 60000)
   in
     1
   end
@@ -37,7 +37,7 @@ val all_fails =
 val _ = Testing.equal all_fails 1 "all: the first failure cancels the rest"
 
 val all_in_order =
-  case Fiber.all [(fn () => let val _ = Time.sleep (Time.from_ms 30) in 1 end), (fn () => 2), (fn () => let val _ = Time.sleep (Time.from_ms 10) in 3 end)] of
+  case Fiber.all [(fn () => let val _ = Result.bind Time.sleep (Time.from_ms 30) in 1 end), (fn () => 2), (fn () => let val _ = Result.bind Time.sleep (Time.from_ms 10) in 3 end)] of
       Ok values => values
     | Err err => System.panic ("all failed: " ^ Fiber.render_error err)
 

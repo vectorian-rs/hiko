@@ -59,18 +59,18 @@
 
     <section class="panel">
       <h2>Datatype</h2>
-      <pre class="code-block"><code><span class="tok-keyword">datatype</span> (<span class="tok-type-definition">&#39;a</span>, <span class="tok-type-definition">&#39;b</span>) <span class="tok-type">either</span> = <span class="tok-constructor">Left</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">&#39;a</span> | <span class="tok-constructor">Right</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">&#39;b</span></code></pre>
+      <pre class="code-block"><code><span class="tok-keyword">datatype</span> <span class="tok-type-definition">Either</span>(<span class="tok-type-definition">a</span>, <span class="tok-type-definition">b</span>) = <span class="tok-constructor">Left</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">a</span> | <span class="tok-constructor">Right</span> <span class="tok-keyword">of</span> <span class="tok-type-definition">b</span></code></pre>
     </section>
 
     <section class="panel">
       <h2>Public surface</h2>
       <ul class="siglist">
-        <li><code>map_right : ('b -> 'c) -> ('a, 'b) either -> ('a, 'c) either</code></li>
-        <li><code>map_left : ('a -> 'c) -> ('a, 'b) either -> ('c, 'b) either</code></li>
-        <li><code>is_left : ('a, 'b) either -> bool</code></li>
-        <li><code>is_right : ('a, 'b) either -> bool</code></li>
-        <li><code>from_left : 'a -> ('a, 'b) either -> 'a</code></li>
-        <li><code>from_right : 'b -> ('a, 'b) either -> 'b</code></li>
+        <li><code>map_right : (b -&gt; c) -&gt; Either(a, b) -&gt; Either(a, c)</code></li>
+        <li><code>map_left : (a -&gt; c) -&gt; Either(a, b) -&gt; Either(c, b)</code></li>
+        <li><code>is_left : Either(a, b) -&gt; Bool</code></li>
+        <li><code>is_right : Either(a, b) -&gt; Bool</code></li>
+        <li><code>from_left : a -&gt; Either(a, b) -&gt; a</code></li>
+        <li><code>from_right : b -&gt; Either(a, b) -&gt; b</code></li>
       </ul>
     </section>
 

@@ -5,9 +5,9 @@
 Hiko uses `Std.Result` for recoverable failure.
 
 ```sml
-datatype ('a, 'e) result =
-    Ok of 'a
-  | Err of 'e
+datatype Result(a, e) =
+    Ok of a
+  | Err of e
 ```
 
 This is the standard error-handling model for library and application code.
@@ -15,8 +15,8 @@ Hiko does not use exceptions as the primary recoverable-error mechanism.
 
 The intended rule is:
 
-- recoverable failures return `('a, error) Result.result`
-- each library defines its own `datatype error = ...`
+- recoverable failures return `Result(a, Error)` (with `import Std.Result (type Result)`)
+- each library defines its own `datatype Error = ...`
 - higher-level libraries wrap lower-level errors with more context
 - boundary code decides how errors are rendered to users
 
@@ -31,13 +31,10 @@ capability-oriented effect design direction.
 Each library should define its own error type close to the API that returns it.
 
 ```sml
-structure Json = struct
-  datatype error =
-      InvalidSyntax of string
-    | InvalidUtf8
+import Std.Json
+import Std.Result (type Result)
 
-  val parse : string -> (value, error) Result.result
-end
+val parse : String -> Result(Json.Json, Json.Error) = Json.parse
 ```
 
 This keeps failure modes explicit in types and avoids one giant global error type.
@@ -48,17 +45,20 @@ Higher-level libraries should wrap errors from lower-level libraries instead of
 erasing them to strings.
 
 ```sml
+import Std.Filesystem
+import Std.Json
+import Std.Result
+
 structure Config = struct
-  datatype error =
-      ReadFile of string * Filesystem.error
-    | ParseFile of string * Json.error
+  datatype Error =
+      ReadFile of String * Filesystem.Error
+    | ParseFile of String * Json.Error
 
   fun load path =
-    path
-    |> Filesystem.read_text
+    Filesystem.run (fn () => Filesystem.read_text path)
     |> Result.map_err (fn err => ReadFile (path, err))
-    |> Result.and_then Json.parse
-    |> Result.map_err (fn err => ParseFile (path, err))
+    |> Result.bind (fn text =>
+         Json.parse text |> Result.map_err (fn err => ParseFile (path, err)))
 end
 ```
 
@@ -80,16 +80,16 @@ These are different concerns:
 For example, this is good:
 
 ```sml
-datatype error =
-    ReadFile of string * Filesystem.error
-  | ParseFile of string * Json.error
+datatype Error =
+    ReadFile of String * Filesystem.Error
+  | ParseFile of String * Json.Error
 ```
 
 This is not a good library boundary:
 
 ```sml
-datatype error =
-    Error of string
+datatype Error =
+    Error of String
 ```
 
 unless the library is already at the outermost user-facing boundary.
@@ -107,16 +107,18 @@ The usual pattern is:
 ```sml
 fun render_config_error err =
   case err of
-    Config.ReadFile (path, Filesystem.PermissionDenied _) =>
+    Config.ReadFile (path, Filesystem.Io Filesystem.PermissionDenied) =>
       "permission denied: could not open " ^ path
-  | Config.ReadFile (path, Filesystem.NotFound _) =>
+  | Config.ReadFile (path, Filesystem.Io Filesystem.NotFound) =>
       "config file not found: " ^ path
+  | Config.ReadFile (path, Filesystem.InvalidUtf8 _) =>
+      "config file is not valid UTF-8: " ^ path
   | Config.ReadFile (path, _) =>
       "could not read config file: " ^ path
-  | Config.ParseFile (path, Json.InvalidSyntax msg) =>
-      "invalid config syntax in " ^ path ^ ": " ^ msg
-  | Config.ParseFile (path, Json.InvalidUtf8) =>
-      "config file is not valid UTF-8: " ^ path
+  | Config.ParseFile (path, Json.InvalidSyntax _) =>
+      "invalid config syntax in " ^ path
+  | Config.ParseFile (path, _) =>
+      "could not parse config file: " ^ path
 ```
 
 Then the boundary code decides what to do:
@@ -148,20 +150,119 @@ not expose their constructors.
 The two compose: `Result.map (List.find predicate) result` returns `Ok None`
 when a successful list has no match, and leaves an `Err` unchanged.
 
+## Ranges, formatting and JSON
+
+`Bytes.get` returns an Option. `Bytes.slice` and `String.substring` require the
+entire range to fit and return `Err (InvalidRange {start=..., count=...})`
+from their own module. Count bytes for Bytes and Unicode scalars for String.
+An empty range at the end is valid. A byte slice can split a UTF-8 scalar.
+
+`Regex.matches` returns `Ok false` for a valid pattern with no match. Both
+regex operations report `InvalidPattern` for bad syntax. `Format.format`
+reports the scalar index of the percent sign for an unknown specifier,
+missing item or wrong item kind. It reports the number of excess items as
+`ExtraItems`. `Format.row_with_widths` needs one width per cell.
+
+`Json.parse` reports `Json.InvalidSyntax {line=..., column=...}` and
+`Json.to_string` rejects nonfinite numbers. Query parsed values directly:
+
+```sml
+import Std.Json
+import Std.Result
+val selected = Result.bind (Json.get [Json.Key "a.b", Json.Index 0])
+                           (Json.parse "{\"a.b\":[null]}")
+```
+
+This returns `Ok (Some Json.JNull)`. Missing fields and out-of-bounds indices
+return `Ok None`. A key is literal; the last duplicate wins. A negative index
+is invalid. The wrong container gives `WrongKind`, as do `Json.keys` on a
+non-object and `Json.length` on a scalar other than a string. String length
+here counts UTF-8 bytes. Opening a 128th nested container stops the script.
+
+`JsonReader.of_string` creates a shared cursor without validating the whole
+input. All operations except creation and idempotent `close` return Results.
+End of an object is `Ok None`; end of an array is `Ok false`. A read or
+protocol failure closes all aliases. Syntax errors carry a reason and an
+absolute byte offset. `finish` validates the suffix and closes; `close`
+discards it. Further reads return `Err JsonReader.Closed`.
+
+## Durations and clocks
+
+`Time.from_ms` and `Time.from_s` reject negative durations before doing arithmetic.
+The duration constructor is private. Construction, addition and shifting return
+`Time.Overflow` rather than wrapping. `Time.diff (later, earlier)`,
+`Time.elapsed (earlier, later)` and `Time.sub_duration (later, earlier)` return
+`Ok None` for reversed arguments, even if subtraction would overflow. Otherwise
+they return `Ok (Some duration)` or `Err Time.Overflow`. Every signed millisecond
+value is a valid instant. `Time.now ()` reports clock failure rather than
+substituting zero; `Time.monotonic_now ()` remains direct. A failed host timer
+returns `Time.Timer`, but cancellation and runtime shutdown still stop execution.
+
+## Standard streams
+
+`Stdio.read_line ()` returns `Ok None` at EOF and `Ok (Some "")` for a blank LF
+line. Only the final LF is removed, not a preceding CR. `Stdio.read_stdin ()`
+returns all remaining text, including `Ok ""` at EOF. `Stdio.InvalidUtf8` gives
+the zero-based byte offset within that read. Reads, writes and flushes can
+return `Stdio.Io` with an I/O kind, not host text or an OS code. A failed write
+may already have emitted a prefix. Output functions return `Ok ()` on success;
+they do not print errors or retry failed output. Byte limits remain terminal.
+
+## Logging and reports
+
+`Log.format_line` accepts years 0000 through 9999 in UTC, rounds negative
+epoch milliseconds down to whole seconds and reports `Log.InvalidTimestamp`
+outside that range. Filtered messages and explicit discard return `Ok ()`
+without reading a clock or writing. Enabled logging returns clock, format or
+output failures to the caller. A `Log.handle_with` sink returns a Result to
+that emit call; the handler still returns the body's own value.
+
+`Report.report`, `Report.print` and `Report.print_all` return the overall health
+status on success. A failed summary or table write returns `Err (Report.Output
+cause)` immediately. Already written bytes remain visible.
+
+## Calendar dates
+
+Construct dates and zones with `Std.Date` functions, not raw strings. The
+representations are private. Parsing invalid RFC text returns `Date.InvalidSyntax`;
+lookup and local-zone discovery return `Date.TimezoneUnavailable` if the zone
+cannot be obtained. There is no implicit UTC fallback. Fixed offsets are
+minutes in −1559..1559 inclusive (otherwise `Date.InvalidOffset`). A valid
+`Time.Instant` outside the calendar range returns `Date.OutOfRange`.
+Clock failures return `Date.ClockUnavailable` and invalid format patterns
+return `Date.InvalidFormat`. Check the Result of construction, conversion
+and formatting; field access, `timezone_name` and `to_rfc9557` remain direct.
+
+## Environment and random input
+
+`Env.get` distinguishes `Ok None` (absent), `Ok (Some "")` (present but
+empty), and `Ok (Some text)`. After capability checks, an empty name or a
+name containing NUL or `=` gives `Err Env.InvalidName`. A value that cannot
+be represented as Unicode gives `Err Env.InvalidUnicode` without echoing it.
+`Log.from_env name` preserves an Env error in `Log.Environment`. A present
+value that does not name a level gives `Log.InvalidLevel`; callers choose
+whether to supply a default for missing configuration.
+
+`Random.seed` still accepts any bytes. `Random.bytes` and `Random.entropy`
+reject negative counts with `RandomError.InvalidCount`. `Random.int_between`
+rejects nonpositive bounds with `RandomError.InvalidBound`. A successful
+seeded draw returns `Ok (value, next_rng)`; a rejected draw does not advance
+the input generator. Entropy failure gives `RandomError.EntropyUnavailable`;
+allocation and work limits still stop the script.
+
 ## Text from outside the program
 
-A `string` is always valid UTF-8. Builtins that turn outside data into a
-`string` (file contents, `exec` output, HTTP bodies, `Bytes.to_string`,
-`Env.get`, and names from `list_dir`, `walk_dir` and `glob`) fail with a
-runtime error naming the builtin on invalid UTF-8. Gaps tracked in #280:
-`glob` can skip a name that is not UTF-8 instead of failing, and an HTTP
-response header value that is not ASCII becomes `""`. Read data that may not
-be text as `bytes`.
+A `String` is always valid UTF-8. `Filesystem.read_text` returns
+`Err (Filesystem.InvalidUtf8 offset)` for a file that is not. `Bytes.to_string`
+reports `Bytes.InvalidUtf8` with the byte offset. Stdio, Exec and HTTP text responses also
+report invalid UTF-8 rather than inserting replacement characters. Directory
+and glob results reject unrepresentable selected names as a whole. HTTP
+response header values stay as Bytes until the caller requests text.
 
 ## Result Combinators
 
 `Std.Result` is designed to work naturally with `|>`. `Result.tee` and
-`Result.tee_err` take `unit`-returning callbacks; use `and_then` or `map_err`
+`Result.tee_err` take `unit`-returning callbacks; use `bind` or `or_else`
 when the callback returns a `Result`.
 
 The most important helpers are:
@@ -180,16 +281,9 @@ The most important helpers are:
 - `Result.fold`
 - `Result.or_else`
 
-Typical pipeline style:
-
-```sml
-fun load path =
-  path
-  |> Filesystem.read_text
-  |> Result.map_err (fn err => ReadFile (path, err))
-  |> Result.and_then Json.parse
-  |> Result.map_err (fn err => ParseFile (path, err))
-```
+In [the configuration example](#wrapping-lower-level-errors), each step maps
+its own error into `Config.Error`. The callback to `Result.bind` runs only
+when the file read succeeded, so a read error cannot become a parse error.
 
 ## Keeping Every Error
 
@@ -217,10 +311,10 @@ failures from several subsystems.
 
 ```sml
 structure App = struct
-  datatype error =
-      ConfigError of Config.error
-    | HttpError of Http.error
-    | DomainError of string
+  datatype Error =
+      ConfigError of Config.Error
+    | HttpError of Http.Error
+    | DomainError of String
 end
 ```
 
@@ -245,7 +339,7 @@ These are host/runtime failures, not ordinary library outcomes.
 values, not parent process failure.
 
 ```sml
-val join : 'a Fiber.t -> ('a, Fiber.error) Result.result
+val join : Fiber.T(a) -> Result(a, Fiber.Error)
 ```
 
 This lets callers distinguish:
@@ -257,23 +351,23 @@ This lets callers distinguish:
 That means joins often produce nested `Result` values:
 
 ```sml
-val child : (summary, App.error) Result.result Fiber.t = ...
-val joined : ((summary, App.error) Result.result, Fiber.error) Result.result =
+val child : Fiber.T(Result(Summary, App.Error)) = ...
+val joined : Result(Result(Summary, App.Error), Fiber.Error) =
   Fiber.join child
 ```
 
 The usual pattern is:
 
-1. lift `Fiber.error` into your application error type
+1. lift `Fiber.Error` into your application error type
 2. flatten the two `Result` layers
 
 ```sml
 structure App = struct
-  datatype error =
-      Runtime of Fiber.error
-    | S3 of string * Cloud.S3.error
-    | Parquet of string * Data.Parquet.error
-    | Stats of Stats.error
+  datatype Error =
+      Runtime of Fiber.Error
+    | S3 of String * Cloud.S3.Error
+    | Parquet of String * Data.Parquet.Error
+    | Stats of Stats.Error
 end
 
 val summary =
@@ -283,8 +377,16 @@ val summary =
   |> Result.flatten
 ```
 
-`Fiber.render_error : Fiber.error -> string` provides the default human-readable
-rendering for process-level failures.
+`Fiber.render_error : Fiber.Error -> String` provides the default human-readable
+rendering for process-level failures. Match `Err (Fiber.Child cause)` to
+inspect a child failure. `Fiber.ChildError` and the constructors
+`Fiber.RuntimeError`, `Fiber.Cancelled`, `Fiber.FuelExhausted`,
+`Fiber.AlreadyJoined` and `Fiber.HeapObjectLimitExceeded` alias the native
+type and constructors, preserving their payloads. `Fiber.all` rejects more
+than 10,000 entries before spawning, with `Err (Fiber.InvalidCount n)`.
+`Fiber.all []` returns `Ok []`; `Fiber.any []` returns `Err Fiber.EmptyInput`.
+The bulk cap does not apply to `any` or `first`. Caller resource failures
+remain terminal.
 
 ## Fiber Cancellation
 
@@ -297,3 +399,46 @@ Current `Std.Fiber` cancellation rules are:
 
 For fail-fast scripts, `Fiber.join_or_fail` unwraps `Fiber.join` and panics with
 the rendered fiber error.
+
+## HTTP responses
+
+Every `Client` request returns a Result. On success the triple contains the
+status, `Client.Headers` (a list of name/Bytes pairs) and the requested body.
+Redirects are not followed. A 404 or 500 is a response; its body can still fail
+strict text or structured decoding. JSON and MessagePack produce `Client.Json`,
+the same type as `BuiltinJson.Json`, without requiring the Std.Json converters.
+
+Use `Client.header_bytes name headers` for all matching values in wire order,
+or `Client.header_text name headers` for a Result containing their UTF-8 text.
+Names compare without ASCII case. A missing name gives an empty list; an empty
+value is one entry. Only matching values are decoded. `HeaderInvalidUtf8`
+identifies the first invalid matching value and byte, both indexed from zero.
+
+Malformed requests and request headers, known transport failures, invalid body
+UTF-8, JSON syntax and malformed MessagePack are distinct `Client.Error` cases.
+Opening a 128th nested JSON or MessagePack container stops execution.
+The host grant is checked before method and header validation. Permission,
+deadline, depth and resource refusals stop the script.
+
+## Process execution
+
+After the Exec capability check, an empty command or NUL in any argument
+(including the command) returns `Exec.InvalidArguments`. Resolution, executable
+identity and rule checks still stop the script on refusal. A completed child
+returns `Ok (Exec.Exited code, stdout, stderr)`, even for a nonzero exit, or
+`Exec.Signalled signal` with an optional signal number. Proven operational
+errors are `Spawn` or `Io`. `InvalidUtf8 {stream, offset}` identifies the
+captured stream and zero-based byte offset. Both streams count toward the
+I/O budget even when decoding fails. Limits, deadlines and cancellation are
+terminal; execution is never retried.
+
+## Filesystem outcomes
+
+The Filesystem effects resume with Results; `Filesystem.run` preserves the
+body's value. A required missing file gives `Err (Filesystem.Io Filesystem.NotFound)`.
+Predicates follow links and return `Ok false` only for proven negatives, including
+dangling links. They stop at the first positive; otherwise the first operational
+failure wins. A sandbox refusal or ambiguous permission failure stops the script.
+Invalid glob syntax returns `InvalidPattern`; unrepresentable selected names
+return `InvalidPathEncoding`, never a partial list. A failed write or remove may
+have already changed the filesystem; there is no rollback or automatic retry.

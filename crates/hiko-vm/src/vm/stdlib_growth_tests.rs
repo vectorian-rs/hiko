@@ -36,7 +36,7 @@ enum Output {
     List,
     Append,
     Pairs,
-    Parts,
+
     Text,
 }
 
@@ -149,12 +149,6 @@ const PROFILES: &[Profile] = &[
         element: "n",
         expression: "Result.fold (fn _ => BuiltinTesting.panic \"unexpected Ok\") (fn err => err) (Result.traverse (fn x => Result.Err x) input)",
         output: Output::FirstError,
-    },
-    Profile {
-        name: "field_parts",
-        element: "(\"k\", \"v\")",
-        expression: "Log.field_parts input",
-        output: Output::Parts,
     },
     Profile {
         name: "kv",
@@ -415,7 +409,7 @@ fn validate(vm: &VM, profile: &Profile, size: usize) {
                 assert_eq!(int(pair[0]), (count + 1) as i64);
                 assert_eq!(int(pair[1]), (count + 1) as i64);
             }
-            Output::Parts => assert_eq!(text(vm, &fields[0]), [" ", "k", "=", "v"][count % 4]),
+
             Output::Append if count == size => assert_eq!(int(fields[0]), -1),
             _ => assert_eq!(int(fields[0]), (count + 1) as i64),
         }
@@ -424,7 +418,6 @@ fn validate(vm: &VM, profile: &Profile, size: usize) {
         tail = fields[1];
     }
     let expected = match profile.output {
-        Output::Parts => size * 4,
         Output::Append => size + 1,
         _ => size,
     };
@@ -508,7 +501,7 @@ fn stdlib_callback_failure_order() {
         let program = compile_source_hermetic(&format!(
             "import __Builtin.Stdio\nimport __Builtin.Int\nimport __Builtin.Testing\n\
              import Std.List\nimport Std.Result\n\
-             fun visit (x : int) = let val _ = BuiltinStdio.println (BuiltinInt.to_string x) in\n\
+             fun visit (x : Int) = let val _ = BuiltinStdio.println (BuiltinInt.to_string x) in\n\
              if x = 2 then BuiltinTesting.panic \"sentinel\" else x end\n\
              val answer = {call}"
         ));
@@ -708,7 +701,6 @@ fn stdlib_named_translation_coverage() {
         "Result.traverse",
         "Result.validate_all",
         "Result.validate_traverse",
-        "Log.field_parts",
         "Log.kv",
     ] {
         assert!(
@@ -719,7 +711,7 @@ fn stdlib_named_translation_coverage() {
             "missing coverage row: {name}"
         );
     }
-    let scalar = compile_source_hermetic("fun scalar (x : int) = x + 1\nval answer = scalar 41");
+    let scalar = compile_source_hermetic("fun scalar (x : Int) = x + 1\nval answer = scalar 41");
     let codes = register_check::both_codes(&scalar).unwrap();
     let index = scalar
         .functions

@@ -1,0 +1,12 @@
+(* A 2 by 2 matrix and a column vector have fixed shapes. *)
+import Std.Testing
+
+type Vector = Int * Int
+type Matrix = Vector * Vector
+
+fun apply (((a, b), (c, d)) : Matrix) ((x, y) : Vector) =
+  (a * x + b * y, c * x + d * y)
+
+val rotate = apply ((0, ~1), (1, 0))
+val _ = Testing.equal (rotate (3, 4)) (~4, 3) "quarter turn"
+val _ = Testing.equal (rotate (rotate (3, 4))) (~3, ~4) "half turn"

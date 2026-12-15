@@ -1,5 +1,6 @@
 //! Per-operation I/O timeouts and size limits (`[limits]` in a run policy).
 
+mod common;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -120,8 +121,8 @@ fn http_response_is_cut_off_at_max_http_response_bytes() {
         "{}",
         err.message
     );
-    // Nothing is charged for a rejected body, and the VM heap never held it.
-    assert_eq!(vm.io_bytes_used(), 0);
+    // The overflow probe is consumed too, but never allocated on the VM heap.
+    assert_eq!(vm.io_bytes_used(), LIMIT + 1);
     assert!(
         (vm.heap_peak_bytes() as u64) < LIMIT,
         "heap peak {} bytes",
@@ -160,7 +161,7 @@ fn read_file_over_max_file_read_bytes_fails() {
         err.message,
         "read_file: result exceeds max_file_read_bytes (1024 bytes)"
     );
-    assert_eq!(vm.io_bytes_used(), 0);
+    assert_eq!(vm.io_bytes_used(), 1025);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -331,7 +332,62 @@ fn exec_output_over_limit_is_cut_off_without_waiting_for_timeout() {
         "exec: stdout: result exceeds max_exec_output_bytes (65536 bytes)"
     );
     assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
-    assert_eq!(vm.io_bytes_used(), 0);
+    assert_eq!(vm.io_bytes_used(), 64 * 1024 + 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_invalid_output_counts_both_streams_and_quota_wins() {
+    let dir = temp_dir("exec-invalid");
+    let script = write_script(
+        &dir,
+        "invalid.sh",
+        "#!/bin/sh\nprintf abc\nprintf 'x\\377' >&2\n",
+    );
+    let program = common::compile_source_hermetic(&format!(
+        r#"import Std.Exec
+        import Std.Result
+        import Std.System
+        val offset = case Exec.run {:?} [] of
+            Result.Err (Exec.InvalidUtf8 {{stream=Exec.Stderr,offset=n}}) => n
+          | _ => ~1
+        val _ = if offset = 1 then () else System.panic "unexpected Exec decode outcome""#,
+        script.to_string_lossy()
+    ));
+    for threaded in [false, true] {
+        for limit in [4, 5] {
+            let mut vm = VMBuilder::new(program.clone())
+                .with_all()
+                .with_exec(hiko_vm::builder::ExecPolicy {
+                    allowed: vec![script.to_string_lossy().to_string()],
+                    rules: Vec::new(),
+                })
+                .build();
+            vm.set_max_io_bytes(limit);
+            if threaded {
+                let runtime = hiko_vm::threaded::ThreadedRuntime::new(1);
+                let pid = runtime.spawn_root_vm(vm);
+                let output = runtime.run_to_completion().unwrap();
+                if limit == 5 {
+                    assert!(runtime.failure(pid).is_none());
+                } else {
+                    let failure = runtime.failure(pid);
+                    assert!(
+                        matches!(&failure, Some(hiko_vm::process::ProcessFailure::RuntimeError(message)) if message.starts_with("io limit exceeded:")),
+                        "{failure:?}"
+                    );
+                }
+                assert_eq!(output.concat(), "");
+            } else if limit == 5 {
+                vm.run().unwrap();
+                assert_eq!(global_int(&vm, "offset"), 1);
+                assert_eq!(vm.io_bytes_used(), 5);
+            } else {
+                assert!(vm.run().unwrap_err().message.contains("io limit"));
+            }
+        }
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -340,8 +396,8 @@ fn exec_output_over_limit_is_cut_off_without_waiting_for_timeout() {
 fn exec_within_limits_still_returns_output() {
     let dir = temp_dir("exec-ok");
     let script = write_script(&dir, "ok.sh", "#!/bin/sh\necho out\necho err >&2\nexit 3\n");
-    let program = compile(&format!(
-        "import __Builtin.Exec\nval (code, out, err) = BuiltinExec.exec ({:?}, [])",
+    let program = common::compile_source_hermetic(&format!(
+        "import Std.Exec\nimport Std.Result\nval (code, out, err) = case Exec.run {:?} [] of Result.Ok (Exec.Exited n, stdout, stderr) => (n, stdout, stderr) | _ => (~1, \"failed\", \"failed\")",
         script.to_string_lossy()
     ));
     let mut vm = VMBuilder::new(program)

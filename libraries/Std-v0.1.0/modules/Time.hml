@@ -1,54 +1,59 @@
 import Std.Option
+import Std.Result
 import __Builtin.Time
-import __Builtin.SystemPanic
 
 structure Time = struct
-  datatype instant = Instant of int
+  datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other
 
-  datatype monotonic = Monotonic of int
+  datatype Error = NegativeDuration | Overflow | ClockUnavailable | Timer of IoKind
 
-  datatype duration = Dur of int
+  datatype Instant = Instant of Int
 
-  fun now () = Instant (BuiltinTime.epoch_ms ())
+  datatype Monotonic = Monotonic of Int
+
+  fun now () = Result.map Instant (BuiltinTime.epoch_ms ())
 
   fun monotonic_now () = Monotonic (BuiltinTime.monotonic_ms ())
-
-  fun from_ms n = if n < 0 then BuiltinSystemPanic.panic "Time.from_ms: negative duration" else Dur n
-
-  fun from_s n = from_ms (n * 1000)
 
   fun to_epoch_ms (Instant n) = n
 
   fun of_epoch_ms n = Instant n
 
-  fun diff (Instant later, Instant earlier) =
-    let
-      val d = Dur (later - earlier)
-    in
-      if later >= earlier then Option.Some d else Option.None
-    end
+  local
+    datatype DurationRep = Dur of Int
 
-  fun shift (Instant instant_ms, Dur duration_ms) = Instant (instant_ms + duration_ms)
+    val maximum = 9223372036854775807
 
-  fun elapsed (Monotonic earlier, Monotonic later) =
-    let
-      val d = Dur (later - earlier)
-    in
-      if later >= earlier then Option.Some d else Option.None
-    end
+    fun difference (later, earlier) =
+      if later < earlier then Result.Ok Option.None
+      else if earlier < 0 andalso later > maximum + earlier then Result.Err Overflow
+      else Result.Ok (Option.Some (Dur (later - earlier)))
+  in
+    type Duration = DurationRep
 
-  fun to_ms (Dur n) = n
+    fun from_ms n = if n < 0 then Result.Err NegativeDuration else Result.Ok (Dur n)
 
-  fun to_s (Dur n) = n / 1000
+    fun from_s n =
+      if n < 0 then Result.Err NegativeDuration
+      else if n > maximum / 1000 then Result.Err Overflow
+      else Result.Ok (Dur (n * 1000))
 
-  fun add_duration (Dur a, Dur b) = Dur (a + b)
+    fun diff (Instant later, Instant earlier) = difference (later, earlier)
 
-  fun sub_duration (Dur a, Dur b) =
-    let
-      val d = Dur (a - b)
-    in
-      if a >= b then Option.Some d else Option.None
-    end
+    fun shift (Instant ms, Dur duration) =
+      if ms > maximum - duration then Result.Err Overflow else Result.Ok (Instant (ms + duration))
 
-  fun sleep (Dur ms) = BuiltinTime.sleep ms
+    fun elapsed (Monotonic earlier, Monotonic later) = difference (later, earlier)
+
+    fun to_ms (Dur n) = n
+
+    fun to_s (Dur n) = n / 1000
+
+    fun add_duration (Dur a, Dur b) =
+      if a > maximum - b then Result.Err Overflow else Result.Ok (Dur (a + b))
+
+    fun sub_duration (Dur a, Dur b) = difference (a, b)
+
+    fun sleep (Dur ms) = BuiltinTime.sleep ms
+  end
 end

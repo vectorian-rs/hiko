@@ -18,7 +18,7 @@ val _ = Testing.equal joined_value 42 "join"
 
 val both_value =
   case Fiber.both ((fn () => 21), (fn () => 21)) of
-      Ok (left : int, right) => left + right
+      Ok (left : Int, right) => left + right
     | Err err => System.panic ("both failed: " ^ Fiber.render_error err)
     | _ => System.panic "both failed: unexpected result shape"
 
@@ -34,7 +34,7 @@ val _ = Testing.equal all_values ([1, 2, 3]) "all"
 
 val first_value =
   case Fiber.first ((fn () => let
-    val _ = Time.sleep (Time.from_ms 50)
+    val _ = Result.bind Time.sleep (Time.from_ms 50)
   in
     10
   end), (fn () => 20)) of
@@ -46,7 +46,7 @@ val _ = Testing.equal first_value 20 "first"
 
 val any_value =
   case Fiber.any [fn () => let
-    val _ = Time.sleep (Time.from_ms 50)
+    val _ = Result.bind Time.sleep (Time.from_ms 50)
   in
     1
   end, fn () => 2] of

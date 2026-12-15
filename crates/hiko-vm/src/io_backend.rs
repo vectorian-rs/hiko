@@ -8,14 +8,22 @@ use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "builtin-http")]
+use crate::builtins::json_value_to_sendable;
 #[cfg(feature = "builtin-filesystem")]
 use crate::heap::CapFsCandidate;
 use crate::io_limits::{HttpTimeouts, ReadLimit};
 use crate::sendable::SendableValue;
+use hiko_builtin_meta::FilesystemError;
 
 /// Opaque token identifying an I/O operation.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct IoToken(pub u64);
+
+#[cfg(feature = "builtin-http")]
+type HttpUri = hiko_common::Uri;
+#[cfg(not(feature = "builtin-http"))]
+type HttpUri = String;
 
 /// How to decode the HTTP response body.
 #[derive(Debug, Clone)]
@@ -39,6 +47,74 @@ impl HttpResponseFormat {
     }
 }
 
+/// One shared reservation per request, including any backend queue copies.
+/// Dropping a request is not proof that the transport consumed nothing.
+/// Keep unknown transfers charged, including for legacy backends.
+#[derive(Debug)]
+pub struct UploadReservation {
+    budget: Option<Arc<crate::budget::SharedBudget>>,
+    pending: std::sync::atomic::AtomicU64,
+}
+
+impl UploadReservation {
+    #[cfg(feature = "builtin-http")]
+    pub(crate) fn new(budget: Option<Arc<crate::budget::SharedBudget>>, bytes: u64) -> Arc<Self> {
+        Arc::new(Self {
+            budget,
+            pending: bytes.into(),
+        })
+    }
+
+    /// Call once after dispatch, before reading the response, even if the
+    /// process was cancelled. Pass zero for a fully consumed request. If the
+    /// request never started, use [IoRequest::cancel_before_dispatch].
+    pub fn settle(&self, unread: u64) -> UploadReceipt {
+        let pending = self.pending.swap(0, std::sync::atomic::Ordering::Relaxed);
+        let unread = unread.min(pending);
+        if let Some(budget) = &self.budget {
+            budget.refund(unread);
+        }
+        UploadReceipt(unread)
+    }
+
+    fn undispatched(&self) -> UploadReceipt {
+        self.settle(u64::MAX)
+    }
+}
+
+/// The VM-local adjustment for an already settled shared reservation.
+pub struct UploadReceipt(u64);
+
+impl UploadReceipt {
+    /// Wrap the completion returned by the backend to reconcile local usage.
+    pub fn complete(self, result: IoResult) -> IoResult {
+        if self.0 == 0 {
+            return result;
+        }
+        IoResult::Upload(UploadCompletion {
+            unread: self.0,
+            result: Box::new(result),
+        })
+    }
+}
+
+impl IoRequest {
+    fn upload(&self) -> Option<&Arc<UploadReservation>> {
+        match self {
+            Self::Http { reservation, .. } => reservation.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Return a queued upload's shared reservation only when cancellation
+    /// proves no dispatch occurred. Running uploads must settle normally.
+    pub fn cancel_before_dispatch(&self) {
+        if let Some(upload) = self.upload() {
+            upload.undispatched();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum IoRequest {
     /// Delay for a duration (async sleep).
@@ -47,26 +123,30 @@ pub enum IoRequest {
     Exec(crate::vm::ExecJob),
     /// HTTP GET request. Returns (status, headers, body).
     HttpGet {
-        url: String,
+        url: HttpUri,
         max_response: ReadLimit,
         timeouts: HttpTimeouts,
     },
     /// Full HTTP request. Returns (status, headers, body).
     Http {
         method: String,
-        url: String,
+        url: HttpUri,
         headers: Vec<(String, String)>,
         body: String,
+        reservation: Option<Arc<UploadReservation>>,
         format: HttpResponseFormat,
         max_response: ReadLimit,
         timeouts: HttpTimeouts,
     },
-    /// Read a file by ambient path. Returns file contents as a string.
+    /// Read a UTF-8 file by ambient path. Completes with a
+    /// `(string, Filesystem.error) Result.result`.
     ReadFile { path: String, max_bytes: ReadLimit },
-    /// Read a file through preopened directory capabilities.
+    /// The same read through preopened directory capabilities.
     #[cfg(feature = "builtin-filesystem")]
     CapReadFile {
         candidates: Vec<CapFsCandidate>,
+        /// The next configured folder failed to open. Only reached on all misses.
+        preopen_error: Option<std::io::ErrorKind>,
         path: String,
         max_bytes: ReadLimit,
     },
@@ -77,10 +157,93 @@ pub enum IoRequest {
 /// Result of a completed I/O operation.
 #[derive(Debug, Clone)]
 pub enum IoResult {
-    /// Operation completed successfully with a value.
+    /// The value to resume the process with. A typed `Result.Err` is a value
+    /// too: its bytes are charged before the process sees it.
     Ok { value: SendableValue, io_bytes: u64 },
-    /// Operation failed with an error message.
+    /// Unconsumed part of a pre-admitted HTTP upload.
+    Upload(UploadCompletion),
+    /// Extension output size is an estimate, not a completed byte transfer.
+    Estimated { value: SendableValue, io_bytes: u64 },
+    /// A terminal file read; retain the prior diagnostic precedence on resume.
+    ReadErr { message: String, io_bytes: u64 },
+    /// A terminal failure after a measured transfer, e.g. a decoder guard.
+    CountedErr { message: String, io_bytes: u64 },
+    /// The operation stops the process, with this message.
     Err(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadCompletion {
+    unread: u64,
+    result: Box<IoResult>,
+}
+
+impl IoResult {
+    pub(crate) fn deliver(
+        self,
+        heap: &mut crate::heap::Heap,
+        builtin: Option<&str>,
+    ) -> Result<SendableValue, String> {
+        let (debit, result) = match self {
+            Self::Upload(upload) => {
+                heap.release_local_unwritten(upload.unread);
+                return upload.result.deliver(heap, builtin);
+            }
+            Self::Ok { value, io_bytes } => (heap.charge_transferred_bytes(io_bytes), Ok(value)),
+            Self::Estimated { value, io_bytes } => (heap.charge_io_bytes(io_bytes), Ok(value)),
+            Self::ReadErr { message, io_bytes } => {
+                // The old resume path reported the read error if its diagnostic
+                // fit. Preserve that choice, but debit the actual transfer once.
+                if let Err(e) = heap.charge_transferred_bytes(io_bytes)
+                    && e.limit_bytes.saturating_sub(e.used_bytes) < message.len() as u64
+                {
+                    return Err(e.to_string());
+                }
+                return Err(message);
+            }
+            Self::CountedErr { message, io_bytes } => {
+                (heap.charge_transferred_bytes(io_bytes), Err(message))
+            }
+            // Legacy unmeasured backend failures use the diagnostic size only on resume.
+            Self::Err(message) if builtin.is_none() => {
+                (heap.charge_io_bytes(message.len() as u64), Err(message))
+            }
+            Self::Err(message) => return Err(message),
+        };
+        debit.map_err(|e| match builtin {
+            Some(name) => format!("{name}: {e}"),
+            None => e.to_string(),
+        })?;
+        result
+    }
+}
+
+fn timer_result(result: Result<(), hiko_builtin_meta::TimeError>) -> IoResult {
+    IoResult::Ok {
+        value: crate::outcome::encode(result.map(|()| SendableValue::Unit)),
+        io_bytes: 0,
+    }
+}
+
+fn timer_range_error() -> hiko_builtin_meta::TimeError {
+    hiko_builtin_meta::TimeError::Timer(hiko_builtin_meta::TimeIoKind::InvalidInput)
+}
+
+pub(crate) fn blocking_sleep(duration: Duration) -> Result<(), hiko_builtin_meta::TimeError> {
+    Instant::now()
+        .checked_add(duration)
+        .ok_or_else(timer_range_error)?;
+    std::thread::sleep(duration);
+    Ok(())
+}
+
+impl From<Result<(SendableValue, u64), String>> for IoResult {
+    fn from(result: Result<(SendableValue, u64), String>) -> Self {
+        match result {
+            Ok((value, io_bytes)) => IoResult::Ok { value, io_bytes },
+            Err(message) => IoResult::Err(message),
+        }
+    }
 }
 
 /// Abstract I/O backend. Implementations handle the actual I/O
@@ -105,6 +268,8 @@ impl Default for IoContext {
 
 pub trait IoBackend: Send + Sync {
     /// Register an I/O request. The backend will eventually produce a result.
+    /// For dispatched HTTP uploads, call [UploadReservation::settle] and
+    /// return [UploadReceipt::complete] with the response or terminal error.
     fn register(&self, token: IoToken, request: IoRequest) -> Result<(), String>;
 
     /// Register a request on behalf of `context`. Backends that schedule
@@ -168,46 +333,35 @@ impl IoBackend for MockIoBackend {
     fn register(&self, token: IoToken, request: IoRequest) -> Result<(), String> {
         // Mock: complete immediately with canned responses
         let result = match request {
-            IoRequest::Sleep(_) => IoResult::Ok {
-                value: SendableValue::Unit,
-                io_bytes: 0,
-            },
-            IoRequest::HttpGet { url, .. } => {
-                let value = SendableValue::Tuple(vec![
-                    SendableValue::Int(200),
-                    SendableValue::List(vec![]),
-                    SendableValue::String(format!("mock response from {url}").into()),
-                ]);
-                let io_bytes = value.estimated_bytes() as u64;
-                IoResult::Ok { value, io_bytes }
+            IoRequest::Sleep(_) => timer_result(Ok(())),
+            IoRequest::HttpGet { url, .. } => mock_http(
+                format!("mock response from {url}"),
+                HttpResponseFormat::Text,
+            ),
+            IoRequest::Http {
+                url,
+                method,
+                format,
+                reservation,
+                ..
+            } => {
+                if let Some(reservation) = reservation {
+                    reservation.settle(0);
+                }
+                mock_http(format!("mock {method} {url}"), format)
             }
-            IoRequest::Http { url, method, .. } => {
-                let value = SendableValue::Tuple(vec![
-                    SendableValue::Int(200),
-                    SendableValue::List(vec![]),
-                    SendableValue::String(format!("mock {method} {url}").into()),
-                ]);
-                let io_bytes = value.estimated_bytes() as u64;
-                IoResult::Ok { value, io_bytes }
-            }
-            IoRequest::ReadFile { path, .. } => {
-                let value = SendableValue::String(format!("mock contents of {path}").into());
-                let io_bytes = value.estimated_bytes() as u64;
-                IoResult::Ok { value, io_bytes }
-            }
+            IoRequest::ReadFile { path, .. } => mock_read_text(&path),
             #[cfg(feature = "builtin-filesystem")]
-            IoRequest::CapReadFile { path, .. } => {
-                let value = SendableValue::String(format!("mock contents of {path}").into());
-                let io_bytes = value.estimated_bytes() as u64;
-                IoResult::Ok { value, io_bytes }
-            }
+            IoRequest::CapReadFile { path, .. } => mock_read_text(&path),
             IoRequest::Extension(job) => extension_result(&job),
             IoRequest::Exec(_) => IoResult::Ok {
-                value: SendableValue::Tuple(vec![
-                    SendableValue::Int(0),
-                    SendableValue::String("".into()),
-                    SendableValue::String("".into()),
-                ]),
+                value: crate::outcome::encode::<hiko_builtin_meta::ExecError>(Ok(
+                    SendableValue::Tuple(vec![
+                        crate::outcome::data(hiko_builtin_meta::ExecStatus::Exited(0)),
+                        SendableValue::String("".into()),
+                        SendableValue::String("".into()),
+                    ]),
+                )),
                 io_bytes: 0,
             },
         };
@@ -434,7 +588,9 @@ impl WorkQueue {
         // Running jobs stay discoverable until the worker finishes cleanup,
         // so concurrent cancellers share the same completion barrier.
         let exec = state.execs.get(&token).cloned();
-        state.remove_queued(token);
+        if let Some(job) = state.remove_queued(token) {
+            job.request.cancel_before_dispatch();
+        }
         exec
     }
 
@@ -443,6 +599,9 @@ impl WorkQueue {
         let mut state = self.lock();
         state.shutdown = true;
         let execs: Vec<_> = state.execs.drain().map(|(_, exec)| exec).collect();
+        for job in state.queues.values().flatten() {
+            job.request.cancel_before_dispatch();
+        }
         state.queues.clear();
         state.order.clear();
         self.available.notify_all();
@@ -508,9 +667,14 @@ fn queued_timeout_error(request: &IoRequest) -> IoResult {
         IoRequest::Http { format, .. } => format.builtin_name(),
         _ => "http_get",
     };
-    IoResult::Err(format!(
-        "{builtin}: http: timeout: deadline passed while the request was queued"
-    ))
+    let message = format!("{builtin}: http: timeout: deadline passed while the request was queued");
+    if let Some(upload) = request.upload() {
+        return upload.undispatched().complete(IoResult::CountedErr {
+            message,
+            io_bytes: 0,
+        });
+    }
+    IoResult::Err(message)
 }
 
 /// A request dequeued with less time than this before its deadline fails
@@ -561,6 +725,7 @@ struct TimerState {
 enum TimerKind {
     /// Complete a `Sleep` request.
     Sleep,
+    TimerRangeError,
     /// Fail the request if it is still queued.
     QueueDeadline,
 }
@@ -603,11 +768,10 @@ impl Timers {
 
     fn add(&self, token: IoToken, duration: Duration) -> Result<(), String> {
         let now = Instant::now();
-        // Durations too large to represent are clamped to roughly a century.
-        let deadline = now
-            .checked_add(duration)
-            .unwrap_or_else(|| now + Duration::from_secs(100 * 365 * 24 * 3600));
-        self.add_at(token, deadline, TimerKind::Sleep)
+        match now.checked_add(duration) {
+            Some(deadline) => self.add_at(token, deadline, TimerKind::Sleep),
+            None => self.add_at(token, now, TimerKind::TimerRangeError),
+        }
     }
 
     fn add_at(&self, token: IoToken, deadline: Instant, kind: TimerKind) -> Result<(), String> {
@@ -676,13 +840,10 @@ impl Timers {
                     state.deadlines.pop();
                     let token = IoToken(raw_token);
                     match state.pending.remove(&token) {
-                        Some(TimerKind::Sleep) => completed.push(
-                            token,
-                            IoResult::Ok {
-                                value: SendableValue::Unit,
-                                io_bytes: 0,
-                            },
-                        ),
+                        Some(TimerKind::Sleep) => completed.push(token, timer_result(Ok(()))),
+                        Some(TimerKind::TimerRangeError) => {
+                            completed.push(token, timer_result(Err(timer_range_error())))
+                        }
                         Some(TimerKind::QueueDeadline) => {
                             if let Some(job) = work.remove_queued(token) {
                                 completed.push(token, queued_timeout_error(&job.request));
@@ -799,6 +960,7 @@ impl IoBackend for ThreadPoolIoBackend {
             return self.timers.add(token, duration);
         }
         let deadline = request_deadline(&request, Instant::now());
+        let upload = request.upload().cloned();
         let job = Job {
             token,
             request,
@@ -808,9 +970,16 @@ impl IoBackend for ThreadPoolIoBackend {
         let grow = match deadline {
             Some(deadline) => self
                 .timers
-                .publish_queued(token, deadline, || self.work.push(job))?,
-            None => self.work.push(job)?,
-        };
+                .publish_queued(token, deadline, || self.work.push(job)),
+            None => self.work.push(job),
+        }
+        .inspect_err(|_| {
+            // Only this backend knows that failed publication means no
+            // dispatch. A custom backend may have already sent the body.
+            if let Some(upload) = upload {
+                upload.undispatched();
+            }
+        })?;
         if grow {
             self.spawn_worker();
         }
@@ -857,7 +1026,7 @@ impl Drop for ThreadPoolIoBackend {
 /// Run an extension job; its result is charged as I/O like any other.
 fn extension_result(job: &crate::extension::ExtensionJob) -> IoResult {
     match job.run() {
-        Ok(value) => IoResult::Ok {
+        Ok(value) => IoResult::Estimated {
             io_bytes: value.estimated_bytes() as u64,
             value,
         },
@@ -871,96 +1040,172 @@ fn exec_result(job: &crate::vm::ExecJob, deadline: Option<Instant>) -> IoResult 
         None => job.run(),
     };
     match result {
-        Ok((value, io_bytes)) => IoResult::Ok { value, io_bytes },
-        Err(message) => IoResult::Err(message),
+        Err(message) if job.output_bytes() > 0 => IoResult::CountedErr {
+            message,
+            io_bytes: job.output_bytes(),
+        },
+        other => other.into(),
     }
 }
 
-fn execute_io_request(request: IoRequest) -> IoResult {
+fn mock_http(body: String, format: HttpResponseFormat) -> IoResult {
+    use SendableValue as S;
+    let io_bytes = body.len() as u64;
+    let payload = match format {
+        HttpResponseFormat::Text => S::String(body.into()),
+        HttpResponseFormat::Bytes => S::Bytes(body.into_bytes().into()),
+        HttpResponseFormat::Json | HttpResponseFormat::Msgpack => S::Data {
+            tag: 0,
+            fields: vec![],
+        },
+    };
+    let value = crate::outcome::encode(Ok::<_, hiko_builtin_meta::ClientError>(S::Tuple(vec![
+        S::Int(200),
+        S::List(vec![]),
+        payload,
+    ])));
+    IoResult::Ok { value, io_bytes }
+}
+
+pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
     match request {
         IoRequest::Exec(job) => exec_result(&job, None),
         IoRequest::Extension(job) => extension_result(&job),
-        IoRequest::Sleep(duration) => {
-            std::thread::sleep(duration);
-            IoResult::Ok {
-                value: SendableValue::Unit,
-                io_bytes: 0,
-            }
-        }
+        IoRequest::Sleep(duration) => timer_result(blocking_sleep(duration)),
         IoRequest::HttpGet {
             url,
             max_response,
             timeouts,
-        } => match aio_http_get(&url, max_response, timeouts) {
-            Ok((value, io_bytes)) => IoResult::Ok { value, io_bytes },
-            Err(e) => IoResult::Err(e),
-        },
+        } => aio_http_get(&url, max_response, timeouts).unwrap_or_else(IoResult::Err),
         IoRequest::Http {
             method,
             url,
             headers,
             body,
+            reservation,
             format,
             max_response,
             timeouts,
-        } => match aio_http(
+        } => aio_http(
             format.builtin_name(),
             &method,
             &url,
             &headers,
             &body,
+            reservation.as_deref(),
             format,
             max_response,
             timeouts,
-        ) {
-            Ok((value, io_bytes)) => IoResult::Ok { value, io_bytes },
-            Err(e) => IoResult::Err(e),
-        },
-        IoRequest::ReadFile { path, max_bytes } => {
-            match read_file_to_string_limited(&path, max_bytes) {
-                Ok((contents, io_bytes)) => IoResult::Ok {
-                    io_bytes,
-                    value: SendableValue::String(contents.into()),
-                },
-                Err(e) => IoResult::Err(format!("read_file: {e}")),
-            }
-        }
+        )
+        .unwrap_or_else(IoResult::Err),
+        IoRequest::ReadFile { path, max_bytes } => read_text_file(&path, max_bytes).into(),
         #[cfg(feature = "builtin-filesystem")]
         IoRequest::CapReadFile {
             candidates,
-            path,
+            preopen_error,
             max_bytes,
-        } => match cap_read_to_string(&candidates, &path, max_bytes) {
-            Ok((contents, io_bytes)) => IoResult::Ok {
-                io_bytes,
-                value: SendableValue::String(contents.into()),
-            },
-            Err(e) => IoResult::Err(format!("read_file: {e}")),
-        },
+            ..
+        } => read_text_in(&candidates, preopen_error, max_bytes).into(),
+    }
+}
+
+/// Write the entire UTF-8 payload once, reporting the emitted prefix on error.
+pub(crate) fn stream_output(
+    mut writer: impl std::io::Write,
+    text: &str,
+) -> Result<(), (usize, std::io::Error)> {
+    let mut written = 0;
+    while written < text.len() {
+        let count = writer
+            .write(&text.as_bytes()[written..])
+            .map_err(|e| (written, e))?;
+        if count > text.len() - written {
+            return Err((written, std::io::Error::other("impossible write count")));
+        }
+        if count == 0 {
+            return Err((written, std::io::ErrorKind::WriteZero.into()));
+        }
+        written += count;
+    }
+    writer.flush().map_err(|e| (written, e))
+}
+
+#[derive(Debug)]
+pub(crate) struct ReadFailure {
+    pub message: String,
+    pub io_bytes: u64,
+}
+
+impl From<String> for ReadFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            io_bytes: 0,
+        }
+    }
+}
+
+impl ReadFailure {
+    #[cfg(feature = "builtin-filesystem")]
+    pub(crate) fn debit(self, heap: &mut crate::heap::Heap) -> String {
+        // Preserve the more specific read-limit diagnostic.
+        let _ = heap.charge_transferred_bytes(self.io_bytes);
+        self.message
+    }
+}
+
+impl From<TextRead> for IoResult {
+    fn from(read: TextRead) -> Self {
+        match read {
+            Ok(text) => Ok(encode_text(text)).into(),
+            Err(ReadFailure {
+                message,
+                io_bytes: 0,
+            }) => Self::Err(message),
+            Err(ReadFailure { message, io_bytes }) => Self::ReadErr { message, io_bytes },
+        }
     }
 }
 
 /// Read until EOF, stopping one byte past the limit so an oversized source is
 /// never buffered in full.
-pub(crate) fn read_to_bytes_limited<R: Read>(
-    mut reader: R,
+pub(crate) fn read_counted<R: Read>(
+    reader: R,
+    limit: ReadLimit,
+    context: &str,
+) -> Result<(std::io::Result<Vec<u8>>, u64), ReadFailure> {
+    let (result, count) = read_bounded(reader, limit);
+    if count > limit.max_bytes {
+        return Err(ReadFailure {
+            message: limit.exceeded_message(context),
+            io_bytes: count,
+        });
+    }
+    Ok((result, count))
+}
+
+// Retain the measured prefix even when the last byte proves overflow.
+fn read_bounded(reader: impl Read, limit: ReadLimit) -> (std::io::Result<Vec<u8>>, u64) {
+    let mut buf = Vec::new();
+    let result = reader
+        .take(limit.max_bytes.saturating_add(1))
+        .read_to_end(&mut buf);
+    let count = buf.len() as u64;
+    (result.map(|_| buf), count)
+}
+
+#[cfg(test)]
+fn read_to_bytes_limited<R: Read>(
+    reader: R,
     limit: ReadLimit,
     context: &str,
 ) -> Result<(Vec<u8>, u64), String> {
-    let mut buf = Vec::new();
-    reader
-        .by_ref()
-        .take(limit.max_bytes.saturating_add(1))
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("{context}: {e}"))?;
-    if buf.len() as u64 > limit.max_bytes {
-        return Err(limit.exceeded_message(context));
-    }
-    let io_bytes = buf.len() as u64;
-    Ok((buf, io_bytes))
+    let (result, count) = read_counted(reader, limit, context).map_err(|e| e.message)?;
+    Ok((result.map_err(|e| format!("{context}: {e}"))?, count))
 }
 
-pub(crate) fn read_to_string_limited<R: Read>(
+#[cfg(test)]
+fn read_to_string_limited<R: Read>(
     reader: R,
     limit: ReadLimit,
     context: &str,
@@ -970,176 +1215,307 @@ pub(crate) fn read_to_string_limited<R: Read>(
     Ok((text, io_bytes))
 }
 
-fn read_file_to_string_limited(path: &str, max_bytes: ReadLimit) -> Result<(String, u64), String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    read_to_string_limited(file, max_bytes, "file read")
+fn mock_read_text(path: &str) -> IoResult {
+    let text = format!("mock contents of {path}");
+    let io_bytes = text.len() as u64;
+    Ok(encode_text((Ok(text), io_bytes))).into()
+}
+
+/// A text read: the outer `Err` stops the script, the inner result is what
+/// the script sees. The count is the bytes read, which the caller charges
+/// before the script sees the outcome, `Err` included.
+pub(crate) type TextRead = Result<(Result<String, FilesystemError>, u64), ReadFailure>;
+
+fn encode_text((text, io_bytes): (Result<String, FilesystemError>, u64)) -> (SendableValue, u64) {
+    let text = text.map(|text| SendableValue::String(text.into()));
+    (crate::outcome::encode(text), io_bytes)
+}
+
+/// Read a UTF-8 file outside any sandbox policy.
+pub(crate) fn read_text_file(path: &str, max_bytes: ReadLimit) -> TextRead {
+    match std::fs::File::open(path) {
+        Ok(file) => read_text_from(file, max_bytes),
+        Err(err) => Ok((Err(classify_ambient("read_file", err)?), 0)),
+    }
+}
+
+/// Read a UTF-8 file beneath the policy's allowed folders.
+#[cfg(feature = "builtin-filesystem")]
+pub(crate) fn read_text_in(
+    candidates: &[CapFsCandidate],
+    preopen_error: Option<std::io::ErrorKind>,
+    max_bytes: ReadLimit,
+) -> TextRead {
+    let opened = open_beneath("read_file", candidates, crate::heap::open_for_read)?;
+    match (opened, preopen_error) {
+        (Ok(file), _) => read_text_from(file, max_bytes),
+        (Err(FilesystemError::Io(hiko_builtin_meta::FilesystemIoKind::NotFound)), Some(err)) => {
+            Err(format!("read_file: cannot preopen allowed folder: {err}").into())
+        }
+        (Err(error), _) => Ok((Err(error), 0)),
+    }
+}
+
+/// Only a known OS operation outside path mediation establishes provenance
+/// for permission failures. Never infer a sandbox decision from Display.
+pub(crate) fn classify_ambient(
+    builtin: &str,
+    err: std::io::Error,
+) -> Result<FilesystemError, String> {
+    hiko_builtin_meta::FilesystemIoKind::operational(err.kind())
+        .map(FilesystemError::Io)
+        .ok_or_else(|| format!("{builtin}: {err}"))
 }
 
 #[cfg(feature = "builtin-filesystem")]
-fn cap_read_to_string(
+pub(crate) fn classify_rooted(
+    builtin: &str,
+    err: std::io::Error,
+) -> Result<FilesystemError, String> {
+    if matches!(
+        err.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::InvalidInput
+    ) {
+        return Err(format!("{builtin}: {err}"));
+    }
+    classify_ambient(builtin, err)
+}
+
+/// Run `open` beneath each allowed folder in order. Only a miss moves on to
+/// the next folder; the path is `NotFound` if every folder missed. Under a
+/// policy any other refusal may come from the sandbox, so it stops the
+/// script, even when a later folder would open the path.
+#[cfg(feature = "builtin-filesystem")]
+pub(crate) fn open_beneath<T>(
+    builtin: &str,
     candidates: &[CapFsCandidate],
-    _path: &str,
-    max_bytes: ReadLimit,
-) -> Result<(String, u64), String> {
-    let mut last_err = None;
+    open: impl Fn(&cap_std::fs::Dir, &std::path::Path) -> std::io::Result<T>,
+) -> Result<Result<T, FilesystemError>, String> {
+    if candidates.is_empty() {
+        return Err(format!("{builtin}: no allowed folder matched"));
+    }
     for candidate in candidates {
-        match crate::heap::open_for_read(&candidate.dir, &candidate.relative_path) {
-            Ok(file) => match read_to_string_limited(file, max_bytes, "file read") {
-                Ok(contents) => return Ok(contents),
-                Err(err) => last_err = Some(std::io::Error::other(err)),
-            },
-            Err(err) => last_err = Some(err),
+        match open(&candidate.dir, &candidate.relative_path) {
+            Ok(value) => return Ok(Ok(value)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Ok(Err(classify_rooted(builtin, err)?)),
         }
     }
-    Err(last_err
-        .map(|e| e.to_string())
-        .unwrap_or_else(|| "no allowed folder matched".into()))
+    Ok(Err(FilesystemError::Io(
+        hiko_builtin_meta::FilesystemIoKind::NotFound,
+    )))
+}
+
+fn read_text_from(file: impl Read, max_bytes: ReadLimit) -> TextRead {
+    let (result, io_bytes) = read_counted(file, max_bytes, "read_file")?;
+    let bytes = match result {
+        Ok(data) => data,
+        Err(err) => {
+            return Ok((
+                Err(classify_ambient("read_file", err)
+                    .map_err(|message| ReadFailure { message, io_bytes })?),
+                io_bytes,
+            ));
+        }
+    };
+    let text = String::from_utf8(bytes).map_err(|err| {
+        // The offset is below the read limit, so it fits.
+        FilesystemError::InvalidUtf8(
+            i64::try_from(err.utf8_error().valid_up_to()).unwrap_or(i64::MAX),
+        )
+    });
+    Ok((text, io_bytes))
 }
 
 /// Async HTTP GET — runs on I/O pool thread.
 #[cfg(feature = "builtin-http")]
 fn aio_http_get(
-    url: &str,
+    url: &HttpUri,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
-) -> Result<(SendableValue, u64), String> {
+) -> Result<IoResult, String> {
     aio_http(
         "http_get",
         "GET",
         url,
         &[],
         "",
+        None,
         HttpResponseFormat::Text,
         max_response,
         timeouts,
     )
 }
 
-/// Async full HTTP — runs on I/O pool thread. `builtin` prefixes errors, as
-/// on the sync path.
+#[cfg(feature = "builtin-http")]
+fn transport(
+    builtin: &str,
+    error: hiko_common::HttpError,
+) -> Result<hiko_builtin_meta::ClientError, String> {
+    use hiko_builtin_meta::TransportCause as T;
+    use hiko_common::{HttpError as E, ProtocolError as P};
+    use std::io::ErrorKind as K;
+    let cause = match &error {
+        E::HostNotFound | E::ConnectionFailed => T::Connect,
+        E::Tls(_) | E::Rustls(_) => T::Tls,
+        E::Protocol(
+            P::BadHeader(_) | P::TooManyHostHeaders | P::BadHostHeader | P::BadAuthorizationHeader,
+        ) => return Ok(hiko_builtin_meta::ClientError::InvalidHeader),
+        E::Protocol(
+            // Request lengths were validated before dispatch.
+            P::BadContentLengthHeader
+            | P::TooManyContentLengthHeaders
+            | P::ChunkLenNotAscii
+            | P::ChunkLenNotANumber
+            | P::ChunkExpectedCrLf
+            | P::HttpParseFail(_)
+            | P::UnsupportedVersion
+            | P::HeadersWith100,
+        ) => T::Protocol,
+        E::Io(e) => match e.kind() {
+            K::ConnectionRefused | K::HostUnreachable | K::NetworkUnreachable => T::Connect,
+            K::ConnectionAborted
+            | K::ConnectionReset
+            | K::BrokenPipe
+            | K::UnexpectedEof
+            | K::NotConnected => T::OtherTransport,
+            _ => return Err(format!("{builtin}: http: {error}")),
+        },
+        _ => return Err(format!("{builtin}: http: {error}")),
+    };
+    Ok(hiko_builtin_meta::ClientError::Transport(cause))
+}
+
+#[cfg(feature = "builtin-http")]
+fn decode_response(
+    format: HttpResponseFormat,
+    bytes: Vec<u8>,
+) -> Result<Result<SendableValue, hiko_builtin_meta::ClientError>, String> {
+    use hiko_builtin_meta::ClientError as Error;
+    match format {
+        HttpResponseFormat::Bytes => Ok(Ok(SendableValue::Bytes(bytes.into()))),
+        HttpResponseFormat::Text | HttpResponseFormat::Json => {
+            let text = match crate::builtins::strict_utf8(&bytes) {
+                Ok(s) => s,
+                Err(offset) => return Ok(Err(Error::InvalidUtf8(offset))),
+            };
+            if matches!(format, HttpResponseFormat::Text) {
+                return Ok(Ok(SendableValue::String(text.into())));
+            }
+            match crate::builtins::json_decode::decode(text)? {
+                Ok(value) => Ok(Ok(json_value_to_sendable(&value)?)),
+                Err(position) => Ok(Err(Error::JsonDecode(position))),
+            }
+        }
+        HttpResponseFormat::Msgpack => {
+            // rmp-serde's default (1024) can exhaust a worker stack before
+            // reporting DepthLimitExceeded. Bound recursion at decode time.
+            let mut decoder = rmp_serde::Deserializer::from_read_ref(&bytes);
+            decoder.set_max_depth(128);
+            match serde::Deserialize::deserialize(&mut decoder) {
+                Ok(value) => Ok(Ok(json_value_to_sendable(&value)?)),
+                Err(rmp_serde::decode::Error::DepthLimitExceeded) => {
+                    Err("http_msgpack: depth limit exceeded".into())
+                }
+                Err(_) => Ok(Err(Error::MessagePackDecode)),
+            }
+        }
+    }
+}
+
 #[cfg(feature = "builtin-http")]
 #[allow(clippy::too_many_arguments)]
 fn aio_http(
     builtin: &str,
     method: &str,
-    url: &str,
+    url: &HttpUri,
     req_headers: &[(String, String)],
     body: &str,
+    reservation: Option<&UploadReservation>,
     format: HttpResponseFormat,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
-) -> Result<(SendableValue, u64), String> {
-    let headers = req_headers
+) -> Result<IoResult, String> {
+    use crate::outcome::encode;
+    let request_headers = req_headers
         .iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect::<Vec<_>>();
-    let response = hiko_common::dispatch_ureq(method, url, &headers, body, timeouts)
-        .map_err(|e| format!("{builtin}: {e}"))?;
-
-    let status = SendableValue::Int(response.status().as_u16() as i64);
-    let headers: Vec<SendableValue> = response
-        .headers()
-        .iter()
-        .map(|(k, v)| {
-            SendableValue::Tuple(vec![
-                SendableValue::String(k.as_str().into()),
-                SendableValue::String(v.to_str().unwrap_or("").into()),
-            ])
-        })
-        .collect();
-
-    let (resp_body, io_bytes) = match format {
-        HttpResponseFormat::Text => {
-            let (s, io_bytes) =
-                read_to_string_limited(response.into_body().into_reader(), max_response, builtin)?;
-            (SendableValue::String(s.into()), io_bytes)
-        }
-        HttpResponseFormat::Json => {
-            #[cfg(feature = "builtin-http")]
-            {
-                let (s, io_bytes) = read_to_string_limited(
-                    response.into_body().into_reader(),
-                    max_response,
-                    "http_json",
-                )?;
-                let parsed: serde_json::Value =
-                    serde_json::from_str(&s).map_err(|e| format!("http_json: {e}"))?;
-                (json_value_to_sendable(&parsed)?, io_bytes)
-            }
-            #[cfg(not(feature = "builtin-http"))]
-            {
-                let _ = response;
-                return Err("http_json is not available in this build".into());
-            }
-        }
-        HttpResponseFormat::Msgpack => {
-            #[cfg(feature = "builtin-http")]
-            {
-                let (buf, io_bytes) = read_to_bytes_limited(
-                    response.into_body().into_reader(),
-                    max_response,
-                    "http_msgpack",
-                )?;
-                let parsed: serde_json::Value =
-                    rmp_serde::from_slice(&buf).map_err(|e| format!("http_msgpack: {e}"))?;
-                (json_value_to_sendable(&parsed)?, io_bytes)
-            }
-            #[cfg(not(feature = "builtin-http"))]
-            {
-                let _ = response;
-                return Err("http_msgpack is not available in this build".into());
-            }
-        }
-        HttpResponseFormat::Bytes => {
-            let (buf, io_bytes) = read_to_bytes_limited(
-                response.into_body().into_reader(),
-                max_response,
-                "http_bytes",
-            )?;
-            (SendableValue::Bytes(buf.into()), io_bytes)
-        }
+    let mut unread = body.as_bytes();
+    let response =
+        hiko_common::dispatch_counted(method, url.clone(), &request_headers, &mut unread, timeouts);
+    // An early final response (Expect: 100-continue) can leave the entire
+    // body unread. Release it before bounding the response, not at resume.
+    let receipt = reservation.map(|r| r.settle(unread.len() as u64));
+    let max_response = if let Some(budget) = reservation.and_then(|r| r.budget.as_ref()) {
+        ReadLimit::new(
+            max_response.max_bytes,
+            max_response.limit_name,
+            Some(budget.remaining()),
+        )
+    } else {
+        max_response
     };
-
-    Ok((
-        SendableValue::Tuple(vec![status, SendableValue::List(headers), resp_body]),
-        io_bytes,
-    ))
+    let result = match response {
+        Ok(response) => finish_response(builtin, format, max_response, response),
+        Err(error) => transport(builtin, error).map(|cause| IoResult::Ok {
+            value: encode(Err(cause)),
+            io_bytes: 0,
+        }),
+    };
+    match receipt {
+        Some(receipt) if !unread.is_empty() => Ok(receipt.complete(result.unwrap_or_else(
+            |message| IoResult::CountedErr {
+                message,
+                io_bytes: 0,
+            },
+        ))),
+        _ => result,
+    }
 }
 
-/// Convert a serde_json::Value to SendableValue (for async JSON/msgpack parsing).
 #[cfg(feature = "builtin-http")]
-fn json_value_to_sendable(v: &serde_json::Value) -> Result<SendableValue, String> {
-    match v {
-        serde_json::Value::Null => Ok(SendableValue::Unit),
-        serde_json::Value::Bool(b) => Ok(SendableValue::Bool(*b)),
-        serde_json::Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Ok(SendableValue::Int(i))
-            } else {
-                let f = n
-                    .as_f64()
-                    .ok_or_else(|| format!("json number not representable as f64: {n}"))?;
-                Ok(SendableValue::Float(f))
-            }
-        }
-        serde_json::Value::String(s) => Ok(SendableValue::String(s.clone().into())),
-        serde_json::Value::Array(arr) => {
-            let items: Result<Vec<_>, _> = arr.iter().map(json_value_to_sendable).collect();
-            Ok(SendableValue::List(items?))
-        }
-        serde_json::Value::Object(obj) => {
-            let items: Result<Vec<SendableValue>, String> = obj
-                .iter()
-                .map(|(k, val)| {
-                    Ok(SendableValue::Tuple(vec![
-                        SendableValue::String(k.clone().into()),
-                        json_value_to_sendable(val)?,
-                    ]))
-                })
-                .collect();
-            Ok(SendableValue::List(items?))
-        }
+fn finish_response(
+    builtin: &str,
+    format: HttpResponseFormat,
+    max_response: ReadLimit,
+    response: hiko_common::ClientResponse,
+) -> Result<IoResult, String> {
+    use crate::outcome::encode;
+    use SendableValue as S;
+    let (parts, body) = response.into_parts();
+    let (result, io_bytes) = read_bounded(body.into_reader(), max_response);
+    if io_bytes > max_response.max_bytes {
+        return Ok(IoResult::CountedErr {
+            message: max_response.exceeded_message(builtin),
+            io_bytes,
+        });
     }
+    let outcome = match result {
+        Ok(bytes) => decode_response(format, bytes),
+        Err(error) => transport(builtin, error.into()).map(Err),
+    };
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(message) => return Ok(IoResult::CountedErr { message, io_bytes }),
+    };
+    let value = encode(outcome.map(|body| {
+        let status = S::Int(i64::from(parts.status.as_u16()));
+        let headers = S::List(
+            parts
+                .headers
+                .iter()
+                .map(|(name, value)| {
+                    S::Tuple(vec![
+                        S::String(name.as_str().into()),
+                        S::Bytes(value.as_bytes().into()),
+                    ])
+                })
+                .collect(),
+        );
+        S::Tuple(vec![status, headers, body])
+    }));
+    Ok(IoResult::Ok { value, io_bytes })
 }
 
 #[cfg(not(feature = "builtin-http"))]
@@ -1147,7 +1523,7 @@ fn aio_http_get(
     url: &str,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
-) -> Result<(SendableValue, u64), String> {
+) -> Result<IoResult, String> {
     let _ = (url, max_response, timeouts);
     Err("http_get is not available in this build".into())
 }
@@ -1160,10 +1536,11 @@ fn aio_http(
     url: &str,
     req_headers: &[(String, String)],
     body: &str,
+    _reservation: Option<&UploadReservation>,
     format: HttpResponseFormat,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
-) -> Result<(SendableValue, u64), String> {
+) -> Result<IoResult, String> {
     let _ = (
         builtin,
         method,
@@ -1181,40 +1558,69 @@ fn aio_http(
 mod tests {
     use super::*;
 
-    #[test]
-    #[cfg(feature = "builtin-http")]
-    fn test_json_value_to_sendable_normal_float() {
-        let v: serde_json::Value = serde_json::from_str("3.5").unwrap();
-        let result = json_value_to_sendable(&v).unwrap();
-        assert!(matches!(result, SendableValue::Float(f) if (f - 3.5).abs() < f64::EPSILON));
-    }
-
-    #[test]
-    #[cfg(feature = "builtin-http")]
-    fn test_json_value_to_sendable_unrepresentable_float_errors() {
-        // serde_json with the arbitrary_precision feature can produce numbers
-        // that have no f64 representation. Without that feature, all parsed
-        // numbers fit in f64, so we construct one via the Number API that
-        // would fail as_f64() -- specifically a u64 that exceeds i64::MAX so
-        // as_i64() returns None, then check whether as_f64() also fails.
-        // In practice, serde_json::Number from a u64 always has an f64 path,
-        // so we verify the happy path doesn't silently produce 0.0.
-        let v: serde_json::Value = serde_json::json!(u64::MAX);
-        let result = json_value_to_sendable(&v);
-        // u64::MAX cannot be represented as i64, so the code takes the float
-        // branch. as_f64() succeeds (lossy) so we get Ok, but crucially we
-        // do NOT get 0.0.
-        match result {
-            Ok(SendableValue::Float(f)) => assert!(f > 0.0, "must not silently map to 0.0"),
-            Ok(SendableValue::Int(_)) => { /* also acceptable */ }
-            other => panic!("unexpected result: {other:?}"),
-        }
-    }
-
     const LIMIT_3: ReadLimit = ReadLimit {
         max_bytes: 3,
         limit_name: "max_file_read_bytes",
     };
+
+    #[cfg(feature = "builtin-filesystem")]
+    #[test]
+    fn a_refusal_stops_before_a_later_folder_is_tried() {
+        use std::io::{Error, ErrorKind};
+        let dir = || {
+            std::sync::Arc::new(
+                cap_std::fs::Dir::open_ambient_dir(".", cap_std::ambient_authority()).unwrap(),
+            )
+        };
+        let candidates: Vec<_> = ["first", "second", "third"]
+            .into_iter()
+            .map(|name| CapFsCandidate {
+                root: name.into(),
+                dir: dir(),
+                relative_path: name.into(),
+            })
+            .collect();
+        let run = |first: ErrorKind, second: ErrorKind| {
+            let tried = std::cell::RefCell::new(Vec::new());
+            let result = open_beneath("read_file", &candidates, |_, path| {
+                tried.borrow_mut().push(path.to_owned());
+                match path.to_str() {
+                    Some("first") => Err(Error::from(first)),
+                    Some("second") => Err(Error::from(second)),
+                    _ => Ok(()),
+                }
+            });
+            (result, tried.into_inner().len())
+        };
+        // Misses move on, and the first folder that opens decides.
+        let (result, tried) = run(ErrorKind::NotFound, ErrorKind::NotFound);
+        assert_eq!((result, tried), (Ok(Ok(())), 3));
+        // A refusal stops at once, even though "third" would open.
+        for (first, second, at) in [
+            (ErrorKind::PermissionDenied, ErrorKind::NotFound, 1),
+            (ErrorKind::NotFound, ErrorKind::PermissionDenied, 2),
+            (ErrorKind::NotFound, ErrorKind::Other, 2),
+        ] {
+            let (result, tried) = run(first, second);
+            assert!(result.is_err(), "{first:?} {second:?}: {result:?}");
+            assert_eq!(tried, at, "{first:?} {second:?}");
+        }
+        assert!(open_beneath("read_file", &[], |_, _| Ok(())).is_err());
+    }
+
+    #[test]
+    fn file_limit_diagnostic_survives_competing_shared_debit() {
+        let mut heap = crate::heap::Heap::new();
+        heap.set_max_io_bytes(1025);
+        let limit = ReadLimit::new(1024, "max_file_read_bytes", heap.remaining_io_bytes());
+        let completion = IoResult::from(read_text_from(&[0; 1025][..], limit));
+        heap.io_budget().unwrap().try_charge(1).unwrap();
+        assert_eq!(
+            completion.deliver(&mut heap, None).unwrap_err(),
+            limit.exceeded_message("read_file")
+        );
+        assert_eq!(heap.remaining_io_bytes(), Some(0));
+    }
 
     #[test]
     fn read_to_bytes_limited_rejects_over_limit() {
@@ -1242,6 +1648,68 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "builtin-http")]
+    fn http_transport_requires_operational_provenance() {
+        use hiko_builtin_meta::{ClientError as C, TransportCause as T};
+        use hiko_common::{HttpError as E, ProtocolError as P};
+        use std::io::ErrorKind as K;
+        for (error, expected) in [
+            (E::HostNotFound, C::Transport(T::Connect)),
+            (E::Tls("private"), C::Transport(T::Tls)),
+            (E::Protocol(P::ChunkExpectedCrLf), C::Transport(T::Protocol)),
+            (
+                E::Protocol(P::BadContentLengthHeader),
+                C::Transport(T::Protocol),
+            ),
+            (E::Protocol(P::BadHostHeader), C::InvalidHeader),
+            (
+                E::Io(K::ConnectionReset.into()),
+                C::Transport(T::OtherTransport),
+            ),
+        ] {
+            assert_eq!(transport("http", error), Ok(expected));
+        }
+        for error in [
+            E::Io(K::TimedOut.into()),
+            E::Io(K::OutOfMemory.into()),
+            E::Io(K::Other.into()),
+            E::BodyExceedsLimit(1),
+            E::Protocol(P::HttpParseTooManyHeaders),
+            E::Protocol(P::OutputOverflow),
+        ] {
+            assert!(transport("http", error).is_err());
+        }
+    }
+
+    #[test]
+    fn timer_range_refusal_is_an_accounted_outcome_not_a_clamped_sleep() {
+        let backend = ThreadPoolIoBackend::new(1);
+        backend
+            .register(IoToken(1), IoRequest::Sleep(Duration::MAX))
+            .unwrap();
+        backend.wait_for_completions(Duration::from_secs(5));
+        let results = backend.poll();
+        let [(IoToken(1), IoResult::Ok { value, io_bytes: 0 })] = results.as_slice() else {
+            panic!("expected one completion");
+        };
+        assert!(matches!(
+            value,
+            SendableValue::Data {
+                tag: hiko_builtin_meta::RESULT_ERR_TAG,
+                ..
+            }
+        ));
+        let shape = crate::shape_check::parse_return_type(
+            hiko_builtin_meta::builtin_type_signature("sleep")
+                .unwrap()
+                .ty,
+        )
+        .unwrap()
+        .shape;
+        crate::shape_check::check_shape(value, &shape).unwrap();
+    }
+
+    #[test]
     fn test_mock_sleep_completes_immediately() {
         let backend = MockIoBackend::new();
         backend
@@ -1253,7 +1721,10 @@ mod tests {
         assert!(matches!(
             results[0].1,
             IoResult::Ok {
-                value: SendableValue::Unit,
+                value: SendableValue::Data {
+                    tag: hiko_builtin_meta::RESULT_OK_TAG,
+                    ..
+                },
                 io_bytes: 0
             }
         ));
@@ -1417,7 +1888,7 @@ mod tests {
     #[cfg(feature = "builtin-http")]
     fn http_get_request(url: &str, timeout: Duration) -> IoRequest {
         IoRequest::HttpGet {
-            url: url.to_string(),
+            url: url.parse().unwrap(),
             max_response: ReadLimit {
                 max_bytes: 1024,
                 limit_name: "max_http_response_bytes",
@@ -1800,6 +2271,65 @@ mod tests {
             "failed after {elapsed:?}"
         );
         assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
+    fn backend_upload_receipt_reconciles_partial_and_full_transfers() {
+        for unread in [0, 2, 4] {
+            let mut heap = crate::heap::Heap::new();
+            heap.set_max_io_bytes(4);
+            heap.charge_io_bytes(4).unwrap();
+            let reservation = UploadReservation::new(heap.io_budget().cloned(), 4);
+            let receipt = reservation.settle(unread);
+            drop(reservation);
+            assert_eq!(heap.remaining_io_bytes(), Some(unread));
+            receipt
+                .complete(IoResult::Ok {
+                    value: SendableValue::Unit,
+                    io_bytes: 0,
+                })
+                .deliver(&mut heap, None)
+                .unwrap();
+            assert_eq!(heap.io_bytes_used(), 4 - unread);
+            assert_eq!(heap.remaining_io_bytes(), Some(unread));
+        }
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
+    fn backend_upload_cancel_before_dispatch_refunds_shared_bytes() {
+        let backend = publication_backend();
+        let url = "http://example.invalid/";
+        let budget = crate::budget::SharedBudget::with_used(4, 4);
+        let IoRequest::HttpGet {
+            url,
+            max_response,
+            timeouts,
+        } = http_get_request(url, Duration::from_secs(5))
+        else {
+            unreachable!()
+        };
+        let upload = || IoRequest::Http {
+            method: "POST".into(),
+            url: url.clone(),
+            headers: vec![],
+            body: "data".into(),
+            reservation: Some(UploadReservation::new(Some(budget.clone()), 4)),
+            format: HttpResponseFormat::Text,
+            max_response,
+            timeouts,
+        };
+        backend.register(IoToken(2), upload()).unwrap();
+        assert_eq!(budget.remaining(), 0);
+        backend.cancel(IoToken(2));
+        assert_eq!(budget.remaining(), 4);
+        backend.work.shutdown();
+        budget.try_charge(4).unwrap();
+        assert!(backend.register(IoToken(3), upload()).is_err());
+        assert_eq!(budget.remaining(), 4);
+        assert!(backend.work.lock().queues.is_empty());
+        assert!(backend.timers.lock().pending.is_empty());
     }
 
     #[cfg(feature = "builtin-http")]

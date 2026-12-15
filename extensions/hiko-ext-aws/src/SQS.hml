@@ -5,7 +5,7 @@ import Std.Result
  * `[extensions.aws]`.
  *)
 structure SQS = struct
-  type client = aws_sqs_client
+  type Client = AwsSqsClient
 
   (*! A reusable client. *)
   fun client config = aws_sqs_client config

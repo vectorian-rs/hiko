@@ -3,8 +3,8 @@ Signature and structure
 ==================
 
 signature LIST = sig
-  type 'a list
-  val map : ('a -> 'b) -> 'a list -> 'b list
+  type List(a)
+  val map : (a -> b) -> List(a) -> List(b)
 end
 
 structure List : LIST = struct
@@ -20,41 +20,36 @@ end
   (signature_declaration
     (upper_identifier)
     (signature_specification
+      (upper_identifier)
       (type_parameters
-        (type_variable))
-      (name
-        (identifier)))
+        (type_variable)))
     (signature_specification
       (identifier)
       (arrow_type
         (tuple_type
-          (type_application
-            (type_argument
-              (parenthesized_type
-                (arrow_type
-                  (tuple_type
-                    (type_application
-                      (type_argument
-                        (type_variable))))
-                  (arrow_type
-                    (tuple_type
-                      (type_application
-                        (type_argument
-                          (type_variable))))))))))
+          (parenthesized_type
+            (arrow_type
+              (tuple_type
+                (type_variable))
+              (arrow_type
+                (tuple_type
+                  (type_variable))))))
         (arrow_type
           (tuple_type
             (type_application
-              (type_argument
-                (type_variable))
-              (name
-                (identifier))))
+              (type_name
+                (upper_identifier))
+              (arrow_type
+                (tuple_type
+                  (type_variable)))))
           (arrow_type
             (tuple_type
               (type_application
-                (type_argument
-                  (type_variable))
-                (name
-                  (identifier)))))))))
+                (type_name
+                  (upper_identifier))
+                (arrow_type
+                  (tuple_type
+                    (type_variable))))))))))
   (structure_declaration
     (upper_identifier)
     (upper_identifier)
@@ -154,7 +149,7 @@ Opaque structure
 ==================
 
 structure Option :> OPTION = struct
-  datatype 'a option = None | Some of 'a
+  datatype Option(a) = None | Some of a
 end
 
 ---
@@ -164,16 +159,13 @@ end
     (upper_identifier)
     (upper_identifier)
     (datatype_declaration
+      (upper_identifier)
       (type_parameters
         (type_variable))
-      (name
-        (identifier))
       (constructor_declaration
         (upper_identifier))
       (constructor_declaration
         (upper_identifier)
         (arrow_type
           (tuple_type
-            (type_application
-              (type_argument
-                (type_variable)))))))))
+            (type_variable)))))))

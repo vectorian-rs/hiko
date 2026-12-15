@@ -262,8 +262,8 @@ fn pretty_decl(
         DeclKind::Datatype(dt) => {
             write_indent(buf, indent);
             buf.push_str("datatype ");
-            pretty_tyvars(buf, &dt.tyvars, interner);
             buf.push_str(interner.resolve(dt.name));
+            pretty_tyvars(buf, &dt.tyvars, interner);
             if dt.constructors.len() == 1 {
                 buf.push_str(" = ");
                 pretty_constructor(buf, &dt.constructors[0], interner);
@@ -286,8 +286,9 @@ fn pretty_decl(
         DeclKind::TypeAlias(ta) => {
             write_indent(buf, indent);
             buf.push_str("type ");
+            buf.push_str(interner.resolve(ta.name));
             pretty_tyvars(buf, &ta.tyvars, interner);
-            write!(buf, "{} = ", interner.resolve(ta.name)).unwrap();
+            buf.push_str(" = ");
             pretty_type(buf, &ta.ty, interner);
         }
         DeclKind::Local(locals, body) => {
@@ -324,11 +325,17 @@ fn pretty_decl(
         DeclKind::ImportWithNames(name, names) => {
             write_indent(buf, indent);
             write!(buf, "import {} (", interner.resolve(*name)).unwrap();
-            for (i, sym) in names.iter().enumerate() {
+            for (i, selector) in names.iter().enumerate() {
                 if i > 0 {
                     buf.push_str(", ");
                 }
-                buf.push_str(interner.resolve(*sym));
+                match selector {
+                    ImportSelector::Value(name, _) => buf.push_str(interner.resolve(*name)),
+                    ImportSelector::Type(name, _) => {
+                        buf.push_str("type ");
+                        buf.push_str(interner.resolve(*name));
+                    }
+                }
             }
             buf.push(')');
         }
@@ -340,8 +347,8 @@ fn pretty_decl(
                 match spec {
                     SignatureSpec::Type { tyvars, name, .. } => {
                         buf.push_str("type ");
-                        pretty_tyvars(buf, tyvars, interner);
                         buf.push_str(interner.resolve(*name));
+                        pretty_tyvars(buf, tyvars, interner);
                     }
                     SignatureSpec::Val { name, ty, .. } => {
                         write!(buf, "val {} : ", interner.resolve(*name)).unwrap();
@@ -395,8 +402,8 @@ fn pretty_decl(
         DeclKind::AbstractType(dt) => {
             write_indent(buf, indent);
             buf.push_str("(* abstract type ");
-            pretty_tyvars(buf, &dt.tyvars, interner);
             buf.push_str(interner.resolve(dt.name));
+            pretty_tyvars(buf, &dt.tyvars, interner);
             if let Some(implementation) = dt.implementation {
                 write!(buf, " = {}", interner.resolve(implementation)).unwrap();
             }
@@ -468,19 +475,15 @@ fn is_multiline_expr(expr: &Expr) -> bool {
 }
 
 fn pretty_tyvars(buf: &mut String, tyvars: &[crate::intern::Symbol], interner: &StringInterner) {
-    match tyvars.len() {
-        0 => {}
-        1 => write!(buf, "{} ", interner.resolve(tyvars[0])).unwrap(),
-        _ => {
-            buf.push('(');
-            for (i, tv) in tyvars.iter().enumerate() {
-                if i > 0 {
-                    buf.push_str(", ");
-                }
-                buf.push_str(interner.resolve(*tv));
+    if !tyvars.is_empty() {
+        buf.push('(');
+        for (i, tv) in tyvars.iter().enumerate() {
+            if i > 0 {
+                buf.push_str(", ");
             }
-            buf.push_str(") ");
+            buf.push_str(interner.resolve(*tv));
         }
+        buf.push(')');
     }
 }
 
@@ -1021,20 +1024,15 @@ fn pretty_type(buf: &mut String, ty: &TypeExpr, interner: &StringInterner) {
         TypeExprKind::Named(sym) => buf.push_str(interner.resolve(*sym)),
         TypeExprKind::Var(sym) => buf.push_str(interner.resolve(*sym)),
         TypeExprKind::App(sym, args) => {
-            let name = interner.resolve(*sym);
-            if args.len() == 1 {
-                pretty_atom_type(buf, &args[0], interner);
-                write!(buf, " {name}").unwrap();
-            } else {
-                buf.push('(');
-                for (i, arg) in args.iter().enumerate() {
-                    if i > 0 {
-                        buf.push_str(", ");
-                    }
-                    pretty_type(buf, arg, interner);
+            buf.push_str(interner.resolve(*sym));
+            buf.push('(');
+            for (i, arg) in args.iter().enumerate() {
+                if i > 0 {
+                    buf.push_str(", ");
                 }
-                write!(buf, ") {name}").unwrap();
+                pretty_type(buf, arg, interner);
             }
+            buf.push(')');
         }
         TypeExprKind::Arrow(lhs, rhs) => {
             pretty_arrow_lhs(buf, lhs, interner);

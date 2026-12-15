@@ -14,16 +14,21 @@ it stays a reserved word, and the parser reports
 import Proj.Util
 import Proj.Net.Client
 import Std.List
-import Std.Option (Some, None)
+import Std.Option (type Option, Some, None)
 ```
 
 The parenthesized form also brings the listed names into scope unqualified.
+A bare selector exposes a value or constructor. `type Option` exposes only
+an existing public type, preserving its arity, identity and opacity. `type`
+does not change initialization, expose constructors, or re-export the type.
+A type and a constructor with the same spelling can be selected independently.
 Each name is selected from that imported source's public interface, not from
-a same-spelled structure already visible in the caller. A direct public value
-is selected first; otherwise a unique public structure member with that final
-name can be exposed, even when its structure name differs from the import's last
-path segment. Missing or ambiguous members reject. Values and constructors keep
-the selected entry's identity and storage on cache hits and diamonds too.
+a same-spelled structure already visible in the caller. A direct export in
+the selected namespace wins; otherwise a unique public structure member with
+that final name can be exposed, even when its structure name differs from the
+import's last path segment. Missing or ambiguous members and conflicting
+unqualified imports in the same namespace are errors. Values and constructors
+keep the selected entry's identity and storage on cache hits and diamonds too.
 
 Properties:
 

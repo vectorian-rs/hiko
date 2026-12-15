@@ -2,7 +2,7 @@
 
 ## Summary
 
-Running `examples/benchmark.hml` (walk `.git`, blake3 hash 3381 files, print results) is about **2.2× slower** than an equivalent Python script (215 ms vs 97 ms). Through microbenchmarks we isolated the bottleneck and identified **two distinct issues**:
+Running `examples/benchmarks/benchmark.hml` (walk `.git`, blake3 hash 3381 files, print results) is about **2.2× slower** than an equivalent Python script (215 ms vs 97 ms). Through microbenchmarks we isolated the bottleneck and identified **two distinct issues**:
 
 1. **I/O policy layer**: per-file `fs::canonicalize()` syscalls and `cap_std` capability checks add **~36 μs/file** of overhead (3× baseline `std::fs::read`).
 2. **VM bytecode density**: list pattern matching emits **30–50% more bytecode** than necessary because `GetLocal` and `GetField` carry full operands, and common ML idioms (Cons test, head/tail extract) are not fused.
@@ -18,7 +18,7 @@ Both are addressable without changing the language semantics.
 cargo build --release
 
 # 2. Original benchmark
-hyperfine -N --warmup 3 './target/release/hiko-cli run examples/benchmark.hml'
+hyperfine -N --warmup 3 './target/release/hiko-cli run examples/benchmarks/benchmark.hml'
 
 # 3. Microbenchmarks (see files added in this investigation)
 hyperfine -N --warmup 3 './target/release/hiko-cli run examples/benchmark_walk_only.hml'

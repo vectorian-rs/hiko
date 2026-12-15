@@ -1,0 +1,23 @@
+(* Option type and operations *)
+import Std.Int
+import Std.Stdio
+
+datatype Option(a) =
+    None
+  | Some of a
+
+fun map_option f opt =
+  case opt of
+      None => None
+    | Some x => Some (f x)
+
+fun get_or default opt =
+  case opt of
+      None => default
+    | Some x => x
+
+val x = map_option (fn n => n + 1) (Some 41)
+
+val n = get_or 0 x
+
+val _ = Stdio.println (Int.to_string n)

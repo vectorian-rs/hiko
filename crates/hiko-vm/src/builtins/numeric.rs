@@ -1,15 +1,14 @@
 use super::*;
-use smallvec::smallvec;
+use crate::outcome::alloc;
+use hiko_builtin_meta::{Int32Error, Word32Error};
 
 pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
     &[
         ("numeric_int32_min_value", int32_min_value as BuiltinFn),
         ("numeric_int32_max_value", int32_max_value),
         ("numeric_int32_of_int", int32_of_int),
-        ("numeric_int32_checked_of_int", int32_checked_of_int),
         ("numeric_int32_to_int", int32_to_int),
         ("numeric_int32_add", int32_add),
-        ("numeric_int32_checked_add", int32_checked_add),
         ("numeric_int32_wrapping_add", int32_wrapping_add),
         ("numeric_int32_saturating_add", int32_saturating_add),
         ("numeric_int32_sub", int32_sub),
@@ -20,13 +19,10 @@ pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
         ("numeric_word32_min_value", word32_min_value),
         ("numeric_word32_max_value", word32_max_value),
         ("numeric_word32_of_word", word32_of_word),
-        ("numeric_word32_checked_of_word", word32_checked_of_word),
         ("numeric_word32_of_int", word32_of_int),
-        ("numeric_word32_checked_of_int", word32_checked_of_int),
         ("numeric_word32_to_word", word32_to_word),
         ("numeric_word32_to_int", word32_to_int),
         ("numeric_word32_add", word32_add),
-        ("numeric_word32_checked_add", word32_checked_add),
         ("numeric_word32_saturating_add", word32_saturating_add),
         ("numeric_word32_sub", word32_sub),
         ("numeric_word32_mul", word32_mul),
@@ -40,20 +36,6 @@ pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
         ("numeric_float32_mul", float32_mul),
         ("numeric_float32_div", float32_div),
     ]
-}
-
-fn make_bool_int_pair(heap: &mut Heap, ok: bool, value: i64) -> Result<Value, String> {
-    heap_alloc(
-        heap,
-        HeapObject::Tuple(smallvec![Value::Bool(ok), Value::Int(value)]),
-    )
-}
-
-fn make_bool_word_pair(heap: &mut Heap, ok: bool, value: u64) -> Result<Value, String> {
-    heap_alloc(
-        heap,
-        HeapObject::Tuple(smallvec![Value::Bool(ok), Value::Word(value)]),
-    )
 }
 
 fn extract_int(value: Value, name: &str) -> Result<i64, String> {
@@ -126,46 +108,9 @@ fn pack_f32(value: f32) -> Value {
     Value::Float(f64::from(value))
 }
 
-fn int32_unary(
-    args: &[Value],
-    name: &str,
-    f: impl FnOnce(i32) -> Option<i32>,
-) -> Result<Value, String> {
-    let value = extract_int(args[0], name)?;
-    let value = unpack_i32(value, name)?;
-    f(value)
-        .map(pack_i32)
-        .ok_or_else(|| format!("{name}: overflow"))
-}
-
 fn int32_pair(args: &[Value], heap: &Heap, name: &str) -> Result<(i32, i32), String> {
     let (left, right) = extract_int_pair(args, heap, name)?;
     Ok((unpack_i32(left, name)?, unpack_i32(right, name)?))
-}
-
-fn int32_checked_pair(
-    args: &[Value],
-    heap: &mut Heap,
-    name: &str,
-    f: impl FnOnce(i32, i32) -> Option<i32>,
-) -> Result<Value, String> {
-    let (left, right) = int32_pair(args, heap, name)?;
-    match f(left, right) {
-        Some(value) => make_bool_int_pair(heap, true, i64::from(value)),
-        None => make_bool_int_pair(heap, false, 0),
-    }
-}
-
-fn int32_error_pair(
-    args: &[Value],
-    heap: &Heap,
-    name: &str,
-    f: impl FnOnce(i32, i32) -> Option<i32>,
-) -> Result<Value, String> {
-    let (left, right) = int32_pair(args, heap, name)?;
-    f(left, right)
-        .map(pack_i32)
-        .ok_or_else(|| format!("{name}: overflow or invalid operation"))
 }
 
 pub(super) fn int32_min_value(_args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
@@ -176,17 +121,14 @@ pub(super) fn int32_max_value(_args: &[Value], _heap: &mut Heap) -> Result<Value
     Ok(pack_i32(i32::MAX))
 }
 
-pub(super) fn int32_of_int(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
+pub(super) fn int32_of_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let value = extract_int(args[0], "numeric_int32_of_int")?;
-    unpack_i32(value, "numeric_int32_of_int").map(pack_i32)
-}
-
-pub(super) fn int32_checked_of_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let value = extract_int(args[0], "numeric_int32_checked_of_int")?;
-    match i32::try_from(value) {
-        Ok(value) => make_bool_int_pair(heap, true, i64::from(value)),
-        Err(_) => make_bool_int_pair(heap, false, 0),
-    }
+    alloc(
+        heap,
+        i32::try_from(value)
+            .map(pack_i32)
+            .map_err(|_| Int32Error::OutOfRange),
+    )
 }
 
 pub(super) fn int32_to_int(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
@@ -195,11 +137,13 @@ pub(super) fn int32_to_int(args: &[Value], _heap: &mut Heap) -> Result<Value, St
 }
 
 pub(super) fn int32_add(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    int32_error_pair(args, heap, "numeric_int32_add", i32::checked_add)
-}
-
-pub(super) fn int32_checked_add(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    int32_checked_pair(args, heap, "numeric_int32_checked_add", i32::checked_add)
+    let (left, right) = int32_pair(args, heap, "numeric_int32_add")?;
+    alloc(
+        heap,
+        left.checked_add(right)
+            .map(pack_i32)
+            .ok_or(Int32Error::Overflow),
+    )
 }
 
 pub(super) fn int32_wrapping_add(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -213,41 +157,66 @@ pub(super) fn int32_saturating_add(args: &[Value], heap: &mut Heap) -> Result<Va
 }
 
 pub(super) fn int32_sub(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    int32_error_pair(args, heap, "numeric_int32_sub", i32::checked_sub)
+    let (left, right) = int32_pair(args, heap, "numeric_int32_sub")?;
+    alloc(
+        heap,
+        left.checked_sub(right)
+            .map(pack_i32)
+            .ok_or(Int32Error::Overflow),
+    )
 }
 
 pub(super) fn int32_mul(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    int32_error_pair(args, heap, "numeric_int32_mul", i32::checked_mul)
+    let (left, right) = int32_pair(args, heap, "numeric_int32_mul")?;
+    alloc(
+        heap,
+        left.checked_mul(right)
+            .map(pack_i32)
+            .ok_or(Int32Error::Overflow),
+    )
 }
 
 pub(super) fn int32_div(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    int32_error_pair(args, heap, "numeric_int32_div", i32::checked_div)
+    let (left, right) = int32_pair(args, heap, "numeric_int32_div")?;
+    alloc(
+        heap,
+        left.checked_div(right).map(pack_i32).ok_or(if right == 0 {
+            Int32Error::DivisionByZero
+        } else {
+            Int32Error::Overflow
+        }),
+    )
 }
 
 pub(super) fn int32_rem(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    int32_error_pair(args, heap, "numeric_int32_rem", i32::checked_rem)
+    let (left, right) = int32_pair(args, heap, "numeric_int32_rem")?;
+    alloc(
+        heap,
+        left.checked_rem(right).map(pack_i32).ok_or(if right == 0 {
+            Int32Error::DivisionByZero
+        } else {
+            Int32Error::Overflow
+        }),
+    )
 }
 
-pub(super) fn int32_neg(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
-    int32_unary(args, "numeric_int32_neg", i32::checked_neg)
+pub(super) fn int32_neg(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
+    let value = unpack_i32(
+        extract_int(args[0], "numeric_int32_neg")?,
+        "numeric_int32_neg",
+    )?;
+    alloc(
+        heap,
+        value
+            .checked_neg()
+            .map(pack_i32)
+            .ok_or(Int32Error::Overflow),
+    )
 }
 
 fn word32_pair(args: &[Value], heap: &Heap, name: &str) -> Result<(u32, u32), String> {
     let (left, right) = extract_word_pair(args, heap, name)?;
     Ok((unpack_u32(left, name)?, unpack_u32(right, name)?))
-}
-
-fn word32_checked_pair(
-    args: &[Value],
-    heap: &mut Heap,
-    name: &str,
-    f: impl FnOnce(u32, u32) -> Option<u32>,
-) -> Result<Value, String> {
-    let (left, right) = word32_pair(args, heap, name)?;
-    match f(left, right) {
-        Some(value) => make_bool_word_pair(heap, true, u64::from(value)),
-        None => make_bool_word_pair(heap, false, 0),
-    }
 }
 
 pub(super) fn word32_min_value(_args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
@@ -258,32 +227,24 @@ pub(super) fn word32_max_value(_args: &[Value], _heap: &mut Heap) -> Result<Valu
     Ok(pack_u32(u32::MAX))
 }
 
-pub(super) fn word32_of_word(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
+pub(super) fn word32_of_word(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let value = extract_word(args[0], "numeric_word32_of_word")?;
-    unpack_u32(value, "numeric_word32_of_word").map(pack_u32)
+    alloc(
+        heap,
+        u32::try_from(value)
+            .map(pack_u32)
+            .map_err(|_| Word32Error::OutOfRange),
+    )
 }
 
-pub(super) fn word32_checked_of_word(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let value = extract_word(args[0], "numeric_word32_checked_of_word")?;
-    match u32::try_from(value) {
-        Ok(value) => make_bool_word_pair(heap, true, u64::from(value)),
-        Err(_) => make_bool_word_pair(heap, false, 0),
-    }
-}
-
-pub(super) fn word32_of_int(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
+pub(super) fn word32_of_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let value = extract_int(args[0], "numeric_word32_of_int")?;
-    let value = u32::try_from(value)
-        .map_err(|_| format!("numeric_word32_of_int: value out of Word32 range: {value}"))?;
-    Ok(pack_u32(value))
-}
-
-pub(super) fn word32_checked_of_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let value = extract_int(args[0], "numeric_word32_checked_of_int")?;
-    match u32::try_from(value) {
-        Ok(value) => make_bool_word_pair(heap, true, u64::from(value)),
-        Err(_) => make_bool_word_pair(heap, false, 0),
-    }
+    alloc(
+        heap,
+        u32::try_from(value)
+            .map(pack_u32)
+            .map_err(|_| Word32Error::OutOfRange),
+    )
 }
 
 pub(super) fn word32_to_word(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
@@ -298,11 +259,12 @@ pub(super) fn word32_to_int(args: &[Value], _heap: &mut Heap) -> Result<Value, S
 
 pub(super) fn word32_add(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let (left, right) = word32_pair(args, heap, "numeric_word32_add")?;
-    Ok(pack_u32(left.wrapping_add(right)))
-}
-
-pub(super) fn word32_checked_add(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    word32_checked_pair(args, heap, "numeric_word32_checked_add", u32::checked_add)
+    alloc(
+        heap,
+        left.checked_add(right)
+            .map(pack_u32)
+            .ok_or(Word32Error::Overflow),
+    )
 }
 
 pub(super) fn word32_saturating_add(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -312,26 +274,42 @@ pub(super) fn word32_saturating_add(args: &[Value], heap: &mut Heap) -> Result<V
 
 pub(super) fn word32_sub(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let (left, right) = word32_pair(args, heap, "numeric_word32_sub")?;
-    Ok(pack_u32(left.wrapping_sub(right)))
+    alloc(
+        heap,
+        left.checked_sub(right)
+            .map(pack_u32)
+            .ok_or(Word32Error::Overflow),
+    )
 }
 
 pub(super) fn word32_mul(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let (left, right) = word32_pair(args, heap, "numeric_word32_mul")?;
-    Ok(pack_u32(left.wrapping_mul(right)))
+    alloc(
+        heap,
+        left.checked_mul(right)
+            .map(pack_u32)
+            .ok_or(Word32Error::Overflow),
+    )
 }
 
 pub(super) fn word32_div(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let (left, right) = word32_pair(args, heap, "numeric_word32_div")?;
-    left.checked_div(right)
-        .map(pack_u32)
-        .ok_or_else(|| "numeric_word32_div: divide by zero".into())
+    alloc(
+        heap,
+        left.checked_div(right)
+            .map(pack_u32)
+            .ok_or(Word32Error::DivisionByZero),
+    )
 }
 
 pub(super) fn word32_rem(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let (left, right) = word32_pair(args, heap, "numeric_word32_rem")?;
-    left.checked_rem(right)
-        .map(pack_u32)
-        .ok_or_else(|| "numeric_word32_rem: remainder by zero".into())
+    alloc(
+        heap,
+        left.checked_rem(right)
+            .map(pack_u32)
+            .ok_or(Word32Error::DivisionByZero),
+    )
 }
 
 pub(super) fn float32_of_float(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
@@ -400,46 +378,6 @@ mod tests {
         }
     }
 
-    fn bool_int_pair(value: Value, heap: &Heap) -> (bool, i64) {
-        match value {
-            Value::Heap(r) => match heap.get(r).unwrap() {
-                HeapObject::Tuple(fields) => {
-                    let ok = match fields[0] {
-                        Value::Bool(ok) => ok,
-                        other => panic!("expected Bool, got {other:?}"),
-                    };
-                    let value = match fields[1] {
-                        Value::Int(n) => n,
-                        other => panic!("expected Int, got {other:?}"),
-                    };
-                    (ok, value)
-                }
-                other => panic!("expected tuple, got {other:?}"),
-            },
-            other => panic!("expected tuple value, got {other:?}"),
-        }
-    }
-
-    fn bool_word_pair(value: Value, heap: &Heap) -> (bool, u64) {
-        match value {
-            Value::Heap(r) => match heap.get(r).unwrap() {
-                HeapObject::Tuple(fields) => {
-                    let ok = match fields[0] {
-                        Value::Bool(ok) => ok,
-                        other => panic!("expected Bool, got {other:?}"),
-                    };
-                    let value = match fields[1] {
-                        Value::Word(w) => w,
-                        other => panic!("expected Word, got {other:?}"),
-                    };
-                    (ok, value)
-                }
-                other => panic!("expected tuple, got {other:?}"),
-            },
-            other => panic!("expected tuple value, got {other:?}"),
-        }
-    }
-
     fn int_args(heap: &mut Heap, left: i64, right: i64) -> Value {
         tuple2(heap, Value::Int(left), Value::Int(right))
     }
@@ -466,26 +404,29 @@ mod tests {
         );
 
         assert_int(
-            int32_of_int(&[Value::Int(i64::from(i32::MIN))], &mut heap).unwrap(),
+            success(
+                int32_of_int(&[Value::Int(i64::from(i32::MIN))], &mut heap).unwrap(),
+                &heap,
+            ),
             i64::from(i32::MIN),
         );
         assert_int(
-            int32_of_int(&[Value::Int(i64::from(i32::MAX))], &mut heap).unwrap(),
+            success(
+                int32_of_int(&[Value::Int(i64::from(i32::MAX))], &mut heap).unwrap(),
+                &heap,
+            ),
             i64::from(i32::MAX),
         );
-        assert!(int32_of_int(&[Value::Int(i64::from(i32::MIN) - 1)], &mut heap).is_err());
-        assert!(int32_of_int(&[Value::Int(i64::from(i32::MAX) + 1)], &mut heap).is_err());
-
-        let checked_min =
-            int32_checked_of_int(&[Value::Int(i64::from(i32::MIN))], &mut heap).unwrap();
-        assert_eq!(
-            bool_int_pair(checked_min, &heap),
-            (true, i64::from(i32::MIN))
+        failure(
+            int32_of_int(&[Value::Int(i64::from(i32::MIN) - 1)], &mut heap).unwrap(),
+            &heap,
+            0,
         );
-
-        let checked_above =
-            int32_checked_of_int(&[Value::Int(i64::from(i32::MAX) + 1)], &mut heap).unwrap();
-        assert_eq!(bool_int_pair(checked_above, &heap), (false, 0));
+        failure(
+            int32_of_int(&[Value::Int(i64::from(i32::MAX) + 1)], &mut heap).unwrap(),
+            &heap,
+            0,
+        );
 
         assert_int(
             int32_to_int(&[Value::Int(i64::from(i32::MAX))], &mut heap).unwrap(),
@@ -500,54 +441,56 @@ mod tests {
         let mut heap = Heap::new();
 
         let args = int_args(&mut heap, 40, 2);
-        assert_int(int32_add(&[args], &mut heap).unwrap(), 42);
+        assert_int(success(int32_add(&[args], &mut heap).unwrap(), &heap), 42);
 
         let args = int_args(&mut heap, i64::from(i32::MAX), 1);
-        assert!(int32_add(&[args], &mut heap).is_err());
+        failure(int32_add(&[args], &mut heap).unwrap(), &heap, 1);
 
         let args = int_args(&mut heap, i64::from(i32::MIN), -1);
-        assert!(int32_add(&[args], &mut heap).is_err());
-
-        let args = int_args(&mut heap, i64::from(i32::MAX), 1);
-        let result = int32_checked_add(&[args], &mut heap).unwrap();
-        assert_eq!(bool_int_pair(result, &heap), (false, 0));
-
-        let args = int_args(&mut heap, 40, 2);
-        let result = int32_checked_add(&[args], &mut heap).unwrap();
-        assert_eq!(bool_int_pair(result, &heap), (true, 42));
+        failure(int32_add(&[args], &mut heap).unwrap(), &heap, 1);
 
         let args = int_args(&mut heap, i64::from(i32::MIN) + 1, 1);
-        assert_int(int32_sub(&[args], &mut heap).unwrap(), i64::from(i32::MIN));
+        assert_int(
+            success(int32_sub(&[args], &mut heap).unwrap(), &heap),
+            i64::from(i32::MIN),
+        );
 
         let args = int_args(&mut heap, i64::from(i32::MIN), 1);
-        assert!(int32_sub(&[args], &mut heap).is_err());
+        failure(int32_sub(&[args], &mut heap).unwrap(), &heap, 1);
 
         let args = int_args(&mut heap, -7, 6);
-        assert_int(int32_mul(&[args], &mut heap).unwrap(), -42);
+        assert_int(success(int32_mul(&[args], &mut heap).unwrap(), &heap), -42);
 
         let args = int_args(&mut heap, i64::from(i32::MAX), 2);
-        assert!(int32_mul(&[args], &mut heap).is_err());
+        failure(int32_mul(&[args], &mut heap).unwrap(), &heap, 1);
 
         let args = int_args(&mut heap, 6, 2);
-        assert_int(int32_div(&[args], &mut heap).unwrap(), 3);
+        assert_int(success(int32_div(&[args], &mut heap).unwrap(), &heap), 3);
 
         let args = int_args(&mut heap, 6, 0);
-        assert!(int32_div(&[args], &mut heap).is_err());
+        failure(int32_div(&[args], &mut heap).unwrap(), &heap, 2);
 
         let args = int_args(&mut heap, i64::from(i32::MIN), -1);
-        assert!(int32_div(&[args], &mut heap).is_err());
+        failure(int32_div(&[args], &mut heap).unwrap(), &heap, 1);
 
         let args = int_args(&mut heap, 7, 3);
-        assert_int(int32_rem(&[args], &mut heap).unwrap(), 1);
+        assert_int(success(int32_rem(&[args], &mut heap).unwrap(), &heap), 1);
 
         let args = int_args(&mut heap, 7, 0);
-        assert!(int32_rem(&[args], &mut heap).is_err());
+        failure(int32_rem(&[args], &mut heap).unwrap(), &heap, 2);
 
         let args = int_args(&mut heap, i64::from(i32::MIN), -1);
-        assert!(int32_rem(&[args], &mut heap).is_err());
+        failure(int32_rem(&[args], &mut heap).unwrap(), &heap, 1);
 
-        assert_int(int32_neg(&[Value::Int(42)], &mut heap).unwrap(), -42);
-        assert!(int32_neg(&[Value::Int(i64::from(i32::MIN))], &mut heap).is_err());
+        assert_int(
+            success(int32_neg(&[Value::Int(42)], &mut heap).unwrap(), &heap),
+            -42,
+        );
+        failure(
+            int32_neg(&[Value::Int(i64::from(i32::MIN))], &mut heap).unwrap(),
+            &heap,
+            1,
+        );
     }
 
     #[test]
@@ -604,24 +547,35 @@ mod tests {
         );
 
         assert_word(
-            word32_of_word(&[Value::Word(u64::from(u32::MAX))], &mut heap).unwrap(),
+            success(
+                word32_of_word(&[Value::Word(u64::from(u32::MAX))], &mut heap).unwrap(),
+                &heap,
+            ),
             u64::from(u32::MAX),
         );
-        assert!(word32_of_word(&[Value::Word(u64::from(u32::MAX) + 1)], &mut heap).is_err());
-
-        let checked_above =
-            word32_checked_of_word(&[Value::Word(u64::from(u32::MAX) + 1)], &mut heap).unwrap();
-        assert_eq!(bool_word_pair(checked_above, &heap), (false, 0));
+        failure(
+            word32_of_word(&[Value::Word(u64::from(u32::MAX) + 1)], &mut heap).unwrap(),
+            &heap,
+            0,
+        );
 
         assert_word(
-            word32_of_int(&[Value::Int(i64::from(u32::MAX))], &mut heap).unwrap(),
+            success(
+                word32_of_int(&[Value::Int(i64::from(u32::MAX))], &mut heap).unwrap(),
+                &heap,
+            ),
             u64::from(u32::MAX),
         );
-        assert!(word32_of_int(&[Value::Int(-1)], &mut heap).is_err());
-        assert!(word32_of_int(&[Value::Int(i64::from(u32::MAX) + 1)], &mut heap).is_err());
-
-        let checked_negative = word32_checked_of_int(&[Value::Int(-1)], &mut heap).unwrap();
-        assert_eq!(bool_word_pair(checked_negative, &heap), (false, 0));
+        failure(
+            word32_of_int(&[Value::Int(-1)], &mut heap).unwrap(),
+            &heap,
+            0,
+        );
+        failure(
+            word32_of_int(&[Value::Int(i64::from(u32::MAX) + 1)], &mut heap).unwrap(),
+            &heap,
+            0,
+        );
 
         assert_word(
             word32_to_word(&[Value::Word(u64::from(u32::MAX))], &mut heap).unwrap(),
@@ -640,15 +594,7 @@ mod tests {
         let mut heap = Heap::new();
 
         let args = word_args(&mut heap, u64::from(u32::MAX), 1);
-        assert_word(word32_add(&[args], &mut heap).unwrap(), 0);
-
-        let args = word_args(&mut heap, u64::from(u32::MAX), 1);
-        let result = word32_checked_add(&[args], &mut heap).unwrap();
-        assert_eq!(bool_word_pair(result, &heap), (false, 0));
-
-        let args = word_args(&mut heap, 40, 2);
-        let result = word32_checked_add(&[args], &mut heap).unwrap();
-        assert_eq!(bool_word_pair(result, &heap), (true, 42));
+        failure(word32_add(&[args], &mut heap).unwrap(), &heap, 1);
 
         let args = word_args(&mut heap, u64::from(u32::MAX), 1);
         assert_word(
@@ -657,25 +603,22 @@ mod tests {
         );
 
         let args = word_args(&mut heap, 0, 1);
-        assert_word(word32_sub(&[args], &mut heap).unwrap(), u64::from(u32::MAX));
+        failure(word32_sub(&[args], &mut heap).unwrap(), &heap, 1);
 
         let args = word_args(&mut heap, u64::from(u32::MAX), 2);
-        assert_word(
-            word32_mul(&[args], &mut heap).unwrap(),
-            u64::from(u32::MAX - 1),
-        );
+        failure(word32_mul(&[args], &mut heap).unwrap(), &heap, 1);
 
         let args = word_args(&mut heap, 6, 2);
-        assert_word(word32_div(&[args], &mut heap).unwrap(), 3);
+        assert_word(success(word32_div(&[args], &mut heap).unwrap(), &heap), 3);
 
         let args = word_args(&mut heap, 6, 0);
-        assert!(word32_div(&[args], &mut heap).is_err());
+        failure(word32_div(&[args], &mut heap).unwrap(), &heap, 2);
 
         let args = word_args(&mut heap, 7, 3);
-        assert_word(word32_rem(&[args], &mut heap).unwrap(), 1);
+        assert_word(success(word32_rem(&[args], &mut heap).unwrap(), &heap), 1);
 
         let args = word_args(&mut heap, 7, 0);
-        assert!(word32_rem(&[args], &mut heap).is_err());
+        failure(word32_rem(&[args], &mut heap).unwrap(), &heap, 2);
     }
 
     #[test]

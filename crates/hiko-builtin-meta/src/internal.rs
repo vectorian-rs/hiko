@@ -31,6 +31,17 @@ pub fn runtime_type_arities() -> impl Iterator<Item = (&'static str, usize)> {
         .flat_map(|module| module.owned_types().iter().copied())
 }
 
+/// Hiko source spelling of a runtime type; Rust signatures keep the ABI key.
+pub fn runtime_source_type_name(key: &str) -> &str {
+    match key {
+        "BuiltinFiber.error" => "BuiltinFiber.Error",
+        "BuiltinFiber.await_result" => "BuiltinFiber.AwaitResult",
+        "BuiltinJson.json" => "BuiltinJson.Json",
+        "BuiltinJsonReader.reader" => "BuiltinJsonReader.Reader",
+        _ => key,
+    }
+}
+
 pub fn runtime_type_owner(name: &str) -> Option<&'static InternalBuiltinModule> {
     MODULES
         .iter()
@@ -58,14 +69,14 @@ end
 "#;
 
 const JSON_SOURCE: &str = r#"structure BuiltinJson = struct
-  datatype json =
+  datatype Json =
       JNull
-    | JBool of bool
-    | JInt of int
-    | JFloat of float
-    | JStr of string
-    | JArray of json list
-    | JObject of (string * json) list
+    | JBool of Bool
+    | JInt of Int
+    | JFloat of Float
+    | JStr of String
+    | JArray of List(Json)
+    | JObject of List(String * Json)
 
   fun parse value = json_parse value
   fun to_string value = json_to_string value
@@ -171,21 +182,23 @@ const HTTP_SOURCE: &str = r#"structure BuiltinHttp = struct
   fun request_json value = http_json value
   fun request_msgpack value = http_msgpack value
   fun request_bytes value = http_bytes value
+  fun header_bytes value = http_header_bytes value
+  fun header_text value = http_header_text value
 end
 "#;
 
 const PROCESS_SOURCE: &str = r#"structure BuiltinFiber = struct
-  datatype error =
-      RuntimeError of string
+  datatype Error =
+      RuntimeError of String
     | Cancelled
     | FuelExhausted
     | AlreadyJoined
     (* HeapObjectLimitExceeded (live, limit) *)
-    | HeapObjectLimitExceeded of int * int
+    | HeapObjectLimitExceeded of Int * Int
 
-  datatype 'a await_result =
-      Ok of 'a
-    | Err of error
+  datatype AwaitResult(a) =
+      Ok of a
+    | Err of Error
 
   fun spawn f = spawn f
   fun await pid = await_process pid
@@ -218,10 +231,8 @@ const NUMERIC_SOURCE: &str = r#"structure BuiltinNumeric = struct
   fun int32_min_value value = numeric_int32_min_value value
   fun int32_max_value value = numeric_int32_max_value value
   fun int32_of_int value = numeric_int32_of_int value
-  fun int32_checked_of_int value = numeric_int32_checked_of_int value
   fun int32_to_int value = numeric_int32_to_int value
   fun int32_add value = numeric_int32_add value
-  fun int32_checked_add value = numeric_int32_checked_add value
   fun int32_wrapping_add value = numeric_int32_wrapping_add value
   fun int32_saturating_add value = numeric_int32_saturating_add value
   fun int32_sub value = numeric_int32_sub value
@@ -233,13 +244,10 @@ const NUMERIC_SOURCE: &str = r#"structure BuiltinNumeric = struct
   fun word32_min_value value = numeric_word32_min_value value
   fun word32_max_value value = numeric_word32_max_value value
   fun word32_of_word value = numeric_word32_of_word value
-  fun word32_checked_of_word value = numeric_word32_checked_of_word value
   fun word32_of_int value = numeric_word32_of_int value
-  fun word32_checked_of_int value = numeric_word32_checked_of_int value
   fun word32_to_word value = numeric_word32_to_word value
   fun word32_to_int value = numeric_word32_to_int value
   fun word32_add value = numeric_word32_add value
-  fun word32_checked_add value = numeric_word32_checked_add value
   fun word32_saturating_add value = numeric_word32_saturating_add value
   fun word32_sub value = numeric_word32_sub value
   fun word32_mul value = numeric_word32_mul value

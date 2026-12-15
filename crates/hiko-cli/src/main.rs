@@ -18,7 +18,7 @@ use hiko_compile::compiler::{
     CompileError, Compiler, ExtensionSurface, ModuleLoaderOptions, bounded_lockfile_path,
     bounded_project_path, toml_error_text,
 };
-use hiko_compile::disasm::{Operands, decode};
+use hiko_compile::decode::{Operands, decode_chunk};
 use hiko_compile::op::Op;
 use hiko_syntax::ast::DeclKind;
 use hiko_syntax::format::{FormatError, format_source};
@@ -739,7 +739,7 @@ fn scan_chunk_globals(
     defs: &mut HashSet<String>,
     reads: &mut Vec<(String, Option<Span>)>,
 ) -> Result<(), String> {
-    for instr in decode(chunk)? {
+    for instr in decode_chunk(chunk).map_err(|e| e.to_string())? {
         match (instr.op, instr.operands) {
             (Op::GetGlobal, Operands::Index(slot)) => {
                 reads.push((
@@ -918,7 +918,7 @@ impl WorkInspection {
 }
 
 fn count_chunk_opcodes(chunk: &Chunk) -> Result<usize, String> {
-    Ok(decode(chunk)?.len())
+    Ok(decode_chunk(chunk).map_err(|e| e.to_string())?.len())
 }
 
 fn inspect_program_work(program: &CompiledProgram) -> Result<WorkInspection, String> {
@@ -1345,13 +1345,19 @@ mod tests {
 
     #[test]
     fn parse_fmt_args_file_list() {
-        let args = vec!["examples/hello.hml".to_string(), "script.hml".to_string()];
+        let args = vec![
+            "examples/basics/hello.hml".to_string(),
+            "script.hml".to_string(),
+        ];
         assert_eq!(
             parse_fmt_args(&args),
             FmtOptions {
                 check: false,
                 recurse: false,
-                paths: vec!["examples/hello.hml".to_string(), "script.hml".to_string()],
+                paths: vec![
+                    "examples/basics/hello.hml".to_string(),
+                    "script.hml".to_string()
+                ],
             }
         );
     }
@@ -1360,7 +1366,7 @@ mod tests {
     fn parse_fmt_args_with_check() {
         let args = vec![
             "--check".to_string(),
-            "examples/hello.hml".to_string(),
+            "examples/basics/hello.hml".to_string(),
             "script.hml".to_string(),
         ];
         assert_eq!(
@@ -1368,7 +1374,10 @@ mod tests {
             FmtOptions {
                 check: true,
                 recurse: false,
-                paths: vec!["examples/hello.hml".to_string(), "script.hml".to_string()],
+                paths: vec![
+                    "examples/basics/hello.hml".to_string(),
+                    "script.hml".to_string()
+                ],
             }
         );
     }
@@ -1515,10 +1524,10 @@ mod tests {
 
     #[test]
     fn parse_inspect_work_args_file_only() {
-        let args = vec!["examples/work_budget_demo.hml".to_string()];
+        let args = vec!["examples/limits/work_budget_demo.hml".to_string()];
         assert_eq!(
             parse_inspect_work_args(&args),
-            "examples/work_budget_demo.hml".to_string()
+            "examples/limits/work_budget_demo.hml".to_string()
         );
     }
 

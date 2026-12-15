@@ -1,11 +1,18 @@
 import __Builtin.JsonReader
+import Std.Option
+import Std.Result
 
 (* Forward-only cursor: aliases share state. Consume children before advancing.
  * Selected reads do not validate the suffix. finish validates/drains then closes;
  * close discards without validation. Errors invalidate the shared cursor.
  * Readers cannot cross process boundaries. Requires capabilities.json_reader. *)
 structure JsonReader = struct
-  type reader = BuiltinJsonReader.reader
+  type Reader = BuiltinJsonReader.Reader
+  datatype SyntaxReason = UnexpectedEnd | UnexpectedToken | InvalidString | InvalidNumber | OtherSyntax
+  datatype Error = Syntax of {reason: SyntaxReason, offset: Int}
+                 | WrongKind of Int | NumberRange of Int | IntegerTokenRequired of Int
+                 | NonFinite of Int | Underflow of Int | Consumed of Int
+                 | UnconsumedChild of Int | Closed
 
   fun of_string value = BuiltinJsonReader.of_string value
   fun kind value = BuiltinJsonReader.kind value

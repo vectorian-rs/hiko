@@ -175,14 +175,14 @@ fn process_result_types_preserve_polymorphic_join_wrappers() {
         import __Builtin.Testing
         import __Builtin.Stdio
         import __Builtin.Int
-        fun join (p : 'a pid) = case BuiltinFiber.await_result p of
+        fun join (p : Pid(a)) = case BuiltinFiber.await_result p of
             BuiltinFiber.Ok v => v
           | BuiltinFiber.Err _ => BuiltinTesting.panic "unexpected failure"
         fun sum xs = case xs of [] => 0 | x :: rest => x + sum rest
         val _ = BuiltinStdio.println (BuiltinInt.to_string (join (BuiltinFiber.spawn (fn () => 42))))
         val _ = BuiltinStdio.println (join (BuiltinFiber.spawn (fn () => "text")))
         val _ = BuiltinStdio.println (BuiltinInt.to_string (sum (join (BuiltinFiber.spawn (fn () => [1, 2, 3])))))
-        val f = join (BuiltinFiber.spawn (fn () => fn (x : int) => x + 1))
+        val f = join (BuiltinFiber.spawn (fn () => fn (x : Int) => x + 1))
         val _ = BuiltinStdio.println (BuiltinInt.to_string (f 6))
     "#;
     assert_scenario(
@@ -321,7 +321,7 @@ fn wait_any_over_failed_cancelled_and_successful_children() {
              | BuiltinFiber.Err BuiltinFiber.Cancelled => \"cancelled\"\n\
              | BuiltinFiber.Err BuiltinFiber.AlreadyJoined => \"already joined\"\n\
              | BuiltinFiber.Err _ => \"other\"\n\
-         val f = BuiltinFiber.spawn (fn () => (BuiltinTesting.panic \"wait boom\" : int))\n\
+         val f = BuiltinFiber.spawn (fn () => (BuiltinTesting.panic \"wait boom\" : Int))\n\
          val c = BuiltinFiber.spawn (fn () => let val _ = {leaf} in 0 end)\n\
          val s = BuiltinFiber.spawn (fn () => 42)\n\
          val _ = BuiltinFiber.cancel c\n\
@@ -413,10 +413,12 @@ fn parent_exit_cancels_unawaited_children() {
     assert_scenario(source, Io::Stuck, &["7\n"], "Done");
 }
 
+/// A symlink resolution loop is not a proven ordinary read failure.
+#[cfg(unix)]
 #[test]
 fn child_failing_during_io_is_observed_by_awaiters() {
-    // On the threaded runtime the failure arrives as an I/O completion; on
-    // the single-threaded runtime the builtin fails inline.
+    let link = std::env::temp_dir().join(format!("hiko-loop-{}", std::process::id()));
+    std::os::unix::fs::symlink(&link, &link).unwrap();
     let source = "\
         import __Builtin.Fiber\n\
         import __Builtin.String\n\
@@ -428,12 +430,12 @@ fn child_failing_during_io_is_observed_by_awaiters() {
             | BuiltinFiber.Err (BuiltinFiber.RuntimeError m) =>\n\
                 if BuiltinString.contains (m, \"read_file\") then \"io error\" else \"other error: \" ^ m\n\
             | BuiltinFiber.Err _ => \"other\"\n\
-        val direct = BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/definitely/not/here.txt\")\n\
+        val direct = BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/\")\n\
         val _ = BuiltinStdio.println (show (BuiltinFiber.await_result direct))\n\
-        val nested = BuiltinFiber.spawn (fn () => BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/definitely/not/here.txt\")))\n\
+        val nested = BuiltinFiber.spawn (fn () => BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/\")))\n\
         val _ = BuiltinStdio.println (show (BuiltinFiber.await_result nested))\n\
-        val _ = BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/definitely/not/here.txt\"))\n";
-    let program = compile(source);
+        val _ = BuiltinFiber.await (BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"/\"))\n";
+    let program = compile(&source.replace("\"/\"", &format!("{:?}", link)));
     let single = run_single(&program);
     assert_eq!(single.output, vec!["io error\n", "io error\n"]);
     assert!(
@@ -450,6 +452,7 @@ fn child_failing_during_io_is_observed_by_awaiters() {
         );
         assert!(threaded.leftovers.is_empty(), "run {run}: {threaded:?}");
     }
+    std::fs::remove_file(link).unwrap();
 }
 
 /// Spawn and await 100,000 children in sequence, alternating raw and
@@ -681,7 +684,7 @@ fn child_calls_top_level_functions_and_constructors() {
         import __Builtin.Fiber\n\
         import __Builtin.Stdio\n\
         import __Builtin.Int\n\
-        datatype shape = Sq of int | Pt\n\
+        datatype Shape = Sq of Int | Pt\n\
         fun fact n = if n = 0 then 1 else n * fact (n - 1)\n\
         fun even n = if n = 0 then true else odd (n - 1)\n\
         and odd n = if n = 0 then false else even (n - 1)\n\
@@ -692,7 +695,7 @@ fn child_calls_top_level_functions_and_constructors() {
         fun len xs = case xs of [] => 0 | _ :: rest => 1 + len rest\n\
         val add5 = let val k = 5 in fn x => x + k end\n\
         val show = BuiltinInt.to_string\n\
-        structure M = struct fun sq (x : int) = x * x end\n\
+        structure M = struct fun sq (x : Int) = x * x end\n\
         fun show_pid p = show (BuiltinFiber.await p)\n\
         val _ = BuiltinStdio.println (show_pid (BuiltinFiber.spawn (fn () => fact 5)))\n\
         val _ = BuiltinStdio.println (show_pid (BuiltinFiber.spawn (fn () => if even 10 then 1 else 0)))\n\
@@ -756,7 +759,7 @@ fn child_uses_program_binding_that_rebinds_a_builtin_name() {
     let source = "\
         import __Builtin.Fiber\n\
         import __Builtin.Stdio\n\
-        fun int_to_string (n : int) = \"n\"\n\
+        fun int_to_string (n : Int) = \"n\"\n\
         val _ = BuiltinStdio.println (BuiltinFiber.await (BuiltinFiber.spawn (fn () => int_to_string 1)))\n";
     assert_child_output(source, &["n"]);
 }

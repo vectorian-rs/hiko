@@ -1,0 +1,16 @@
+(* Apply a fixed UTC offset in minutes, not a zone's daylight saving rules. *)
+import Std.Option (Some, None)
+import Std.Testing
+
+fun shift utc_minute offset =
+  if utc_minute < 0 orelse utc_minute >= 1440 orelse offset < ~840 orelse offset > 840 then None
+  else
+    let
+      val shifted = utc_minute + offset + 1440
+    in
+      Some {day_delta = shifted / 1440 - 1, minute = shifted mod 1440}
+    end
+
+val _ = Testing.equal (shift 30 (~60)) (Some {day_delta = ~1, minute = 1410}) "previous day"
+val _ = Testing.equal (shift 1350 330) (Some {day_delta = 1, minute = 240}) "UTC+05:30"
+val _ = Testing.equal (shift 1440 0) None "minute outside the day"

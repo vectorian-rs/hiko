@@ -1,0 +1,27 @@
+(* Recursively walk a directory and print all files *)
+import Std.Filesystem
+import Std.System
+import Std.Path
+import Std.Result
+import Std.Stdio
+
+fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem operation failed") result
+
+fun walk dir =
+  let
+    val entries = require_fs (Filesystem.list_entries dir)
+  in
+    walk_entries dir entries
+  end
+and walk_entries dir entries =
+  case entries of
+      [] => Result.Ok ()
+    | name :: rest =>
+      let
+        val full = Path.join (dir, name)
+        val _ = if require_fs (Filesystem.is_directory full) then walk full else Stdio.println full
+      in
+        walk_entries dir rest
+      end
+
+val _ = Filesystem.run (fn () => walk "examples")

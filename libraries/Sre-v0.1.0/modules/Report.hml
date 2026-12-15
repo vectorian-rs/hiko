@@ -1,7 +1,8 @@
 import Std.List
 import Sre.Health
 import __Builtin.Int
-import __Builtin.Stdio
+import Std.Stdio
+import Std.Result
 import __Builtin.String
 
 (* Health checks, reported the same way to people and to agents.
@@ -18,14 +19,15 @@ import __Builtin.String
    A person scans the table. An agent reads the summary line's fields, and
    the table's cells, which `|` separates (inside a cell, `\` is written
    `\\`, `|` is written `\|`, and a line break is a space). The table renders as Markdown
-   wherever Markdown does. A script ends with
-   `exit (Health.exit_code (Report.print (source, checks)))`.
+   wherever Markdown does. Check the output Result before using Health.exit_code.
 
    Code that reports needs the stdio family, int.to_string,
    string.length, string.join and string.replace. The module reaches those
    builtins through `__Builtin` members and calls only these leaves.
    Std.List wraps none. *)
 structure Report = struct
+  datatype Error = Output of Stdio.Error
+
   (* `check` placed after every check at least as urgent. *)
   fun insert (check, sorted) =
     case sorted of
@@ -104,16 +106,23 @@ structure Report = struct
     end
 
   (* Print the summary line, then the table of the checks `keep` selects
-     (only the summary when it selects none). Returns the overall status. *)
+     (only the summary when it selects none). Stop on the first write error. *)
   fun report keep (source, checks) =
     let
-      val _ = BuiltinStdio.println (summary (source, checks))
-      val _ =
-        case List.filter keep checks of
-            [] => ()
-          | shown => List.foldl (fn ((), text) => BuiltinStdio.println text) () (table shown)
+      fun write rows =
+        case rows of
+            [] => Result.Ok (Health.overall checks)
+          | line :: rest =>
+            case Stdio.println line of
+                Result.Err cause => Result.Err (Output cause)
+              | Result.Ok () => write rest
     in
-      Health.overall checks
+      case Stdio.println (summary (source, checks)) of
+          Result.Err cause => Result.Err (Output cause)
+        | Result.Ok () =>
+          case List.filter keep checks of
+              [] => Result.Ok (Health.overall checks)
+            | shown => write (table shown)
     end
 
   (* The summary, then the checks that are not OK; OK checks are counted in

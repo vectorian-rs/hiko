@@ -65,8 +65,11 @@ impl Creation {
     }
 }
 
+use hiko_builtin_meta::JsonReaderError;
+
 pub(crate) enum Output<'a> {
     Scalar(Value),
+    Error(JsonReaderError),
     Text(&'a str),
     Field(Option<&'a str>),
 }
@@ -74,7 +77,16 @@ pub(crate) enum Output<'a> {
 impl Output<'_> {
     pub(crate) fn layout(&self) -> Result<(usize, usize), String> {
         match self {
-            Self::Scalar(_) => Ok((0, 0)),
+            Self::Scalar(_) => Ok((1, size_of::<HeapObject>())),
+            Self::Error(error) => {
+                // Err + constructor + (for Syntax) record and reason.
+                let count = if matches!(error, JsonReaderError::Syntax(_)) {
+                    4
+                } else {
+                    2
+                };
+                Ok((count, count * size_of::<HeapObject>()))
+            }
             Self::Text(s) => Heap::json_output_bound(s.len(), false),
             Self::Field(Some(s)) => Heap::json_output_bound(s.len(), true),
             Self::Field(None) => Heap::json_output_bound(0, false),
@@ -353,7 +365,7 @@ impl Heap {
         text_bytes: usize,
         field: bool,
     ) -> Result<(usize, usize), String> {
-        let objects: usize = if field { 2 } else { 1 };
+        let objects: usize = if field { 3 } else { 2 };
         let bytes = size_of::<HeapObject>()
             .checked_mul(objects)
             .and_then(|n| n.checked_add(text_bytes))
@@ -369,27 +381,35 @@ impl Heap {
         let (_, bytes) = output.layout()?;
         // The complete output fits BEFORE its Arc allocation/heap registration.
         admission.commit(bytes)?;
-        Ok(match output {
-            Output::Scalar(v) => v,
-            Output::Text(s) => Value::Heap(self.alloc_charged(HeapObject::String(s.into()), bytes)),
-            Output::Field(None) => Value::Heap(self.alloc_charged(
+        let result = match output {
+            Output::Error(error) => Err(error),
+
+            Output::Scalar(v) => Ok(v),
+            Output::Text(s) => Ok(Value::Heap(
+                self.alloc_charged(HeapObject::String(s.into()), bytes - base),
+            )),
+            Output::Field(None) => Ok(Value::Heap(self.alloc_charged(
                 HeapObject::Data {
-                    tag: hiko_builtin_meta::OPTION_ABI.none_tag,
+                    tag: hiko_builtin_meta::OPTION_NONE_TAG,
                     fields: Fields::new(),
                 },
                 base,
-            )),
+            ))),
             Output::Field(Some(s)) => {
                 let string =
                     Value::Heap(self.alloc_charged(HeapObject::String(s.into()), base + s.len()));
-                Value::Heap(self.alloc_charged(
+                Ok(Value::Heap(self.alloc_charged(
                     HeapObject::Data {
-                        tag: hiko_builtin_meta::OPTION_ABI.some_tag,
+                        tag: hiko_builtin_meta::OPTION_SOME_TAG,
                         fields: smallvec::smallvec![string],
                     },
                     base,
-                ))
+                )))
             }
+        };
+        crate::outcome::alloc_with(result, |object| {
+            debug_assert_eq!(object.estimated_bytes(), base);
+            Ok(Value::Heap(self.alloc_charged(object, base)))
         })
     }
 }

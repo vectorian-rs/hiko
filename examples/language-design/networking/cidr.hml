@@ -1,0 +1,38 @@
+(* Compare the leading bits of two IPv4 addresses, stopping at the prefix. *)
+import Std.Option (Some, None)
+import Std.List
+import Std.Testing
+
+type Ipv4 = Int * Int * Int * Int
+type Cidr = {address : Ipv4, prefix : Int}
+
+fun octets ((a, b, c, d) : Ipv4) = [a, b, c, d]
+fun valid bytes = List.all (fn n => 0 <= n andalso n <= 255) bytes
+
+fun high_bits bits n = if bits = 8 then n else high_bits (bits + 1) (n / 2)
+
+fun matches bits pairs =
+  case pairs of
+      [] => true
+    | (a, b) :: rest =>
+      if bits <= 8 then high_bits bits a = high_bits bits b
+      else a = b andalso matches (bits - 8) rest
+
+fun contains (net : Cidr) ip =
+  if net.prefix < 0 orelse net.prefix > 32 then None
+  else
+    let
+      val address = octets net.address
+      val candidate = octets ip
+    in
+      if valid address andalso valid candidate then
+        Some (matches net.prefix (List.zip address candidate))
+      else None
+    end
+
+val lan = {address = (192, 0, 2, 130), prefix = 26}
+val _ = Testing.equal (contains lan (192, 0, 2, 191)) (Some true) "last address"
+val _ = Testing.equal (contains lan (192, 0, 2, 192)) (Some false) "next block"
+val _ = Testing.equal (contains lan (192, 0, 2, ~1)) None "invalid is not outside"
+val _ = Testing.equal (contains {address = lan.address, prefix = 0} (1, 2, 3, 4)) (Some true) "any IP"
+val _ = Testing.equal (contains {address = lan.address, prefix = ~1} lan.address) None "negative prefix"

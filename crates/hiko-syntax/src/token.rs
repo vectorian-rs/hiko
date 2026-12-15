@@ -20,7 +20,6 @@ pub enum TokenKind {
     // Identifiers
     Ident(String),      // lowercase-initial
     UpperIdent(String), // uppercase-initial (constructors)
-    TyVar(String),      // 'a, 'b, etc.
 
     // Keywords
     Val,

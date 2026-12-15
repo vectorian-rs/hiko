@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
+use hiko_builtin_meta::{BuiltinTypeSignature, NativeHost, NativeType};
 use hiko_syntax::ast::*;
 use hiko_syntax::intern::{StringInterner, Symbol};
 use hiko_syntax::span::Span;
@@ -63,7 +64,9 @@ pub struct SourceNames {
     /// same spelling must not replace the public declaration's interface.
     effect_declarations: HashMap<Span, (Type, Type)>,
     source_id: Option<u64>,
-    canonical_option: bool,
+    /// The verified Std module this source is, if it declares native layouts.
+    canonical_module: Option<&'static str>,
+    runtime_module: Option<hiko_builtin_meta::InternalBuiltinModule>,
     type_identities: HashMap<String, String>,
     value_origins: HashMap<String, u64>,
     type_origins: HashMap<String, u64>,
@@ -73,9 +76,14 @@ pub struct SourceNames {
 
 impl Default for SourceNames {
     fn default() -> Self {
-        let mut type_arities = HashMap::from([("list".into(), 1), ("pid".into(), 1)]);
-        for (name, arity) in hiko_builtin_meta::runtime_type_arities() {
-            type_arities.insert(name.into(), arity);
+        let mut type_arities = HashMap::new();
+        let mut type_identities = HashMap::new();
+        for (source, key, arity) in [("List", "list", 1), ("Pid", "pid", 1)].into_iter().chain(
+            hiko_builtin_meta::runtime_type_arities()
+                .map(|(key, arity)| (hiko_builtin_meta::runtime_source_type_name(key), key, arity)),
+        ) {
+            type_arities.insert(source.into(), arity);
+            type_identities.insert(source.into(), key.into());
         }
         Self {
             scopes: vec![HashMap::new()],
@@ -89,8 +97,9 @@ impl Default for SourceNames {
             effect_sigs: HashMap::new(),
             effect_declarations: HashMap::new(),
             source_id: None,
-            canonical_option: false,
-            type_identities: HashMap::new(),
+            canonical_module: None,
+            runtime_module: None,
+            type_identities,
             value_origins: HashMap::new(),
             type_origins: HashMap::new(),
             effect_origins: HashMap::new(),
@@ -176,8 +185,9 @@ enum RecordMismatch {
 pub struct InferCtx {
     subst: HashMap<u32, Type>,
     next_var: u32,
-    /// Diagnostic origins are session metadata, not source-visible names.
+    /// Diagnostic names are session metadata, not source-visible bindings.
     source_labels: HashMap<u64, String>,
+    extension_type_names: HashMap<String, String>,
     names: SourceNames,
     /// The level of each type variable, indexed by its id: the let-nesting
     /// depth of the outermost binding whose type may mention it.
@@ -272,14 +282,10 @@ impl Overload {
         }
     }
 
-    /// `allowed` as text: "int, float or word".
+    /// `allowed` as text: "Int, Float or Word".
     fn allowed_text(self) -> String {
-        let names: Vec<&str> = self
+        let (last, rest) = self
             .allowed()
-            .iter()
-            .map(|n| Type::primitive_surface_name(n).unwrap_or(n))
-            .collect();
-        let (last, rest) = names
             .split_last()
             .expect("a numeric operator accepts a type");
         if rest.is_empty() {
@@ -313,163 +319,45 @@ impl Annotation {
     }
 }
 
-struct BuiltinTypeParser<'a> {
-    chars: Vec<char>,
-    pos: usize,
-    vars: HashMap<&'a str, u32>,
-    /// The row variable every arrow of the signature shares: no builtin
-    /// performs an effect, so a call adds nothing to the caller's row.
+fn lower_native_type(
+    ty: &NativeType<'_>,
+    vars: &HashMap<&str, u32>,
     row: u32,
-    /// Opaque type names an extension declared, usable like primitives.
-    opaque: &'a [String],
-}
-
-impl<'a> BuiltinTypeParser<'a> {
-    fn new(input: &'a str, vars: HashMap<&'a str, u32>, row: u32, opaque: &'a [String]) -> Self {
-        Self {
-            chars: input.chars().collect(),
-            pos: 0,
-            vars,
-            row,
-            opaque,
-        }
-    }
-
-    fn parse(&mut self) -> Result<Type, String> {
-        let ty = self.parse_arrow()?;
-        self.skip_ws();
-        if self.pos != self.chars.len() {
-            return Err(format!("unexpected trailing input at byte {}", self.pos));
-        }
-        Ok(ty)
-    }
-
-    fn parse_arrow(&mut self) -> Result<Type, String> {
-        let lhs = self.parse_tuple()?;
-        self.skip_ws();
-        if self.consume("->") {
-            let rhs = self.parse_arrow()?;
-            Ok(Type::arrow(lhs, rhs, Type::open_row(self.row)))
-        } else {
-            Ok(lhs)
-        }
-    }
-
-    fn parse_tuple(&mut self) -> Result<Type, String> {
-        let first = self.parse_app()?;
-        let mut elems = vec![first];
-        loop {
-            self.skip_ws();
-            if !self.consume("*") {
-                break;
+    opaque: &[String],
+) -> Result<Type, String> {
+    let lower = |ty: &NativeType<'_>| lower_native_type(ty, vars, row, opaque);
+    match *ty {
+        NativeType::Named(name) => {
+            if opaque.iter().any(|opaque_name| opaque_name == name)
+                || hiko_builtin_meta::runtime_type_owner(name)
+                    .is_some_and(|owner| owner.owned_types().contains(&(name, 0)))
+            {
+                return Ok(Type::Con(name.into()));
             }
-            elems.push(self.parse_app()?);
+            Type::primitive(name)
+                .or_else(|| {
+                    hiko_builtin_meta::datatype_abi(name, 0)
+                        .map(|abi| Type::Con(abi.type_key.into()))
+                })
+                .ok_or_else(|| format!("unknown type constructor '{name}'"))
         }
-        if elems.len() == 1 {
-            Ok(elems.pop().unwrap())
-        } else {
-            Ok(Type::Tuple(elems))
-        }
-    }
-
-    fn parse_app(&mut self) -> Result<Type, String> {
-        let mut ty = self.parse_atom()?;
-        loop {
-            self.skip_ws();
-            if self.consume_word("list") {
-                ty = Type::list(ty);
-            } else if self.consume_word("pid") {
-                ty = Type::pid(ty);
-            } else if self.consume_word("BuiltinFiber.await_result") {
-                ty = Type::App("BuiltinFiber.await_result".into(), vec![ty]);
-            } else if self.consume_word(hiko_builtin_meta::OPTION_ABI.type_name) {
-                ty = Type::App(hiko_builtin_meta::OPTION_ABI.type_key.into(), vec![ty]);
-            } else {
-                break;
-            }
-        }
-        Ok(ty)
-    }
-
-    fn parse_atom(&mut self) -> Result<Type, String> {
-        self.skip_ws();
-        if self.consume("(") {
-            let ty = self.parse_arrow()?;
-            self.skip_ws();
-            if !self.consume(")") {
-                return Err("expected ')'".into());
-            }
-            return Ok(ty);
-        }
-        if self.consume("'") {
-            let name = self.ident()?;
-            let var = self
-                .vars
-                .get(name.as_str())
-                .copied()
-                .ok_or_else(|| format!("unknown type variable '{name}"))?;
-            return Ok(Type::Var(var));
-        }
-        let ident = self.ident()?;
-        if self.opaque.contains(&ident) {
-            return Ok(Type::Con(ident));
-        }
-        if hiko_builtin_meta::runtime_type_owner(&ident)
-            .is_some_and(|owner| owner.owned_types().contains(&(ident.as_str(), 0)))
-        {
-            return Ok(Type::Con(ident));
-        }
-        Type::primitive(&ident).ok_or_else(|| format!("unknown type constructor '{ident}"))
-    }
-
-    fn ident(&mut self) -> Result<String, String> {
-        self.skip_ws();
-        let start = self.pos;
-        while self.pos < self.chars.len()
-            && (self.chars[self.pos].is_ascii_alphanumeric()
-                || self.chars[self.pos] == '_'
-                || self.chars[self.pos] == '.')
-        {
-            self.pos += 1;
-        }
-        if self.pos == start {
-            Err(format!("expected identifier at byte {}", self.pos))
-        } else {
-            Ok(self.chars[start..self.pos].iter().collect())
-        }
-    }
-
-    fn skip_ws(&mut self) {
-        while self.pos < self.chars.len() && self.chars[self.pos].is_whitespace() {
-            self.pos += 1;
-        }
-    }
-
-    fn consume(&mut self, expected: &str) -> bool {
-        self.skip_ws();
-        let expected_chars: Vec<char> = expected.chars().collect();
-        if self.chars[self.pos..].starts_with(&expected_chars) {
-            self.pos += expected_chars.len();
-            true
-        } else {
-            false
-        }
-    }
-
-    fn consume_word(&mut self, expected: &str) -> bool {
-        self.skip_ws();
-        let start = self.pos;
-        if !self.consume(expected) {
-            return false;
-        }
-        if self.pos < self.chars.len()
-            && (self.chars[self.pos].is_ascii_alphanumeric() || self.chars[self.pos] == '_')
-        {
-            self.pos = start;
-            false
-        } else {
-            true
-        }
+        NativeType::Var(name) => vars
+            .get(name)
+            .copied()
+            .map(Type::Var)
+            .ok_or_else(|| format!("unknown type variable '{name}'")),
+        NativeType::Arrow(ref arg, ref result) => Ok(Type::arrow(
+            lower(arg)?,
+            lower(result)?,
+            Type::open_row(row),
+        )),
+        NativeType::Tuple(ref fields) => Ok(Type::Tuple(
+            fields.iter().map(lower).collect::<Result<_, _>>()?,
+        )),
+        NativeType::App(key, ref args) => Ok(Type::App(
+            key.into(),
+            args.iter().map(lower).collect::<Result<_, _>>()?,
+        )),
     }
 }
 
@@ -485,6 +373,7 @@ impl InferCtx {
             subst: HashMap::new(),
             next_var: 0,
             source_labels: HashMap::from([(0, "entry module".to_string())]),
+            extension_type_names: HashMap::new(),
             names: SourceNames::default(),
             levels: Vec::new(),
             level: TOP_LEVEL,
@@ -517,10 +406,31 @@ impl InferCtx {
     /// and consumes, such as a client handle. It resolves like a primitive in
     /// source annotations and extension signatures.
     pub fn add_opaque_type(&mut self, name: &str) -> Result<(), String> {
-        if Type::primitive(name).is_some() || self.names.type_arities.contains_key(name) {
-            return Err(format!("extension type '{name}' is already defined"));
+        let mut source = String::new();
+        for part in name.split('_') {
+            let mut chars = part.chars();
+            if let Some(first) = chars.next() {
+                source.push(first.to_ascii_uppercase());
+                source.push_str(chars.as_str());
+            }
         }
-        self.names.type_arities.insert(name.to_string(), 0);
+        if !source.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return Err(format!(
+                "extension type '{name}' has no uppercase source name"
+            ));
+        }
+        if Type::is_source_primitive(&source) || self.names.type_arities.contains_key(&source) {
+            return Err(format!(
+                "extension type '{name}' maps to '{source}', which is already a type name in this source"
+            ));
+        }
+        // Public types can carry this identity into callers without carrying
+        // the extension's private source binding along.
+        self.extension_type_names
+            .entry(name.to_owned())
+            .or_insert_with(|| source.clone());
+        self.names.type_arities.insert(source.clone(), 0);
+        self.names.type_identities.insert(source, name.to_owned());
         self.names.opaque_types.push(name.to_string());
         Ok(())
     }
@@ -530,34 +440,40 @@ impl InferCtx {
     pub fn bind_extension_builtin(
         &mut self,
         name: &str,
-        sig: hiko_builtin_meta::BuiltinTypeSignature,
+        sig: BuiltinTypeSignature,
     ) -> Result<(), String> {
         if self.lookup(name).is_some() || hiko_builtin_meta::builtin_meta(name).is_some() {
             return Err(format!("extension builtin '{name}' is already defined"));
         }
-        let scheme = self
-            .parse_builtin_scheme(sig)
-            .map_err(|err| format!("invalid type for extension builtin '{name}': {err}"))?;
+        let invalid = |err| format!("invalid type for extension builtin '{name}': {err}");
+        let ty = NativeType::parse(sig.ty).map_err(invalid)?;
+        let scheme = self.native_scheme(&ty, sig.vars).map_err(invalid)?;
+        ty.check_result_variables(NativeHost::Extension)
+            .map_err(invalid)?;
         self.bind(name.to_string(), scheme);
         self.names.basis_values.insert(name.to_string());
         Ok(())
     }
 
-    fn parse_builtin_scheme(
+    fn parse_builtin_scheme(&mut self, sig: BuiltinTypeSignature) -> Result<Scheme, String> {
+        self.native_scheme(&NativeType::parse(sig.ty)?, sig.vars)
+    }
+
+    fn native_scheme(
         &mut self,
-        sig: hiko_builtin_meta::BuiltinTypeSignature,
+        ty: &NativeType<'_>,
+        parameters: &[&str],
     ) -> Result<Scheme, String> {
         let mut vars = HashMap::new();
         let mut scheme_vars = Vec::new();
-        for name in sig.vars {
+        for name in parameters {
             let var = self.fresh_id();
             vars.insert(*name, var);
             scheme_vars.push(var);
         }
         let row = self.fresh_id();
         scheme_vars.push(row);
-        let mut parser = BuiltinTypeParser::new(sig.ty, vars, row, &self.names.opaque_types);
-        let ty = parser.parse()?;
+        let ty = lower_native_type(ty, &vars, row, &self.names.opaque_types)?;
         Ok(Scheme {
             vars: scheme_vars,
             ty,
@@ -1061,21 +977,22 @@ impl InferCtx {
                 Ok(())
             }
             _ => {
-                let (expected, found) = Type::display_mismatch(t1, t2, |name| {
-                    if let Some((id, _)) =
-                        name.strip_prefix("$source").and_then(|n| n.split_once(':'))
-                    {
-                        id.parse::<u64>()
-                            .ok()
-                            .and_then(|id| self.source_labels.get(&id))
-                            .cloned()
-                            .unwrap_or_else(|| format!("source {id}"))
-                    } else if name == hiko_builtin_meta::OPTION_ABI.type_key {
-                        hiko_builtin_meta::OPTION_ABI.module.to_string()
-                    } else {
-                        "initial basis".to_string()
-                    }
-                });
+                let (expected, found) =
+                    Type::display_mismatch(t1, t2, &self.extension_type_names, |name| {
+                        if let Some((id, _)) =
+                            name.strip_prefix("$source").and_then(|n| n.split_once(':'))
+                        {
+                            id.parse::<u64>()
+                                .ok()
+                                .and_then(|id| self.source_labels.get(&id))
+                                .cloned()
+                                .unwrap_or_else(|| format!("source {id}"))
+                        } else if let Some(abi) = hiko_builtin_meta::datatype_abi_by_key(name) {
+                            abi.module.to_string()
+                        } else {
+                            "initial basis".to_string()
+                        }
+                    });
                 Err(self.err(
                     &format!("type mismatch: expected {expected}, found {found}"),
                     span,
@@ -1269,9 +1186,12 @@ impl InferCtx {
         module: &hiko_builtin_meta::InternalBuiltinModule,
         decls: &[Decl],
     ) -> Result<(), TypeError> {
-        for &(name, _) in module.owned_types() {
-            if !self.datatype_constructors.contains_key(name) {
-                self.names.type_arities.remove(name);
+        let old_owner = self.names.runtime_module.replace(*module);
+        for &(key, _) in module.owned_types() {
+            if !self.datatype_constructors.contains_key(key) {
+                self.names
+                    .type_arities
+                    .remove(hiko_builtin_meta::runtime_source_type_name(key));
             }
         }
         let mut previous = Vec::new();
@@ -1296,8 +1216,12 @@ impl InferCtx {
         // checks payloads/constructors and records the runtime ABI tags.
         let result = decls.iter().try_for_each(|decl| self.infer_decl(decl));
         // Restore reservations even when elaboration failed partway through.
-        for &(name, arity) in module.owned_types() {
-            self.names.type_arities.entry(name.into()).or_insert(arity);
+        self.names.runtime_module = old_owner;
+        for &(key, arity) in module.owned_types() {
+            self.names
+                .type_arities
+                .entry(hiko_builtin_meta::runtime_source_type_name(key).into())
+                .or_insert(arity);
         }
         for (name, old) in previous {
             let scope = self.names.scopes.last_mut().unwrap();
@@ -1644,7 +1568,7 @@ impl InferCtx {
     /// arrive mangled (`S.t`, `S.$t`); their own name is checked.
     fn check_new_type_name(&self, name: &str, span: Span) -> Result<(), TypeError> {
         let own = hiko_syntax::desugar::member_name(name);
-        if Type::primitive(own).is_some() || Type::primitive_surface_name(own).is_some() {
+        if Type::is_source_primitive(own) || matches!(own, "List" | "Pid") {
             return Err(self.err(
                 &format!("type name '{own}' is reserved for a primitive type"),
                 span,
@@ -1652,7 +1576,12 @@ impl InferCtx {
         }
         // Type aliases are also recorded in `type_arities`.
         if self.names.type_arities.contains_key(name) {
-            if let Some(owner) = hiko_builtin_meta::runtime_type_owner(name) {
+            if let Some(owner) = self
+                .names
+                .type_identities
+                .get(name)
+                .and_then(|key| hiko_builtin_meta::runtime_type_owner(key))
+            {
                 return Err(self.err(
                     &format!(
                         "cannot redefine runtime-owned type '{name}'; import {} to use it",
@@ -1670,13 +1599,21 @@ impl InferCtx {
         let dt_name = self.interner.resolve(dt.name).to_string();
         self.check_new_type_name(&dt_name, dt.span)?;
         let arity = dt.tyvars.len();
-        let identity =
-            if self.names.canonical_option && dt_name == hiko_builtin_meta::OPTION_ABI.type_name {
-                self.validate_option_layout(dt)?;
-                hiko_builtin_meta::OPTION_ABI.type_key.to_string()
-            } else {
-                self.names.identity(&dt_name)
-            };
+        let abi = self.names.canonical_abi(&dt_name);
+        let identity = if let Some(abi) = abi {
+            abi.type_key.to_string()
+        } else if let Some(key) = self
+            .names
+            .runtime_module
+            .into_iter()
+            .flat_map(|owner| owner.owned_types())
+            .map(|&(key, _)| key)
+            .find(|key| hiko_builtin_meta::runtime_source_type_name(key) == dt_name)
+        {
+            key.to_owned()
+        } else {
+            self.names.identity(&dt_name)
+        };
         self.names
             .type_identities
             .insert(dt_name.clone(), identity.clone());
@@ -1708,14 +1645,23 @@ impl InferCtx {
         let payload_row = self.annotation_row(&mut ann);
         all_vars.push(payload_row);
 
+        // Only a native layout's declaration keeps its resolved payloads.
+        let mut payloads = abi.map(|_| Vec::with_capacity(dt.constructors.len()));
         for con in &dt.constructors {
             let con_name = self.interner.resolve(con.name).to_string();
             if self.names.constructors.contains_key(&con_name) {
                 return Err(self.err(&format!("duplicate constructor name: {con_name}"), con.span));
             }
             let mut vars = all_vars.clone();
-            let con_ty = if let Some(ref payload_texpr) = con.payload {
-                let payload_ty = self.resolve_type_expr_strict(payload_texpr, &mut ann)?;
+            let payload_ty = con
+                .payload
+                .as_ref()
+                .map(|payload| self.resolve_type_expr_strict(payload, &mut ann))
+                .transpose()?;
+            if let Some(payloads) = &mut payloads {
+                payloads.push(payload_ty.clone());
+            }
+            let con_ty = if let Some(payload_ty) = payload_ty {
                 // A constructor performs nothing: its own row is open and
                 // quantified, separate from the rows inside the payload.
                 let row = self.fresh_id();
@@ -1729,6 +1675,9 @@ impl InferCtx {
                 .constructors
                 .insert(con_name.clone(), scheme.clone());
             self.bind(con_name, scheme);
+        }
+        if let (Some(abi), Some(payloads)) = (abi, payloads) {
+            self.validate_abi_layout(dt, abi, &payloads, &all_vars[..arity])?;
         }
         // Store metadata for exhaustiveness checking
         let con_info: Vec<(String, usize)> = dt
@@ -1808,7 +1757,7 @@ impl InferCtx {
     /// The signature's type variables are rigid: the value's own scheme must
     /// instantiate to the signature type with each variable held abstract,
     /// and abstract types are compared through their implementation. This
-    /// rejects `val coerce : 'a -> 'b` implemented by `fun coerce x = x`,
+    /// rejects `val coerce : a -> b` implemented by `fun coerce x = x`,
     /// and a non-generalized value exported at a polymorphic type.
     fn check_matches_signature(
         &mut self,
@@ -1818,14 +1767,12 @@ impl InferCtx {
         spec: &mut Annotation,
         span: Span,
     ) -> Result<(), TypeError> {
-        // Type variable names keep their leading quote, so these constructor
-        // names cannot clash with a declared type.
-        // The annotation's row variable is not a type variable, so it stays
-        // flexible.
+        // A leading quote marks an internal rigid variable, never a source
+        // type name. The annotation's row remains flexible.
         let rigid: HashMap<u32, Type> = spec
             .tyvars
             .iter()
-            .map(|(tv, &v)| (v, Type::Con(tv.clone())))
+            .map(|(tv, &v)| (v, Type::Con(format!("'{tv}"))))
             .collect();
         #[cfg(any(test, feature = "check-generalization"))]
         let env_vars = self.env_free_vars();
@@ -2340,7 +2287,7 @@ impl InferCtx {
             Type::Var(_) => format!(
                 "cannot tell whether this {} operator is on {}: nothing in this \
                  declaration decides its operand type; add a type annotation, such as \
-                 (x : int)",
+                 (x : Int)",
                 p.op.name(),
                 p.op.allowed_text()
             ),
@@ -2539,16 +2486,8 @@ impl InferCtx {
         match &ty_expr.kind {
             TypeExprKind::Named(sym) => {
                 let name = self.interner.resolve(*sym);
-                if let Some(ty) = Type::primitive(name) {
-                    return Ok(ty);
-                }
-                if let Some(lowercase) = Type::primitive_surface_name(name) {
-                    return Err(self.err(
-                        &format!(
-                            "primitive type '{name}' is no longer supported; use '{lowercase}'"
-                        ),
-                        ty_expr.span,
-                    ));
+                if Type::is_source_primitive(name) {
+                    return Ok(Type::Con(name.to_owned()));
                 }
                 // Check type aliases (0-arg)
                 if let Some((params, row, body)) = self.alias_definition(name, ty_expr.span) {
@@ -2571,9 +2510,9 @@ impl InferCtx {
                                 .to_string(),
                         ));
                     }
-                    if name == "pid" {
+                    if name == "Pid" {
                         return Err(self.err(
-                            "pid needs its child's result type, as in 'int pid'; use 'a pid in a polymorphic wrapper",
+                            "Pid needs its child's result type, as in Pid(Int); use Pid(a) in a polymorphic wrapper",
                             ty_expr.span,
                         ));
                     }
@@ -2599,6 +2538,12 @@ impl InferCtx {
             }
             TypeExprKind::App(sym, args) => {
                 let name = self.interner.resolve(*sym).to_string();
+                if Type::is_source_primitive(&name) {
+                    return Err(self.err(
+                        &format!("type {name} expects 0 argument(s), got {}", args.len()),
+                        ty_expr.span,
+                    ));
+                }
                 let resolved_args: Vec<Type> = args
                     .iter()
                     .map(|a| self.resolve_type_expr_inner(a, ann, strict_tyvars))
@@ -2794,7 +2739,7 @@ impl InferCtx {
     }
 
     fn display(&self, ty: &Type) -> String {
-        format!("{}", self.apply(ty))
+        self.apply(ty).display_with(&self.extension_type_names)
     }
 
     fn err(&self, message: &str, span: Span) -> TypeError {

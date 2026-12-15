@@ -1,0 +1,42 @@
+(* Mask one hextet at a time: an IPv6 address does not fit in Int. *)
+import Std.Option (Some, None)
+import Std.Testing
+import Std.Word
+
+type Hextet = Int
+datatype Ipv6 = Ipv6 of Hextet * Hextet * Hextet * Hextet * Hextet * Hextet * Hextet * Hextet
+
+fun hextet n = 0 <= n andalso n <= 65535
+fun pow2 n = if n = 0 then 1 else 2 * pow2 (n - 1)
+
+fun mask bits n =
+  if bits <= 0 then 0 else if bits >= 16 then n else
+    let val size = pow2 (16 - bits) in n / size * size end
+
+fun network p (Ipv6 (a, b, c, d, e, f, g, h)) =
+  if 0 <= p andalso p <= 128 andalso
+     hextet a andalso hextet b andalso hextet c andalso hextet d andalso
+     hextet e andalso hextet f andalso hextet g andalso hextet h then
+    Some (Ipv6 (mask p a, mask (p - 16) b, mask (p - 32) c, mask (p - 48) d,
+                mask (p - 64) e, mask (p - 80) f, mask (p - 96) g, mask (p - 112) h))
+  else None
+
+fun parts (Ipv6 fields) = fields
+
+fun contains prefix host candidate =
+  case (network prefix host, network prefix candidate) of
+      (Some a, Some b) => Some (parts a = parts b)
+    | _ => None
+
+(* 2001:db8:0:123b::1/61 spans 1238..123f in the fourth group. *)
+val hex = Word.to_int
+val host = Ipv6 (hex 0wx2001, hex 0wxdb8, 0, hex 0wx123b, 0, 0, 0, 1)
+val base = Ipv6 (hex 0wx2001, hex 0wxdb8, 0, hex 0wx1238, 0, 0, 0, 0)
+val outside = Ipv6 (hex 0wx2001, hex 0wxdb8, 0, hex 0wx1240, 0, 0, 0, 0)
+val _ = Testing.equal (network 61 host) (Some base) "partial hextet"
+val _ = Testing.equal (contains 61 host base) (Some true) "inside /61"
+val _ = Testing.equal (contains 61 host outside) (Some false) "outside /61"
+val _ = Testing.equal (network 0 host) (Some (Ipv6 (0, 0, 0, 0, 0, 0, 0, 0))) "all addresses"
+val _ = Testing.equal (network 128 host) (Some host) "single host"
+val _ = Testing.equal (network 129 host) None "prefix too long"
+val _ = Testing.equal (network 64 (Ipv6 (0, 0, 0, 0, 0, 0, 0, 65536))) None "bad host bits"

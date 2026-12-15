@@ -56,15 +56,15 @@
 
     <section class="panel">
       <h2>Runtime-owned datatype</h2>
-      <p>This shape belongs to <code>BuiltinJson.json</code>. <code>Std.Json</code> re-exports the type as <code>Json.json</code> and the constructors as <code>Json.JNull</code>, <code>Json.JInt</code>, and so on.</p>
-      <pre class="code-block"><code><span class="tok-keyword">datatype</span> <span class="tok-type">json</span> =
+      <p>This shape belongs to <code>BuiltinJson.Json</code>. <code>Std.Json</code> re-exports the type as <code>Json.Json</code> and the constructors as <code>Json.JNull</code>, <code>Json.JInt</code>, and so on.</p>
+      <pre class="code-block"><code><span class="tok-keyword">datatype</span> <span class="tok-type-definition">Json</span> =
     <span class="tok-constructor">JNull</span>
-  | <span class="tok-constructor">JBool</span> <span class="tok-keyword">of</span> <span class="tok-type">bool</span>
-  | <span class="tok-constructor">JInt</span> <span class="tok-keyword">of</span> <span class="tok-type">int</span>
-  | <span class="tok-constructor">JFloat</span> <span class="tok-keyword">of</span> <span class="tok-type">float</span>
-  | <span class="tok-constructor">JStr</span> <span class="tok-keyword">of</span> <span class="tok-type">string</span>
-  | <span class="tok-constructor">JArray</span> <span class="tok-keyword">of</span> <span class="tok-type">json</span> <span class="tok-type">list</span>
-  | <span class="tok-constructor">JObject</span> <span class="tok-keyword">of</span> (<span class="tok-type">string</span> * <span class="tok-type">json</span>) <span class="tok-type">list</span></code></pre>
+  | <span class="tok-constructor">JBool</span> <span class="tok-keyword">of</span> <span class="tok-type">Bool</span>
+  | <span class="tok-constructor">JInt</span> <span class="tok-keyword">of</span> <span class="tok-type">Int</span>
+  | <span class="tok-constructor">JFloat</span> <span class="tok-keyword">of</span> <span class="tok-type">Float</span>
+  | <span class="tok-constructor">JStr</span> <span class="tok-keyword">of</span> <span class="tok-type">String</span>
+  | <span class="tok-constructor">JArray</span> <span class="tok-keyword">of</span> <span class="tok-type">List</span>(<span class="tok-type">Json</span>)
+  | <span class="tok-constructor">JObject</span> <span class="tok-keyword">of</span> <span class="tok-type">List</span>((<span class="tok-type">String</span> * <span class="tok-type">Json</span>))</code></pre>
     </section>
 
     <section class="panel">
@@ -76,7 +76,7 @@
   <span class="tok-string">&quot;{\&quot;count\&quot;:3,\&quot;ok\&quot;:true,\&quot;tags\&quot;:[\&quot;ml\&quot;,\&quot;effects\&quot;]}&quot;</span>
 
 <span class="tok-keyword">val</span> <span class="tok-variable">parsed</span> = <span class="tok-namespace">Json</span>.<span class="tok-variable-member">parse</span> <span class="tok-variable">input_json</span></code></pre>
-      <p class="meta">The resulting value has the same shape as:</p>
+      <p class="meta">On success, <code>parsed</code> is <code>Result.Ok</code> of the value below. Invalid syntax returns <code>Result.Err (Json.InvalidSyntax {line=..., column=...})</code>.</p>
       <pre class="code-block"><code><span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Json</span>
 
 <span class="tok-keyword">val</span> <span class="tok-variable">parsed_shape</span> =
@@ -89,7 +89,8 @@
 
     <section class="panel">
       <h2>Exhaustive constructor example</h2>
-      <pre class="code-block"><code><span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Json</span>
+      <pre class="code-block"><code><span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Int</span>
+<span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Json</span>
 
 <span class="tok-keyword">val</span> <span class="tok-variable">null_value</span> = <span class="tok-namespace">Json</span>.<span class="tok-module">JNull</span>
 <span class="tok-keyword">val</span> <span class="tok-variable">bool_value</span> = <span class="tok-namespace">Json</span>.<span class="tok-module">JBool</span> <span class="tok-constant-builtin-boolean">true</span>
@@ -105,12 +106,12 @@
   <span class="tok-keyword">case</span> <span class="tok-variable">value</span> <span class="tok-keyword">of</span>
       <span class="tok-namespace">Json</span>.<span class="tok-constructor">JNull</span> =&gt; <span class="tok-string">&quot;null&quot;</span>
     | <span class="tok-namespace">Json</span>.<span class="tok-constructor">JBool</span> <span class="tok-variable">b</span> =&gt; <span class="tok-keyword">if</span> <span class="tok-variable">b</span> <span class="tok-keyword">then</span> <span class="tok-string">&quot;bool:true&quot;</span> <span class="tok-keyword">else</span> <span class="tok-string">&quot;bool:false&quot;</span>
-    | <span class="tok-namespace">Json</span>.<span class="tok-constructor">JInt</span> <span class="tok-variable">n</span> =&gt; <span class="tok-string">&quot;int:&quot;</span> ^ <span class="tok-variable">int_to_string</span> <span class="tok-variable">n</span>
+    | <span class="tok-namespace">Json</span>.<span class="tok-constructor">JInt</span> <span class="tok-variable">n</span> =&gt; <span class="tok-string">&quot;int:&quot;</span> ^ <span class="tok-namespace">Int</span>.<span class="tok-variable-member">to_string</span> <span class="tok-variable">n</span>
     | <span class="tok-namespace">Json</span>.<span class="tok-constructor">JFloat</span> _ =&gt; <span class="tok-string">&quot;float&quot;</span>
     | <span class="tok-namespace">Json</span>.<span class="tok-constructor">JStr</span> <span class="tok-variable">s</span> =&gt; <span class="tok-string">&quot;str:&quot;</span> ^ <span class="tok-variable">s</span>
     | <span class="tok-namespace">Json</span>.<span class="tok-constructor">JArray</span> _ =&gt; <span class="tok-string">&quot;array&quot;</span>
     | <span class="tok-namespace">Json</span>.<span class="tok-constructor">JObject</span> _ =&gt; <span class="tok-string">&quot;object&quot;</span></code></pre>
-      <p class="meta"><code>Json.parse : string -&gt; Json.json</code> and <code>Json.to_string : Json.json -&gt; string</code> preserve the runtime-owned type. The constructors above describe its shape; <code>Std.Json</code> re-exports them from <code>BuiltinJson</code>.</p>
+      <p class="meta"><code>Json.parse : String -&gt; Result.Result(Json.Json, Json.Error)</code> and <code>Json.to_string : Json.Json -&gt; Result.Result(String, Json.Error)</code> preserve the runtime-owned type. The constructors above describe its shape; <code>Std.Json</code> re-exports them from <code>BuiltinJson</code>.</p>
     </section>
   </main>
 </body>

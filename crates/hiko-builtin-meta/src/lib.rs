@@ -1,12 +1,23 @@
 #[cfg(test)]
 mod audit_tests;
 
+mod abi;
+pub use abi::{
+    AbiConstructor, AbiPayload, AbiPrimitive, AbiScalar, AbiValue, BytesError, CharError,
+    ClientError, DATATYPE_ABIS, DatatypeAbi, DateError, EnvError, ExecError, ExecIoKind,
+    ExecOffset, ExecStatus, ExecStream, FilesystemIoKind, FloatError, HeaderPosition, Int32Error,
+    IntError, InvalidRange, JsonError, JsonPosition, JsonReaderError, NativeError, RESULT_ABI,
+    RESULT_ERR_TAG, RESULT_OK_TAG, RandomError, ReaderSyntax, RegexError, StdioError, StdioIoKind,
+    StringError, SyntaxReason, TimeError, TimeIoKind, TransportCause, Word32Error, WordError,
+    canonical_layout_module, datatype_abi, datatype_abi_by_key,
+};
 mod bytes;
 mod convert;
 mod date;
 mod env;
 mod exec;
 mod filesystem;
+pub use filesystem::FilesystemError;
 mod hash;
 mod http;
 mod internal;
@@ -14,8 +25,9 @@ mod json;
 mod json_reader;
 pub use json_reader::BUILTINS as JSON_READER_BUILTINS;
 mod math;
+mod native_type;
 mod option;
-pub use option::{OPTION_ABI, OptionAbi};
+pub use option::{OPTION_DATATYPE, OPTION_NONE_TAG, OPTION_SOME_TAG};
 mod path;
 mod process;
 mod random;
@@ -133,8 +145,10 @@ impl BuiltinMeta {
 
 pub use internal::{
     INTERNAL_BUILTIN_PACKAGE, InternalBuiltinModule, PROCESS_RUNTIME_TYPES,
-    internal_builtin_module, is_internal_builtin_package, runtime_type_arities, runtime_type_owner,
+    internal_builtin_module, is_internal_builtin_package, runtime_source_type_name,
+    runtime_type_arities, runtime_type_owner,
 };
+pub use native_type::{NativeHost, NativeType};
 pub use signatures::{
     BuiltinTypeSignature, PROCESS_AWAIT_RESULT_CONSTRUCTORS, PROCESS_AWAIT_RESULT_ERR_TAG,
     PROCESS_AWAIT_RESULT_OK_TAG, PROCESS_JOIN_ERROR_ALREADY_JOINED_TAG,

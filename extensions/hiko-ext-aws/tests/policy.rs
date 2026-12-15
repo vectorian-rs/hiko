@@ -124,7 +124,7 @@ fn aws_listings_are_std_results() {
         with_result(),
         "import Aws.Config\nimport Aws.S3\nimport Std.Result\n\
          fun count c = Result.either (fn buckets => 1) (fn message => 0) (S3.list_buckets c)\n\
-         val r : (S3.bucket list, string) Result.result = S3.list_buckets (S3.client (Config.sso_profile \"dev\"))",
+         val r : Result.Result(List(S3.Bucket), String) = S3.list_buckets (S3.client (Config.sso_profile \"dev\"))",
         s3_options(),
     )
     .expect("an S3 listing is a Std.Result");
@@ -281,7 +281,10 @@ fn logging_options() -> ModuleLoaderOptions {
 #[test]
 fn a_librarys_own_imports_are_not_checked_against_requires() {
     assert_eq!(LOGGING.undeclared_imports(), Ok(vec![]));
-    let dir = project("logging", &["Log", "Option"]);
+    let dir = project(
+        "logging",
+        &["Log", "Option", "Env", "Result", "Time", "Stdio"],
+    );
     compile_in(&dir, "import Logging.M", logging_options()).expect("Std.Log imports Std.Option");
 }
 

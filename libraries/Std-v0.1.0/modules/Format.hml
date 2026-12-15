@@ -1,43 +1,45 @@
 import __Builtin.Int
 import __Builtin.Float
 import __Builtin.String
+import Std.Result (Ok, Err)
+
 structure Format = struct
-  datatype fmt_item =
-      INT of int
-    | BOOL of bool
-    | STR of string
-    | REAL of float
+  datatype FmtItem = INT of Int | BOOL of Bool | STR of String | REAL of Float
+  datatype Error = UnknownSpecifier of Int | WrongItemKind of Int
+                 | MissingItem of Int | ExtraItems of Int | WidthCountMismatch
 
-  fun bool_to_string value = if value then "true" else "false"
-
-  fun item_to_string spec item =
-    case (spec, item) of
-        ("d", INT value) => BuiltinInt.to_string value
-      | ("b", BOOL value) => bool_to_string value
-      | ("s", STR value) => value
-      | ("f", REAL value) => BuiltinFloat.to_string value
-      | (_, _) => "<format-mismatch>"
-
-  fun format_loop fmt len index items acc = if index >= len then acc else let
-      val ch = BuiltinString.substring (fmt, index, 1)
-    in
-      if ch = "%" then if index + 1 >= len then acc ^ "%" else let
-        val spec = BuiltinString.substring (fmt, index + 1, 1)
-      in
-        if spec = "%" then format_loop fmt len (index + 2) items (acc ^ "%") else case items of
-            [] => format_loop fmt len (index + 2) [] (acc ^ "<missing-format-item>")
-          | item :: rest =>
-            let
-              val rendered = item_to_string spec item
-            in
-              format_loop fmt len (index + 2) rest (acc ^ rendered)
-            end
-      end else format_loop fmt len (index + 1) items (acc ^ ch)
-    end
-
-  fun format fmt items = format_loop fmt (BuiltinString.length fmt) 0 items ""
-
-  fun spaces n = if n <= 0 then "" else " " ^ spaces (n - 1)
+  fun format fmt items = let
+    val len = BuiltinString.length fmt
+    fun count xs n = case xs of [] => n | _ :: rest => count rest (n + 1)
+    fun render index spec item =
+      case (spec, item) of
+          ("d", INT value) => Ok (BuiltinInt.to_string value)
+        | ("b", BOOL value) => Ok (if value then "true" else "false")
+        | ("s", STR value) => Ok value
+        | ("f", REAL value) => Ok (BuiltinFloat.to_string value)
+        | _ => Err (WrongItemKind index)
+    fun loop index args acc =
+      if index >= len then (case args of [] => Ok acc | _ => Err (ExtraItems (count args 0)))
+      else case BuiltinString.substring (fmt, index, 1) of
+          Err _ => Err (UnknownSpecifier index)
+        | Ok ch => if ch = "%" then let
+            fun consume spec = case args of
+                [] => Err (MissingItem index)
+              | item :: rest => (case render index spec item of
+                    Err e => Err e
+                  | Ok text => loop (index + 2) rest (acc ^ text))
+          in
+            case BuiltinString.substring (fmt, index + 1, 1) of
+                Ok "%" => loop (index + 2) args (acc ^ "%")
+              | Ok "s" => consume "s"
+              | Ok "d" => consume "d"
+              | Ok "b" => consume "b"
+              | Ok "f" => consume "f"
+              | _ => Err (UnknownSpecifier index)
+          end else loop (index + 1) args (acc ^ ch)
+  in
+    loop 0 items ""
+  end
 
   fun pad_right width text =
     if BuiltinString.length text >= width then text else pad_right width (text ^ " ")
@@ -45,34 +47,30 @@ structure Format = struct
   fun pad_left width text =
     if BuiltinString.length text >= width then text else pad_left width (" " ^ text)
 
+  (* The substring is in bounds: 0 < count <= width < scalar length. *)
   fun clip width text =
     if width <= 0 then "" else
-    if BuiltinString.length text <= width then text else
-    if width <= 3 then BuiltinString.substring (text, 0, width) else BuiltinString.substring (text, 0, width - 3) ^ "..."
+    if BuiltinString.length text <= width then text else let
+      val count = if width <= 3 then width else width - 3
+    in
+      case BuiltinString.substring (text, 0, count) of
+          Ok prefix => if width <= 3 then prefix else prefix ^ "..."
+        | Err _ => text
+    end
 
-  fun column width text =
-    if width <= 0 then "" else
-    if BuiltinString.length text > width then
-      if width <= 3 then BuiltinString.substring (text, 0, width) else BuiltinString.substring (text, 0, width - 3) ^ "..."
-    else if BuiltinString.length text >= width then text
-    else column width (text ^ " ")
+  fun column width text = pad_right width (clip width text)
 
   fun row cells = BuiltinString.join (cells, "  ")
 
   fun lines rows = BuiltinString.join (rows, "\n")
 
-  fun row_with_widths widths cells =
-    case (widths, cells) of
-        (w :: ws, cell :: rest) =>
-          if w <= 0 then "" :: row_with_widths ws rest else
-          if BuiltinString.length cell > w then
-            let
-              val clipped = if w <= 3 then BuiltinString.substring (cell, 0, w) else BuiltinString.substring (cell, 0, w - 3) ^ "..."
-            in
-              clipped :: row_with_widths ws rest
-            end
-          else if BuiltinString.length cell >= w then cell :: row_with_widths ws rest
-          else row_with_widths widths ((cell ^ " ") :: rest)
-      | ([], cell :: rest) => cell :: row_with_widths [] rest
-      | (_, []) => []
+  fun row_with_widths widths cells = let
+    fun reverse xs acc = case xs of [] => acc | x :: rest => reverse rest (x :: acc)
+    fun loop ws xs acc = case (ws, xs) of
+        ([], []) => Ok (reverse acc [])
+      | (w :: more, x :: rest) => loop more rest (column w x :: acc)
+      | _ => Err WidthCountMismatch
+  in
+    loop widths cells []
+  end
 end

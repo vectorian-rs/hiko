@@ -1,0 +1,12 @@
+(* Reject an invalid percentage rather than silently clamping it. *)
+import Std.Result (Ok, Err)
+import Std.Testing
+
+datatype Percentage = Percent of Int
+
+fun of_int n = if 0 <= n andalso n <= 100 then Ok (Percent n) else Err n
+
+val _ = Testing.equal (of_int 0) (Ok (Percent 0)) "minimum"
+val _ = Testing.equal (of_int 100) (Ok (Percent 100)) "maximum"
+val _ = Testing.equal (of_int 101) (Err 101) "above maximum"
+val _ = Testing.equal (of_int (~1)) (Err (~1)) "below minimum"

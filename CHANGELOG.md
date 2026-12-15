@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+### Typed library outcomes (#280)
+
+- **Breaking:** use `import Std.Result (Ok, Err)` and match the result of
+  fallible Std, Http.Client and Sre.Report calls. The compiler checks native
+  constructor order and payload types against the owning module. Policy denials,
+  runtime limits, cancellation, deadlines and internal failures still stop execution.
+- Numeric conversions, exact string and byte ranges, regexes, formatting,
+  randomness, dates and durations report specific errors. `Bytes.get` returns
+  an option. JSON queries take a parsed value and distinguish missing paths
+  from JSON null. A reader error closes the reader and its aliases.
+- Environment lookup and line input distinguish absence or EOF from empty
+  text. A missing file is `Err (Filesystem.Io Filesystem.NotFound)`; invalid
+  text reports the byte offset. Exec distinguishes exits from signals, and
+  Fiber distinguishes invalid input from a child failure. Log and Report
+  propagate output failures; an emitted prefix is not rolled back.
+- HTTP responses include non-2xx statuses and byte-valued headers. Use
+  `Client.header_bytes` for ordered matches or `Client.header_text` for strict
+  UTF-8 decoding. See [handling errors](docs/language/error-handling.md).
+
+### Typed HTTP Decode Results (#311)
+
+- **Breaking source change**: `Http.Client.request_json` and `request_msgpack`
+  return the canonical JSON body type, not a caller-chosen type. With
+  `builtin-json` enabled, import `Std.Json` to inspect the body as `Json.Json`.
+  HTTP-only builds can carry the body without inspecting it. Direct and
+  threaded execution return the same JSON constructors.
+- **Breaking extension change**: an extension signature is rejected when a
+  type variable in its result does not come from argument data. Extensions
+  can forward a typed PID unchanged, but cannot obtain its result by
+  awaiting it or use a callback to supply a result.
+
+### Canonical Type Syntax (#305)
+
+- **Breaking source change**: write `Int`, `List(a)`, `Result(a, e)`, and
+  `M.Box(a)`. Type variables are lowercase without a tick. Type applications
+  and declaration parameters use parentheses. Products `a * b` and
+  right-associative function types `a -> b -> c` keep their meaning.
+- **Selective type imports**: `import Std.Result (type Result, Ok)` lets you
+  write `val answer : Result(Int, String) = Ok 42`. Type selection does not
+  import constructors or change module initialization. Migrate source and
+  dependency pins together when upgrading.
+
 ### String Templates (#285)
 
 - **`$"..."`**: `$"{staging}/hour={hh}"` means `staging ^ "/hour=" ^ hh`.

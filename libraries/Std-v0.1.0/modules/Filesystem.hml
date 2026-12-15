@@ -2,28 +2,39 @@ import __Builtin.Filesystem
 import __Builtin.Path
 
 structure Filesystem = struct
-  effect ReadText of string
+  (* A file operation failure the caller can handle. Every other failure,
+     such as a sandbox denial, a read limit or an exhausted budget, stops
+     the script. *)
+  datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other
 
-  effect ReadBytes of string
+  datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern
 
-  effect WriteText of string * string
+  effect ReadText of String
 
-  effect Exists of string
+  effect ReadBytes of String
 
-  effect ListEntries of string
+  effect WriteText of String * String
 
-  effect Remove of string
+  effect Exists of String
 
-  effect CreateDirectory of string
+  effect ListEntries of String
 
-  effect IsDirectory of string
+  effect Remove of String
 
-  effect IsRegularFile of string
+  effect CreateDirectory of String
 
-  effect GlobMatches of string
+  effect IsDirectory of String
 
-  effect Walk of string
+  effect IsRegularFile of String
 
+  effect GlobMatches of String
+
+  effect Walk of String
+
+  (* Read a UTF-8 text file. Err (Io NotFound): no such file. Err (Io PermissionDenied):
+     the operating system refused, with no sandbox policy in force.
+     Err (InvalidUtf8 offset): the byte offset of the first invalid sequence;
+     the bytes read still count against the I/O budget. *)
   fun read_text path = perform ReadText path
 
   fun read_bytes path = perform ReadBytes path

@@ -76,13 +76,19 @@ impl<'src> Lexer<'src> {
             return self.lex_number();
         }
 
-        // Type variable: 'a, 'b, etc.
+        // Reject the old spelling at the complete variable token.
         if ch == b'\''
             && self
                 .peek_at(1)
                 .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
         {
-            return self.lex_tyvar();
+            let start = self.pos;
+            self.pos += 1;
+            self.consume_ident_chars();
+            return Err(self.err(
+                "type variables no longer start with a tick; use a lowercase name",
+                start,
+            ));
         }
 
         // Identifier or keyword
@@ -353,14 +359,6 @@ impl<'src> Lexer<'src> {
                 .map_err(|_| self.err(&format!("invalid integer literal: {text}"), start))?;
             Ok(self.make_token(TokenKind::IntLit(value), start, self.pos))
         }
-    }
-
-    fn lex_tyvar(&mut self) -> Result<Token, LexError> {
-        let start = self.pos;
-        self.pos += 1; // skip '
-        self.consume_ident_chars();
-        let name = self.source[start..self.pos].to_string();
-        Ok(self.make_token(TokenKind::TyVar(name), start, self.pos))
     }
 
     fn lex_ident(&mut self) -> Result<Token, LexError> {
@@ -767,15 +765,10 @@ mod tests {
     }
 
     #[test]
-    fn test_tyvars() {
-        assert_eq!(
-            lex("'a"),
-            vec![TokenKind::TyVar("'a".to_string()), TokenKind::Eof]
-        );
-        assert_eq!(
-            lex("'abc"),
-            vec![TokenKind::TyVar("'abc".to_string()), TokenKind::Eof]
-        );
+    fn rejects_ticked_type_variable_at_the_token() {
+        let err = Lexer::new("'item", 7).tokenize().unwrap_err();
+        assert_eq!(err.span, Span::new(7, 0, 5));
+        assert!(err.message.contains("no longer start with a tick"));
     }
 
     #[test]
@@ -1028,15 +1021,23 @@ mod tests {
 
     #[test]
     fn test_datatype_declaration() {
-        let tokens = lex("datatype 'a option = None | Some of 'a");
-        assert_eq!(tokens[0], TokenKind::Datatype);
-        assert_eq!(tokens[1], TokenKind::TyVar("'a".to_string()));
-        assert_eq!(tokens[2], TokenKind::Ident("option".to_string()));
-        assert_eq!(tokens[3], TokenKind::Eq);
-        assert_eq!(tokens[4], TokenKind::UpperIdent("None".to_string()));
-        assert_eq!(tokens[5], TokenKind::Bar);
-        assert_eq!(tokens[6], TokenKind::UpperIdent("Some".to_string()));
-        assert_eq!(tokens[7], TokenKind::Of);
-        assert_eq!(tokens[8], TokenKind::TyVar("'a".to_string()));
+        let tokens = lex("datatype Option(a) = None | Some of a");
+        assert_eq!(
+            tokens,
+            vec![
+                TokenKind::Datatype,
+                TokenKind::UpperIdent("Option".into()),
+                TokenKind::LParen,
+                TokenKind::Ident("a".into()),
+                TokenKind::RParen,
+                TokenKind::Eq,
+                TokenKind::UpperIdent("None".into()),
+                TokenKind::Bar,
+                TokenKind::UpperIdent("Some".into()),
+                TokenKind::Of,
+                TokenKind::Ident("a".into()),
+                TokenKind::Eof,
+            ]
+        );
     }
 }

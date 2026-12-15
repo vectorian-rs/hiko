@@ -7,7 +7,7 @@ Hiko source is formatted through the AST formatter. Comments are preserved when 
 Use comments as documentation for declarations:
 
 ```sml
-(* Parse a JSON string into Json.json. *)
+(* Parse a JSON string into Json.Json. *)
 fun parse text =
   ...
 ```

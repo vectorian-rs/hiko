@@ -33,8 +33,12 @@ pub enum Shape {
     Tuple(Vec<Shape>),
     /// List with element shape.
     List(Box<Shape>),
-    /// Option.option wrapping a shape.
-    Option(Box<Shape>),
+    /// A native datatype layout, such as `Option.option`, `Result.result`
+    /// or a Std error type, applied to its type arguments.
+    Data {
+        abi: &'static hiko_builtin_meta::DatatypeAbi,
+        args: Vec<Shape>,
+    },
 }
 
 /// A parsed return type: the part of the signature after the last `->`.
@@ -115,8 +119,14 @@ impl ShapeParser {
             } else if self.consume_word("BuiltinFiber.await_result") {
                 // A datatype declared in Hiko source: not checked here.
                 ty = Shape::Var;
-            } else if self.consume_word("Option.option") {
-                ty = Shape::Option(Box::new(ty));
+            } else if let Some(abi) = hiko_builtin_meta::DATATYPE_ABIS
+                .iter()
+                .find(|abi| abi.parameters == 1 && self.consume_word(abi.type_name))
+            {
+                ty = Shape::Data {
+                    abi,
+                    args: vec![ty],
+                };
             } else {
                 break;
             }
@@ -128,13 +138,25 @@ impl ShapeParser {
         self.skip_ws();
         if self.peek_char() == Some('(') {
             self.advance();
-            let ty = self.parse_tuple_or_star()?;
+            let mut args = vec![self.parse_tuple_or_star()?];
             self.skip_ws();
+            while self.peek_char() == Some(',') {
+                self.advance();
+                args.push(self.parse_tuple_or_star()?);
+                self.skip_ws();
+            }
             if self.peek_char() != Some(')') {
                 return Err(format!("expected ')' at position {}", self.pos));
             }
             self.advance();
-            return Ok(ty);
+            if args.len() == 1 {
+                return Ok(args.pop().unwrap());
+            }
+            // `(a, b) T`: only a native layout takes several arguments.
+            let name = self.read_ident()?;
+            let abi = hiko_builtin_meta::datatype_abi(&name, args.len())
+                .ok_or_else(|| format!("unknown type '{name}' for {} arguments", args.len()))?;
+            return Ok(Shape::Data { abi, args });
         }
         if self.peek_char() == Some('\'') {
             self.advance();
@@ -155,7 +177,9 @@ impl ShapeParser {
             "rng" => Ok(Shape::Rng),
             "BuiltinJsonReader.reader" => Ok(Shape::JsonReader),
             "BuiltinJson.json" => Ok(Shape::Var),
-            other => Err(format!("unknown type '{}'", other)),
+            other => hiko_builtin_meta::datatype_abi(other, 0)
+                .map(|abi| Shape::Data { abi, args: vec![] })
+                .ok_or_else(|| format!("unknown type '{}'", other)),
         }
     }
 
@@ -294,35 +318,85 @@ pub fn check_shape(value: &SendableValue, shape: &Shape) -> Result<(), String> {
             }
             _ => Err(format!("expected list, got {}", value_kind(value))),
         },
-        Shape::Option(inner_shape) => match value {
+        Shape::Data { abi, args } => match value {
             SendableValue::Data { tag, fields } => {
-                // Option None = tag 0, 0 fields; Option Some = tag 1, 1 field
-                match *tag {
-                    tag if tag == hiko_builtin_meta::OPTION_ABI.none_tag => {
-                        if fields.is_empty() {
-                            Ok(())
-                        } else {
-                            Err(format!(
-                                "Option.None expected 0 fields, got {}",
-                                fields.len()
-                            ))
-                        }
+                let shape = data_payload_shape(abi, args, *tag, fields.len())?;
+                match (fields.first(), shape) {
+                    (Some(payload), Some(shape)) => {
+                        check_shape(payload, &shape).map_err(|e| format!("{}: {e}", abi.type_name))
                     }
-                    tag if tag == hiko_builtin_meta::OPTION_ABI.some_tag => {
-                        if fields.len() != 1 {
-                            return Err(format!(
-                                "Option.Some expected 1 field, got {}",
-                                fields.len()
-                            ));
-                        }
-                        check_shape(&fields[0], inner_shape)
-                            .map_err(|e| format!("Option.Some: {}", e))
-                    }
-                    _ => Err(format!("Option expected tag 0 or 1, got {}", tag)),
+                    _ => Ok(()),
                 }
             }
-            _ => Err(format!("expected Option (Data), got {}", value_kind(value))),
+            _ => Err(format!(
+                "expected {} (Data), got {}",
+                abi.type_name,
+                value_kind(value)
+            )),
         },
+    }
+}
+
+/// The payload shape of constructor `tag` of a native layout, if it has
+/// one, after checking the tag and the field count.
+fn data_payload_shape<'a>(
+    abi: &hiko_builtin_meta::DatatypeAbi,
+    args: &'a [Shape],
+    tag: u16,
+    fields: usize,
+) -> Result<Option<std::borrow::Cow<'a, Shape>>, String> {
+    use hiko_builtin_meta::{AbiPayload, AbiPrimitive};
+    if args.len() != abi.parameters {
+        return Err(format!(
+            "{} expected {} type arguments, got {}",
+            abi.type_name,
+            abi.parameters,
+            args.len()
+        ));
+    }
+    let constructor = abi
+        .constructors
+        .get(usize::from(tag))
+        .ok_or_else(|| format!("{} has no constructor with tag {tag}", abi.type_name))?;
+    use std::borrow::Cow::{Borrowed, Owned};
+    let shape = match constructor.payload {
+        AbiPayload::Primitive(AbiPrimitive::Enum(abi)) => {
+            Some(Owned(Shape::Data { abi, args: vec![] }))
+        }
+        AbiPayload::None => None,
+        AbiPayload::Param(i) => {
+            let arg = args.get(i).ok_or_else(|| {
+                format!("{} references missing type argument {i}", constructor.name)
+            })?;
+            Some(Borrowed(arg))
+        }
+        AbiPayload::Primitive(AbiPrimitive::Int) => Some(Borrowed(&Shape::Int)),
+        AbiPayload::Primitive(AbiPrimitive::String) => Some(Borrowed(&Shape::String)),
+        AbiPayload::Primitive(AbiPrimitive::OffsetEnum(_, abi)) => Some(Owned(Shape::Tuple(vec![
+            Shape::Int,
+            Shape::Data { abi, args: vec![] },
+        ]))),
+        AbiPayload::Primitive(AbiPrimitive::OptionalInt) => {
+            static OPTION: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| Shape::Data {
+                abi: &hiko_builtin_meta::OPTION_DATATYPE,
+                args: vec![Shape::Int],
+            });
+            Some(Borrowed(&*OPTION))
+        }
+        AbiPayload::Primitive(AbiPrimitive::IntRecord(_)) => {
+            static PAIR: std::sync::LazyLock<Shape> =
+                std::sync::LazyLock::new(|| Shape::Tuple(vec![Shape::Int, Shape::Int]));
+            Some(Borrowed(&*PAIR))
+        }
+    };
+    let expected = usize::from(shape.is_some());
+    if fields == expected {
+        Ok(shape)
+    } else {
+        Err(format!(
+            "{} expected {expected} field(s), got {fields}",
+            constructor.name
+        ))
     }
 }
 
@@ -442,32 +516,29 @@ pub fn check_value_shape(value: Value, heap: &Heap, shape: &Shape) -> Result<(),
             )),
         },
         Shape::List(elem_shape) => check_value_list_shape(value, heap, elem_shape),
-        Shape::Option(inner_shape) => match value {
-            Value::Heap(r) => match heap.get(r).map_err(|e| e.to_string())? {
-                HeapObject::Data { tag, fields }
-                    if *tag == hiko_builtin_meta::OPTION_ABI.none_tag && fields.is_empty() =>
-                {
-                    Ok(())
-                }
-                HeapObject::Data { tag, fields }
-                    if *tag == hiko_builtin_meta::OPTION_ABI.some_tag && fields.len() == 1 =>
-                {
-                    check_value_shape(fields[0], heap, inner_shape)
-                        .map_err(|e| format!("Option.Some: {}", e))
-                }
-                HeapObject::Data { tag, .. } => {
-                    Err(format!("Option expected tag 0 or 1, got {tag}"))
-                }
-                _ => Err(format!(
-                    "expected Option, got {}",
+        Shape::Data { abi, args } => {
+            let expected = || {
+                format!(
+                    "expected {}, got {}",
+                    abi.type_name,
                     vm_value_kind(value, heap)
-                )),
-            },
-            _ => Err(format!(
-                "expected Option, got {}",
-                vm_value_kind(value, heap)
-            )),
-        },
+                )
+            };
+            let Value::Heap(r) = value else {
+                return Err(expected());
+            };
+            let HeapObject::Data { tag, fields } = heap.get(r).map_err(|e| e.to_string())? else {
+                return Err(expected());
+            };
+            match (
+                fields.first(),
+                data_payload_shape(abi, args, *tag, fields.len())?,
+            ) {
+                (Some(payload), Some(shape)) => check_value_shape(*payload, heap, &shape)
+                    .map_err(|e| format!("{}: {e}", abi.type_name)),
+                _ => Ok(()),
+            }
+        }
     }
 }
 
@@ -628,10 +699,77 @@ mod tests {
         );
     }
 
+    fn option(shape: Shape) -> Shape {
+        Shape::Data {
+            abi: &hiko_builtin_meta::OPTION_DATATYPE,
+            args: vec![shape],
+        }
+    }
+
     #[test]
     fn parse_option() {
         let rt = parse_return_type("unit -> string Option.option").unwrap();
-        assert_eq!(rt.shape, Shape::Option(Box::new(Shape::String)));
+        assert_eq!(rt.shape, option(Shape::String));
+    }
+
+    #[test]
+    fn parse_result_with_a_native_error() {
+        let rt = parse_return_type("string -> (string, Filesystem.error) Result.result").unwrap();
+        let error = Shape::Data {
+            abi: &<hiko_builtin_meta::FilesystemError as hiko_builtin_meta::NativeError>::ABI,
+            args: vec![],
+        };
+        assert_eq!(
+            rt.shape,
+            Shape::Data {
+                abi: &hiko_builtin_meta::RESULT_ABI,
+                args: vec![Shape::String, error],
+            }
+        );
+    }
+
+    #[test]
+    fn malformed_data_shapes_return_errors_on_both_paths() {
+        use hiko_builtin_meta::{
+            AbiConstructor, AbiPayload, DatatypeAbi, RESULT_ABI, RESULT_OK_TAG,
+        };
+        const BAD_INDEX: DatatypeAbi = DatatypeAbi {
+            constructors: &[AbiConstructor {
+                name: "Result.Ok",
+                payload: AbiPayload::Param(2),
+            }],
+            ..RESULT_ABI
+        };
+        let ok = SendableValue::Data {
+            tag: RESULT_OK_TAG,
+            fields: vec![SendableValue::Int(7)],
+        };
+        let mut heap = Heap::new();
+        let value = crate::sendable::deserialize(&ok, &mut heap).unwrap();
+        for (abi, args) in [
+            (&RESULT_ABI, vec![]),
+            (&RESULT_ABI, vec![Shape::Int]),
+            (&RESULT_ABI, vec![Shape::Int; 3]),
+            (&BAD_INDEX, vec![Shape::Int; 2]),
+        ] {
+            let shape = Shape::Data { abi, args };
+            assert!(check_shape(&ok, &shape).is_err());
+            assert!(check_value_shape(value, &heap, &shape).is_err());
+        }
+    }
+
+    #[test]
+    fn check_result_err_checks_the_error_case() {
+        let shape = parse_return_type("string -> (string, Filesystem.error) Result.result")
+            .unwrap()
+            .shape;
+        let err = |fields| SendableValue::Data {
+            tag: hiko_builtin_meta::RESULT_ERR_TAG,
+            fields: vec![SendableValue::Data { tag: 1, fields }],
+        };
+        assert!(check_shape(&err(vec![SendableValue::Int(3)]), &shape).is_ok());
+        assert!(check_shape(&err(vec![]), &shape).is_err());
+        assert!(check_shape(&err(vec![SendableValue::Unit]), &shape).is_err());
     }
 
     #[test]
@@ -642,14 +780,27 @@ mod tests {
 
     #[test]
     fn parse_http_get_signature() {
-        let rt = parse_return_type("string -> int * (string * string) list * string").unwrap();
+        use hiko_builtin_meta::NativeError;
+        let rt = parse_return_type(
+            "string -> (int * (string * bytes) list * string, Client.error) Result.result",
+        )
+        .unwrap();
         assert_eq!(
             rt.shape,
-            Shape::Tuple(vec![
-                Shape::Int,
-                Shape::List(Box::new(Shape::Tuple(vec![Shape::String, Shape::String]))),
-                Shape::String,
-            ])
+            Shape::Data {
+                abi: &hiko_builtin_meta::RESULT_ABI,
+                args: vec![
+                    Shape::Tuple(vec![
+                        Shape::Int,
+                        Shape::List(Box::new(Shape::Tuple(vec![Shape::String, Shape::Bytes]))),
+                        Shape::String
+                    ]),
+                    Shape::Data {
+                        abi: &hiko_builtin_meta::ClientError::ABI,
+                        args: vec![]
+                    },
+                ]
+            }
         );
     }
 
@@ -736,7 +887,7 @@ mod tests {
             tag: 1,
             fields: vec![SendableValue::String(Arc::from("hello"))],
         };
-        let shape = Shape::Option(Box::new(Shape::String));
+        let shape = option(Shape::String);
         assert!(check_shape(&value, &shape).is_ok());
     }
 
@@ -746,17 +897,17 @@ mod tests {
             tag: 0,
             fields: vec![],
         };
-        let shape = Shape::Option(Box::new(Shape::String));
+        let shape = option(Shape::String);
         assert!(check_shape(&value, &shape).is_ok());
     }
 
     #[test]
     fn check_option_none_rejects_a_payload() {
         let value = SendableValue::Data {
-            tag: hiko_builtin_meta::OPTION_ABI.none_tag,
+            tag: hiko_builtin_meta::OPTION_NONE_TAG,
             fields: vec![SendableValue::Int(42)],
         };
-        assert!(check_shape(&value, &Shape::Option(Box::new(Shape::Int))).is_err());
+        assert!(check_shape(&value, &option(Shape::Int)).is_err());
     }
 
     #[test]
@@ -905,6 +1056,14 @@ mod tests {
         vec![Value::Char('A')]
     }
 
+    fn header_args(heap: &mut Heap, bytes: &[u8]) -> Vec<Value> {
+        let key = heap_string(heap, "x");
+        let value = heap_bytes(heap, bytes);
+        let pair = heap_tuple(heap, vec![key, value]);
+        let headers = heap_list(heap, vec![pair]);
+        vec![heap_tuple(heap, vec![key, headers])]
+    }
+
     fn one_bytes(heap: &mut Heap) -> Vec<Value> {
         vec![heap_bytes(heap, &[1, 2, 3, 4])]
     }
@@ -959,10 +1118,20 @@ mod tests {
         vec![heap_tuple(heap, vec![a, b])]
     }
 
+    fn read_file_missing_arg(heap: &mut Heap) -> Vec<Value> {
+        vec![heap_string(heap, &temp_path("read-file-missing.txt"))]
+    }
+
     fn read_file_arg(heap: &mut Heap) -> Vec<Value> {
         let path = temp_path("read-file.txt");
         std::fs::write(&path, "hello").unwrap();
         vec![heap_string(heap, &path)]
+    }
+
+    fn below_file_arg(heap: &mut Heap) -> Vec<Value> {
+        let file = temp_path("not-a-dir");
+        std::fs::write(&file, "text").unwrap();
+        vec![heap_string(heap, &format!("{file}/child"))]
     }
 
     fn read_file_bytes_arg(heap: &mut Heap) -> Vec<Value> {
@@ -1025,14 +1194,29 @@ mod tests {
         vec![heap_tuple(heap, vec![bytes, Value::Int(0), Value::Int(2)])]
     }
 
-    fn rng_pair_args(heap: &mut Heap) -> Vec<Value> {
+    fn rng_pair_args(heap: &mut Heap, n: i64) -> Vec<Value> {
         let rng = Value::Heap(heap.alloc(HeapObject::Rng { state: 1, inc: 1 }).unwrap());
-        vec![heap_tuple(heap, vec![rng, Value::Int(4)])]
+        vec![heap_tuple(heap, vec![rng, Value::Int(n)])]
+    }
+
+    fn json_node(heap: &mut Heap, tag: u16, field: Value) -> Value {
+        Value::Heap(
+            heap.alloc(HeapObject::Data {
+                tag,
+                fields: smallvec![field],
+            })
+            .unwrap(),
+        )
+    }
+
+    fn empty_json_object(heap: &mut Heap) -> Vec<Value> {
+        let fields = crate::builtins::support::alloc_list(heap, vec![]).unwrap();
+        vec![json_node(heap, 6, fields)]
     }
 
     fn json_path_args(heap: &mut Heap) -> Vec<Value> {
-        let json = heap_string(heap, r#"{"name":"hiko","xs":[1,2]}"#);
-        let path = heap_string(heap, "name");
+        let json = json_value_arg(heap)[0];
+        let path = crate::builtins::support::alloc_list(heap, vec![]).unwrap();
         vec![heap_tuple(heap, vec![json, path])]
     }
 
@@ -1099,6 +1283,10 @@ mod tests {
         vec![heap_tuple(heap, vec![fmt, instant])]
     }
 
+    fn missing_zone_date(heap: &mut Heap) -> Vec<Value> {
+        vec![heap_string(heap, "1970-01-01T00:00:00Z[Missing/Zone]")]
+    }
+
     fn date_zoned_arg(heap: &mut Heap) -> Vec<Value> {
         vec![heap_string(heap, "1970-01-01T00:00:00Z[UTC]")]
     }
@@ -1109,6 +1297,160 @@ mod tests {
 
     fn sample_cases() -> Vec<BuiltinShapeCase> {
         vec![
+            BuiltinShapeCase {
+                name: "string_to_int",
+                args: |heap| vec![heap_string(heap, "x")],
+            },
+            BuiltinShapeCase {
+                name: "string_to_word",
+                args: |heap| vec![heap_string(heap, "x")],
+            },
+            BuiltinShapeCase {
+                name: "word_to_int",
+                args: |_| vec![Value::Word(u64::MAX)],
+            },
+            BuiltinShapeCase {
+                name: "int_to_word",
+                args: |_| vec![Value::Int(i64::MIN)],
+            },
+            BuiltinShapeCase {
+                name: "int_to_char",
+                args: |_| vec![Value::Int(i64::MIN)],
+            },
+            BuiltinShapeCase {
+                name: "abs_int",
+                args: |_| vec![Value::Int(i64::MIN)],
+            },
+            BuiltinShapeCase {
+                name: "floor",
+                args: |_| vec![Value::Float(f64::INFINITY)],
+            },
+            BuiltinShapeCase {
+                name: "ceil",
+                args: |_| vec![Value::Float(f64::INFINITY)],
+            },
+            BuiltinShapeCase {
+                name: "substring",
+                args: |heap| {
+                    let s = heap_string(heap, "");
+                    vec![heap_tuple(heap, vec![s, Value::Int(1), Value::Int(0)])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "bytes_slice",
+                args: |heap| {
+                    let s = heap_bytes(heap, &[]);
+                    vec![heap_tuple(heap, vec![s, Value::Int(0), Value::Int(1)])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "bytes_to_string",
+                args: |heap| vec![heap_bytes(heap, &[255])],
+            },
+            BuiltinShapeCase {
+                name: "regex_match",
+                args: |heap| {
+                    let s = heap_string(heap, "[");
+                    vec![heap_tuple(heap, vec![s, s])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "regex_replace",
+                args: |heap| {
+                    let s = heap_string(heap, "[");
+                    vec![heap_tuple(heap, vec![s, s, s])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_of_int",
+                args: |_| vec![Value::Int(i64::MAX)],
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_add",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Int(i32::MAX.into()), Value::Int(1)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_sub",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Int(i32::MIN.into()), Value::Int(1)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_mul",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Int(i32::MAX.into()), Value::Int(2)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_div",
+                args: |heap| vec![heap_tuple(heap, vec![Value::Int(1), Value::Int(0)])],
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_rem",
+                args: |heap| vec![heap_tuple(heap, vec![Value::Int(1), Value::Int(0)])],
+            },
+            BuiltinShapeCase {
+                name: "numeric_int32_neg",
+                args: |_| vec![Value::Int(i32::MIN.into())],
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_of_int",
+                args: |_| vec![Value::Int(i64::MAX)],
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_add",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Word(u32::MAX.into()), Value::Word(1)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_sub",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Word(u32::MIN.into()), Value::Word(1)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_mul",
+                args: |heap| {
+                    vec![heap_tuple(
+                        heap,
+                        vec![Value::Word(u32::MAX.into()), Value::Word(2)],
+                    )]
+                },
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_div",
+                args: |heap| vec![heap_tuple(heap, vec![Value::Word(1), Value::Word(0)])],
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_rem",
+                args: |heap| vec![heap_tuple(heap, vec![Value::Word(1), Value::Word(0)])],
+            },
+            BuiltinShapeCase {
+                name: "numeric_word32_of_word",
+                args: |_| vec![Value::Word(u64::MAX)],
+            },
+            BuiltinShapeCase {
+                name: "read_line",
+                args: set_stdin_and_no_args,
+            },
             BuiltinShapeCase {
                 name: "read_stdin",
                 args: set_stdin_and_no_args,
@@ -1166,19 +1508,11 @@ mod tests {
                 args: one_int,
             },
             BuiltinShapeCase {
-                name: "numeric_int32_checked_of_int",
-                args: one_int,
-            },
-            BuiltinShapeCase {
                 name: "numeric_int32_to_int",
                 args: one_int,
             },
             BuiltinShapeCase {
                 name: "numeric_int32_add",
-                args: int_pair,
-            },
-            BuiltinShapeCase {
-                name: "numeric_int32_checked_add",
                 args: int_pair,
             },
             BuiltinShapeCase {
@@ -1222,15 +1556,7 @@ mod tests {
                 args: one_word,
             },
             BuiltinShapeCase {
-                name: "numeric_word32_checked_of_word",
-                args: one_word,
-            },
-            BuiltinShapeCase {
                 name: "numeric_word32_of_int",
-                args: one_int,
-            },
-            BuiltinShapeCase {
-                name: "numeric_word32_checked_of_int",
                 args: one_int,
             },
             BuiltinShapeCase {
@@ -1243,10 +1569,6 @@ mod tests {
             },
             BuiltinShapeCase {
                 name: "numeric_word32_add",
-                args: word_pair,
-            },
-            BuiltinShapeCase {
-                name: "numeric_word32_checked_add",
                 args: word_pair,
             },
             BuiltinShapeCase {
@@ -1366,8 +1688,69 @@ mod tests {
                 args: one_float,
             },
             BuiltinShapeCase {
+                name: "http_header_bytes",
+                args: |h| header_args(h, b"a"),
+            },
+            BuiltinShapeCase {
+                name: "http_header_text",
+                args: |h| header_args(h, b"a"),
+            },
+            BuiltinShapeCase {
+                name: "http_header_text",
+                args: |h| header_args(h, b"\xff"),
+            },
+            BuiltinShapeCase {
                 name: "read_file",
                 args: read_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "read_file",
+                args: read_file_missing_arg,
+            },
+            BuiltinShapeCase {
+                name: "read_file_bytes",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "write_file",
+                args: |h| {
+                    let p = below_file_arg(h)[0];
+                    vec![heap_tuple(h, vec![p, p])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "file_exists",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "list_dir",
+                // Exercise NotADirectory inside the cwd capability, not a
+                // terminal refusal of the absolute temporary path.
+                args: |heap| vec![heap_string(heap, "Cargo.toml/child")],
+            },
+            BuiltinShapeCase {
+                name: "remove_file",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "create_dir",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "is_dir",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "is_file",
+                args: below_file_arg,
+            },
+            BuiltinShapeCase {
+                name: "glob",
+                args: |h| vec![heap_string(h, "[")],
+            },
+            BuiltinShapeCase {
+                name: "walk_dir",
+                args: below_file_arg,
             },
             BuiltinShapeCase {
                 name: "read_file_bytes",
@@ -1442,16 +1825,32 @@ mod tests {
                 args: one_int,
             },
             BuiltinShapeCase {
+                name: "random_bytes",
+                args: |_| vec![Value::Int(-1)],
+            },
+            BuiltinShapeCase {
+                name: "getenv",
+                args: |heap| vec![heap_string(heap, "=")],
+            },
+            BuiltinShapeCase {
                 name: "rng_seed",
                 args: one_bytes,
             },
             BuiltinShapeCase {
                 name: "rng_bytes",
-                args: rng_pair_args,
+                args: |heap| rng_pair_args(heap, 4),
+            },
+            BuiltinShapeCase {
+                name: "rng_bytes",
+                args: |heap| rng_pair_args(heap, -1),
             },
             BuiltinShapeCase {
                 name: "rng_int",
-                args: rng_pair_args,
+                args: |heap| rng_pair_args(heap, 4),
+            },
+            BuiltinShapeCase {
+                name: "rng_int",
+                args: |heap| rng_pair_args(heap, -1),
             },
             BuiltinShapeCase {
                 name: "regex_match",
@@ -1462,16 +1861,41 @@ mod tests {
                 args: regex_replace_args,
             },
             BuiltinShapeCase {
+                name: "json_parse",
+                args: |heap| vec![heap_string(heap, "[")],
+            },
+            BuiltinShapeCase {
+                name: "json_to_string",
+                args: |heap| vec![json_node(heap, 3, Value::Float(f64::INFINITY))],
+            },
+            BuiltinShapeCase {
+                name: "json_keys",
+                args: empty_json_object,
+            },
+            BuiltinShapeCase {
+                name: "json_length",
+                args: empty_json_object,
+            },
+            BuiltinShapeCase {
+                name: "json_get",
+                args: |heap| {
+                    let root = json_value_arg(heap)[0];
+                    let index = json_node(heap, 1, Value::Int(-1));
+                    let path = crate::builtins::support::alloc_list(heap, vec![index]).unwrap();
+                    vec![heap_tuple(heap, vec![root, path])]
+                },
+            },
+            BuiltinShapeCase {
                 name: "json_get",
                 args: json_path_args,
             },
             BuiltinShapeCase {
                 name: "json_keys",
-                args: json_string_arg,
+                args: json_value_arg,
             },
             BuiltinShapeCase {
                 name: "json_length",
-                args: json_string_arg,
+                args: json_value_arg,
             },
             BuiltinShapeCase {
                 name: "json_parse",
@@ -1500,6 +1924,65 @@ mod tests {
             BuiltinShapeCase {
                 name: "sleep",
                 args: one_int,
+            },
+            BuiltinShapeCase {
+                name: "date_timezone_of",
+                args: timezone_arg,
+            },
+            BuiltinShapeCase {
+                name: "date_fixed_offset",
+                args: |_| vec![Value::Int(1560)],
+            },
+            BuiltinShapeCase {
+                name: "date_now_in",
+                args: one_string,
+            },
+            BuiltinShapeCase {
+                name: "date_from_instant",
+                args: |heap| {
+                    let tz = heap_string(heap, "UTC");
+                    vec![heap_tuple(heap, vec![Value::Int(i64::MAX), tz])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "date_in_timezone",
+                args: |heap| {
+                    let a = heap_string(heap, "1970-01-01T00:00:00Z[UTC]");
+                    let b = heap_string(heap, "Missing/Zone");
+                    vec![heap_tuple(heap, vec![a, b])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "date_format",
+                args: |heap| {
+                    let p = heap_string(heap, "%");
+                    let d = heap_string(heap, "1970-01-01T00:00:00Z[UTC]");
+                    vec![heap_tuple(heap, vec![p, d])]
+                },
+            },
+            BuiltinShapeCase {
+                name: "date_to_epoch_ms",
+                args: missing_zone_date,
+            },
+            BuiltinShapeCase {
+                name: "date_to_timezone",
+                args: missing_zone_date,
+            },
+            BuiltinShapeCase {
+                name: "date_to_rfc3339",
+                args: missing_zone_date,
+            },
+            BuiltinShapeCase {
+                name: "date_to_rfc2822",
+                args: missing_zone_date,
+            },
+            BuiltinShapeCase {
+                name: "date_parse_rfc3339",
+                args: one_string,
+            },
+            BuiltinShapeCase {
+                name: "date_parse_rfc9557",
+                args: one_string,
             },
             BuiltinShapeCase {
                 name: "date_utc_tz",
@@ -1606,23 +2089,10 @@ mod tests {
 
     fn unsampleable_builtin_reasons() -> HashMap<&'static str, &'static str> {
         let mut reasons = HashMap::from([
-            (
-                "print",
-                "VM intercept normalizes the raw helper result to unit; covered by VM output tests",
-            ),
-            (
-                "println",
-                "VM intercept normalizes the raw helper result to unit; covered by VM output tests",
-            ),
-            ("read_line", "would block on host stdin in unit tests"),
-            (
-                "eprint",
-                "VM intercept writes to the error sink and returns unit; covered by tests/log_examples.rs",
-            ),
-            (
-                "eprintln",
-                "VM intercept writes to the error sink and returns unit; covered by tests/log_examples.rs",
-            ),
+            ("print", "VM sink delivery; covered by output tests"),
+            ("println", "VM sink delivery; covered by output tests"),
+            ("eprint", "VM sink delivery; covered by output tests"),
+            ("eprintln", "VM sink delivery; covered by output tests"),
             ("http_get", "network I/O is policy/runtime-dependent"),
             ("http", "network I/O is policy/runtime-dependent"),
             ("http_json", "network I/O is policy/runtime-dependent"),
@@ -1653,6 +2123,10 @@ mod tests {
     #[test]
     fn sampled_builtin_runtime_shapes_match_signatures() {
         let entries: HashMap<_, _> = builtin_entries().into_iter().collect();
+        // A builtin that returns `Result.result` needs an `Ok` and an `Err`
+        // sample, so both branches it encodes are checked against its
+        // signature.
+        let mut sampled_tags = HashSet::new();
         for case in sample_cases() {
             let Some(func) = entries.get(case.name).copied() else {
                 continue;
@@ -1672,6 +2146,69 @@ mod tests {
                     case.name, sig.ty
                 )
             });
+            if matches!(&shape, Shape::Data { abi, .. } if **abi == hiko_builtin_meta::RESULT_ABI)
+                && let Value::Heap(r) = value
+                && let Ok(HeapObject::Data { tag, .. }) = heap.get(r)
+            {
+                sampled_tags.insert((case.name, *tag));
+            }
+        }
+        // Inject sources for failures which cannot be induced via arguments.
+        #[cfg(any(
+            feature = "builtin-date",
+            feature = "builtin-time",
+            feature = "builtin-stdio"
+        ))]
+        let mut sample = |name, heap: &Heap, value: Value| {
+            let sig = builtin_type_signature(name).unwrap();
+            let shape = parse_return_type(sig.ty).unwrap().shape;
+            check_value_shape(value, heap, &shape).unwrap();
+            let Value::Heap(r) = value else {
+                panic!("expected Result")
+            };
+            let HeapObject::Data { tag, .. } = heap.get(r).unwrap() else {
+                panic!("expected Result")
+            };
+            sampled_tags.insert((name, *tag));
+        };
+        #[cfg(feature = "builtin-date")]
+        {
+            use crate::builtins::date::{clock_date, local_zone};
+            use jiff::tz::TimeZone;
+            let mut heap = Heap::new();
+            for (name, value) in [
+                ("date_local_tz", local_zone(&mut heap, Some(TimeZone::UTC))),
+                ("date_local_tz", local_zone(&mut heap, None)),
+                ("date_utc_now", clock_date(&mut heap, TimeZone::UTC, None)),
+            ] {
+                sample(name, &heap, value.unwrap());
+            }
+        }
+        #[cfg(feature = "builtin-time")]
+        {
+            let mut heap = Heap::new();
+            let clock = crate::builtins::time::clock(&mut heap, None).unwrap();
+            sample("epoch_ms", &heap, clock);
+            let sleep = entries["sleep"](&[Value::Int(-1)], &mut heap).unwrap();
+            sample("sleep", &heap, sleep);
+        }
+        #[cfg(feature = "builtin-stdio")]
+        for (name, line) in [("read_line", true), ("read_stdin", false)] {
+            let mut heap = Heap::new();
+            let result = heap.read_from(&mut &[0xffu8][..], line).unwrap();
+            let value = crate::builtins::stdio::input_result(&mut heap, result, line).unwrap();
+            sample(name, &heap, value);
+        }
+        for &(name, _) in &sampled_tags {
+            for tag in [
+                hiko_builtin_meta::RESULT_OK_TAG,
+                hiko_builtin_meta::RESULT_ERR_TAG,
+            ] {
+                assert!(
+                    sampled_tags.contains(&(name, tag)),
+                    "{name} returns Result.result and needs Ok and Err samples"
+                );
+            }
         }
     }
 

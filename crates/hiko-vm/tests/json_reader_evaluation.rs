@@ -14,12 +14,15 @@ use std::path::Path;
 const FIXTURES: &str = include_str!("../../../tests/fixtures/json-reader/evaluation.json");
 const HELPERS: &str = r#"
 import Std.Json
+import Std.Option
 import Std.JsonReader
-fun lookup (key : string) fields = case fields of [] => Json.JNull | (k,v)::rest => if k = key then v else lookup key rest
+import Std.Result
+fun lookup (key : String) fields = case fields of [] => Json.JNull | (k,v)::rest => if k = key then v else lookup key rest
 fun node path value = case path of [] => value | key::keys => (case value of Json.JObject fields => node keys (lookup key fields) | _ => Json.JNull)
 fun answer value = case value of Json.JInt n => if n = 42 then "42" else "wrong" | Json.JNull => "" | _ => "wrong"
-fun selected path r = case path of [] => JsonReader.read_json_text r | key::keys => let val _ = JsonReader.begin_object r in if JsonReader.find_next_field key r then selected keys r else "" end
-fun repeat n (expected : string) getone = if n = 0 then true else let val actual = getone () in actual = expected andalso repeat (n - 1) expected getone end
+fun query path root = case Json.get path root of Result.Ok (Option.Some v) => answer v | Result.Ok Option.None => "" | _ => "wrong"
+fun selected path r = case path of [] => (Result.unwrap_or "" (JsonReader.read_json_text r)) | key::keys => let val _ = JsonReader.begin_object r in if (Result.unwrap_or false (JsonReader.find_next_field key r)) then selected keys r else "" end
+fun repeat n (expected : String) getone = if n = 0 then true else let val actual = getone () in actual = expected andalso repeat (n - 1) expected getone end
 "#;
 fn quote(s: &str) -> String {
     serde_json::to_string(s).unwrap()
@@ -39,7 +42,7 @@ fn program(case: &Json, backend: &str) -> String {
     let strategy = case["strategy"].as_str().unwrap();
     let many = strategy == "repeat" || strategy == "reuse";
     let setup = match backend {
-        "adt" => "val root = Json.parse input".to_owned(),
+        "adt" | "query" => "val root = Result.unwrap_or Json.JNull (Json.parse input)".to_owned(),
         "reader" if !many => format!(
             "val root = JsonReader.of_string input\n{}",
             if strategy == "few" {
@@ -51,7 +54,13 @@ fn program(case: &Json, backend: &str) -> String {
         _ => String::new(),
     };
     let get = match backend {
-        "text" => format!("Json.get {} input", quote(&path.join("."))),
+        "query" => format!(
+            "query [{}] root",
+            path.iter()
+                .map(|p| format!("Json.Key {}", quote(p)))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
         "adt" => format!("answer (node {path_list} root)"),
         "reader" if many => format!(
             "let val r = JsonReader.of_string input val text = selected {path_list} r val _ = JsonReader.finish r in text end"
@@ -60,10 +69,10 @@ fn program(case: &Json, backend: &str) -> String {
         _ => unreachable!(),
     };
     let few = match backend {
-        "text" => "fun getfield key = Json.get key input",
+        "query" => "fun getfield key = query [Json.Key key] root",
         "adt" => "fun getfield key = answer (node [key] root)",
         "reader" => {
-            "fun getfield key = if JsonReader.find_next_field key root then JsonReader.read_json_text root else \"\""
+            "fun getfield key = if (Result.unwrap_or false (JsonReader.find_next_field key root)) then (Result.unwrap_or \"\" (JsonReader.read_json_text root)) else \"\""
         }
         _ => unreachable!(),
     };
@@ -131,7 +140,7 @@ fn snapshot(vm: &VM) -> Json {
     json!({"fuel":vm.fuel_budget().unwrap().used(),"host":vm.heap().host_work_used(),"live_heap_estimate":vm.heap_live_bytes(),"lifetime_peak_estimate":vm.heap_peak_bytes(),"native_resources":vm.heap().host_resource_count()})
 }
 #[test]
-fn frozen_untimed_text_adt_reader_rows() {
+fn frozen_untimed_query_adt_reader_rows() {
     let fixtures: Json = serde_json::from_str(FIXTURES).unwrap();
     for case in fixtures["cases"].as_array().unwrap() {
         let input = case["input"].as_str().unwrap();
@@ -163,7 +172,7 @@ fn frozen_untimed_text_adt_reader_rows() {
         native.finish().unwrap();
         assert_eq!(native.capacities(), capacities);
         let native_storage = json!({"scope":"standalone whole-input reader; not additional VM memory","input_bytes":input.len(),"capacities":[capacities.0,capacities.1],"retained_payload_estimate":native.estimated_bytes(),"backend_helpers":native.stats().backend_calls});
-        for backend in ["text", "adt", "reader"] {
+        for backend in ["query", "adt", "reader"] {
             let source = program(case, backend);
             let mut vm = machine(&source);
             until(&mut vm, "prepared");

@@ -6,9 +6,21 @@ import Std.Fiber
 import Std.Filesystem
 import Std.Int
 import Std.Stdio
+import Std.Result
 import Std.String
+import Std.Testing
 
-fun reads (n, acc) = if n = 0 then acc else reads (n - 1, acc + String.length (Filesystem.run (fn () => Filesystem.read_text "README.md")))
+(* A failed read stops the benchmark: timing the error path would be wrong. *)
+fun read_length path =
+  case Filesystem.run (fn () => Filesystem.read_text path) of
+      Result.Ok text => String.length text
+    | Result.Err _ => let
+        val _ = Testing.equal path "a readable file" "benchmark input must be readable"
+      in
+        0
+      end
+
+fun reads (n, acc) = if n = 0 then acc else reads (n - 1, acc + read_length "README.md")
 
 val total = Fiber.join_or_fail (Fiber.spawn (fn () => reads (1000, 0)))
 

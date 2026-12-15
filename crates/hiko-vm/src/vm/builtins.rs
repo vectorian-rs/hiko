@@ -232,61 +232,36 @@ impl VM {
             return self.suspend_for_runtime_request(RuntimeRequest::WaitAny(pids), callee_pos);
         }
 
+        #[cfg(feature = "builtin-http")]
+        if self.async_io
+            && let Some(format) = http_format(kind)
+        {
+            let args = &self.stack[callee_pos + 1..callee_pos + 1 + arity];
+            let name = self.builtins.entries[builtin_id as usize].name.as_ref();
+            match crate::builtins::prepare(args, &mut self.heap, name, format)
+                .map_err(|message| RuntimeError { message })?
+            {
+                Ok(request) => {
+                    return self
+                        .suspend_for_runtime_request(RuntimeRequest::Io(request), callee_pos);
+                }
+                Err(error) => {
+                    let value = crate::outcome::alloc(&mut self.heap, Err(error))
+                        .map_err(|message| RuntimeError { message })?;
+                    self.stack.truncate(callee_pos);
+                    return self.push(value);
+                }
+            }
+        }
         if self.async_io {
             let io_request = if kind == BuiltinKind::Sleep {
-                let ms = match self.stack[callee_pos + 1] {
-                    Value::Int(ms) if ms >= 0 => ms as u64,
-                    _ => {
-                        return Err(RuntimeError {
-                            message: "sleep: expected non-negative Int (milliseconds)".into(),
-                        });
-                    }
-                };
-                Some(crate::io_backend::IoRequest::Sleep(
-                    std::time::Duration::from_millis(ms),
-                ))
-            } else if kind == BuiltinKind::HttpGet {
-                let url = crate::builtins::extract_string_arg(
-                    &self.stack[callee_pos + 1..callee_pos + 1 + arity],
-                    &self.heap,
-                    "http_get",
-                )
-                .map_err(|msg| RuntimeError { message: msg })?;
-                self.heap
-                    .check_http_host_for("http_get", &url)
-                    .map_err(|e| RuntimeError {
-                        message: format!("http_get: {e}"),
-                    })?;
-                Some(crate::io_backend::IoRequest::HttpGet {
-                    url: url.to_string(),
-                    max_response: self.heap.http_response_limit(),
-                    timeouts: self.heap.io_limits().http_timeouts(),
-                })
-            } else if let Some(format) = http_format(kind) {
-                let args = &self.stack[callee_pos + 1..callee_pos + 1 + arity];
-                let (method, url, headers, body) =
-                    crate::builtins::extract_http_args(args, &self.heap, "http")
-                        .map_err(|msg| RuntimeError { message: msg })?;
-                let builtin_name = self.builtins.entries[builtin_id as usize].name.as_ref();
-                self.heap
-                    .check_http_host_for(builtin_name, &url)
-                    .map_err(|e| RuntimeError {
-                        message: format!("{builtin_name}: {e}"),
-                    })?;
-                self.heap
-                    .charge_io_bytes(body.len() as u64)
-                    .map_err(|e| RuntimeError {
-                        message: format!("{builtin_name}: {e}"),
-                    })?;
-                Some(crate::io_backend::IoRequest::Http {
-                    method,
-                    url,
-                    headers,
-                    body,
-                    format,
-                    max_response: self.heap.http_response_limit(),
-                    timeouts: self.heap.io_limits().http_timeouts(),
-                })
+                match self.stack[callee_pos + 1] {
+                    Value::Int(ms) if ms >= 0 => Some(crate::io_backend::IoRequest::Sleep(
+                        std::time::Duration::from_millis(ms as u64),
+                    )),
+                    // Invalid arguments go through the same direct classifier.
+                    _ => None,
+                }
             } else if kind == BuiltinKind::ReadFile {
                 let path = crate::builtins::extract_string_arg(
                     &self.stack[callee_pos + 1..callee_pos + 1 + arity],
@@ -305,6 +280,7 @@ impl VM {
                                 })?;
                         Some(crate::io_backend::IoRequest::CapReadFile {
                             candidates,
+                            preopen_error: self.heap.preopen_error("read_file"),
                             path: path.to_string(),
                             max_bytes: self.heap.file_read_limit(),
                         })
@@ -330,17 +306,30 @@ impl VM {
 
         if kind == BuiltinKind::Exec {
             let exec_arg = self.stack[callee_pos + 1];
-            let prepared = self.prepare_exec_job(exec_arg)?;
+            let prepared = match self.prepare_exec_job(exec_arg)? {
+                Ok(job) => job,
+                Err(error) => {
+                    let value = crate::outcome::alloc(&mut self.heap, Err(error))
+                        .map_err(|message| RuntimeError { message })?;
+                    self.stack.truncate(callee_pos);
+                    return self.push(value);
+                }
+            };
             if self.async_io {
                 return self.suspend_for_runtime_request(
                     RuntimeRequest::Io(crate::io_backend::IoRequest::Exec(prepared)),
                     callee_pos,
                 );
             }
-            let (value, bytes) = prepared.run().map_err(|message| RuntimeError { message })?;
-            self.heap.charge_io_bytes(bytes).map_err(|e| RuntimeError {
-                message: format!("exec: {e}"),
+            let (value, bytes) = prepared.run().map_err(|message| {
+                let _ = self.heap.charge_transferred_bytes(prepared.output_bytes());
+                RuntimeError { message }
             })?;
+            self.heap
+                .charge_transferred_bytes(bytes)
+                .map_err(|e| RuntimeError {
+                    message: format!("exec: {e}"),
+                })?;
             let result =
                 crate::sendable::deserialize(&value, &mut self.heap).map_err(|e| RuntimeError {
                     message: e.to_string(),
@@ -375,16 +364,46 @@ impl VM {
         let sink = if to_stderr {
             &self.error_sink
         } else {
-            if let Some(output) = &mut self.output {
-                output.push(displayed.clone());
-            }
             &self.output_sink
         };
-        if let Some(sink) = sink {
-            sink.write(&displayed).map_err(|e| write_error(&e))?;
+        let result = match sink.as_ref().map(|sink| sink.write_counted(&displayed)) {
+            Some(Err((written, error))) => {
+                let remaining = displayed
+                    .len()
+                    .checked_sub(written)
+                    .ok_or_else(|| write_error(&"invalid output byte count"))?;
+                self.heap.release_unwritten(remaining as u64);
+                // Capture is text-only; do not fabricate a replacement scalar
+                // for a write interrupted within a UTF-8 sequence.
+                displayed.truncate(displayed.floor_char_boundary(written));
+                Err(error)
+            }
+            _ => Ok(Value::Unit),
+        };
+        if !to_stderr
+            && let Some(output) = &mut self.output
+            && (result.is_ok() || !displayed.is_empty())
+        {
+            output.push(displayed);
         }
-        self.push(Value::Unit)?;
-        Ok(())
+        // Even a terminal sink failure may have emitted a prefix.
+        let result = match result {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                if !sink
+                    .as_ref()
+                    .is_some_and(|s| s.is_operational_error(&error))
+                {
+                    return Err(write_error(&error));
+                }
+                let cause = hiko_builtin_meta::StdioIoKind::operational(error.kind())
+                    .ok_or_else(|| write_error(&error))?;
+                Err(hiko_builtin_meta::StdioError::Io(cause))
+            }
+        };
+        let result = crate::outcome::alloc(&mut self.heap, result)
+            .map_err(|message| RuntimeError { message })?;
+        self.push(result)
     }
 }
 
@@ -428,10 +447,13 @@ fn async_builtin_placeholder(_: &[Value], _: &mut crate::heap::Heap) -> Result<V
 }
 
 /// The response format of an HTTP builtin kind.
+#[cfg(feature = "builtin-http")]
 fn http_format(kind: BuiltinKind) -> Option<crate::io_backend::HttpResponseFormat> {
     use crate::io_backend::HttpResponseFormat;
     match kind {
-        BuiltinKind::Http(HttpFormat::Text) => Some(HttpResponseFormat::Text),
+        BuiltinKind::HttpGet | BuiltinKind::Http(HttpFormat::Text) => {
+            Some(HttpResponseFormat::Text)
+        }
         BuiltinKind::Http(HttpFormat::Json) => Some(HttpResponseFormat::Json),
         BuiltinKind::Http(HttpFormat::Msgpack) => Some(HttpResponseFormat::Msgpack),
         BuiltinKind::Http(HttpFormat::Bytes) => Some(HttpResponseFormat::Bytes),

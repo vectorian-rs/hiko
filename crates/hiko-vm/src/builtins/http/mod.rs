@@ -1,4 +1,5 @@
 mod client;
+pub(crate) use client::prepare;
 
 use super::*;
 

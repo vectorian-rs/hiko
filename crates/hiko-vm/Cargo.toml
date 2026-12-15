@@ -49,6 +49,7 @@ builtin-regex = [
     "hiko-builtin-meta/builtin-regex",
     "hiko-compile/builtin-regex",
     "dep:regex",
+    "dep:regex-syntax",
 ]
 # Reader availability is separate from legacy JSON and runtime grants.
 builtin-json-reader = ["dep:hiko-json", "hiko-builtin-meta/builtin-json-reader", "hiko-compile/builtin-json-reader"]
@@ -110,8 +111,9 @@ glob = { version = "0.3", optional = true }
 smallvec = "1"
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"], optional = true }
 rmp-serde = { version = "1", optional = true }
-serde_json = { version = "1", optional = true }
+serde_json = { version = "1", features = ["unbounded_depth"], optional = true }
 regex = { version = "1", optional = true }
+regex-syntax = { version = "0.8", optional = true }
 toml = "0.8"
 serde = { version = "1", features = ["derive"] }
 cap-std = { version = "4", optional = true }

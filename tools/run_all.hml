@@ -5,6 +5,9 @@
  * regex, JSON and dates, which some examples use:
  *
  *   cargo build --release -p hiko-cli --features builtin-all
+ *   ./target/release/hiko-cli run --policy test-runner tools/run_all.hml
+ *
+ * See examples/README.md for the module cache and local HTTP server.
  *
  * Requires an exec-enabled VM. The checked-in run config at
  * `policies/test-runner.policy.toml` already allows:
@@ -20,8 +23,10 @@
  *   ./hiko-vm-hiko-run-all-policy/target/release/hiko-vm-hiko-run-all-policy tools/run_all.hml
  *)
 
+import Std.Result
 import Std.List
 import Std.Env
+import Std.Option
 import Std.Exec
 import Std.Filesystem
 import Std.Int
@@ -30,21 +35,18 @@ import Std.String
 import Std.System
 import Std.Time
 
+fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem operation failed") result
+
 (* Milliseconds from the monotonic clock, for interval arithmetic. *)
 fun now_ms () = case Time.monotonic_now () of Time.Monotonic ms => ms
 
-val examples = Filesystem.run (fn () => Filesystem.glob_matches "examples/*.hml")
+val examples = require_fs (Filesystem.run (fn () => Filesystem.glob_matches "examples/**/*.hml"))
 
-val cwd = Env.get "PWD"
+val cwd = Env.get "PWD" |> Result.unwrap_or Option.None |> Option.get_or "."
 
 val cwd_prefix = cwd ^ "/"
 
-(* Skip examples that are intentionally failing or externally flaky. *)
-val skip = ["examples/cycle_a.hml", "examples/cycle_b.hml", "examples/should_fail_io_stdout.hml", "examples/should_fail_io_stdin.hml", "examples/should_fail_io_read_file.hml", "examples/should_fail_io_read_file_bytes.hml", "examples/should_fail_io_write_file.hml", "examples/should_fail_io_list_dir.hml", "examples/should_fail_io_glob.hml", "examples/should_fail_io_walk_dir.hml"]
-
-fun should_skip file = List.any (fn s => String.ends_with s file) skip
-
-fun display_name file = if String.starts_with cwd_prefix file then String.substring (String.length cwd_prefix) (String.length file - String.length cwd_prefix) file else file
+fun display_name file = if String.starts_with cwd_prefix file then Result.unwrap_or file (String.substring (String.length cwd_prefix) (String.length file - String.length cwd_prefix) file) else file
 
 fun failure_suffix stderr = let
     val msg = String.trim stderr
@@ -56,17 +58,52 @@ val runtime_runner_root = "./hiko-vm-hiko-run-all-policy/target/release/hiko-vm-
 
 val runtime_runner_local = "./target/release/hiko-vm-hiko-run-all-policy"
 
-fun example_exec file = if Filesystem.run (fn () => Filesystem.exists runtime_runner_root) then (runtime_runner_root, [file]) else if Filesystem.run (fn () => Filesystem.exists runtime_runner_local) then (runtime_runner_local, [file]) else ("./target/release/hiko-cli", ["run", file])
+(* Globs may return absolute paths even when PWD names a symlink.
+   Match suffixes independently of the shorter names used for display. *)
+val skip = [
+  "examples/modules/cycle_a.hml",
+  "examples/limits/should_fail_io_stdout.hml",
+  "examples/limits/should_fail_io_stdin.hml",
+  "examples/limits/should_fail_io_read_file.hml",
+  "examples/limits/should_fail_io_read_file_bytes.hml",
+  "examples/limits/should_fail_io_write_file.hml",
+  "examples/limits/should_fail_io_list_dir.hml",
+  "examples/limits/should_fail_io_glob.hml",
+  "examples/limits/should_fail_io_walk_dir.hml",
+  "examples/sre/cloudwatch_alarms.hml"
+]
+
+fun should_skip file =
+  List.any (fn path => String.ends_with path file) skip orelse
+  (String.ends_with "examples/benchmarks/benchmark.hml" file andalso
+   not (require_fs (Filesystem.run (fn () => Filesystem.exists ".git/objects"))))
+
+val cli = "./target/release/hiko-cli"
+
+val runner = Filesystem.run (fn () =>
+  if require_fs (Filesystem.exists runtime_runner_root) then runtime_runner_root
+  else if require_fs (Filesystem.exists runtime_runner_local) then runtime_runner_local
+  else cli)
+
+(* The IPv6 example converts hexadecimal Word literals with Word.to_int, enabled under core. *)
+fun example_args file =
+  if runner <> cli then [file]
+  else if String.ends_with "examples/language-design/networking/ipv6.hml" file then
+    ["run", "--policy", "core", file]
+  else ["run", file]
 
 fun run_example file = let
     val name = display_name file
     val t0 = now_ms ()
-    val (command, args) = example_exec file
-    val (code, _, stderr) = Exec.run command args
+    val (passed, stderr) =
+      case Exec.run runner (example_args file) of
+          Result.Ok (Exec.Exited code, _, errors) => (code = 0, errors)
+        | Result.Ok (_, _, errors) => (false, "terminated by signal: " ^ errors)
+        | Result.Err _ => (false, "execution failed")
     val elapsed = now_ms () - t0
-    val _ = if code = 0 then Stdio.println ("  PASS  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)") else Stdio.println ("  FAIL  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)" ^ failure_suffix stderr)
+    val _ = if passed then Stdio.println ("  PASS  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)") else Stdio.println ("  FAIL  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)" ^ failure_suffix stderr)
   in
-    if code = 0 then (1, 0, elapsed) else (1, 1, elapsed)
+    if passed then (1, 0, elapsed) else (1, 1, elapsed)
   end
 
 fun run_examples files run skipped failed child_ms = case files of

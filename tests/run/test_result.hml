@@ -1,7 +1,7 @@
 (* Tests for Std-v0.1.0/modules/Result.hml *)
 import Std.List
-import Std.Option
-import Std.Result
+import Std.Option (type Option)
+import Std.Result (type Result, Ok)
 import Std.Stdio
 import Std.String
 import Std.Testing
@@ -19,6 +19,10 @@ val _ = Testing.equal (Result.unwrap_or 7 (Result.Err "boom")) 7 "unwrap_or Err"
 val _ = Testing.equal (Result.unwrap_or 0 (Result.map (fn x => x + 1) (Result.Ok 41))) 42 "map Ok"
 
 val _ = Testing.check (Result.is_err (Result.map (fn x => x + 1) (Result.Err "boom"))) "map Err"
+
+val answer : Result(Int, String) = Ok 42
+val count : Option(Int) = Option.Some 42
+val _ = Testing.equal (Result.unwrap_or 0 answer) (Option.get_or 0 count) "selective type imports"
 
 val search = Result.map (List.find (fn x => x > 1))
 val _ = Testing.equal (search (Result.Ok [1])) (Result.Ok Option.None) "search absent"
@@ -55,7 +59,7 @@ val _ = Testing.equal (Result.fold (fn _ => "ok") (fn err => err) (Result.tee_er
 
 val _ = Testing.equal (Result.unwrap_or 0 (Result.map2 (fn x => fn y => x + y) (Result.Ok 20) (Result.Ok 22))) 42 "map2 Ok"
 
-val _ = Testing.equal (Result.fold (fn _ => "ok") (fn err => err) (Result.map2 (fn (x : int) => fn y => x + y) (Result.Err "left") (Result.Err "right"))) "left" "map2 first Err"
+val _ = Testing.equal (Result.fold (fn _ => "ok") (fn err => err) (Result.map2 (fn (x : Int) => fn y => x + y) (Result.Err "left") (Result.Err "right"))) "left" "map2 first Err"
 
 val _ = Testing.equal (Result.fold (fn pair => case pair of (left, right) => left + right) (fn _ => 0) (Result.both (Result.Ok 20) (Result.Ok 22))) 42 "both Ok"
 
@@ -67,7 +71,7 @@ val _ = Testing.equal (Result.fold (fn _ => "ok") (fn err => err) (Result.all [R
 
 val _ = Testing.equal (Result.fold (fn xs => case xs of 2 :: 4 :: 6 :: [] => 12 | _ => 0) (fn _ => 0) (Result.traverse (fn x => Result.Ok (x * 2)) [1, 2, 3])) 12 "traverse Ok"
 
-val _ = Testing.equal (Result.fold (fn _ => 0) (fn errs => case errs of left :: right :: [] => String.length left + String.length right | _ => 0) (Result.validate2 (fn (x : int) => fn y => x + y) (Result.Err "a") (Result.Err "bb"))) 3 "validate2 accumulates errors"
+val _ = Testing.equal (Result.fold (fn _ => 0) (fn errs => case errs of left :: right :: [] => String.length left + String.length right | _ => 0) (Result.validate2 (fn (x : Int) => fn y => x + y) (Result.Err "a") (Result.Err "bb"))) 3 "validate2 accumulates errors"
 
 val _ = Testing.equal (Result.fold (fn pair => case pair of (left, right) => left + right) (fn _ => 0) (Result.validate_both (Result.Ok 20) (Result.Ok 22))) 42 "validate_both Ok"
 
@@ -104,14 +108,14 @@ val _ = Testing.equal (Result.unwrap_or 0 (Result.lift4 (fn a => fn b => fn c =>
 
 val _ = Testing.equal (errors (Result.apply (Result.Err ["f"]) (Result.Ok 1))) (["f"]) "apply Err Ok"
 
-val _ = Testing.equal (errors (Result.lift2 (fn (a : int) => fn b => a + b) (Result.Err ["a"]) (Result.Ok 2))) (["a"]) "lift2 first Err"
+val _ = Testing.equal (errors (Result.lift2 (fn (a : Int) => fn b => a + b) (Result.Err ["a"]) (Result.Ok 2))) (["a"]) "lift2 first Err"
 
-val _ = Testing.equal (errors (Result.lift2 (fn (a : int) => fn b => a + b) (Result.Ok 1) (Result.Err ["b"]))) (["b"]) "lift2 second Err"
+val _ = Testing.equal (errors (Result.lift2 (fn (a : Int) => fn b => a + b) (Result.Ok 1) (Result.Err ["b"]))) (["b"]) "lift2 second Err"
 
-val _ = Testing.equal (errors (Result.lift2 (fn (a : int) => fn b => a + b) (Result.Err ["a1", "a2"]) (Result.Err ["b"]))) (["a1", "a2", "b"]) "lift2 keeps multi-error lists in order"
+val _ = Testing.equal (errors (Result.lift2 (fn (a : Int) => fn b => a + b) (Result.Err ["a1", "a2"]) (Result.Err ["b"]))) (["a1", "a2", "b"]) "lift2 keeps multi-error lists in order"
 
 val _ =
-  Testing.equal (errors (Result.lift4 (fn (a : int) => fn b => fn c => fn d => a + b + c + d)
+  Testing.equal (errors (Result.lift4 (fn (a : Int) => fn b => fn c => fn d => a + b + c + d)
     (Result.Err ["a"]) (Result.Ok 2) (Result.Err ["c"]) (Result.Err ["d"]))) (["a", "c", "d"]) "lift4 keeps every error"
 
 fun count_up (n, acc) = if n = 0 then acc else count_up (n - 1, n :: acc)

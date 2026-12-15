@@ -93,6 +93,10 @@ struct FsPolicy {
     /// Preopened per-builtin filesystem directory capabilities.
     #[cfg(feature = "builtin-filesystem")]
     builtin_dirs: HashMap<String, Vec<CapAllowedDir>>,
+    /// Only folders before the first refusal are candidates.
+    /// If they all miss, report that refusal instead of a recoverable miss.
+    #[cfg(feature = "builtin-filesystem")]
+    preopen_errors: std::collections::HashMap<String, std::io::ErrorKind>,
 }
 
 #[cfg(feature = "builtin-filesystem")]
@@ -241,8 +245,7 @@ pub struct Heap {
     /// processes share it.
     extension_states: HashMap<&'static str, crate::extension::ExtensionState>,
     /// Optional injected stdin content for embedded runtimes.
-    stdin_override: Option<String>,
-    stdin_override_consumed: bool,
+    stdin_override: Option<std::io::Cursor<Vec<u8>>>,
     /// Serialized form of heap objects already sent to a child process, so
     /// that spawning many children that capture the same value serializes it
     /// once. Heap objects are immutable, so an entry stays correct until its
@@ -364,37 +367,80 @@ impl Heap {
             http_allowed_hosts_by_builtin: HashMap::new(),
             extension_states: HashMap::new(),
             stdin_override: None,
-            stdin_override_consumed: false,
+
             sent: HashMap::new(),
             sent_bytes: 0,
         }
     }
 
     pub fn set_stdin_override(&mut self, input: String) {
-        self.stdin_override = Some(input);
-        self.stdin_override_consumed = false;
+        self.stdin_override = Some(std::io::Cursor::new(input.into_bytes()));
+    }
+
+    pub(crate) fn read_input(
+        &mut self,
+        line: bool,
+    ) -> Result<Result<String, hiko_builtin_meta::StdioError>, String> {
+        let mut input = self.stdin_override.take();
+        let result = match &mut input {
+            Some(reader) => self.read_from(reader, line),
+            None => self.read_from(&mut std::io::stdin().lock(), line),
+        };
+        self.stdin_override = input;
+        result
+    }
+
+    pub(crate) fn read_from(
+        &mut self,
+        reader: &mut impl std::io::BufRead,
+        line: bool,
+    ) -> Result<Result<String, hiko_builtin_meta::StdioError>, String> {
+        use hiko_builtin_meta::{StdioError, StdioIoKind};
+        let name = if line { "read_line" } else { "read_stdin" };
+        let mut bytes = Vec::new();
+        loop {
+            let buf = match reader.fill_buf() {
+                Ok([]) => break,
+                Ok(buf) => buf,
+                Err(e) => {
+                    let cause =
+                        StdioIoKind::operational(e.kind()).ok_or_else(|| format!("{name}: {e}"))?;
+                    return Ok(Err(StdioError::Io(cause)));
+                }
+            };
+            let end = line.then(|| buf.iter().position(|&b| b == b'\n')).flatten();
+            let count = end.map_or(buf.len(), |i| i + 1);
+            self.charge_io_bytes(count as u64)
+                .map_err(|e| format!("{name}: {e}"))?;
+            bytes
+                .try_reserve(count)
+                .map_err(|e| format!("{name}: {e}"))?;
+            bytes.extend_from_slice(&buf[..count]);
+            reader.consume(count);
+            if end.is_some() {
+                break;
+            }
+        }
+        Ok(String::from_utf8(bytes)
+            .map_err(|e| StdioError::InvalidUtf8(e.utf8_error().valid_up_to() as i64)))
     }
 
     pub fn read_stdin(&mut self) -> Result<String, String> {
-        if let Some(input) = self.stdin_override.take() {
-            self.stdin_override_consumed = true;
-            self.charge_io_bytes(input.len() as u64)
-                .map_err(|e| format!("read_stdin: {e}"))?;
-            return Ok(input);
-        }
-        if self.stdin_override_consumed {
-            return Ok(String::new());
-        }
+        self.read_input(false)?
+            .map_err(|cause| format!("read_stdin: {cause:?}"))
+    }
 
-        use std::io::Read as _;
+    /// Release only bytes reserved before a write that the sink did not emit.
+    pub(crate) fn release_unwritten(&mut self, bytes: u64) {
+        if let Some(budget) = &self.io_budget {
+            budget.refund(bytes);
+        }
+        self.release_local_unwritten(bytes);
+    }
 
-        let mut buf = String::new();
-        std::io::stdin()
-            .read_to_string(&mut buf)
-            .map_err(|e| format!("read_stdin: {e}"))?;
-        self.charge_io_bytes(buf.len() as u64)
-            .map_err(|e| format!("read_stdin: {e}"))?;
-        Ok(buf)
+    /// Shared upload reservations settle independently of VM resumption.
+    pub(crate) fn release_local_unwritten(&mut self, bytes: u64) {
+        self.io_bytes_used -= bytes;
     }
 
     pub fn set_fs_root(&mut self, root: String) {
@@ -456,6 +502,9 @@ impl Heap {
             .get(builtin)
             .ok_or_else(|| format!("builtin '{builtin}' has no filesystem permission"))?;
         if dirs.is_empty() {
+            if let Some(err) = self.preopen_error(builtin) {
+                return Err(format!("cannot preopen allowed folder: {err}"));
+            }
             return Err(format!("builtin '{builtin}' has no allowed folders"));
         }
         let mut candidates = Vec::new();
@@ -476,9 +525,15 @@ impl Heap {
     }
 
     #[cfg(feature = "builtin-filesystem")]
+    pub(crate) fn preopen_error(&self, builtin: &str) -> Option<std::io::ErrorKind> {
+        self.fs.preopen_errors.get(builtin).copied()
+    }
+
+    #[cfg(feature = "builtin-filesystem")]
     fn rebuild_cap_dirs(&mut self) {
         let fs = Arc::make_mut(&mut self.fs);
         fs.builtin_dirs.clear();
+        fs.preopen_errors.clear();
         if fs.builtin_folders.is_empty() {
             if !fs.root.is_empty()
                 && let Ok((root, dir)) = open_cap_dir(&fs.root)
@@ -496,15 +551,20 @@ impl Heap {
         }
 
         for (builtin, folders) in &fs.builtin_folders {
-            let dirs = folders
-                .iter()
-                .filter_map(|folder| {
-                    open_cap_dir(folder).ok().map(|(root, dir)| CapAllowedDir {
+            let mut dirs = Vec::new();
+            for folder in folders {
+                match open_cap_dir(folder) {
+                    Ok((root, dir)) => dirs.push(CapAllowedDir {
                         root,
                         dir: Arc::new(dir),
-                    })
-                })
-                .collect();
+                    }),
+                    Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                        fs.preopen_errors.insert(builtin.clone(), err.kind());
+                        break;
+                    }
+                    Err(_) => continue,
+                }
+            }
             fs.builtin_dirs.insert(builtin.clone(), dirs);
         }
     }
@@ -590,20 +650,31 @@ impl Heap {
         }
     }
 
+    /// Only an empty global list means unrestricted access. An empty
+    /// per-builtin grant denies every host, and a missing grant denies the call.
+    pub(crate) fn http_host_grant(&self, builtin: &str) -> Result<Option<&[String]>, String> {
+        if self.http_allowed_hosts_by_builtin.is_empty() {
+            let hosts = self.http_allowed_hosts();
+            return Ok((!hosts.is_empty()).then_some(hosts));
+        }
+        self.http_allowed_hosts_by_builtin
+            .get(builtin)
+            .map(|hosts| Some(hosts.as_slice()))
+            .ok_or_else(|| format!("builtin '{builtin}' has no HTTP permission"))
+    }
+
     /// Check if a URL's host is allowed for a specific HTTP builtin.
     pub fn check_http_host_for(&self, builtin: &str, url: &str) -> Result<(), String> {
-        if self.http_allowed_hosts_by_builtin.is_empty() {
-            return self.check_http_host(url);
-        }
-
-        let allowed_hosts = self
-            .http_allowed_hosts_by_builtin
-            .get(builtin)
-            .ok_or_else(|| format!("builtin '{builtin}' has no HTTP permission"))?;
-
+        let Some(allowed_hosts) = self.http_host_grant(builtin)? else {
+            return Ok(());
+        };
         let host = parse_http_url_host(url)?;
-        if allowed_hosts.iter().any(|h| h == &host) {
+        if allowed_hosts.contains(&host) {
             Ok(())
+        } else if self.http_allowed_hosts_by_builtin.is_empty() {
+            Err(format!(
+                "host '{host}' not in allowed hosts: {allowed_hosts:?}"
+            ))
         } else {
             Err(format!(
                 "host '{}' not in allowed hosts for '{}': {:?}",
@@ -786,6 +857,24 @@ impl Heap {
             "max_exec_output_bytes",
             self.remaining_io_bytes(),
         )
+    }
+
+    /// A completed transfer cannot be rolled back. Even if another process
+    /// spent part of the shared budget, consume its remainder before failing.
+    pub(crate) fn charge_transferred_bytes(&mut self, bytes: u64) -> Result<(), IoLimitExceeded> {
+        let Some(budget) = &self.io_budget else {
+            return self.charge_io_bytes(bytes);
+        };
+        let (used_bytes, charged) = budget.reserve_with_usage(bytes);
+        self.io_bytes_used = self.io_bytes_used.saturating_add(charged);
+        if charged < bytes || used_bytes > budget.limit() {
+            return Err(IoLimitExceeded {
+                used_bytes,
+                limit_bytes: budget.limit(),
+                attempted_bytes: bytes,
+            });
+        }
+        Ok(())
     }
 
     pub fn charge_io_bytes(&mut self, bytes: u64) -> Result<(), IoLimitExceeded> {
@@ -1647,7 +1736,18 @@ mod tests {
         let mut heap = Heap::new();
         let mut hosts = HashMap::new();
         hosts.insert("http_get".to_string(), vec!["api.example.com".to_string()]);
+        hosts.insert("http_json".to_string(), vec![]);
         heap.set_http_allowed_hosts_by_builtin(hosts);
+        assert!(
+            heap.check_http_host_for("http_json", "https://api.example.com")
+                .unwrap_err()
+                .contains("not in allowed hosts")
+        );
+        assert!(
+            heap.check_http_host_for("http_bytes", "invalid")
+                .unwrap_err()
+                .contains("no HTTP permission")
+        );
 
         heap.check_http_host_for("http_get", "https://api.example.com/v1/ok")
             .expect("allowed host should pass");

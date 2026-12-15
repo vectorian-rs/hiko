@@ -1,25 +1,14 @@
 import __Builtin.String
+import Std.Result
 
-signature STRING = sig
-  val length : string -> int
-  val byte_length : string -> int
-  val substring : int -> int -> string -> string
-  val contains : string -> string -> bool
-  val starts_with : string -> string -> bool
-  val ends_with : string -> string -> bool
-  val trim : string -> string
-  val split : string -> string -> string list
-  val replace : string -> string -> string -> string
-  val join : string -> string list -> string
-  val upper : string -> string
-  val lower : string -> string
-end
+structure String = struct
+  datatype Error = InvalidRange of {start: Int, count: Int}
 
-structure String :> STRING = struct
   fun length text = BuiltinString.length text
 
   fun byte_length text = BuiltinString.byte_length text
 
+  (* Exact Unicode scalar range. An empty range may start at the end. *)
   fun substring start len text = BuiltinString.substring (text, start, len)
 
   fun contains needle text = BuiltinString.contains (text, needle)

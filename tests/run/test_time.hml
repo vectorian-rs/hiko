@@ -1,54 +1,48 @@
 import Std.Option
+import Std.Result
 import Std.Time
 import Std.Testing
 
-val now = Time.now ()
+fun expect result = Result.unwrap_or_else (fn _ => Testing.fail "expected success") result
 
-val _ = Testing.check (Time.to_epoch_ms now > 1700000000000) "now is after 2023"
+fun overflow result =
+  case result of
+      Result.Err Time.Overflow => ()
+    | _ => Testing.fail "expected overflow"
 
-val shifted = Time.shift (now, Time.from_ms 1000)
+fun negative result =
+  case result of
+      Result.Err Time.NegativeDuration => ()
+    | _ => Testing.fail "expected negative duration"
 
-val diff_forward = Time.diff (shifted, now)
+fun difference result expected =
+  case expect result of
+      Option.Some duration => Testing.equal (Time.to_ms duration) expected "incorrect difference"
+    | Option.None => Testing.fail "missing difference"
 
-val diff_forward_ms = Time.to_ms (Option.get_or (Time.from_ms 0) diff_forward)
+fun reversed result = Testing.check (not (Option.is_some (expect result))) "expected reversed difference"
 
-val _ = Testing.check (Option.is_some diff_forward) "diff forward returned Some"
-
-val _ = Testing.check (diff_forward_ms = 1000) "diff forward"
-
-val _ =
-  case Time.diff (now, shifted) of
-      Option.None => ()
-    | Option.Some _ => Testing.check false "diff reverse should be None"
-
-val sub_forward = Time.sub_duration (Time.from_ms 500, Time.from_ms 200)
-
-val sub_forward_ms = Time.to_ms (Option.get_or (Time.from_ms 0) sub_forward)
-
-val _ = Testing.check (Option.is_some sub_forward) "duration subtraction returned Some"
-
-val _ = Testing.check (sub_forward_ms = 300) "duration subtraction"
-
-val _ =
-  case Time.sub_duration (Time.from_ms 200, Time.from_ms 500) of
-      Option.None => ()
-    | Option.Some _ => Testing.check false "duration subtraction underflow should be None"
-
-val t0 = Time.monotonic_now ()
-
-val _ = Time.sleep (Time.from_ms 5)
-
-val t1 = Time.monotonic_now ()
-
-val elapsed_forward = Time.elapsed (t0, t1)
-
-val elapsed_forward_ms = Time.to_ms (Option.get_or (Time.from_ms 0) elapsed_forward)
-
-val _ = Testing.check (Option.is_some elapsed_forward) "elapsed forward returned Some"
-
-val _ = Testing.check (elapsed_forward_ms >= 0) "elapsed is non-negative"
-
-val _ =
-  case Time.elapsed (t1, t0) of
-      Option.None => ()
-    | Option.Some _ => Testing.check false "elapsed reverse should be None"
+val maximum = 9223372036854775807
+val minimum = ~9223372036854775807 - 1
+val first = Time.Instant minimum
+val last = Time.of_epoch_ms maximum
+val one : Time.Duration = expect (Time.from_ms 1)
+val largest = expect (Time.from_ms maximum)
+val _ = negative (Time.from_ms (~1))
+val _ = negative (Time.from_s minimum)
+val _ = overflow (Time.from_s 9223372036854776)
+val _ = Testing.equal (Time.to_ms (expect (Time.from_s 9223372036854775))) 9223372036854775000 "seconds boundary"
+val _ = overflow (Time.shift (last, one))
+val _ = overflow (Time.add_duration (one, largest))
+val _ = Testing.equal (Time.to_epoch_ms (expect (Time.shift (first, largest)))) (~1) "shift"
+val _ = reversed (Time.diff (first, last))
+val _ = overflow (Time.diff (last, first))
+val _ = difference (Time.diff (Time.Instant (~1), first)) maximum
+val _ = difference (Time.diff (first, first)) 0
+val _ = reversed (Time.elapsed (Time.Monotonic maximum, Time.Monotonic minimum))
+val _ = overflow (Time.elapsed (Time.Monotonic minimum, Time.Monotonic maximum))
+val _ = difference (Time.elapsed (Time.Monotonic 7, Time.Monotonic 17)) 10
+val _ = reversed (Time.sub_duration (one, largest))
+val _ = difference (Time.sub_duration (largest, one)) (maximum - 1)
+val _ = expect (Time.now ())
+val _ = expect (Time.sleep (expect (Time.from_ms 0)))

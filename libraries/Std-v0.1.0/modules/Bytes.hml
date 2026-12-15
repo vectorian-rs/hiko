@@ -1,7 +1,11 @@
 import __Builtin.Bytes
+import Std.Option
+import Std.Result
 
 structure Bytes = struct
-  type t = bytes
+  datatype Error = InvalidUtf8 of Int | InvalidRange of {start: Int, count: Int}
+
+  type T = Bytes
 
   fun length value = BuiltinBytes.length value
 
@@ -9,7 +13,9 @@ structure Bytes = struct
 
   fun of_string text = BuiltinBytes.of_string text
 
+  (* Byte indexing returns None outside the buffer. *)
   fun get index value = BuiltinBytes.get (value, index)
 
+  (* Exact byte range, never clamped. A slice need not contain valid UTF-8. *)
   fun slice start len value = BuiltinBytes.slice (value, start, len)
 end

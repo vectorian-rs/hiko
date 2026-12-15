@@ -1,0 +1,37 @@
+(* exec_demo.hml -- Direct command execution
+ *
+ * Note: exec requires whitelisted commands via run config.
+ * When running with the full CLI (hiko run), exec is available
+ * but no commands are whitelisted by default.
+ * Use hiko build-vm with an exec-enabled run config to enable specific commands.
+ *
+ * This example demonstrates the API shape:
+ *
+ *   import Std.Exec
+ *   import Std.Stdio
+ *   val result = Exec.run "/bin/ls" ["-la"]
+ *   import Std.Result
+ *   val _ = case result of Result.Ok (_, out, _) => Stdio.print out | Result.Err _ => Stdio.eprintln "exec failed"
+ *
+ * To run with exec enabled, build a VM with:
+ *   [capabilities.exec.run]
+ *   enabled = true
+ *   allowed_commands = ["/bin/ls", "/usr/bin/git", "/bin/echo"]
+ *)
+
+(* Show the exec type signature *)
+import Std.Stdio
+
+val _ = Stdio.println "Exec.run : String -> List(String) -> Result.Result(Exec.Status * String * String, Exec.Error)"
+
+val _ = Stdio.println ""
+
+val _ = Stdio.println "Usage:"
+
+val _ = Stdio.println "  val result = Exec.run \"/bin/ls\" [\"-la\"]"
+
+val _ = Stdio.println ""
+
+val _ = Stdio.println "Requires a run config with [capabilities.exec.run] allowed commands."
+
+val _ = Stdio.println "See policies/software-developer-role.policy.toml"

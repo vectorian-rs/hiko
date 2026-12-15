@@ -43,7 +43,7 @@ fn exported_private_captures_spawn() {
          import __Builtin.Stdio
          import __Builtin.Testing
          local val xs = [9, 8] in
-             fun first (n : int) = if n = 0 then second 0 else second (n - 1)
+             fun first (n : Int) = if n = 0 then second 0 else second (n - 1)
              and second n = if n = 0 then (case xs of x :: _ => x | _ => 0) else first (n - 1)
              fun child () = first 4
              fun captured_child () = case xs of x :: _ => x | _ => 0
@@ -98,11 +98,11 @@ fn exported_private_captures_reject_unsendable_values() {
 #[test]
 fn capture_free_work_baseline() {
     let programs = [
-        "fun add (a : int, b : int) = a + b
+        "fun add (a : Int, b : Int) = a + b
          fun twice n = add (n, n)
          val result = twice 21",
         "local val ignored = 9 in
-             fun even (n : int) = if n = 0 then true else odd (n - 1)
+             fun even (n : Int) = if n = 0 then true else odd (n - 1)
              and odd n = if n = 0 then false else even (n - 1)
          end
          val result = even 6",

@@ -5,18 +5,18 @@
  * `[extensions.github]` table lists the repositories each operation may use.
  *)
 structure Issue = struct
-  type repo = string
+  type Repo = String
 
-  type issue_number = int
+  type IssueNumber = Int
 
-  type url = string
+  type Url = String
 
   (*! Error message returned by the underlying `gh` invocation. *)
-  type error = string
+  type Error = String
 
-  datatype ('a, 'e) result =
-      Ok of 'a
-    | Err of 'e
+  datatype Result(a, e) =
+      Ok of a
+    | Err of e
 
   (* Lift the raw (ok, payload, error) triple into a result. *)
   fun from_raw raw =
@@ -39,11 +39,11 @@ structure Issue = struct
   (*! List up to 100 open issues as a JSON array. *)
   fun list_open repo = from_raw (github_issue_list repo)
 
-  datatype action =
-      SetTitle of string
-    | SetBody of string
-    | AddLabel of string
-    | RemoveLabel of string
+  datatype Action =
+      SetTitle of String
+    | SetBody of String
+    | AddLabel of String
+    | RemoveLabel of String
     | Close
     | Reopen
 

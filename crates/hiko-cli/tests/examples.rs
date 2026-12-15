@@ -1,5 +1,5 @@
 //! The examples that must fail: the `should_fail_io_*` scripts under the
-//! `should-fail-io` policy, and the `use` cycle in `cycle_a.hml`.
+//! `should-fail-io` policy, and the import cycle in `cycle_a.hml`.
 //! `tools/run_all.hml` skips them, so this is what checks them.
 
 use std::io::Write;
@@ -109,7 +109,7 @@ fn should_fail_io_examples_fail_on_the_io_limit() {
     let _ = std::fs::remove_file(&output);
 
     for (name, expected) in cases {
-        let script = format!("examples/should_fail_io_{name}.hml");
+        let script = format!("examples/limits/should_fail_io_{name}.hml");
         let (ok, stderr) = run(&script, "should-fail-io", b"abcdef");
         assert!(!ok, "{script} should fail");
         assert!(stderr.contains(expected), "{script}: {stderr}");
@@ -118,8 +118,8 @@ fn should_fail_io_examples_fail_on_the_io_limit() {
 }
 
 #[test]
-fn use_cycle_example_fails() {
-    let (ok, stderr) = run("examples/cycle_a.hml", "test-runner", b"");
+fn import_cycle_example_fails() {
+    let (ok, stderr) = run("examples/modules/cycle_a.hml", "test-runner", b"");
     assert!(!ok, "cycle_a.hml should fail");
     assert!(stderr.contains("circular import detected"), "{stderr}");
 }
@@ -127,9 +127,9 @@ fn use_cycle_example_fails() {
 #[test]
 fn formerly_core_only_examples_use_the_named_core_policy() {
     for script in [
-        "examples/hello.hml",
-        "examples/factorial.hml",
-        "examples/closures.hml",
+        "examples/basics/hello.hml",
+        "examples/basics/factorial.hml",
+        "examples/functional/closures.hml",
     ] {
         let (ok, stderr) = run(script, "core", b"");
         assert!(ok, "{script}: {stderr}");
@@ -142,7 +142,7 @@ fn formerly_core_only_examples_use_the_named_core_policy() {
 fn string_example_passes_strict_check_under_the_default_policy() {
     let (ok, stderr) = run_with(
         &["check", "--strict"],
-        "examples/string_utils.hml",
+        "examples/strings/string_utils.hml",
         "software-developer-role",
         b"",
     );
@@ -213,33 +213,93 @@ mod thin_modules {
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
 
-    /// An environment value that is not UTF-8 fails the script, and the
-    /// error does not echo the value.
-    #[cfg(all(unix, feature = "builtin-env"))]
+    #[cfg(all(
+        feature = "builtin-env",
+        feature = "builtin-system",
+        feature = "builtin-testing"
+    ))]
     #[test]
-    fn env_value_that_is_not_utf8_fails_without_echoing_it() {
-        use std::os::unix::ffi::OsStrExt;
+    fn env_lookup_distinguishes_absence_empty_invalid_and_denied() {
+        let modules = &["Env", "Option", "Result", "System"];
+        let source = r#"import Std.Env
+import Std.Option
+import Std.Result
+import Std.System
+val actual : Result.Result(Option.Option(String), Env.Error) = Env.get "HIKO_FIXTURE_MISSING"
+val _ = case actual of Result.Ok Option.None => () | _ => System.panic "missing"
+val _ = case Env.get "HIKO_FIXTURE_EMPTY" of Result.Ok (Option.Some "") => () | _ => System.panic "empty"
+val _ = case Env.get "HIKO_λ.punct!" of Result.Ok (Option.Some " café ") => () | _ => System.panic "text"
+fun invalid name = case Env.get name of Result.Err Env.InvalidName => () | _ => System.panic "name"
+val _ = invalid ""
+val _ = invalid "a=b"
+val _ = invalid "bad\0name"
+"#;
         let project = Project::new(
-            "env-not-utf8",
-            &[],
-            "import __Builtin.Env\nval _ = BuiltinEnv.get \"HIKO_TEXT_BOUNDARY_TEST\"\n",
-            "[capabilities.env.get]\nenabled = true\n",
+            "env-outcomes",
+            modules,
+            source,
+            "[capabilities.env.get]\nenabled = true\n[capabilities.system.panic]\nenabled = true\n",
         );
         let output = project
             .command(&["run", "main.hml"])
+            .env_clear()
+            .env("HIKO_FIXTURE_EMPTY", "")
+            .env("HIKO_λ.punct!", " café ")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let denied = Project::new(
+            "env-denied",
+            modules,
+            source,
+            "[capabilities.system.panic]\nenabled = true\n",
+        );
+        let output = denied
+            .command(&["run", "main.hml"])
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("builtin 'getenv' was not registered"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    #[cfg(all(
+        unix,
+        feature = "builtin-env",
+        feature = "builtin-system",
+        feature = "builtin-testing"
+    ))]
+    #[test]
+    fn env_invalid_unicode_is_data_without_echoing_it() {
+        use std::os::unix::ffi::OsStrExt;
+        let project = Project::new(
+            "env-not-utf8",
+            &["Env", "Option", "Result", "System"],
+            r#"import Std.Env
+import Std.Result
+import Std.System
+val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
+    Result.Err Env.InvalidUnicode => ()
+  | _ => System.panic "wrong classification"
+"#,
+            "[capabilities.env.get]\nenabled = true\n[capabilities.system.panic]\nenabled = true\n",
+        );
+        let output = project
+            .command(&["run", "main.hml"])
+            .env_clear()
             .env(
                 "HIKO_TEXT_BOUNDARY_TEST",
                 std::ffi::OsStr::from_bytes(b"secret\xff"),
             )
             .output()
             .unwrap();
-        let stderr = stderr(&output);
-        assert!(!output.status.success(), "{stderr}");
-        assert!(
-            stderr.contains("getenv: value of 'HIKO_TEXT_BOUNDARY_TEST' is not valid UTF-8"),
-            "{stderr}"
-        );
-        assert!(!stderr.contains("secret"), "{stderr}");
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(!stderr(&output).contains("secret"));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("secret"));
     }
 
     #[cfg(feature = "builtin-convert")]
@@ -262,11 +322,11 @@ mod thin_modules {
         }
         let project = Project::new(
             "runtime-alias-shadow",
-            &[],
-            "import __Builtin.Numeric\n\
-             val numeric_int32_add = fn (x : int) => x\n\
+            &["Result"],
+            "import Std.Result\nimport __Builtin.Numeric\n\
+             val numeric_int32_add = fn (x : Int) => x\n\
              val answer = BuiltinNumeric.int32_add (2, 3)\n\
-             val _ = if answer = 5 then () else let val fail = 1 / 0 in () end",
+             val _ = case answer of Result.Ok 5 => () | _ => let val fail = 1 / 0 in () end",
             "",
         );
         let output = project.hiko(&["run", "main.hml"]);
@@ -439,7 +499,7 @@ mod thin_modules {
                     .collect::<String>();
                 let project = Project::new(
                     &format!("strict-{module}-{omitted}"),
-                    &[module],
+                    &[module, "Result"],
                     &format!("import Std.{module}\nval x = 1"),
                     &policy,
                 );
@@ -473,7 +533,8 @@ mod thin_modules {
         let project = Project::new(
             "signatures",
             &[
-                "Int", "Float", "Char", "Word", "Path", "System", "Stdio", "Testing",
+                "Int", "Float", "Char", "Word", "Path", "System", "Stdio", "Testing", "Result",
+                "Option",
             ],
             include_str!("../../../tests/run/test_thin_modules.hml"),
             "",
@@ -572,7 +633,7 @@ mod thin_modules {
     #[test]
     fn bulk_only_fiber_import_and_calls_do_not_grant_individual_leaves() {
         let policy = "[capabilities.fiber.spawn]\nenabled = true\n[capabilities.fiber.join_all]\nenabled = true\n";
-        let source = "import Std.Fiber\nimport Std.Result\nval result = case Fiber.all [fn () => 10, fn () => 20] of Result.Ok [10, 20] => 42 | _ => 1 / 0\nval both : (int * string, Fiber.error) Result.result = Fiber.both (fn () => 3, fn () => \"different type\")\n";
+        let source = "import Std.Fiber\nimport Std.Result\nval result = case Fiber.all [fn () => 10, fn () => 20] of Result.Ok [10, 20] => 42 | _ => 1 / 0\nval both : Result.Result(Int * String, Fiber.Error) = Fiber.both (fn () => 3, fn () => \"different type\")\n";
         let project = Project::new(
             "fiber-bulk-only",
             &["Fiber", "Either", "Result"],
@@ -663,7 +724,9 @@ mod thin_modules {
         let project = Project::new(
             "fiber-all-10001",
             &["Fiber", "Either", "Result", "System"],
-            &format!("{build}val result = Fiber.all (build 10001 [])\n"),
+            &format!(
+                "{build}val result = case Fiber.all (build 10001 []) of Result.Err (Fiber.InvalidCount 10001) => 42 | _ => System.panic \"expected exact invalid count\"\n"
+            ),
             &format!(
                 "{}{}[capabilities.fiber.join_all]\nenabled = true\n",
                 limits.replace("max_spawns = 10001", "max_spawns = 0"),
@@ -671,15 +734,9 @@ mod thin_modules {
             ),
         );
         let output = hiko_bounded(&project, &["run", "--workers", "1", "main.hml"]);
-        assert!(!output.status.success());
         assert!(
-            stderr(&output).contains("Fiber.all: at most 10000 entries allowed"),
-            "{}",
-            stderr(&output)
-        );
-        assert!(
-            !stderr(&output).contains("max_spawns"),
-            "spawn occurred before all precheck: {}",
+            output.status.success(),
+            "bad bulk precheck: {}",
             stderr(&output)
         );
         // The exact boundary is accepted when the independent group policy

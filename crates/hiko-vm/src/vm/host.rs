@@ -7,10 +7,26 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::builder::ExecArgvRule;
 use crate::io_limits::ReadLimit;
+use crate::sendable::SendableValue;
+use hiko_builtin_meta::{ExecError, ExecIoKind, ExecOffset, ExecStatus, ExecStream};
 
 pub trait OutputSink: Send + Sync {
     fn write(&self, text: &str) -> std::io::Result<()>;
+
+    /// Opt in only for failures known to come from the write itself.
+    /// A host refusal (including a policy denial) must stay terminal.
+    fn is_operational_error(&self, _error: &std::io::Error) -> bool {
+        false
+    }
+
+    /// Atomic sinks need only implement write. Streaming sinks must report
+    /// the emitted prefix (including all bytes on a flush failure).
+    fn write_counted(&self, text: &str) -> Result<(), (usize, std::io::Error)> {
+        self.write(text).map_err(|e| (0, e))
+    }
 }
+
+use crate::io_backend::stream_output;
 
 #[derive(Default)]
 pub struct StdoutOutputSink {
@@ -18,13 +34,16 @@ pub struct StdoutOutputSink {
 }
 
 impl OutputSink for StdoutOutputSink {
-    fn write(&self, text: &str) -> std::io::Result<()> {
-        use std::io::Write as _;
+    fn is_operational_error(&self, _: &std::io::Error) -> bool {
+        true
+    }
 
+    fn write(&self, text: &str) -> std::io::Result<()> {
+        self.write_counted(text).map_err(|(_, e)| e)
+    }
+    fn write_counted(&self, text: &str) -> Result<(), (usize, std::io::Error)> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut stdout = std::io::stdout().lock();
-        stdout.write_all(text.as_bytes())?;
-        stdout.flush()
+        stream_output(std::io::stdout().lock(), text)
     }
 }
 
@@ -33,11 +52,15 @@ impl OutputSink for StdoutOutputSink {
 pub struct StderrOutputSink;
 
 impl OutputSink for StderrOutputSink {
-    fn write(&self, text: &str) -> std::io::Result<()> {
-        use std::io::Write as _;
+    fn is_operational_error(&self, _: &std::io::Error) -> bool {
+        true
+    }
 
-        // Stderr is unbuffered; one write per call keeps a line whole.
-        std::io::stderr().lock().write_all(text.as_bytes())
+    fn write(&self, text: &str) -> std::io::Result<()> {
+        self.write_counted(text).map_err(|(_, e)| e)
+    }
+    fn write_counted(&self, text: &str) -> Result<(), (usize, std::io::Error)> {
+        stream_output(std::io::stderr().lock(), text)
     }
 }
 
@@ -58,6 +81,7 @@ struct ExecJobInner {
     exec: ResolvedExec,
     timeout: std::time::Duration,
     output_limit: ReadLimit,
+    output_bytes: std::sync::atomic::AtomicU64,
     state: Mutex<ExecState>,
     changed: std::sync::Condvar,
 }
@@ -80,6 +104,11 @@ impl std::fmt::Debug for ExecJob {
 }
 
 impl ExecJob {
+    pub(crate) fn output_bytes(&self) -> u64 {
+        self.inner
+            .output_bytes
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
     pub fn timeout(&self) -> std::time::Duration {
         self.inner.timeout
     }
@@ -156,7 +185,6 @@ impl ExecJob {
         &self,
         deadline: std::time::Instant,
     ) -> Result<(crate::sendable::SendableValue, u64), String> {
-        use crate::sendable::SendableValue;
         use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};
         let exec = &self.inner.exec;
@@ -199,8 +227,12 @@ impl ExecJob {
             }
         }
         std::thread::scope(|scope| {
+            let child = match command.spawn() {
+                Ok(child) => child,
+                Err(e) => return exec_failure(e, ExecError::Spawn, 0),
+            };
             let mut guard = ChildGuard {
-                child: command.spawn().map_err(|e| format!("exec: {e}"))?,
+                child,
                 reaped: false,
             };
             #[cfg(all(test, unix, feature = "builtin-exec"))]
@@ -220,13 +252,21 @@ impl ExecJob {
                     Box::new(guard.child.stderr.take().expect("stderr is piped"))
                 };
                 scope.spawn(move || {
-                    let _ = tx.send((
-                        is_stdout,
-                        read_exec_pipe(pipe, self.inner.output_limit, stream),
-                    ));
+                    // Both readers finish before the scoped job returns, even if the
+                    // first failure makes the receiver stop listening.
+                    let result = read_exec_pipe(pipe, self.inner.output_limit, stream);
+                    let count = match &result {
+                        Ok((_, count)) => *count,
+                        Err(e) => e.io_bytes,
+                    };
+                    self.inner
+                        .output_bytes
+                        .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+                    let _ = tx.send((is_stdout, result));
                 });
             }
             drop(tx);
+            let mut bytes = 0;
             let mut stdout = None;
             let mut stderr = None;
             while stdout.is_none() || stderr.is_none() {
@@ -238,20 +278,33 @@ impl ExecJob {
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 match rx.recv_timeout(left.min(Duration::from_millis(10))) {
-                    Ok((is_stdout, Ok(text))) => {
+                    Ok((is_stdout, Ok((text, count)))) => {
+                        bytes += count;
+                        // A failed pipe cannot be drained. Stop the child before
+                        // joining readers, but still account the other prefix.
+                        if text.is_err() && !guard.reaped {
+                            kill_exec_child(&mut guard.child);
+                            guard.reaped = true;
+                        }
                         if is_stdout {
                             stdout = Some(text);
                         } else {
                             stderr = Some(text);
                         }
                     }
-                    Ok((_, Err(err))) => return Err(err),
+                    Ok((_, Err(err))) => return Err(err.message),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => {
                         return Err("exec: output reader thread panicked".into());
                     }
                 }
             }
+            let (stdout, stderr) = match (stdout.unwrap(), stderr.unwrap()) {
+                (Ok(out), Ok(err)) => (out, err),
+                (Err(cause), _) | (_, Err(cause)) => {
+                    return Ok((crate::outcome::encode(Err(cause)), bytes));
+                }
+            };
             let status = loop {
                 if self.cancelled() {
                     return Err("exec: cancelled".into());
@@ -259,22 +312,28 @@ impl ExecJob {
                 if Instant::now() >= deadline {
                     return Err(self.timeout_error());
                 }
-                match guard.child.try_wait().map_err(|e| format!("exec: {e}"))? {
-                    Some(status) => {
+                match guard.child.try_wait() {
+                    Err(e) => return exec_failure(e, ExecError::Io, bytes),
+                    Ok(Some(status)) => {
                         guard.reaped = true;
                         break status;
                     }
-                    None => std::thread::sleep(Duration::from_millis(10)),
+                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
                 }
             };
-            let (stdout, stderr) = (stdout.unwrap_or_default(), stderr.unwrap_or_default());
-            let bytes = (stdout.len() + stderr.len()) as u64;
+            let status = match status.code() {
+                Some(code) => ExecStatus::Exited(i64::from(code)),
+                None => {
+                    #[cfg(unix)]
+                    let signal =
+                        std::os::unix::process::ExitStatusExt::signal(&status).map(i64::from);
+                    #[cfg(not(unix))]
+                    let signal = None;
+                    ExecStatus::Signalled(signal)
+                }
+            };
             Ok((
-                SendableValue::Tuple(vec![
-                    SendableValue::Int(status.code().unwrap_or(-1) as i64),
-                    SendableValue::String(stdout.into()),
-                    SendableValue::String(stderr.into()),
-                ]),
+                crate::outcome::encode(exec_output(status, stdout, stderr)),
                 bytes,
             ))
         })
@@ -328,14 +387,51 @@ fn command_has_explicit_path(command: &str) -> bool {
     path.is_absolute() || path.components().count() > 1
 }
 
-fn read_exec_pipe<R: std::io::Read>(
-    reader: R,
-    limit: ReadLimit,
-    stream: &str,
-) -> Result<String, String> {
+fn exec_failure(
+    error: std::io::Error,
+    case: fn(ExecIoKind) -> ExecError,
+    bytes: u64,
+) -> Result<(SendableValue, u64), String> {
+    let kind = ExecIoKind::operational(error.kind()).ok_or_else(|| format!("exec: {error}"))?;
+    Ok((crate::outcome::encode(Err(case(kind))), bytes))
+}
+
+fn exec_output(
+    status: ExecStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+) -> Result<SendableValue, ExecError> {
+    let text = |bytes, stream| {
+        String::from_utf8(bytes)
+            .map(|s| SendableValue::String(s.into()))
+            .map_err(|e| {
+                ExecError::InvalidUtf8(ExecOffset {
+                    stream,
+                    offset: e.utf8_error().valid_up_to() as i64,
+                })
+            })
+    };
+    Ok(SendableValue::Tuple(vec![
+        crate::outcome::data(status),
+        text(stdout, ExecStream::Stdout)?,
+        text(stderr, ExecStream::Stderr)?,
+    ]))
+}
+
+type PipeResult = Result<(Result<Vec<u8>, ExecError>, u64), crate::io_backend::ReadFailure>;
+fn read_exec_pipe<R: std::io::Read>(reader: R, limit: ReadLimit, stream: &str) -> PipeResult {
     let context = format!("exec: {stream}");
-    let (buf, _) = crate::io_backend::read_to_bytes_limited(reader, limit, &context)?;
-    String::from_utf8(buf).map_err(|e| format!("{context}: {e}"))
+    let (result, count) = crate::io_backend::read_counted(reader, limit, &context)?;
+    let result = match result {
+        Ok(data) => Ok(data),
+        Err(e) => Err(ExecError::Io(
+            ExecIoKind::operational(e.kind()).ok_or_else(|| crate::io_backend::ReadFailure {
+                message: format!("{context}: {e}"),
+                io_bytes: count,
+            })?,
+        )),
+    };
+    Ok((result, count))
 }
 
 /// Kill an `exec` child and every process in its process group.
@@ -665,14 +761,11 @@ impl VM {
     }
 
     /// Extract, resolve, and authorize an exec call before spawning.
-    pub(super) fn prepare_exec(&self, arg: Value) -> Result<ResolvedExec, RuntimeError> {
-        let (command, args) = extract_exec_command_and_args(&self.heap, arg)
-            .map_err(|message| RuntimeError { message })?;
-        if command.contains('\0') || args.iter().any(|arg| arg.contains('\0')) {
-            return Err(RuntimeError {
-                message: "exec: the command and arguments must not contain NUL".into(),
-            });
-        }
+    fn prepare_exec(
+        &self,
+        command: String,
+        args: Vec<String>,
+    ) -> Result<ResolvedExec, RuntimeError> {
         let resolved = resolve_exec_command(&command).map_err(|err| RuntimeError {
             message: format!("exec: {err}"),
         })?;
@@ -727,16 +820,26 @@ impl VM {
         }
     }
 
-    pub(super) fn prepare_exec_job(&self, arg: Value) -> Result<ExecJob, RuntimeError> {
-        Ok(ExecJob {
+    pub(super) fn prepare_exec_job(
+        &self,
+        arg: Value,
+    ) -> Result<Result<ExecJob, ExecError>, RuntimeError> {
+        let (command, args) = extract_exec_command_and_args(&self.heap, arg)
+            .map_err(|message| RuntimeError { message })?;
+        if command.is_empty() || command.contains('\0') || args.iter().any(|arg| arg.contains('\0'))
+        {
+            return Ok(Err(ExecError::InvalidArguments));
+        }
+        Ok(Ok(ExecJob {
             inner: Arc::new(ExecJobInner {
-                exec: self.prepare_exec(arg)?,
+                exec: self.prepare_exec(command, args)?,
                 timeout: self.heap.io_limits().exec_timeout,
                 output_limit: self.heap.exec_output_limit(),
+                output_bytes: Default::default(),
                 state: Mutex::new(ExecState::default()),
                 changed: std::sync::Condvar::new(),
             }),
-        })
+        }))
     }
 }
 
@@ -772,15 +875,68 @@ mod tests {
     fn read_exec_pipe_rejects_output_over_limit() {
         let err = read_exec_pipe(std::io::Cursor::new("abcd"), LIMIT_3, "stdout").unwrap_err();
         assert_eq!(
-            err,
+            err.message,
             "exec: stdout: result exceeds max_exec_output_bytes (3 bytes)"
+        );
+    }
+
+    #[test]
+    fn exec_status_stream_and_operational_failures_match_the_abi() {
+        use crate::shape_check::{check_shape, parse_return_type};
+        use std::io::{self, Read};
+        let shape = parse_return_type(
+            hiko_builtin_meta::builtin_type_signature("exec")
+                .unwrap()
+                .ty,
+        )
+        .unwrap()
+        .shape;
+        for status in [
+            ExecStatus::Exited(0),
+            ExecStatus::Exited(7),
+            ExecStatus::Signalled(Some(9)),
+            ExecStatus::Signalled(None),
+        ] {
+            let out = exec_output(status, b"abc\n".to_vec(), b"error".to_vec()).unwrap();
+            check_shape(&crate::outcome::encode::<ExecError>(Ok(out)), &shape).unwrap();
+        }
+        for (out, err, stream) in [
+            (vec![1, 255], vec![], ExecStream::Stdout),
+            (vec![], vec![1, 255], ExecStream::Stderr),
+        ] {
+            let error = exec_output(ExecStatus::Exited(7), out, err).unwrap_err();
+            assert_eq!(
+                error,
+                ExecError::InvalidUtf8(ExecOffset { stream, offset: 1 })
+            );
+            check_shape(&crate::outcome::encode(Err(error)), &shape).unwrap();
+        }
+        for (case, bytes) in [
+            (ExecError::Spawn as fn(ExecIoKind) -> ExecError, 0),
+            (ExecError::Io, 7),
+        ] {
+            let (value, count) =
+                exec_failure(io::ErrorKind::PermissionDenied.into(), case, bytes).unwrap();
+            assert_eq!(count, bytes);
+            check_shape(&value, &shape).unwrap();
+            assert!(exec_failure(io::Error::other("unknown"), case, bytes).is_err());
+        }
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        assert_eq!(
+            read_exec_pipe((&b"ab"[..]).chain(Broken), LIMIT_3, "stdout").unwrap(),
+            (Err(ExecError::Io(ExecIoKind::Other)), 2)
         );
     }
 
     #[test]
     fn read_exec_pipe_allows_output_at_limit() {
         let text = read_exec_pipe(std::io::Cursor::new("abc"), LIMIT_3, "stdout").unwrap();
-        assert_eq!(text, "abc");
+        assert_eq!(text, (Ok(b"abc".to_vec()), 3));
     }
 
     #[test]
