@@ -282,9 +282,6 @@ fn test_threaded_spawn_await() {
     assert_eq!(output, vec!["42\n"]);
 }
 
-/// Children that capture the same list share one serialization of it
-/// in the parent; each still gets its own copy.
-
 #[test]
 fn test_wait_any_returns_only_completed_child_pid() {
     let program = compile(

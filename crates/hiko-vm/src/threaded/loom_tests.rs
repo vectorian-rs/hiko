@@ -271,7 +271,7 @@ fn loom_cancel_vs_io_completion() {
         let (parent_pid, child_pid) = (parent.pid, child.pid);
         parent.children.insert(child_pid);
         let token = IoToken(1);
-        world.table.io_waiters().insert(token, child_pid);
+        world.table.add_io_waiter(token, child_pid);
         world.park_blocked(child, BlockReason::Io(token));
 
         let w = world.clone();
@@ -336,12 +336,7 @@ fn loom_tombstone_removal_vs_late_await() {
         let (grandparent_pid, parent_pid, child_pid) = (grandparent.pid, parent.pid, child.pid);
         grandparent.children.insert(parent_pid);
         parent.children.insert(child_pid);
-        world
-            .table
-            .waiters()
-            .entry(child_pid)
-            .or_default()
-            .push(parent_pid);
+        world.table.add_join_waiter(child_pid, parent_pid);
         world.park_blocked(
             parent,
             BlockReason::Await {

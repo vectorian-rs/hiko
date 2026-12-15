@@ -42,6 +42,8 @@ fn test_threaded_zero_workers_clamps_to_one() {
     assert_eq!(output, vec!["hello threaded\n"]);
 }
 
+/// Children that capture the same list share one serialization of it
+/// in the parent; each still gets its own copy.
 #[test]
 fn test_threaded_children_capturing_the_same_list() {
     let program = compile(
