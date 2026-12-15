@@ -436,23 +436,10 @@ fn visit_ambient_glob(
         }
         parts.push(glob::Pattern::new(text).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?);
     }
-    // Only ancestors of this branch are cycles: aliases in sibling branches
-    // must still match under their own names. A trailing ** selects descendant
-    // directories, not its literal prefix.
-    enum Step {
-        Visit(PathBuf, usize, bool),
-        Leave(PathBuf, usize),
-    }
-    let mut pending = vec![Step::Visit(prefix, 0, false)];
-    let mut active = std::collections::HashSet::new();
-    while let Some(step) = pending.pop() {
-        let (path, index, descendant) = match step {
-            Step::Visit(path, index, descendant) => (path, index, descendant),
-            Step::Leave(key, index) => {
-                active.remove(&(key, index));
-                continue;
-            }
-        };
+    // Like glob::Paths, resolve each complete spelling through the OS. An
+    // ancestor symlink can still yield matches until the link limit is hit.
+    let mut pending = vec![(prefix, 0, false)];
+    while let Some((path, index, descendant)) = pending.pop() {
         let dir = path.as_path();
         // A final component may be a dangling symlink. Follow links only
         // when we need a directory, including for a trailing separator.
@@ -503,16 +490,12 @@ fn visit_ambient_glob(
             dir
         };
         if part.as_str() == "**" {
-            let key = std::fs::canonicalize(dir).map_err(ambient("glob"))?;
-            if !active.insert((key.clone(), index)) {
-                continue;
-            }
-            pending.push(Step::Leave(key, index));
+            // A trailing ** selects descendant directories, not its prefix.
             if index + 1 == parts.len() && descendant {
                 emit(path.clone())?;
             }
         } else if !part.as_str().contains(['*', '?', '[']) {
-            pending.push(Step::Visit(base.join(part.as_str()), index + 1, false));
+            pending.push((base.join(part.as_str()), index + 1, false));
             continue;
         }
         let mut children = std::fs::read_dir(dir)
@@ -526,14 +509,14 @@ fn visit_ambient_glob(
             // before descending. It never synthesizes dot entries itself.
             let mut next = index;
             if part.as_str() == "**" {
-                pending.push(Step::Visit(base.join(&child), index, true));
+                pending.push((base.join(&child), index, true));
                 next += 1;
             }
             if parts
                 .get(next)
                 .is_some_and(|p| matches_native(p, Path::new(&child)))
             {
-                pending.push(Step::Visit(base.join(child), next + 1, false));
+                pending.push((base.join(child), next + 1, false));
             }
         }
         // glob::Paths visits .. and . before ordinary matches. Only a
@@ -541,7 +524,7 @@ fn visit_ambient_glob(
         if part.as_str().starts_with('.') {
             for special in [".", ".."] {
                 if part.matches(special) {
-                    pending.push(Step::Visit(dir.join(special), index + 1, false));
+                    pending.push((dir.join(special), index + 1, false));
                 }
             }
         }
@@ -552,6 +535,13 @@ fn visit_ambient_glob(
 fn glob_paths(heap: &mut Heap, pattern: &str) -> Operation<Value> {
     let mut seen = std::collections::BTreeSet::new();
     let mut values = Vec::new();
+    let mut emit = |heap: &mut Heap, path: std::path::PathBuf| -> Operation<()> {
+        // Path equality erases interior dots; callers see exact spellings.
+        if seen.insert(path.as_os_str().to_owned()) {
+            values.push(path_value(heap, "glob", path)?);
+        }
+        Ok(())
+    };
     if heap.has_cap_fs_policy() {
         let absolute = Path::new(pattern).is_absolute();
         if !absolute {
@@ -567,19 +557,13 @@ fn glob_paths(heap: &mut Heap, pattern: &str) -> Operation<Value> {
             let matcher =
                 glob::Pattern::new(&text).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?;
             for path in collect_rooted("glob", &candidate, true)? {
-                if matches_native(&matcher, &path) && seen.insert(path.as_os_str().to_owned()) {
-                    values.push(path_value(heap, "glob", path)?);
+                if matches_native(&matcher, &path) {
+                    emit(heap, path)?;
                 }
             }
         }
     } else {
-        visit_ambient_glob(pattern, |path| {
-            // Path equality erases interior dots; callers see exact spellings.
-            if seen.insert(path.as_os_str().to_owned()) {
-                values.push(path_value(heap, "glob", path)?);
-            }
-            Ok(())
-        })?;
+        visit_ambient_glob(pattern, |path| emit(heap, path))?;
     }
     Ok(alloc_list(heap, values)?)
 }
@@ -887,9 +871,26 @@ mod tests {
                 "{suffix}: {actual:?} != {expected:?}"
             );
         }
-        symlink("../..", root.join("sub/deep/back")).unwrap();
-        let pattern = format!("{}/**/*.txt", root.display());
-        assert_eq!(ambient_glob(&pattern).unwrap().len(), 3);
+        // A resolvable ancestor alias is not a self-referential link.
+        // Use one branch so the comparison stays linear in the OS link limit.
+        let cycle = root.join("cycle");
+        std::fs::create_dir(&cycle).unwrap();
+        std::fs::write(cycle.join("leaf"), "").unwrap();
+        symlink(".", cycle.join("back")).unwrap();
+        for suffix in ["**", "**/leaf", "**/*"] {
+            let pattern = format!("{}/{suffix}", cycle.display());
+            let expected = glob::glob(&pattern)
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(expected.contains(&cycle.join(if suffix == "**" {
+                "back"
+            } else {
+                "back/leaf"
+            })));
+            let actual = ambient_glob(&pattern).unwrap();
+            assert_eq!(actual, expected, "{suffix}");
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 
