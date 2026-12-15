@@ -31,15 +31,10 @@ capability-oriented effect design direction.
 Each library should define its own error type close to the API that returns it.
 
 ```sml
+import Std.Json
 import Std.Result (type Result)
 
-structure Json = struct
-  datatype Error =
-      InvalidSyntax of String
-    | InvalidUtf8
-
-  val parse : String -> Result(Value, Error)
-end
+val parse : String -> Result(Json.Json, Json.Error) = Json.parse
 ```
 
 This keeps failure modes explicit in types and avoids one giant global error type.
@@ -50,17 +45,20 @@ Higher-level libraries should wrap errors from lower-level libraries instead of
 erasing them to strings.
 
 ```sml
+import Std.Filesystem
+import Std.Json
+import Std.Result
+
 structure Config = struct
   datatype Error =
       ReadFile of String * Filesystem.Error
     | ParseFile of String * Json.Error
 
   fun load path =
-    path
-    |> Filesystem.read_text
+    Filesystem.run (fn () => Filesystem.read_text path)
     |> Result.map_err (fn err => ReadFile (path, err))
-    |> Result.and_then Json.parse
-    |> Result.map_err (fn err => ParseFile (path, err))
+    |> Result.bind (fn text =>
+         Json.parse text |> Result.map_err (fn err => ParseFile (path, err)))
 end
 ```
 
@@ -113,12 +111,14 @@ fun render_config_error err =
       "permission denied: could not open " ^ path
   | Config.ReadFile (path, Filesystem.Io Filesystem.NotFound) =>
       "config file not found: " ^ path
+  | Config.ReadFile (path, Filesystem.InvalidUtf8 _) =>
+      "config file is not valid UTF-8: " ^ path
   | Config.ReadFile (path, _) =>
       "could not read config file: " ^ path
-  | Config.ParseFile (path, Json.InvalidSyntax msg) =>
-      "invalid config syntax in " ^ path ^ ": " ^ msg
-  | Config.ParseFile (path, Json.InvalidUtf8) =>
-      "config file is not valid UTF-8: " ^ path
+  | Config.ParseFile (path, Json.InvalidSyntax _) =>
+      "invalid config syntax in " ^ path
+  | Config.ParseFile (path, _) =>
+      "could not parse config file: " ^ path
 ```
 
 Then the boundary code decides what to do:
@@ -262,7 +262,7 @@ response header values stay as Bytes until the caller requests text.
 ## Result Combinators
 
 `Std.Result` is designed to work naturally with `|>`. `Result.tee` and
-`Result.tee_err` take `unit`-returning callbacks; use `and_then` or `map_err`
+`Result.tee_err` take `unit`-returning callbacks; use `bind` or `or_else`
 when the callback returns a `Result`.
 
 The most important helpers are:
@@ -281,16 +281,9 @@ The most important helpers are:
 - `Result.fold`
 - `Result.or_else`
 
-Typical pipeline style:
-
-```sml
-fun load path =
-  path
-  |> Filesystem.read_text
-  |> Result.map_err (fn err => ReadFile (path, err))
-  |> Result.and_then Json.parse
-  |> Result.map_err (fn err => ParseFile (path, err))
-```
+In [the configuration example](#wrapping-lower-level-errors), each step maps
+its own error into `Config.Error`. The callback to `Result.bind` runs only
+when the file read succeeded, so a read error cannot become a parse error.
 
 ## Keeping Every Error
 

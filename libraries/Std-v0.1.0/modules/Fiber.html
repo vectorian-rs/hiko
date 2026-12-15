@@ -76,25 +76,28 @@
     <section class="panel">
       <h2>Semantics</h2>
       <p><code>Std.Fiber</code> is the user-facing layer for real concurrent work. Algebraic effects remain local control-flow tools; runtime scheduling, suspension, and capability checks still belong to the VM/runtime layer.</p>
-      <p class="meta"><code>join</code> is <code>Result</code>-typed. Child/runtime failure is returned as a value rather than propagating failure to the parent process.</p>
-      <p><code>all</code>, <code>join_all</code> and <code>both</code> use one owned bulk group: input-order results, admission invalidity before ready failures, then first-observed failure with accepted-member cancellation/reaping. An empty list succeeds subject to the aggregate envelope and ordinary host/heap limits. Duplicates and reaped pids report <code>AlreadyJoined</code>: result unavailable/reaped; ownership no longer known. Foreign outcomes are never consumed. A group-local error protects unlisted children only while their parent remains live; parent scope exit still cancels all children.</p>
-      <p>Grant <code>capabilities.fiber.fiber_await_all</code> explicitly; <code>all</code>/<code>both</code> also need spawn. Other process leaves may remain denied in non-strict mode; strict mode checks unused bodies too. At most 10,000 entries are admitted by bulk joins; this new ceiling does not apply to <code>first</code> or <code>any</code>, which keep their existing process/resource policies. Tree-shared <code>limits.max_join_group_bytes</code> defaults to 64 MiB: 512/group + 256/entry plus retained serialized results/errors, independent of heap and message policies. Aggregate transfer obeys the parent message limit, including an empty envelope. These are logical bounds, not RSS. Quota/transfer failures fail the parent after cleanup. Sequential inline I/O has no threaded fail-fast latency guarantee.</p>
+      <p class="meta"><code>join</code> is <code>Result</code>-typed. A child failure gives <code>Result.Err (Fiber.Child cause)</code>. A child that returns an error value completes successfully, so the parent sees <code>Result.Ok (Result.Err cause)</code>.</p>
+      <p><code>all</code>, <code>join_all</code> and <code>both</code> use one owned bulk group: input-order results, admission invalidity before ready failures, then first-observed failure with accepted-member cancellation/reaping. An empty list succeeds subject to the aggregate envelope and ordinary host/heap limits. Duplicates and reaped pids report <code>Fiber.Child Fiber.AlreadyJoined</code>: result unavailable/reaped; ownership no longer known. Foreign outcomes are never consumed. A group-local error protects unlisted children only while their parent remains live; parent scope exit still cancels all children.</p>
+      <p>Grant <code>capabilities.fiber.join_all</code> explicitly; <code>all</code>/<code>both</code> also need spawn. Other process leaves may remain denied in non-strict mode; strict mode checks unused bodies too. <code>all</code> rejects more than 10,000 entries with <code>Fiber.InvalidCount</code> before spawning. <code>any []</code> returns <code>Result.Err Fiber.EmptyInput</code>. The bulk limit does not apply to <code>first</code> or <code>any</code>, which keep their existing process/resource policies. Tree-shared <code>limits.max_join_group_bytes</code> defaults to 64 MiB: 512/group + 256/entry plus retained serialized results/errors, independent of heap and message policies. Aggregate transfer obeys the parent message limit, including an empty envelope. These are logical bounds, not RSS. Quota/transfer failures fail the parent after cleanup. Sequential inline I/O has no threaded fail-fast latency guarantee.</p>
     </section>
 
     <section class="panel">
       <h2>Example</h2>
-<pre class="code-block"><code><span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Fiber</span>
+<pre class="code-block"><code><span class="tok-keyword">import</span> <span class="tok-namespace">Http</span>.<span class="tok-module">Client</span>
+<span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Fiber</span>
+<span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Result</span>
 
 <span class="tok-keyword">val</span> <span class="tok-variable">response</span> =
   <span class="tok-namespace">Fiber</span>.<span class="tok-variable-member">first</span> (
-    (<span class="tok-keyword">fn</span> () =&gt; <span class="tok-variable">http_get</span> <span class="tok-string">&quot;https://example.com/a&quot;</span>),
-    (<span class="tok-keyword">fn</span> () =&gt; <span class="tok-variable">http_get</span> <span class="tok-string">&quot;https://example.com/b&quot;</span>)
+    (<span class="tok-keyword">fn</span> () =&gt; <span class="tok-namespace">Client</span>.<span class="tok-variable-member">get</span> <span class="tok-string">&quot;https://example.com/a&quot;</span>),
+    (<span class="tok-keyword">fn</span> () =&gt; <span class="tok-namespace">Client</span>.<span class="tok-variable-member">get</span> <span class="tok-string">&quot;https://example.com/b&quot;</span>)
   )
 
-<span class="tok-keyword">val</span> <span class="tok-variable">body</span> =
+<span class="tok-keyword">val</span> <span class="tok-variable">summary</span> =
   <span class="tok-keyword">case</span> <span class="tok-variable">response</span> <span class="tok-keyword">of</span>
-      <span class="tok-namespace">Result</span>.<span class="tok-constructor">Ok</span> (<span class="tok-variable">status</span>, <span class="tok-variable">headers</span>, <span class="tok-variable">body</span>) =&gt; <span class="tok-variable">body</span>
-    | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> <span class="tok-variable">err</span> =&gt; <span class="tok-variable">panic</span> (<span class="tok-namespace">Fiber</span>.<span class="tok-variable-member">render_error</span> <span class="tok-variable">err</span>)</code></pre>
+      <span class="tok-namespace">Result</span>.<span class="tok-constructor">Ok</span> (<span class="tok-namespace">Result</span>.<span class="tok-constructor">Ok</span> (_, _, <span class="tok-variable">body</span>)) =&gt; <span class="tok-variable">body</span>
+    | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Ok</span> (<span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> _) =&gt; <span class="tok-string">&quot;request failed&quot;</span>
+    | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> <span class="tok-variable">err</span> =&gt; <span class="tok-namespace">Fiber</span>.<span class="tok-variable-member">render_error</span> <span class="tok-variable">err</span></code></pre>
     </section>
   </main>
 </body>
