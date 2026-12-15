@@ -946,7 +946,7 @@ fn handle_io_completion(cx: Ctx<'_>, token: IoToken, result: IoResult) {
             match process
                 .vm
                 .heap
-                .charge_io_bytes(io_bytes)
+                .charge_transferred_bytes(io_bytes)
                 .map_err(|e| ProcessFailure::runtime(e.to_string()))
                 .and_then(|()| deliver_result_to_parent(&mut process.vm, value))
             {
@@ -958,7 +958,7 @@ fn handle_io_completion(cx: Ctx<'_>, token: IoToken, result: IoResult) {
             }
         }
         IoResult::CountedErr { message, io_bytes } => {
-            match process.vm.heap.charge_io_bytes(io_bytes) {
+            match process.vm.heap.charge_transferred_bytes(io_bytes) {
                 Ok(()) => ProcessFailure::runtime(message),
                 Err(err) => ProcessFailure::runtime(err.to_string()),
             }

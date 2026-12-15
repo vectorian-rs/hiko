@@ -207,6 +207,14 @@ fn response_cap_charges_the_consumed_prefix_before_stopping() {
         .unwrap_err();
         assert!(err.contains("max_http_response_bytes"), "{mode:?}: {err}");
         assert_eq!(budget.unwrap().used(), 4, "{mode:?}");
+        let mut budget = None;
+        let err = request(mode, "get", b"oversized", IGNORE, |vm| {
+            vm.set_max_io_bytes(3);
+            budget = vm.heap().io_budget().cloned();
+        })
+        .unwrap_err();
+        assert!(err.contains("io limit exceeded"), "{mode:?}: {err}");
+        assert_eq!(budget.unwrap().remaining(), 0, "{mode:?}");
     }
 }
 

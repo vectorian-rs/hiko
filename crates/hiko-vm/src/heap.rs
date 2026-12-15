@@ -854,6 +854,24 @@ impl Heap {
         )
     }
 
+    /// A completed transfer cannot be rolled back. Even if another process
+    /// spent part of the shared budget, consume its remainder before failing.
+    pub(crate) fn charge_transferred_bytes(&mut self, bytes: u64) -> Result<(), IoLimitExceeded> {
+        let Some(budget) = &self.io_budget else {
+            return self.charge_io_bytes(bytes);
+        };
+        let charged = budget.reserve_up_to(bytes);
+        self.io_bytes_used = self.io_bytes_used.saturating_add(charged);
+        if charged < bytes {
+            return Err(IoLimitExceeded {
+                used_bytes: budget.limit() - charged,
+                limit_bytes: budget.limit(),
+                attempted_bytes: bytes,
+            });
+        }
+        Ok(())
+    }
+
     pub fn charge_io_bytes(&mut self, bytes: u64) -> Result<(), IoLimitExceeded> {
         if let Some(budget) = &self.io_budget {
             budget

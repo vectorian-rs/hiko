@@ -365,12 +365,16 @@ fn collect_rooted(
     Ok(paths)
 }
 
+fn path_value(heap: &mut Heap, name: &str, path: std::path::PathBuf) -> Operation<Value> {
+    heap.charge_io_bytes(path.as_os_str().as_encoded_bytes().len() as u64)
+        .map_err(|e| format!("{name}: {e}"))?;
+    Ok(heap_alloc(heap, HeapObject::String(os_text(path)?.into()))?)
+}
+
 fn path_list(heap: &mut Heap, name: &str, paths: Vec<std::path::PathBuf>) -> Operation<Value> {
     let mut values = Vec::with_capacity(paths.len());
     for path in paths {
-        heap.charge_io_bytes(path.as_os_str().as_encoded_bytes().len() as u64)
-            .map_err(|e| format!("{name}: {e}"))?;
-        values.push(heap_alloc(heap, HeapObject::String(os_text(path)?.into()))?);
+        values.push(path_value(heap, name, path)?);
     }
     Ok(alloc_list(heap, values)?)
 }
@@ -398,10 +402,15 @@ fn glob_scope(pattern: &str) -> (&str, &str) {
     pattern.split_at(prefix + usize::from(rooted))
 }
 
-fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
+fn visit_ambient_glob(
+    pattern: &str,
+    mut emit: impl FnMut(std::path::PathBuf) -> Operation<()>,
+) -> Operation<()> {
     use std::path::PathBuf;
     let (scope, rest) = glob_scope(pattern);
-    let prefix = PathBuf::from(scope);
+    // Only the starting scope defaults to the current directory. A later
+    // empty literal (e.g. .//file) must undergo the normal metadata check.
+    let prefix = PathBuf::from(if scope.is_empty() { "." } else { scope });
     let mut parts = Vec::new();
     for text in rest.split_terminator(std::path::is_separator) {
         if text == "**"
@@ -422,7 +431,6 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
     }
     let mut pending = vec![Step::Visit(prefix, 0, false)];
     let mut active = std::collections::HashSet::new();
-    let mut paths = Vec::new();
     while let Some(step) = pending.pop() {
         let (path, index, descendant) = match step {
             Step::Visit(path, index, descendant) => (path, index, descendant),
@@ -431,11 +439,7 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
                 continue;
             }
         };
-        let dir = if path.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            &path
-        };
+        let dir = path.as_path();
         // A final component may be a dangling symlink. Follow links only
         // when we need a directory, including for a trailing separator.
         let need_dir = index < parts.len() || pattern.ends_with(std::path::is_separator);
@@ -460,7 +464,7 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
             if !pattern.is_empty()
                 && (!pattern.ends_with(std::path::is_separator) || metadata.is_dir())
             {
-                paths.push(path);
+                emit(path)?;
             }
             continue;
         };
@@ -481,7 +485,7 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
             }
             pending.push(Step::Leave(key, index));
             if index + 1 == parts.len() && descendant {
-                paths.push(path.clone());
+                emit(path.clone())?;
             }
         } else if !part.as_str().contains(['*', '?', '[']) {
             pending.push(Step::Visit(base.join(part.as_str()), index + 1, false));
@@ -518,7 +522,7 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
             }
         }
     }
-    Ok(paths)
+    Ok(())
 }
 
 fn glob_paths(heap: &mut Heap, pattern: &str) -> Operation<Value> {
@@ -545,11 +549,14 @@ fn glob_paths(heap: &mut Heap, pattern: &str) -> Operation<Value> {
             }
         }
     } else {
-        for path in ambient_glob(pattern)? {
+        let mut values = Vec::new();
+        visit_ambient_glob(pattern, |path| {
             if seen.insert(path.clone()) {
-                paths.push(path);
+                values.push(path_value(heap, "glob", path)?);
             }
-        }
+            Ok(())
+        })?;
+        return Ok(alloc_list(heap, values)?);
     }
     path_list(heap, "glob", paths)
 }
@@ -666,6 +673,28 @@ mod tests {
         )
     }
 
+    fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
+        let mut paths = Vec::new();
+        visit_ambient_glob(pattern, |path| {
+            paths.push(path);
+            Ok(())
+        })?;
+        Ok(paths)
+    }
+
+    #[test]
+    fn ambient_glob_stops_at_the_first_unadmitted_match() {
+        let mut heap = Heap::new();
+        heap.set_max_io_bytes(0);
+        let mut visited = 0;
+        let result = visit_ambient_glob("src/*.rs", |path| {
+            visited += 1;
+            path_value(&mut heap, "glob", path).map(|_| ())
+        });
+        assert!(matches!(result, Err(Failure::Terminal(msg)) if msg.contains("io limit exceeded")));
+        assert_eq!(visited, 1);
+    }
+
     #[cfg(windows)]
     #[test]
     fn ambient_glob_unc_scope_needs_no_trailing_separator() {
@@ -678,6 +707,8 @@ mod tests {
         for pattern in [
             "./Cargo.*",
             "././Cargo.toml",
+            ".//Cargo.toml",
+            "././/Cargo.*",
             "./src/*.rs",
             ".?",
             "./.?",
@@ -688,7 +719,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert!(!expected.is_empty(), "{pattern}");
+            assert_eq!(expected.is_empty(), pattern.contains("//"), "{pattern}");
             let actual = ambient_glob(pattern).unwrap();
             assert!(
                 actual
