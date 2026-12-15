@@ -1,15 +1,12 @@
+import Std.Option
+import Std.Result
 import __Builtin.Stdio
 
-signature STDIO = sig
-  val print : String -> Unit
-  val println : String -> Unit
-  val eprint : String -> Unit
-  val eprintln : String -> Unit
-  val read_line : Unit -> String
-  val read_stdin : Unit -> String
-end
+structure Stdio = struct
+  datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other
 
-structure Stdio :> STDIO = struct
+  datatype Error = Io of IoKind | InvalidUtf8 of Int
+
   fun print text = BuiltinStdio.print text
 
   fun println text = BuiltinStdio.println text

@@ -77,21 +77,11 @@ pub const BUILTINS: &[BuiltinMeta] = &[
         "Std.Int32.of_int",
     ),
     BuiltinMeta::runtime_alias(
-        "numeric_int32_checked_of_int",
-        "__Builtin.Numeric",
-        "Std.Int32.checked_of_int",
-    ),
-    BuiltinMeta::runtime_alias(
         "numeric_int32_to_int",
         "__Builtin.Numeric",
         "Std.Int32.to_int",
     ),
     BuiltinMeta::runtime_alias("numeric_int32_add", "__Builtin.Numeric", "Std.Int32.add"),
-    BuiltinMeta::runtime_alias(
-        "numeric_int32_checked_add",
-        "__Builtin.Numeric",
-        "Std.Int32.checked_add",
-    ),
     BuiltinMeta::runtime_alias(
         "numeric_int32_wrapping_add",
         "__Builtin.Numeric",
@@ -123,19 +113,9 @@ pub const BUILTINS: &[BuiltinMeta] = &[
         "Std.Word32.of_word",
     ),
     BuiltinMeta::runtime_alias(
-        "numeric_word32_checked_of_word",
-        "__Builtin.Numeric",
-        "Std.Word32.checked_of_word",
-    ),
-    BuiltinMeta::runtime_alias(
         "numeric_word32_of_int",
         "__Builtin.Numeric",
         "Std.Word32.of_int",
-    ),
-    BuiltinMeta::runtime_alias(
-        "numeric_word32_checked_of_int",
-        "__Builtin.Numeric",
-        "Std.Word32.checked_of_int",
     ),
     BuiltinMeta::runtime_alias(
         "numeric_word32_to_word",
@@ -148,11 +128,6 @@ pub const BUILTINS: &[BuiltinMeta] = &[
         "Std.Word32.to_int",
     ),
     BuiltinMeta::runtime_alias("numeric_word32_add", "__Builtin.Numeric", "Std.Word32.add"),
-    BuiltinMeta::runtime_alias(
-        "numeric_word32_checked_add",
-        "__Builtin.Numeric",
-        "Std.Word32.checked_add",
-    ),
     BuiltinMeta::runtime_alias(
         "numeric_word32_saturating_add",
         "__Builtin.Numeric",

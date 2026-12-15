@@ -13,11 +13,18 @@
  *)
 import Std.Json
 import Std.Env
+import Std.Option
 import Std.Filesystem
+import Std.Result
 import Std.Int
 import Std.Stdio
 import Std.String
 import Std.Time
+import Std.System
+
+fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem operation failed") result
+
+fun expect_json result = Result.unwrap_or_else (fn _ => System.panic "invalid JSON example") result
 
 
 (* ── File I/O ──────────────────────────────────────────────── *)
@@ -25,9 +32,10 @@ val _ = Stdio.println "--- File I/O ---"
 
 val path = "target/hiko_io_demo.txt"
 
-val _ = Filesystem.run (fn () => Filesystem.write_text path "line one\nline two\nline three\n")
+val _ = require_fs (Filesystem.run (fn () => Filesystem.write_text path "line one\nline two\nline three\n"))
 
-val contents = Filesystem.run (fn () => Filesystem.read_text path)
+(* A file this script just wrote should read back; an empty text if not. *)
+val contents = Filesystem.run (fn () => Filesystem.read_text path) |> Result.unwrap_or ""
 
 val _ = Stdio.println ("Wrote and read back:\n" ^ contents)
 
@@ -40,16 +48,16 @@ fun count_nonempty xs =
 
 val _ = Stdio.println ("Non-empty lines: " ^ Int.to_string (count_nonempty lines))
 
-val _ = Filesystem.run (fn () => Filesystem.remove path)
+val _ = require_fs (Filesystem.run (fn () => Filesystem.remove path))
 
 (* ── Environment and time ──────────────────────────────────── *)
 val _ = Stdio.println "\n--- Environment ---"
 
-val user = Env.get "USER"
+val user = Env.get "USER" |> Result.unwrap_or Option.None |> Option.get_or "<unset>"
 
 val _ = Stdio.println ("USER=" ^ user)
 
-val now = Time.to_epoch_ms (Time.now ())
+val now = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
 val _ = Stdio.println ("epoch=" ^ Int.to_string now)
 
@@ -58,20 +66,20 @@ val _ = Stdio.println "\n--- JSON ---"
 
 val data = "{\"lang\": \"hiko\", \"version\": 4, \"typed\": true}"
 
-val parsed = Json.parse data
+val parsed = expect_json (Json.parse data)
 
-val back = Json.to_string parsed
+val back = expect_json (Json.to_string parsed)
 
 val _ = Stdio.println ("Parsed and re-serialized: " ^ back)
 
 (* ── Sleep ─────────────────────────────────────────────────── *)
 val _ = Stdio.println "\n--- Sleep ---"
 
-val before = Time.to_epoch_ms (Time.now ())
+val before = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
-val _ = Time.sleep (Time.from_ms 100)
+val _ = Result.bind Time.sleep (Time.from_ms 100)
 
-val after = Time.to_epoch_ms (Time.now ())
+val after = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
 val _ = Stdio.println ("Slept ~100ms (epoch delta: " ^ Int.to_string (after - before) ^ ")")
 

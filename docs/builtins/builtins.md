@@ -25,24 +25,25 @@ external I/O, it must have an explicit exemption there with a reason.
 ## Notation
 
 Types use Hiko syntax. A builtin that takes several arguments takes one tuple,
-written `a * b`: `substring : String * Int * Int -> String` is called as
+written `a * b`: `substring : String * Int * Int -> Result.Result(String, String.Error)` is called as
 `substring (s, start, len)`. The authoritative list is
 `crates/hiko-builtin-meta/src/signatures.rs`; this page covers the common
 builtins and is not exhaustive.
 
-Builtins that return text from outside the program fail on invalid UTF-8; see
+`read_file` returns a typed `InvalidUtf8` error for a file that is not UTF-8
+(see [typed outcomes](#typed-outcomes)). For stream, process and HTTP text, see
 [Text from outside the program](../language/error-handling.md#text-from-outside-the-program).
 
 ## I/O
 
 | Builtin      | Type             | Description                         |
 | ------------ | ---------------- | ----------------------------------- |
-| `print`      | `String -> Unit` | Print string to stdout (no newline) |
-| `println`    | `String -> Unit` | Print string to stdout with newline |
-| `eprint`     | `String -> Unit` | Print string to stderr (no newline) |
-| `eprintln`   | `String -> Unit` | Print string to stderr with newline |
-| `read_line`  | `Unit -> String` | Read a line from stdin              |
-| `read_stdin` | `Unit -> String` | Read all remaining stdin            |
+| `print` | `String -> Result.Result(Unit, Stdio.Error)` | Print string to stdout (no newline) |
+| `println` | `String -> Result.Result(Unit, Stdio.Error)` | Print string to stdout with newline |
+| `eprint` | `String -> Result.Result(Unit, Stdio.Error)` | Print string to stderr (no newline) |
+| `eprintln` | `String -> Result.Result(Unit, Stdio.Error)` | Print string to stderr with newline |
+| `read_line` | `Unit -> Result.Result(Option.Option(String), Stdio.Error)` | Read a line from stdin |
+| `read_stdin` | `Unit -> Result.Result(String, Stdio.Error)` | Read all remaining stdin |
 
 ## Type Conversion
 
@@ -50,14 +51,14 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 | ----------------- | ----------------- | ----------------------------------------------------------------------- |
 | `int_to_string`   | `Int -> String`   | Integer to decimal string                                               |
 | `float_to_string` | `Float -> String` | float to string                                                         |
-| `string_to_int`   | `String -> Int`   | Parse decimal string to integer                                         |
+| `string_to_int` | `String -> Result.Result(Int, Int.Error)` | Parse decimal string to integer |
 | `char_to_int`     | `Char -> Int`     | Character to Unicode codepoint                                          |
-| `int_to_char`     | `Int -> Char`     | Unicode codepoint to character; errors on invalid or out-of-range input |
+| `int_to_char` | `Int -> Result.Result(Char, Char.Error)` | Unicode codepoint to character; errors on invalid or out-of-range input |
 | `int_to_float`    | `Int -> Float`    | Integer to float                                                        |
-| `word_to_int`     | `Word -> Int`     | Word to integer; errors if value is above `i64::MAX`                    |
-| `int_to_word`     | `Int -> Word`     | Integer to word; errors if value is negative                            |
+| `word_to_int` | `Word -> Result.Result(Int, Word.Error)` | Word to integer; errors if value is above `i64::MAX` |
+| `int_to_word` | `Int -> Result.Result(Word, Word.Error)` | Integer to word; errors if value is negative |
 | `word_to_string`  | `Word -> String`  | Word to decimal string                                                  |
-| `string_to_word`  | `String -> Word`  | Parse decimal string to word; errors on invalid input or overflow       |
+| `string_to_word` | `String -> Result.Result(Word, Word.Error)` | Parse decimal string to word; errors on invalid input or overflow |
 
 ## String Operations
 
@@ -65,7 +66,7 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 | -------------------- | ------------------------------------ | -------------------------------------- |
 | `string_length`      | `String -> Int`                      | Number of Unicode scalar values        |
 | `string_byte_length` | `String -> Int`                      | Number of UTF-8 bytes                  |
-| `substring`          | `String * Int * Int -> String`       | Substring from start index with length |
+| `substring` | `String * Int * Int -> Result.Result(String, String.Error)` | Substring from start index with length |
 | `string_contains`    | `String * String -> Bool`            | Does haystack contain needle           |
 | `trim`               | `String -> String`                   | Strip leading/trailing whitespace      |
 | `split`              | `String * String -> List(String)`     | Split string by delimiter              |
@@ -81,26 +82,26 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 | Builtin     | Type             | Description              |
 | ----------- | ---------------- | ------------------------ |
 | `sqrt`      | `Float -> Float` | Square root              |
-| `abs_int`   | `Int -> Int`     | Absolute value (integer) |
+| `abs_int` | `Int -> Result.Result(Int, Int.Error)` | Absolute value (integer) |
 | `abs_float` | `Float -> Float` | Absolute value (float)   |
-| `floor`     | `Float -> Int`   | Floor to integer         |
-| `ceil`      | `Float -> Int`   | Ceiling to integer       |
+| `floor` | `Float -> Result.Result(Int, Float.Error)` | Floor to integer |
+| `ceil` | `Float -> Result.Result(Int, Float.Error)` | Ceiling to integer |
 
 ## File System
 
 | Builtin           | Type                      | Description                               |
 | ----------------- | ------------------------- | ----------------------------------------- |
-| `read_file`       | `String -> String`        | Read entire file as string                |
-| `read_file_bytes` | `String -> Bytes`         | Read entire file as raw bytes             |
-| `write_file`      | `String * String -> Unit` | Write string to file (creates/overwrites) |
-| `file_exists`     | `String -> Bool`          | Does path exist                           |
-| `remove_file`     | `String -> Unit`          | Delete a file                             |
-| `create_dir`      | `String -> Unit`          | Create directory (recursive)              |
-| `is_dir`          | `String -> Bool`          | Is path a directory                       |
-| `is_file`         | `String -> Bool`          | Is path a regular file                    |
-| `list_dir`        | `String -> List(String)`   | List directory entries                    |
-| `glob`            | `String -> List(String)`   | Glob pattern matching                     |
-| `walk_dir`        | `String -> List(String)`   | Recursive directory walk                  |
+| `read_file`       | `String -> Result.Result(String, Filesystem.Error)` | Read entire UTF-8 file; see [typed outcomes](#typed-outcomes) |
+| `read_file_bytes` | `String -> Result.Result(Bytes, Filesystem.Error)` | Read entire file as raw bytes |
+| `write_file` | `String * String -> Result.Result(Unit, Filesystem.Error)` | Write string to file (creates/overwrites) |
+| `file_exists` | `String -> Result.Result(Bool, Filesystem.Error)` | Does path exist |
+| `remove_file` | `String -> Result.Result(Unit, Filesystem.Error)` | Delete a file |
+| `create_dir` | `String -> Result.Result(Unit, Filesystem.Error)` | Create directory (recursive) |
+| `is_dir` | `String -> Result.Result(Bool, Filesystem.Error)` | Is path a directory |
+| `is_file` | `String -> Result.Result(Bool, Filesystem.Error)` | Is path a regular file |
+| `list_dir` | `String -> Result.Result(List(String), Filesystem.Error)` | List directory entries |
+| `glob` | `String -> Result.Result(List(String), Filesystem.Error)` | Glob pattern matching |
+| `walk_dir` | `String -> Result.Result(List(String), Filesystem.Error)` | Recursive directory walk |
 
 ## Path
 
@@ -112,11 +113,16 @@ Builtins that return text from outside the program fail on invalid UTF-8; see
 
 | Builtin        | Type                                                                                         | Description                                                        |
 | -------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `http_get`     | `String -> Int * List(String * String) * String`                                            | GET url, returns (status, headers, body)                           |
-| `http`         | `String * String * List(String * String) * String -> Int * List(String * String) * String` | Full HTTP: (method, url, headers, body) -> (status, headers, body) |
-| `http_json`    | `String * String * List(String * String) * String -> Int * List(String * String) * Json.Json` | HTTP with JSON-parsed body                                         |
-| `http_msgpack` | `String * String * List(String * String) * String -> Int * List(String * String) * Json.Json` | HTTP with msgpack-parsed body                                      |
-| `http_bytes`   | `String * String * List(String * String) * String -> Int * List(String * String) * Bytes`  | HTTP with raw bytes body                                           |
+| `http_get` | `String -> Result.Result(Int * Client.Headers * String, Client.Error)` | GET url, returns (status, headers, body) |
+| `http` | `String * String * List(String * String) * String -> Result.Result(Int * Client.Headers * String, Client.Error)` | Full HTTP: (method, url, headers, body) -> (status, headers, body) |
+| `http_json` | `String * String * List(String * String) * String -> Result.Result(Int * Client.Headers * Client.Json, Client.Error)` | HTTP with JSON-parsed body |
+| `http_msgpack` | `String * String * List(String * String) * String -> Result.Result(Int * Client.Headers * Client.Json, Client.Error)` | HTTP with msgpack-parsed body |
+| `http_bytes` | `String * String * List(String * String) * String -> Result.Result(Int * Client.Headers * Bytes, Client.Error)` | HTTP with raw bytes body |
+| `http_header_bytes` | `String * Client.Headers -> List(Bytes)` | Matching values in order |
+| `http_header_text` | `String * Client.Headers -> Result.Result(List(String), Client.Error)` | Strict UTF-8 for matching values only |
+
+`Client.Headers` is `List(String * Bytes)`. Statuses including 3xx, 4xx and
+5xx are responses. Redirects are not followed. Header helpers need no HTTP grant.
 
 Decoded response bodies have the canonical JSON type `BuiltinJson.Json`, which
 `Std.Json` names `Json.Json`. In HTTP-only builds you can carry the body as
@@ -129,17 +135,41 @@ the last value, and NaN becomes `Json.JNull`. Use `request_bytes` for the raw bo
 
 In the threaded runtime, `http_get` and `read_file` suspend the process instead of blocking the worker thread.
 
+### Typed outcomes
+
+A builtin that returns `Result.Result` has two channels (#280):
+
+- `Result.Err` carries a failure the caller can handle. For `read_file`:
+  `Filesystem.Io Filesystem.NotFound`, proven operational failures such as
+  `Filesystem.Io Filesystem.PermissionDenied`, and `Filesystem.InvalidUtf8`
+  with the byte offset of the first invalid sequence.
+- Sandbox denials, unknown causes, resource limits and cancellation stop the script.
+
+With several allowed folders, only a proven miss advances a required file
+lookup. See [filesystem outcomes](../language/error-handling.md#filesystem-outcomes)
+for predicate precedence and the limits of partial writes.
+
+The bytes read are charged before the outcome is used, so an exhausted
+budget stops the script even when the text turns out to be invalid. Both
+runtimes build the same outcome.
+
+Each native error layout is declared once in Rust (`native_error!` in
+`hiko-builtin-meta`). The owning module declares the matching
+`datatype`, and the compiler checks it against the Rust layout: names, order
+and payloads, as it does for `Option.Option`. A datatype with the same
+spelling anywhere else is a different type.
+
 ## JSON
 
 Use `import Std.Json` for the typed JSON ADT (`JNull | JBool | JInt | JFloat | JStr | JArray | JObject`).
 
 | Builtin          | Type                        | Description                           |
 | ---------------- | --------------------------- | ------------------------------------- |
-| `Json.parse`     | `String -> Json.Json`       | Parse text into a JSON value          |
-| `Json.to_string` | `Json.Json -> String`       | Serialize a JSON value                |
-| `json_get`       | `String * String -> String` | Get field from JSON string by key     |
-| `json_keys`      | `String -> List(String)`     | Get keys from JSON object string      |
-| `json_length`    | `String -> Int`             | Length of JSON array/object string    |
+| `Json.parse` | `String -> Result.Result(Json.Json, Json.Error)` | Parse text into a JSON value |
+| `Json.to_string` | `Json.Json -> Result.Result(String, Json.Error)` | Serialize a JSON value |
+| `json_get` | `Json.Json * List(Json.PathPart) -> Result.Result(Option.Option(Json.Json), Json.Error)` | Follow a typed path; None for a missing key or index |
+| `json_keys` | `Json.Json -> Result.Result(List(String), Json.Error)` | Object keys |
+| `json_length` | `Json.Json -> Result.Result(Int, Json.Error)` | Array or object size, or UTF-8 byte length |
 
 The JSON datatype is owned by the embedded `BuiltinJson` module. `Std.Json`
 re-exports its type and constructors, so values built with `Json.JInt`,
@@ -160,10 +190,12 @@ random-access view. Build with the independent `builtin-json-reader` feature
 `json_reader = true` in `[capabilities]`. No older JSON grant enables it.
 The `__Builtin.JsonReader` primitives are module-private.
 
+Except for `of_string` and `close`, operations return `Result.Result(value, JsonReader.Error)`.
+Import `Std.Result` and match the outcome before using its payload.
 Create with `of_string`, classify with `kind`, enter objects/arrays with
 `begin_object`/`begin_array`, and advance with `next_field`/`next_item`.
 `find_next_field name reader` searches remaining literal fields in source order,
-including duplicates. `next_field` returns `Option.Option(String)`; import
+including duplicates. `next_field` succeeds with `Option.Option(String)`; import
 `Std.Option` to match `Option.Some`/`Option.None`. Consume pending values before
 advancing: use `read_null`, `read_bool`, `read_string`, `read_number_text`,
 `read_int`, `read_word`, `read_float`, or `skip`. Int/word require checked integer
@@ -177,7 +209,7 @@ DOM is added; output admission uses actual copy size before allocation.
 
 Matching `finish_object`/`finish_array` drains and pops a container, including after
 an end marker. `finish` drains all frames/root and validates EOF, then closes;
-repeating it fails. `close` is idempotent discard without validation. Failures on
+repeating it returns `Result.Err JsonReader.Closed`. `close` is idempotent discard without validation. Failures on
 a valid owner release it, invalidating all aliases; earlier results remain valid.
 Handles have identity equality and cannot cross process boundaries, even nested.
 Input is limited to 1 MiB and depth128. Native payload/output admission, slot
@@ -190,11 +222,11 @@ speed or complete physical-memory bound is established.
 | Builtin           | Type                         | Description                    |
 | ----------------- | ---------------------------- | ------------------------------ |
 | `bytes_length`    | `Bytes -> Int`               | Number of bytes                |
-| `bytes_to_string` | `Bytes -> String`            | Decode UTF-8                   |
+| `bytes_to_string` | `Bytes -> Result.Result(String, Bytes.Error)` | Decode UTF-8 |
 | `string_to_bytes` | `String -> Bytes`            | Encode UTF-8                   |
-| `bytes_get`       | `Bytes * Int -> Int`         | Get byte at index (0-255)      |
-| `bytes_slice`     | `Bytes * Int * Int -> Bytes` | Slice from start with length   |
-| `random_bytes`    | `Int -> Bytes`               | Cryptographically random bytes |
+| `bytes_get` | `Bytes * Int -> Option.Option(Int)` | Byte at index (0–255), or None |
+| `bytes_slice` | `Bytes * Int * Int -> Result.Result(Bytes, Bytes.Error)` | Slice from start with length |
+| `random_bytes` | `Int -> Result.Result(Bytes, RandomError.Error)` | Cryptographically random bytes |
 
 ## Hash
 
@@ -209,31 +241,31 @@ Pure functional RNG (PCG-XSH-RR). State is threaded explicitly — no mutation.
 | Builtin     | Type                       | Description                                |
 | ----------- | -------------------------- | ------------------------------------------ |
 | `rng_seed`  | `Bytes -> Rng`             | Create RNG from seed bytes                 |
-| `rng_bytes` | `Rng * Int -> Bytes * Rng` | Generate N random bytes, return new state  |
-| `rng_int`   | `Rng * Int -> Int * Rng`   | Random int in [0, bound), return new state |
+| `rng_bytes` | `Rng * Int -> Result.Result(Bytes * Rng, RandomError.Error)` | Generate N random bytes, return new state |
+| `rng_int` | `Rng * Int -> Result.Result(Int * Rng, RandomError.Error)` | Random int in [0, bound), return new state |
 
 ## Regex
 
 | Builtin         | Type                                 | Description                                    |
 | --------------- | ------------------------------------ | ---------------------------------------------- |
-| `regex_match`   | `String * String -> Bool`            | Does string match pattern                      |
-| `regex_replace` | `String * String * String -> String` | Replace matches: (input, pattern, replacement) |
+| `regex_match` | `String * String -> Result.Result(Bool, Regex.Error)` | Does string match pattern |
+| `regex_replace` | `String * String * String -> Result.Result(String, Regex.Error)` | Replace matches: (input, pattern, replacement) |
 
 ## Time
 
 | Builtin        | Type          | Description                                                                                                                                      |
 | -------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `epoch`        | `Unit -> Int` | Unix timestamp in seconds (wall clock)                                                                                                           |
-| `epoch_ms`     | `Unit -> Int` | Unix timestamp in milliseconds (wall clock)                                                                                                      |
+| `epoch_ms` | `Unit -> Result.Result(Int, Time.Error)` | Unix timestamp in milliseconds (wall clock) |
 | `monotonic_ms` | `Unit -> Int` | Monotonic clock in milliseconds since first call. Uses `Instant::now()` — never goes backward, not affected by NTP. Use for measuring durations. |
-| `sleep`        | `Int -> Unit` | Pause for N milliseconds. In threaded runtime, suspends the process instead of blocking.                                                         |
+| `sleep` | `Int -> Result.Result(Unit, Time.Error)` | Pause for N milliseconds. In threaded runtime, suspends the process instead of blocking. |
 
 ## Environment & System
 
 | Builtin  | Type                                            | Description                                                 |
 | -------- | ----------------------------------------------- | ----------------------------------------------------------- |
-| `getenv` | `String -> String`                              | Get environment variable (empty string if unset)            |
-| `exec`   | `String * List(String) -> Int * String * String` | Run command: (program, args) -> (exit_code, stdout, stderr) |
+| `getenv` | `String -> Result.Result(Option.Option(String), Env.Error)` | None when absent; Some "" when present but empty |
+| `exec` | `String * List(String) -> Result.Result(Exec.Status * String * String, Exec.Error)` | Completed status, stdout and stderr |
 | `exit`   | `Int -> Unit`                                   | Exit process with status code                               |
 | `panic`  | `String -> a`                                  | Abort with error message                                    |
 

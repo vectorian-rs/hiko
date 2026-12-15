@@ -12,17 +12,28 @@ fn apply_headers<State>(
     request: ureq::RequestBuilder<State>,
     headers: &[(&str, &str)],
     timeouts: HttpTimeouts,
-) -> ureq::RequestBuilder<State> {
+    status_as_error: bool,
+) -> Result<ureq::RequestBuilder<State>, ureq::Error> {
     let mut request = request
         .config()
         .max_redirects(0)
+        .http_status_as_error(status_as_error)
         .timeout_connect(Some(timeouts.connect))
         .timeout_global(Some(timeouts.global))
         .build();
     for (key, value) in headers {
         request = request.header(*key, *value);
     }
-    request
+    // ureq adds headers after the builder (body type/framing, Host,
+    // Authorization, Cookie, Accept, Accept-Encoding and User-Agent). Its
+    // debug view inserts the combined set into a HeaderMap infallibly.
+    // Check capacity by distinct name before dispatch, not by value count.
+    if let Some(map) = request.headers_mut()
+        && !map.is_empty()
+    {
+        map.try_reserve(8).map_err(ureq::http::Error::from)?;
+    }
+    Ok(request)
 }
 
 pub fn dispatch_ureq(
@@ -33,12 +44,14 @@ pub fn dispatch_ureq(
     timeouts: HttpTimeouts,
 ) -> Result<ureq::http::Response<ureq::Body>, String> {
     let send_no_body = |request: ureq::RequestBuilder<ureq::typestate::WithoutBody>| {
-        apply_headers(request, headers, timeouts)
+        apply_headers(request, headers, timeouts, true)
+            .map_err(|e| format!("http: {e}"))?
             .call()
             .map_err(|e| format!("http: {e}"))
     };
     let send_with_body = |request: ureq::RequestBuilder<ureq::typestate::WithBody>| {
-        apply_headers(request, headers, timeouts)
+        apply_headers(request, headers, timeouts, true)
+            .map_err(|e| format!("http: {e}"))?
             .send(body.as_bytes())
             .map_err(|e| format!("http: {e}"))
     };
@@ -57,6 +70,41 @@ pub fn dispatch_ureq(
         send_with_body(ureq::patch(url))
     } else {
         Err(format!("http: unsupported method '{method}'"))
+    }
+}
+
+/// The VM hands off the URI it authorized, never a URL to be parsed again.
+/// The remaining slice records bytes the transport never took, including
+/// the entire request on failure to connect. Keep fixed-length framing.
+pub fn dispatch_counted(
+    method: &str,
+    uri: ureq::http::Uri,
+    headers: &[(&str, &str)],
+    body: &mut &[u8],
+    timeouts: HttpTimeouts,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    match method.to_ascii_uppercase().as_str() {
+        "GET" => apply_headers(ureq::get(uri), headers, timeouts, false)?.call(),
+        "HEAD" => apply_headers(ureq::head(uri), headers, timeouts, false)?.call(),
+        "DELETE" => apply_headers(ureq::delete(uri), headers, timeouts, false)?.call(),
+        verb @ ("POST" | "PATCH" | "PUT") => {
+            let request = match verb {
+                "POST" => ureq::post(uri),
+                "PATCH" => ureq::patch(uri),
+                _ => ureq::put(uri),
+            };
+            let mut request = apply_headers(request, headers, timeouts, false)?;
+            // Match ureq-proto’s known-length fallback for non-chunked bodies.
+            if !headers.iter().any(|(key, value)| {
+                key.eq_ignore_ascii_case("content-length")
+                    || (key.eq_ignore_ascii_case("transfer-encoding")
+                        && value.eq_ignore_ascii_case("chunked"))
+            }) {
+                request = request.header("Content-Length", body.len().to_string());
+            }
+            request.send(ureq::SendBody::from_reader(body))
+        }
+        _ => Err(ureq::Error::Other("unsupported HTTP method".into())),
     }
 }
 
@@ -106,6 +154,10 @@ pub fn request_host(url: &str) -> Result<String, String> {
     let uri: ureq::http::Uri = url
         .parse()
         .map_err(|e| format!("invalid URL '{url}': {e}"))?;
+    uri_host(&uri, url)
+}
+
+pub fn uri_host(uri: &ureq::http::Uri, url: &str) -> Result<String, String> {
     let scheme = uri.scheme_str().unwrap_or("");
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return Err(format!(
@@ -281,6 +333,67 @@ mod tests {
         ] {
             assert!(request_host(url).is_err(), "{url} should be rejected");
         }
+    }
+
+    #[test]
+    fn header_capacity_includes_transport_headers_before_dispatch() {
+        let names = (0..24_576).map(|i| format!("x-{i}")).collect::<Vec<_>>();
+        let mut headers = names
+            .iter()
+            .map(|name| (name.as_str(), "a"))
+            .collect::<Vec<_>>();
+        let request = || ureq::get("https://example.invalid/");
+        assert!(matches!(
+            apply_headers(request(), &headers, TEST_TIMEOUTS, false),
+            Err(ureq::Error::Http(_))
+        ));
+        headers.fill(("x-repeat", "b"));
+        assert!(apply_headers(request(), &headers, TEST_TIMEOUTS, false).is_ok());
+    }
+
+    #[test]
+    fn upload_tracks_consumed_bytes_and_preserves_fixed_length() {
+        for extra in [&[][..], &[("Transfer-Encoding", "identity")][..]] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let uri = format!("http://{}/", listener.local_addr().unwrap())
+                .parse()
+                .unwrap();
+            let server = std::thread::spawn(move || {
+                use std::io::BufRead;
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(TEST_TIMEOUTS.global)).unwrap();
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+                }
+                assert!(
+                    headers
+                        .to_ascii_lowercase()
+                        .contains("\r\ncontent-length: 4\r\n"),
+                    "{headers}"
+                );
+                let mut body = [0; 4];
+                reader.read_exact(&mut body).unwrap();
+                assert_eq!(&body, b"data");
+                stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            });
+            let mut body = &b"data"[..];
+            dispatch_counted("POST", uri, extra, &mut body, TEST_TIMEOUTS).unwrap();
+            server.join().unwrap();
+            assert!(body.is_empty());
+        }
+    }
+
+    #[test]
+    fn legacy_dispatch_still_reports_status_errors() {
+        let (base, server) =
+            serve_once(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let error = dispatch_ureq("GET", &format!("{base}/"), &[], "", TEST_TIMEOUTS).unwrap_err();
+        assert!(error.contains("404"), "{error}");
+        server.join().unwrap();
     }
 
     #[test]

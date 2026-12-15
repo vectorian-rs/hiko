@@ -1,4 +1,18 @@
 use super::*;
+use crate::outcome::alloc;
+use hiko_builtin_meta::{FloatError, IntError};
+
+fn rounded(heap: &mut Heap, n: f64) -> Result<Value, String> {
+    // i64::MAX rounds up to 2^63 as f64, so the upper bound is exclusive.
+    let value = if !n.is_finite() {
+        Err(FloatError::NonFinite)
+    } else if (i64::MIN as f64..-(i64::MIN as f64)).contains(&n) {
+        Ok(Value::Int(n as i64))
+    } else {
+        Err(FloatError::OutOfRange)
+    };
+    alloc(heap, value)
+}
 
 pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
     &[
@@ -17,12 +31,12 @@ pub(super) fn sqrt(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
     }
 }
 
-pub(super) fn abs_int(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
+pub(super) fn abs_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     match &args[0] {
-        Value::Int(n) => n
-            .checked_abs()
-            .map(Value::Int)
-            .ok_or_else(|| "abs_int: integer overflow".into()),
+        Value::Int(n) => alloc(
+            heap,
+            n.checked_abs().map(Value::Int).ok_or(IntError::Overflow),
+        ),
         _ => Err("abs_int: expected Int".into()),
     }
 }
@@ -34,16 +48,16 @@ pub(super) fn abs_float(args: &[Value], _heap: &mut Heap) -> Result<Value, Strin
     }
 }
 
-pub(super) fn floor(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
+pub(super) fn floor(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     match &args[0] {
-        Value::Float(f) => Ok(Value::Int(f.floor() as i64)),
+        Value::Float(f) => rounded(heap, f.floor()),
         _ => Err("floor: expected Float".into()),
     }
 }
 
-pub(super) fn ceil(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
+pub(super) fn ceil(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     match &args[0] {
-        Value::Float(f) => Ok(Value::Int(f.ceil() as i64)),
+        Value::Float(f) => rounded(heap, f.ceil()),
         _ => Err("ceil: expected Float".into()),
     }
 }
@@ -56,11 +70,11 @@ mod tests {
     #[test]
     fn abs_int_min_value_is_an_error() {
         let mut heap = Heap::new();
-        assert!(abs_int(&[Value::Int(i64::MIN)], &mut heap).is_err());
-        assert!(matches!(
-            abs_int(&[Value::Int(-5)], &mut heap),
-            Ok(Value::Int(5))
-        ));
+        failure(
+            abs_int(&[Value::Int(i64::MIN)], &mut heap).unwrap(),
+            &heap,
+            2,
+        );
     }
 
     #[test]
@@ -98,21 +112,21 @@ mod tests {
     #[test]
     fn abs_int_positive() {
         let mut heap = Heap::new();
-        let result = abs_int(&[Value::Int(42)], &mut heap).unwrap();
+        let result = success(abs_int(&[Value::Int(42)], &mut heap).unwrap(), &heap);
         assert_int(result, 42);
     }
 
     #[test]
     fn abs_int_negative() {
         let mut heap = Heap::new();
-        let result = abs_int(&[Value::Int(-42)], &mut heap).unwrap();
+        let result = success(abs_int(&[Value::Int(-42)], &mut heap).unwrap(), &heap);
         assert_int(result, 42);
     }
 
     #[test]
     fn abs_int_zero() {
         let mut heap = Heap::new();
-        let result = abs_int(&[Value::Int(0)], &mut heap).unwrap();
+        let result = success(abs_int(&[Value::Int(0)], &mut heap).unwrap(), &heap);
         assert_int(result, 0);
     }
 
@@ -151,21 +165,21 @@ mod tests {
     #[test]
     fn floor_positive_fraction() {
         let mut heap = Heap::new();
-        let result = floor(&[Value::Float(3.7)], &mut heap).unwrap();
+        let result = success(floor(&[Value::Float(3.7)], &mut heap).unwrap(), &heap);
         assert_int(result, 3);
     }
 
     #[test]
     fn floor_negative_fraction() {
         let mut heap = Heap::new();
-        let result = floor(&[Value::Float(-2.3)], &mut heap).unwrap();
+        let result = success(floor(&[Value::Float(-2.3)], &mut heap).unwrap(), &heap);
         assert_int(result, -3);
     }
 
     #[test]
     fn floor_exact_int() {
         let mut heap = Heap::new();
-        let result = floor(&[Value::Float(5.0)], &mut heap).unwrap();
+        let result = success(floor(&[Value::Float(5.0)], &mut heap).unwrap(), &heap);
         assert_int(result, 5);
     }
 
@@ -180,21 +194,21 @@ mod tests {
     #[test]
     fn ceil_positive_fraction() {
         let mut heap = Heap::new();
-        let result = ceil(&[Value::Float(3.1)], &mut heap).unwrap();
+        let result = success(ceil(&[Value::Float(3.1)], &mut heap).unwrap(), &heap);
         assert_int(result, 4);
     }
 
     #[test]
     fn ceil_negative_fraction() {
         let mut heap = Heap::new();
-        let result = ceil(&[Value::Float(-2.7)], &mut heap).unwrap();
+        let result = success(ceil(&[Value::Float(-2.7)], &mut heap).unwrap(), &heap);
         assert_int(result, -2);
     }
 
     #[test]
     fn ceil_exact_int() {
         let mut heap = Heap::new();
-        let result = ceil(&[Value::Float(5.0)], &mut heap).unwrap();
+        let result = success(ceil(&[Value::Float(5.0)], &mut heap).unwrap(), &heap);
         assert_int(result, 5);
     }
 

@@ -62,19 +62,19 @@ costs; proposal targets are not runtime verification. Includes unchanged source-
 
 | Export | Runtime cost (B baseline / P proposal) |
 |---|---|
-| [`Filesystem.read_text`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L27) (function) | O(1) + E |
-| [`Filesystem.read_bytes`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L29) (function) | O(1) + E |
-| [`Filesystem.write_text`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L31) (function) | O(1) + E |
-| [`Filesystem.exists`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L33) (function) | O(1) + E |
-| [`Filesystem.list_entries`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L35) (function) | O(1) + E |
-| [`Filesystem.remove`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L37) (function) | O(1) + E |
-| [`Filesystem.create_directory`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L39) (function) | O(1) + E |
-| [`Filesystem.is_directory`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L41) (function) | O(1) + E |
-| [`Filesystem.is_regular_file`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L43) (function) | O(1) + E |
-| [`Filesystem.glob_matches`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L45) (function) | O(1) + E |
-| [`Filesystem.walk`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L47) (function) | O(1) + E |
-| [`Filesystem.join`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L49) (function) | O(n₁ + n₂) |
-| [`Filesystem.run`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L51) (function) | O(1) + C + E |
+| [`Filesystem.read_text`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L39) (function) | O(1) + E |
+| [`Filesystem.read_bytes`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L41) (function) | O(1) + E |
+| [`Filesystem.write_text`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L43) (function) | O(1) + E |
+| [`Filesystem.exists`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L45) (function) | O(1) + E |
+| [`Filesystem.list_entries`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L47) (function) | O(1) + E |
+| [`Filesystem.remove`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L49) (function) | O(1) + E |
+| [`Filesystem.create_directory`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L51) (function) | O(1) + E |
+| [`Filesystem.is_directory`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L53) (function) | O(1) + E |
+| [`Filesystem.is_regular_file`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L55) (function) | O(1) + E |
+| [`Filesystem.glob_matches`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L57) (function) | O(1) + E |
+| [`Filesystem.walk`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L59) (function) | O(1) + E |
+| [`Filesystem.join`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L61) (function) | O(n₁ + n₂) |
+| [`Filesystem.run`](../../../libraries/Std-v0.1.0/modules/Filesystem.hml#L63) (function) | O(1) + C + E |
 
 ## Std.Path
 

@@ -1,6 +1,7 @@
 (* Benchmarks Game n-body, functional: five bodies as tuples, each step
  * builds new bodies. Float arithmetic; prints the final energy as an int
  * (energy * 1e9, floored), so every language prints the same line. *)
+import Std.Result
 import Std.Float
 import Std.Int
 import Std.Stdio
@@ -83,4 +84,4 @@ fun energy (bs, e) =
         energy (rest, potential ((x, y, z, vx, vy, vz, m), rest, e + 0.5 * m * (vx * vx + vy * vy + vz * vz)))
 
 val final = advance (offset initial, 20000)
-val _ = Stdio.println (Int.to_string (Float.floor (energy (final, 0.0) * 1000000000.0)))
+val _ = Stdio.println (Int.to_string (Result.unwrap_or 0 (Float.floor (energy (final, 0.0) * 1000000000.0))))

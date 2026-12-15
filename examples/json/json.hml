@@ -2,33 +2,43 @@
 import Std.List
 import Std.Int
 import Std.Json
+import Std.Option
 import Std.Stdio
+import Std.Result
+import Std.System
+
+fun expect_json result = Result.unwrap_or_else (fn _ => System.panic "invalid JSON example") result
 
 val data = "{\"name\": \"hiko\", \"version\": \"0.2.0\", \"features\": [\"effects\", \"types\", \"vm\"], \"repo\": {\"url\": \"github.com/vectorian-rs/hiko\", \"stars\": 42}}"
 
+val root = expect_json (Json.parse data)
+fun field path = case expect_json (Json.get path root) of
+    Option.Some (Json.JStr text) => text
+  | _ => System.panic "expected a JSON string"
+
 (* Get a top-level field *)
-val name = Json.get "name" data
+val name = field [Json.Key "name"]
 
 val _ = Stdio.println ("name: " ^ name)
 
-(* Get a nested field with dot notation *)
-val url = Json.get "repo.url" data
+(* Get a nested field with a typed path *)
+val url = field [Json.Key "repo", Json.Key "url"]
 
 val _ = Stdio.println ("repo url: " ^ url)
 
 (* Get array element by index *)
-val feat = Json.get "features.1" data
+val feat = field [Json.Key "features", Json.Index 1]
 
 val _ = Stdio.println ("feature[1]: " ^ feat)
 
 (* Get all keys *)
-val keys = Json.keys data
+val keys = expect_json (Json.keys root)
 
 val _ = Stdio.println ("keys: " ^ Int.to_string (List.length keys))
 
 val _ = List.map (fn k => Stdio.println ("  " ^ k)) keys
 
 (* Get array length *)
-val n = Json.length "[1,2,3,4,5]"
+val n = expect_json (Json.length (expect_json (Json.parse "[1,2,3,4,5]")))
 
 val _ = Stdio.println ("array length: " ^ Int.to_string n)

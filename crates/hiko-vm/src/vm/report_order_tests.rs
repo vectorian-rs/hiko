@@ -33,7 +33,7 @@ fn report_ordered_frozen_stack_work() {
     }
 }
 
-fn vms(program: &CompiledProgram) -> Vec<(&'static str, VM)> {
+pub(super) fn vms(program: &CompiledProgram) -> Vec<(&'static str, VM)> {
     #[cfg(feature = "register-vm")]
     {
         ["stack", "register-enabled"]

@@ -868,6 +868,7 @@ fn handle_slice_result(
 
             // Cancelled while parking: never start the request.
             if !cx.table.io_waiters.contains_key(&token) {
+                request.cancel_before_dispatch();
                 return;
             }
             match cx.io.register_for(token, request, context) {
@@ -941,28 +942,14 @@ fn handle_io_completion(cx: Ctx<'_>, token: IoToken, result: IoResult) {
         return;
     };
 
-    let failure = match result {
-        IoResult::Ok { value, io_bytes } => {
-            match process
-                .vm
-                .heap
-                .charge_io_bytes(io_bytes)
-                .map_err(|e| ProcessFailure::runtime(e.to_string()))
-                .and_then(|()| deliver_result_to_parent(&mut process.vm, value))
-            {
-                Ok(()) => {
-                    resume(cx, process);
-                    return;
-                }
-                Err(failure) => failure,
-            }
-        }
-        IoResult::Err(msg) => match process.vm.heap.charge_io_bytes(msg.len() as u64) {
-            Ok(()) => ProcessFailure::runtime(msg),
-            Err(err) => ProcessFailure::runtime(err.to_string()),
-        },
-    };
-    terminate_process(cx, process, ChildOutcome::Err(failure));
+    match result
+        .deliver(&mut process.vm.heap, None)
+        .map_err(ProcessFailure::runtime)
+        .and_then(|value| deliver_result_to_parent(&mut process.vm, value))
+    {
+        Ok(()) => resume(cx, process),
+        Err(failure) => terminate_process(cx, process, ChildOutcome::Err(failure)),
+    }
 }
 
 // --- Process operations ----------------------------------------------------------

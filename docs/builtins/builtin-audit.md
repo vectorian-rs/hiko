@@ -90,6 +90,8 @@ Features are unchanged; availability never implies runtime permission.
 | http | builtin-http | capabilities.http.client.request | Http.Client.request | capabilities.http.client.request | primitive: host protocol/codec boundary |
 | http_bytes | builtin-http | capabilities.http.client.request_bytes | Http.Client.request_bytes | capabilities.http.client.request_bytes | primitive: host protocol/codec boundary |
 | http_get | builtin-http | capabilities.http.client.get | Http.Client.get | capabilities.http.client.get | primitive: host protocol/codec boundary |
+| http_header_bytes | builtin-http | - | Http.Client.header_bytes | - | primitive: metered protocol header lookup |
+| http_header_text | builtin-http | - | Http.Client.header_text | - | primitive: metered strict header decoding |
 | http_json | builtin-http | capabilities.http.client.request_json | Http.Client.request_json | capabilities.http.client.request_json | primitive: host protocol/codec boundary |
 | http_msgpack | builtin-http | capabilities.http.client.request_msgpack | Http.Client.request_msgpack | capabilities.http.client.request_msgpack | primitive: host protocol/codec boundary |
 | int_to_char | builtin-convert | capabilities.char.of_int | Std.Char.of_int | capabilities.char.of_int | primitive: existing scalar/codec operation |
@@ -133,8 +135,6 @@ Features are unchanged; availability never implies runtime permission.
 | numeric_float32_sub | builtin-convert | - | Std.Float32.sub | - | primitive: checked/width-specific representation |
 | numeric_float32_to_float | builtin-convert | - | Std.Float32.to_float | - | primitive: checked/width-specific representation |
 | numeric_int32_add | builtin-convert | - | Std.Int32.add | - | primitive: checked/width-specific representation |
-| numeric_int32_checked_add | builtin-convert | - | Std.Int32.checked_add | - | primitive: checked/width-specific representation |
-| numeric_int32_checked_of_int | builtin-convert | - | Std.Int32.checked_of_int | - | primitive: checked/width-specific representation |
 | numeric_int32_div | builtin-convert | - | Std.Int32.div | - | primitive: checked/width-specific representation |
 | numeric_int32_max_value | builtin-convert | - | Std.Int32.max_value | - | primitive: checked/width-specific representation |
 | numeric_int32_min_value | builtin-convert | - | Std.Int32.min_value | - | primitive: checked/width-specific representation |
@@ -147,9 +147,6 @@ Features are unchanged; availability never implies runtime permission.
 | numeric_int32_to_int | builtin-convert | - | Std.Int32.to_int | - | primitive: checked/width-specific representation |
 | numeric_int32_wrapping_add | builtin-convert | - | Std.Int32.wrapping_add | - | primitive: checked/width-specific representation |
 | numeric_word32_add | builtin-convert | - | Std.Word32.add | - | primitive: checked/width-specific representation |
-| numeric_word32_checked_add | builtin-convert | - | Std.Word32.checked_add | - | primitive: checked/width-specific representation |
-| numeric_word32_checked_of_int | builtin-convert | - | Std.Word32.checked_of_int | - | primitive: checked/width-specific representation |
-| numeric_word32_checked_of_word | builtin-convert | - | Std.Word32.checked_of_word | - | primitive: checked/width-specific representation |
 | numeric_word32_div | builtin-convert | - | Std.Word32.div | - | primitive: checked/width-specific representation |
 | numeric_word32_max_value | builtin-convert | - | Std.Word32.max_value | - | primitive: checked/width-specific representation |
 | numeric_word32_min_value | builtin-convert | - | Std.Word32.min_value | - | primitive: checked/width-specific representation |

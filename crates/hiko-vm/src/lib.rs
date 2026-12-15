@@ -12,6 +12,7 @@ pub mod io_limits;
 mod lifecycle_tests;
 #[cfg(feature = "opcode-stats")]
 mod opcode_stats;
+pub(crate) mod outcome;
 pub mod process;
 pub mod runtime;
 pub mod runtime_ops;

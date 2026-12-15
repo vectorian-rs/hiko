@@ -1,8 +1,11 @@
 import __Builtin.Float
+import Std.Result
 
-(* Primitive float conversions; formatting and rounding follow the raw APIs.
+(* Primitive float conversions; ceil and floor require finite, in-range results.
    Non-strict grants are per call; --strict checks both imported bodies. *)
 structure Float = struct
+  datatype Error = NonFinite | OutOfRange
+
   fun abs value = BuiltinFloat.abs value
 
   fun ceil value = BuiltinFloat.ceil value

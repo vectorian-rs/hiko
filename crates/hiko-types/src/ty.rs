@@ -141,6 +141,9 @@ impl Type {
     }
 
     fn display_name(name: &str) -> &str {
+        if let Some(abi) = hiko_builtin_meta::datatype_abi_by_key(name) {
+            return abi.source_name;
+        }
         let surface = if name.starts_with('$') {
             name.split_once(':').map_or(name, |(_, surface)| surface)
         } else {
@@ -149,7 +152,6 @@ impl Type {
         match surface {
             "list" => "List",
             "pid" => "Pid",
-            "Option.option" => hiko_builtin_meta::OPTION_SOURCE_TYPE,
             _ => hiko_builtin_meta::runtime_source_type_name(
                 surface.strip_prefix('\'').unwrap_or(surface),
             ),

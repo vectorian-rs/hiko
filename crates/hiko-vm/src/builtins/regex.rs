@@ -78,6 +78,19 @@ impl RegexCache {
     }
 }
 
+// regex erases parser guard failures into Error::Syntax. Consult the
+// typed parser only on that error path, never on a cache hit.
+fn invalid_pattern(pattern: &str) -> bool {
+    use regex_syntax::ast::ErrorKind::{CaptureLimitExceeded, NestLimitExceeded};
+    match regex_syntax::parse(pattern) {
+        Err(regex_syntax::Error::Parse(e)) => {
+            !matches!(e.kind(), NestLimitExceeded(_) | CaptureLimitExceeded)
+        }
+        Err(regex_syntax::Error::Translate(_)) => true,
+        _ => false,
+    }
+}
+
 fn regex_work(per_kib: u64, text: &str, pattern: &str) -> u64 {
     host_work(REGEX_HOST_WORK, per_kib, text.len()).saturating_add(host_work(
         0,
@@ -93,11 +106,15 @@ pub(super) fn regex_match(args: &[Value], heap: &mut Heap) -> Result<Value, Stri
         "regex_match",
         regex_work(REGEX_MATCH_PER_KIB_HOST_WORK, &s, &pattern),
     )?;
-    let re = heap
-        .regex_cache()
-        .get(&pattern)
-        .map_err(|e| format!("regex_match: {e}"))?;
-    Ok(Value::Bool(re.is_match(&s)))
+    use hiko_builtin_meta::RegexError;
+    let re = match heap.regex_cache().get(&pattern) {
+        Ok(re) => re,
+        Err(::regex::Error::Syntax(_)) if invalid_pattern(&pattern) => {
+            return crate::outcome::alloc(heap, Err(RegexError::InvalidPattern(None)));
+        }
+        Err(e) => return Err(format!("regex_match: {e}")),
+    };
+    crate::outcome::alloc(heap, Ok::<_, RegexError>(Value::Bool(re.is_match(&s))))
 }
 
 pub(super) fn regex_replace(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -116,10 +133,14 @@ pub(super) fn regex_replace(args: &[Value], heap: &mut Heap) -> Result<Value, St
         "regex_replace",
         regex_work(REGEX_REPLACE_PER_KIB_HOST_WORK, &s, &pattern),
     )?;
-    let re = heap
-        .regex_cache()
-        .get(&pattern)
-        .map_err(|e| format!("regex_replace: {e}"))?;
+    use hiko_builtin_meta::RegexError;
+    let re = match heap.regex_cache().get(&pattern) {
+        Ok(re) => re,
+        Err(::regex::Error::Syntax(_)) if invalid_pattern(&pattern) => {
+            return crate::outcome::alloc(heap, Err(RegexError::InvalidPattern(None)));
+        }
+        Err(e) => return Err(format!("regex_replace: {e}")),
+    };
     let replaced = re.replace_all(&s, &*replacement);
     let output_len = match &replaced {
         Cow::Borrowed(text) => text.len(),
@@ -127,7 +148,8 @@ pub(super) fn regex_replace(args: &[Value], heap: &mut Heap) -> Result<Value, St
     };
     heap.ensure_can_allocate_bytes(size_of::<HeapObject>().saturating_add(output_len))
         .map_err(|e| format!("regex_replace: {e}"))?;
-    heap_alloc(heap, HeapObject::String(replaced.into_owned().into()))
+    let result = heap_alloc(heap, HeapObject::String(replaced.into_owned().into()))?;
+    crate::outcome::alloc(heap, Ok::<_, RegexError>(result))
 }
 
 #[cfg(test)]
@@ -141,7 +163,7 @@ mod tests {
         let s = string_arg(&mut heap, "hello world");
         let pat = string_arg(&mut heap, r"hello \w+");
         let arg = tuple2(&mut heap, s, pat);
-        let result = regex_match(&[arg], &mut heap).unwrap();
+        let result = success(regex_match(&[arg], &mut heap).unwrap(), &heap);
         assert_bool(result, true);
     }
 
@@ -151,7 +173,7 @@ mod tests {
         let s = string_arg(&mut heap, "hello world");
         let pat = string_arg(&mut heap, r"^\d+$");
         let arg = tuple2(&mut heap, s, pat);
-        let result = regex_match(&[arg], &mut heap).unwrap();
+        let result = success(regex_match(&[arg], &mut heap).unwrap(), &heap);
         assert_bool(result, false);
     }
 
@@ -183,7 +205,7 @@ mod tests {
         let s = string_arg(&mut heap, "abc123def");
         let pat = string_arg(&mut heap, r"\d+");
         let arg = tuple2(&mut heap, s, pat);
-        let result = regex_match(&[arg], &mut heap).unwrap();
+        let result = success(regex_match(&[arg], &mut heap).unwrap(), &heap);
         assert_bool(result, true);
     }
 
@@ -193,7 +215,7 @@ mod tests {
         let s = string_arg(&mut heap, "");
         let pat = string_arg(&mut heap, r"^$");
         let arg = tuple2(&mut heap, s, pat);
-        let result = regex_match(&[arg], &mut heap).unwrap();
+        let result = success(regex_match(&[arg], &mut heap).unwrap(), &heap);
         assert_bool(result, true);
     }
 
@@ -203,9 +225,19 @@ mod tests {
         let s = string_arg(&mut heap, "hello");
         let pat = string_arg(&mut heap, r"[invalid");
         let arg = tuple2(&mut heap, s, pat);
-        let result = regex_match(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("regex_match"));
+        failure(regex_match(&[arg], &mut heap).unwrap(), &heap, 0);
+    }
+
+    #[test]
+    fn nesting_refusals_are_terminal_for_both_operations() {
+        let mut heap = Heap::new();
+        let text = string_arg(&mut heap, "x");
+        let pattern = format!("{}x{}", "(".repeat(300), ")".repeat(300));
+        let pat = string_arg(&mut heap, &pattern);
+        let pair = tuple2(&mut heap, text, pat);
+        let triple = tuple3(&mut heap, text, pat, text);
+        assert!(regex_match(&[pair], &mut heap).is_err());
+        assert!(regex_replace(&[triple], &mut heap).is_err());
     }
 
     #[test]
@@ -223,7 +255,7 @@ mod tests {
         let pat = string_arg(&mut heap, r"\d+");
         let rep = string_arg(&mut heap, "NUM");
         let arg = tuple3(&mut heap, s, pat, rep);
-        let result = regex_replace(&[arg], &mut heap).unwrap();
+        let result = success(regex_replace(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_string(result, &heap), "hello NUM world NUM");
     }
 
@@ -234,7 +266,7 @@ mod tests {
         let pat = string_arg(&mut heap, r"\d+");
         let rep = string_arg(&mut heap, "X");
         let arg = tuple3(&mut heap, s, pat, rep);
-        let result = regex_replace(&[arg], &mut heap).unwrap();
+        let result = success(regex_replace(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_string(result, &heap), "hello");
     }
 
@@ -245,7 +277,7 @@ mod tests {
         let pat = string_arg(&mut heap, r"(\w+)");
         let rep = string_arg(&mut heap, "[$1]");
         let arg = tuple3(&mut heap, s, pat, rep);
-        let result = regex_replace(&[arg], &mut heap).unwrap();
+        let result = success(regex_replace(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_string(result, &heap), "[foo] [bar] [baz]");
     }
 
@@ -256,9 +288,7 @@ mod tests {
         let pat = string_arg(&mut heap, r"(unclosed");
         let rep = string_arg(&mut heap, "X");
         let arg = tuple3(&mut heap, s, pat, rep);
-        let result = regex_replace(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("regex_replace"));
+        failure(regex_replace(&[arg], &mut heap).unwrap(), &heap, 0);
     }
 
     #[test]
@@ -268,7 +298,7 @@ mod tests {
         let pat = string_arg(&mut heap, "");
         let rep = string_arg(&mut heap, "X");
         let arg = tuple3(&mut heap, s, pat, rep);
-        let result = regex_replace(&[arg], &mut heap).unwrap();
+        let result = success(regex_replace(&[arg], &mut heap).unwrap(), &heap);
         // Empty pattern matches every position: before each char and at end
         assert_eq!(heap_string(result, &heap), "XaXbXcX");
     }

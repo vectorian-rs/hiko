@@ -1,79 +1,14 @@
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-env",
-    feature = "builtin-exec",
-    feature = "builtin-filesystem",
-    feature = "builtin-hash",
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-math",
-    feature = "builtin-path",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-stdio",
-    feature = "builtin-string",
-    feature = "builtin-system",
-    feature = "builtin-testing",
-    feature = "builtin-time",
-    feature = "builtin-date"
-))]
 use crate::heap::Heap;
-use crate::value::BuiltinFn;
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-env",
-    feature = "builtin-exec",
-    feature = "builtin-filesystem",
-    feature = "builtin-hash",
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-math",
-    feature = "builtin-path",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-stdio",
-    feature = "builtin-string",
-    feature = "builtin-system",
-    feature = "builtin-testing",
-    feature = "builtin-time",
-    feature = "builtin-date"
-))]
-use crate::value::HeapObject;
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-env",
-    feature = "builtin-exec",
-    feature = "builtin-filesystem",
-    feature = "builtin-hash",
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-math",
-    feature = "builtin-path",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-stdio",
-    feature = "builtin-string",
-    feature = "builtin-system",
-    feature = "builtin-testing",
-    feature = "builtin-time",
-    feature = "builtin-date"
-))]
-use crate::value::Value;
+use crate::value::{BuiltinFn, HeapObject, Value};
 
 #[cfg(any(feature = "builtin-json", feature = "builtin-json-reader"))]
 pub(crate) mod json_work;
 pub(crate) mod support;
 
 #[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
+pub(crate) mod json_decode;
+#[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
 mod json_value;
-
-mod http_args;
 
 #[cfg(any(
     feature = "builtin-filesystem",
@@ -82,42 +17,27 @@ mod http_args;
     feature = "builtin-string"
 ))]
 pub(crate) use support::alloc_list;
-#[cfg(any(
-    test,
-    feature = "builtin-bytes",
-    feature = "builtin-convert",
-    feature = "builtin-env",
-    feature = "builtin-filesystem",
-    feature = "builtin-hash",
-    feature = "builtin-http",
-    feature = "builtin-json",
-    feature = "builtin-path",
-    feature = "builtin-random",
-    feature = "builtin-regex",
-    feature = "builtin-stdio",
-    feature = "builtin-string",
-    feature = "builtin-time",
-    feature = "builtin-date"
-))]
-pub(crate) use support::heap_alloc;
-#[cfg(any(
-    feature = "builtin-date",
-    feature = "builtin-regex",
-    feature = "builtin-string"
-))]
+
+pub(crate) fn heap_alloc(heap: &mut Heap, obj: HeapObject) -> Result<Value, String> {
+    heap.alloc(obj).map(Value::Heap).map_err(|e| e.to_string())
+}
+#[cfg(any(feature = "builtin-json", all(test, feature = "builtin-string")))]
+pub(crate) use support::collect_list;
+#[cfg(any(feature = "builtin-regex", feature = "builtin-string"))]
 pub(crate) use support::string_pair;
 #[cfg(any(
     feature = "builtin-bytes",
     feature = "builtin-hash",
+    feature = "builtin-http",
     feature = "builtin-json",
     feature = "builtin-random",
     feature = "builtin-regex",
     feature = "builtin-string"
 ))]
 pub(crate) use support::{charge, host_work};
-pub(crate) use support::{collect_list, extract_pid_list_arg, extract_string_arg};
+pub(crate) use support::{extract_pid_list_arg, extract_string_arg};
 
-#[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
+#[cfg(feature = "builtin-json")]
 pub(crate) use json_value::json_to_hiko;
 #[cfg(feature = "builtin-http")]
 pub(crate) use json_value::json_value_to_sendable;
@@ -125,16 +45,20 @@ pub(crate) use json_value::json_value_to_sendable;
 #[cfg(feature = "builtin-json")]
 pub(crate) use json_value::hiko_to_json_string;
 
-pub(crate) use http_args::extract_http_args;
 #[cfg(feature = "builtin-http")]
-pub(crate) use http_args::{HttpArgRefs, extract_http_arg_refs};
+pub(crate) use http::prepare;
+
+#[cfg(any(feature = "builtin-http", feature = "builtin-bytes"))]
+pub(crate) fn strict_utf8(bytes: &[u8]) -> Result<&str, i64> {
+    std::str::from_utf8(bytes).map_err(|e| e.valid_up_to() as i64)
+}
 
 #[cfg(feature = "builtin-bytes")]
 mod bytes;
 #[cfg(feature = "builtin-convert")]
 mod convert;
 #[cfg(feature = "builtin-date")]
-mod date;
+pub(crate) mod date;
 #[cfg(feature = "builtin-env")]
 mod env;
 #[cfg(feature = "builtin-exec")]
@@ -162,7 +86,7 @@ mod regex;
 #[cfg(feature = "builtin-regex")]
 pub(crate) use regex::RegexCache;
 #[cfg(feature = "builtin-stdio")]
-mod stdio;
+pub(crate) mod stdio;
 #[cfg(feature = "builtin-string")]
 mod string;
 #[cfg(feature = "builtin-system")]
@@ -170,7 +94,7 @@ mod system;
 #[cfg(feature = "builtin-testing")]
 mod testing;
 #[cfg(feature = "builtin-time")]
-mod time;
+pub(crate) mod time;
 
 pub(crate) fn builtin_entries() -> Vec<(&'static str, BuiltinFn)> {
     let mut entries = Vec::new();
@@ -261,6 +185,31 @@ pub(super) mod test_helpers {
         }
     }
 
+    pub fn data_fields(value: Value, heap: &Heap, expected: u16) -> &[Value] {
+        let Value::Heap(r) = value else {
+            panic!("expected data, got {value:?}")
+        };
+        let HeapObject::Data { tag, fields } = heap.get(r).unwrap() else {
+            panic!("not data")
+        };
+        assert_eq!(*tag, expected);
+        fields
+    }
+
+    pub fn success(value: Value, heap: &Heap) -> Value {
+        let [value] = data_fields(value, heap, hiko_builtin_meta::RESULT_OK_TAG) else {
+            panic!("expected one Ok field")
+        };
+        *value
+    }
+
+    pub fn failure(value: Value, heap: &Heap, tag: u16) -> &[Value] {
+        let [error] = data_fields(value, heap, hiko_builtin_meta::RESULT_ERR_TAG) else {
+            panic!("expected one Err field")
+        };
+        data_fields(*error, heap, tag)
+    }
+
     pub fn string_arg(heap: &mut Heap, text: &str) -> Value {
         heap_alloc(heap, HeapObject::String(text.into())).unwrap()
     }
@@ -307,7 +256,7 @@ pub(super) mod test_helpers {
     }
 
     pub fn collect_string_list(value: Value, heap: &Heap) -> Vec<String> {
-        let elems = collect_list(heap, value).unwrap();
+        let elems = support::collect_list(heap, value).unwrap();
         elems.iter().map(|v| heap_string(*v, heap)).collect()
     }
 }
@@ -397,10 +346,72 @@ mod host_work_tests {
         string_arg(heap, &format!("[{items}]"))
     }
 
+    fn parsed_array(h: &mut Heap, n: usize) -> Value {
+        let a = json_array(h, n);
+        success(call("json_parse", h, a), h)
+    }
+
     fn with_strings(heap: &mut Heap, first: Value, rest: &[&str]) -> Value {
         let mut fields = vec![first];
         fields.extend(rest.iter().map(|s| string_arg(heap, s)));
         heap_alloc(heap, HeapObject::Tuple(fields.into())).unwrap()
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
+    fn outcome_growth_parsed_queries_and_header_scans() {
+        for name in [
+            "http_header_bytes",
+            "http_header_text",
+            "json_length",
+            "json_get",
+        ] {
+            let mut last = None;
+            for n in [64, 128, 256] {
+                let mut h = Heap::new();
+                let arg = match name {
+                    "json_length" => parsed_array(&mut h, 2 * n),
+                    "json_get" => {
+                        let a = parsed_array(&mut h, 2 * n);
+                        let index = heap_alloc(
+                            &mut h,
+                            HeapObject::Data {
+                                tag: 1,
+                                fields: smallvec::smallvec![Value::Int(n as i64 - 1)],
+                            },
+                        )
+                        .unwrap();
+                        let path = alloc_list(&mut h, vec![index]).unwrap();
+                        tuple2(&mut h, a, path)
+                    }
+                    _ => {
+                        let key = string_arg(&mut h, "X-Name");
+                        let value = bytes(&mut h, 16);
+                        let pair = tuple2(&mut h, key, value);
+                        let headers = alloc_list(&mut h, vec![pair; n]).unwrap();
+                        tuple2(&mut h, key, headers)
+                    }
+                };
+                let before = (h.host_work_used(), h.successful_allocations());
+                let result = call(name, &mut h, arg);
+                if name != "http_header_bytes" {
+                    success(result, &h);
+                }
+                let work = h.host_work_used() - before.0;
+                let objects = h.successful_allocations() - before.1;
+                eprintln!("{name} n={n} host_work={work} gc_objects={objects}");
+                if let Some((w, a)) = last {
+                    assert!(work > w && work <= 2 * w && objects <= 2 * a);
+                }
+                last = Some((work, objects));
+                h.set_max_host_work(h.host_work_used() + work - 1);
+                let (_, builtin) = builtin_entries()
+                    .into_iter()
+                    .find(|(k, _)| *k == name)
+                    .unwrap();
+                assert!(builtin(&[arg], &mut h).unwrap_err().contains("host work"));
+            }
+        }
     }
 
     #[test]
@@ -456,15 +467,21 @@ mod host_work_tests {
                 with_strings(h, s, &["a", "b"])
             }),
             ("json_parse", json_array),
-            ("json_length", json_array),
+            ("json_length", parsed_array),
             ("json_get", |h, n| {
-                let a = json_array(h, n);
-                with_strings(h, a, &["0"])
+                let a = parsed_array(h, n);
+                let index = heap_alloc(
+                    h,
+                    HeapObject::Data {
+                        tag: 1,
+                        fields: smallvec::smallvec![Value::Int(n as i64)],
+                    },
+                )
+                .unwrap();
+                let path = alloc_list(h, vec![index]).unwrap();
+                tuple2(h, a, path)
             }),
-            ("json_to_string", |h, n| {
-                let a = json_array(h, n);
-                call("json_parse", h, a)
-            }),
+            ("json_to_string", parsed_array),
             ("random_bytes", |_, n| Value::Int(n as i64)),
             ("rng_seed", bytes),
         ];

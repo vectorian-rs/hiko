@@ -483,8 +483,106 @@ fn canonical_option_requires_the_exact_validated_representation_without_raw_priv
             .expect_err("invalid canonical Option layout accepted");
         assert!(error.contains("Std.Option"), "{error}");
     }
+    // The exact layout keeps its protected identity: a lookalike declared by
+    // the importer is a different type.
+    const OPTION: &str =
+        "structure Option = struct datatype Option(a) = None | Some of a val none = None end";
+    compile(
+        "import Std.Option\nval x : Option.Option(Int) = Option.none",
+        &[("Std.Option", OPTION, &[])],
+    )
+    .unwrap();
+    let error = compile(
+        "import Std.Option\ndatatype Option(a) = None | Some of a\nval x : Option(Int) = Option.none",
+        &[("Std.Option", OPTION, &[])],
+    )
+    .expect_err("lookalike option accepted as the protected one");
+    assert!(error.contains("type mismatch"), "{error}");
     let source = "structure Option = struct datatype Option(a) = None | Some of a val stolen = panic \"bypass\" end";
     assert!(compile("import Std.Option", &[("Std.Option", source, &[])]).is_err());
+}
+
+#[test]
+fn http_native_layout_checks_resolved_record_fields_and_nested_owners() {
+    const EXACT: &str = "structure Client = struct
+        datatype TransportCause = Connect | Tls | Protocol | OtherTransport
+        datatype Error = InvalidRequest | Transport of TransportCause | InvalidUtf8 of Int
+            | InvalidHeader | JsonDecode of {line: Int, column: Int} | MessagePackDecode
+            | HeaderInvalidUtf8 of {value_index: Int, byte_offset: Int}
+        val refused = Transport Connect end";
+    let load = |source| compile("import Http.Client", &[("Http.Client", source, &[])]);
+    load(EXACT).unwrap();
+    // Record source order is immaterial. Field names, types and the resolved
+    // (not just structurally identical) TransportCause are not.
+    load(leak(
+        EXACT.replace("line: Int, column: Int", "column: Int, line: Int"),
+    ))
+    .unwrap();
+    for (before, after) in [
+        ("Connect | Tls", "Tls | Connect"),
+        ("Transport of TransportCause", "Transport of Int"),
+        ("line: Int", "row: Int"),
+        ("byte_offset: Int", "byte_offset: String"),
+        ("value_index: Int, ", ""),
+        ("datatype Error", "datatype Error(a)"),
+    ] {
+        let error = load(leak(EXACT.replace(before, after))).unwrap_err();
+        assert!(error.contains("Http.Client"), "{error}");
+    }
+    let error = compile(
+        "import Http.Client
+datatype TransportCause = Connect | Tls | Protocol | OtherTransport
+val _ = Client.Transport Connect",
+        &[("Http.Client", EXACT, &[])],
+    )
+    .unwrap_err();
+    assert!(error.contains("type mismatch"), "{error}");
+}
+
+#[test]
+fn native_error_layouts_reject_drift_and_lookalikes() {
+    const EXACT: &str = "structure Filesystem = struct datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern val missing = Io NotFound end";
+    compile("import Std.Filesystem", &[("Std.Filesystem", EXACT, &[])]).unwrap();
+    for (before, after) in [
+        ("NotFound | PermissionDenied", "PermissionDenied | NotFound"),
+        ("Io of IoKind", "Io of Int"),
+        ("InvalidUtf8 of Int", "InvalidUtf8 of String"),
+        ("InvalidUtf8 of Int", "InvalidUtf8"),
+        (" | InvalidPattern", ""),
+        ("InvalidPathEncoding", "OtherEncoding"),
+        ("datatype Error =", "datatype Error(a) ="),
+    ] {
+        let source = leak(EXACT.replace(before, after));
+        let error = compile("import Std.Filesystem", &[("Std.Filesystem", source, &[])])
+            .expect_err("drifted native layout accepted");
+        assert!(error.contains("Std.Filesystem"), "{error}");
+    }
+    for source in [
+        "structure Result = struct datatype Result(a, e) = Err of e | Ok of a end",
+        "structure Result = struct datatype Result(a, e) = Ok of e | Err of a end",
+        "structure Result = struct datatype Result(a) = Ok of a | Err of String end",
+    ] {
+        let error = compile("import Std.Result", &[("Std.Result", source, &[])])
+            .expect_err("drifted Result layout accepted");
+        assert!(error.contains("Std.Result"), "{error}");
+    }
+    // A same-spelled datatype elsewhere keeps its own identity: it is not
+    // checked, and it cannot stand in for the native one.
+    compile(
+        "import Acme.Filesystem",
+        &[(
+            "Acme.Filesystem",
+            "structure Filesystem = struct datatype Error = Whatever end",
+            &[],
+        )],
+    )
+    .unwrap();
+    let error = compile(
+        "import Std.Filesystem\ndatatype Error = NotFound | PermissionDenied | InvalidUtf8 of Int\nval e : Error = Filesystem.missing",
+        &[("Std.Filesystem", EXACT, &[])],
+    )
+    .expect_err("lookalike datatype accepted as the native error");
+    assert!(error.contains("type mismatch"), "{error}");
 }
 
 #[test]
@@ -602,18 +700,26 @@ fn a_foreign_option_spelling_cannot_impersonate_the_native_return_type() {
     // representation mismatch too: native None is tag0, this source's Some is0.
     let result = compile(
         r#"
-import Other.Option (type Option)
+import Other.Option (type Option, None)
+import Std.Result
 import __Builtin.JsonReader
 val r = BuiltinJsonReader.of_string "{}"
 val _ = BuiltinJsonReader.begin_object r
 val native = BuiltinJsonReader.next_field r
-val forged : Option(String) = native
+val forged : Option(String) = case native of Result.Ok field => field | Result.Err _ => None
 "#,
-        &[(
-            "Other.Option",
-            "structure Option = struct datatype Option(a) = Some of a | None end",
-            &[],
-        )],
+        &[
+            (
+                "Std.Result",
+                "structure Result = struct datatype Result(a,e) = Ok of a | Err of e end",
+                &[],
+            ),
+            (
+                "Other.Option",
+                "structure Option = struct datatype Option(a) = Some of a | None end",
+                &[],
+            ),
+        ],
     );
     assert!(
         result.unwrap_err().contains("type mismatch"),
@@ -624,21 +730,29 @@ val forged : Option(String) = native
 #[test]
 #[cfg(feature = "builtin-json-reader")]
 fn canonical_std_option_and_private_reader_import_orders_remain_valid() {
-    let modules = [(
-        "Std.Option",
-        "structure Option = struct datatype Option(a) = None | Some of a end",
-        &[][..],
-    )];
+    let modules = [
+        (
+            "Std.Result",
+            "structure Result = struct datatype Result(a,e) = Ok of a | Err of e end",
+            &[][..],
+        ),
+        (
+            "Std.Option",
+            "structure Option = struct datatype Option(a) = None | Some of a end",
+            &[][..],
+        ),
+    ];
     for imports in [
-        "import Std.Option (type Option)\nimport __Builtin.JsonReader",
-        "import __Builtin.JsonReader\nimport Std.Option (type Option)",
+        "import Std.Option (type Option, None)\nimport __Builtin.JsonReader",
+        "import __Builtin.JsonReader\nimport Std.Option (type Option, None)",
     ] {
         compile(
             &format!(
                 r#"{imports}
+import Std.Result
 val r = BuiltinJsonReader.of_string "{{}}"
 val _ = BuiltinJsonReader.begin_object r
-val field : Option(String) = BuiltinJsonReader.next_field r
+val field : Option(String) = case BuiltinJsonReader.next_field r of Result.Ok v => v | Result.Err _ => None
 val _ = BuiltinJsonReader.finish r
 "#
             ),

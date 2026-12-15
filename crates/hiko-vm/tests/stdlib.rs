@@ -90,8 +90,64 @@ fn record_arity_255_and_last_field_fit_the_product_encoding() {
 }
 
 #[test]
+fn stream_clock_and_log_public_types_and_private_helpers() {
+    let imports =
+        "import Std.Time\nimport Std.Option\nimport Std.Result\nimport Std.Log\nimport Std.Stdio\n";
+    compile_thin_source(&format!("{imports}
+val now : Unit -> Result.Result(Time.Instant, Time.Error) = Time.now
+val wait : Time.Duration -> Result.Result(Unit, Time.Error) = Time.sleep
+val diff : Time.Instant * Time.Instant -> Result.Result(Option.Option(Time.Duration), Time.Error) = Time.diff
+val read : Unit -> Result.Result(Option.Option(String), Stdio.Error) = Stdio.read_line
+val write : String -> Result.Result(Unit, Stdio.Error) = Stdio.println
+val emit : String -> String -> Result.Result(Unit, Log.Error) = Log.emit_warn")).expect("canonical stream and clock outcomes");
+    for private in [
+        "Time.Dur",
+        "Log.pad_right",
+        "Log.two",
+        "Log.concat",
+        "Log.civil",
+        "Log.timestamp",
+        "Log.field_parts",
+        "Log.now_ms",
+        "Log.deliver",
+    ] {
+        assert!(
+            compile_thin_source(&format!("{imports}val hidden = {private}")).is_err(),
+            "exposed {private}"
+        );
+    }
+    assert!(compile_thin_source(&format!("{imports}val bad : Time.Duration = ~1")).is_err());
+}
+
+#[test]
 fn test_stdlib_time() {
     run_hiko_file("../../tests/run/test_time.hml");
+}
+
+#[cfg(feature = "builtin-date")]
+#[test]
+fn sealed_calendar_types_cross_the_module_boundary_without_constructors() {
+    let imports = "import Std.Date\nimport Std.Time\nimport Std.Result\n";
+    compile_thin_source(&format!(
+        "{imports}
+val zone : Date.Timezone = Date.utc
+val parsed : Result.Result(Date.Date, Date.Error) = Date.from_instant (Time.Instant 0, zone)
+val convert : Date.Date -> Result.Result(Time.Instant, Date.Error) = Date.to_instant"
+    ))
+    .expect("public date and timezone types");
+    for private in [
+        "val invalid = Date.Dt \"bad\"",
+        "val invalid = Date.Tz \"bad\"",
+        "val invalid : Date.ZoneRep = Date.utc",
+        "val invalid : Date.DateRep = Date.utc",
+        "val invalid : Date.Date = \"bad\"",
+        "val invalid : Date.Timezone = \"bad\"",
+    ] {
+        assert!(
+            compile_thin_source(&format!("{imports}{private}")).is_err(),
+            "accepted {private}"
+        );
+    }
 }
 
 #[cfg(feature = "builtin-date")]
@@ -236,7 +292,7 @@ fn thin_conversions_need_only_the_invoked_policy_leaf() {
 
 #[cfg(feature = "builtin-convert")]
 #[test]
-fn thin_conversion_errors_match_raw_errors() {
+fn thin_conversion_errors_match_native_outcomes() {
     let policy = [
         "char.of_int",
         "word.of_int",
@@ -291,14 +347,10 @@ fn thin_conversion_errors_match_raw_errors() {
             "BuiltinInt.of_string \"9223372036854775808\"",
         ),
     ] {
-        let wrapped = run_thin_source(&format!("import Std.{module}\nval x = {wrapper}"), &policy)
-            .unwrap_err();
-        let raw = run_thin_source(
-            &format!("import __Builtin.{module}\nval x = {raw}"),
-            &policy,
-        )
-        .unwrap_err();
-        assert_eq!(wrapped, raw, "{wrapper}");
+        let source = format!(
+            "import Std.{module}\nimport Std.Result\nimport __Builtin.{module}\nval x = {wrapper}\nval y = if Result.is_err x then (if Result.is_err ({raw}) then 1 else 1 / 0) else 1 / 0"
+        );
+        run_thin_source(&source, &policy).unwrap_or_else(|e| panic!("{wrapper}: {e}"));
     }
 }
 
@@ -306,13 +358,21 @@ fn thin_conversion_errors_match_raw_errors() {
 #[test]
 fn existing_width_modules_keep_empty_policy_behavior() {
     for (module, expression) in [
-        ("Int32", "Int32.to_int (Int32.of_int 3) = 3"),
-        ("Word32", "Word32.to_int (Word32.of_int 3) = 3"),
+        (
+            "Int32",
+            "(case Int32.of_int 3 of Result.Ok n => Int32.to_int n = 3 | Result.Err _ => false)",
+        ),
+        (
+            "Word32",
+            "(case Word32.of_int 3 of Result.Ok n => Word32.to_int n = 3 | Result.Err _ => false)",
+        ),
         ("Float32", "Float32.to_float (Float32.of_float 3.0) = 3.0"),
     ] {
         // Division by zero fails the run under the empty policy, which grants
         // no capability for a panic builtin.
-        let source = format!("import Std.{module}\nval x = if {expression} then 1 else 1 / 0");
+        let source = format!(
+            "import Std.Result\nimport Std.{module}\nval x = if {expression} then 1 else 1 / 0"
+        );
         run_thin_source(&source, "").unwrap_or_else(|e| panic!("{module}: {e}"));
     }
 }

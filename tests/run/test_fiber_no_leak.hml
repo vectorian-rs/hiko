@@ -1,11 +1,12 @@
 (* Stress test: repeated Fiber.first and Fiber.any must not leak children. *)
 import Std.Fiber
+import Std.Result
 import Std.Stdio
 import Std.Time
 
 fun loop_first n = if n = 0 then () else let
     val _ = Fiber.first ((fn () => let
-      val _ = Time.sleep (Time.from_ms 999999)
+      val _ = Result.bind Time.sleep (Time.from_ms 999999)
     in
       1
     end), (fn () => 2))
@@ -15,11 +16,11 @@ fun loop_first n = if n = 0 then () else let
 
 fun loop_any n = if n = 0 then () else let
     val _ = Fiber.any [fn () => let
-      val _ = Time.sleep (Time.from_ms 999999)
+      val _ = Result.bind Time.sleep (Time.from_ms 999999)
     in
       1
     end, fn () => 2, fn () => let
-      val _ = Time.sleep (Time.from_ms 999999)
+      val _ = Result.bind Time.sleep (Time.from_ms 999999)
     in
       3
     end]

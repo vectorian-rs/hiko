@@ -68,3 +68,13 @@ pub const BUILTINS: &[BuiltinMeta] = &[
         "Std.Filesystem.walk",
     ),
 ];
+
+use crate::FilesystemIoKind;
+
+crate::native_error! {
+    /// `Std.Filesystem.Error`: the failures a caller can handle. Anything else
+    /// stops the script.
+    pub enum FilesystemError for "Std.Filesystem" Filesystem.Error as "Filesystem.error" {
+        Io(FilesystemIoKind), InvalidUtf8(i64), InvalidPathEncoding, InvalidPattern,
+    }
+}

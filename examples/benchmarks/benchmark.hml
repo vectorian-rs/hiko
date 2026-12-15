@@ -1,10 +1,14 @@
 (* benchmark.hml -- Walk .git recursively, hash every file. *)
 import Std.Filesystem
+import Std.Result
+import Std.System
 import Hash.Blake3
 import Std.Bytes
 import Std.Int
 import Std.Stdio
 import Std.Time
+
+fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem operation failed") result
 
 (* Milliseconds from the monotonic clock, for interval arithmetic. *)
 fun now_ms () = case Time.monotonic_now () of Time.Monotonic ms => ms
@@ -13,7 +17,7 @@ val target_dir = ".git"
 
 fun hash_file path =
   let
-    val bytes = Filesystem.read_bytes path
+    val bytes = require_fs (Filesystem.read_bytes path)
     val hash = Blake3.hash bytes
   in
     hash ^ "  " ^ Int.to_string (Bytes.length bytes) ^ "  " ^ path
@@ -32,7 +36,7 @@ fun print_hashes_count files count =
 val t0 = now_ms ()
 
 val count = Filesystem.run (fn () => let
-  val files = Filesystem.walk target_dir
+  val files = require_fs (Filesystem.walk target_dir)
 in
   print_hashes_count files 0
 end)

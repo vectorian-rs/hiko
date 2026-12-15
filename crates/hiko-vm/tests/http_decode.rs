@@ -28,13 +28,29 @@ fn request(
     check: &str,
     configure: impl FnOnce(&mut VM),
 ) -> Result<(), String> {
+    response(mode, format, body, check, 200, &[], configure)
+}
+
+fn response(
+    mode: Mode,
+    format: &str,
+    body: &[u8],
+    check: &str,
+    status: u16,
+    headers: &[u8],
+    configure: impl FnOnce(&mut VM),
+) -> Result<(), String> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let source = format!(
-        "import Http.Client\n{check}\n\
-         val response = Client.request_{format} (\"GET\", \"http://{addr}/\", [], \"\")\n\
-         val _ = check response"
-    );
+    let call = match format {
+        "early" => format!(
+            r#"Client.request ("POST", "http://{addr}/", [("Expect", "100-continue")], "data")"#
+        ),
+        "get" => format!("Client.get \"http://{addr}/\""),
+        "text" => format!("Client.request (\"GET\", \"http://{addr}/\", [], \"\")"),
+        _ => format!("Client.request_{format} (\"GET\", \"http://{addr}/\", [], \"\")"),
+    };
+    let source = format!("import Http.Client\nimport Std.Result\n{check}\nval _ = check ({call})");
     let parsed = Parser::new(Lexer::new(&source, 0).tokenize().unwrap())
         .parse_program()
         .unwrap();
@@ -48,9 +64,10 @@ fn request(
     vm.set_http_allowed_hosts(vec!["127.0.0.1".into()]);
     vm.set_max_io_bytes(body.len() as u64);
     configure(&mut vm);
+    let budget = vm.heap().io_budget().unwrap().clone();
 
     thread::scope(|scope| {
-        let server = scope.spawn(move || serve(listener, body));
+        let server = scope.spawn(move || serve(listener, body, status, headers));
         let result = match mode {
             Mode::Sync => vm.run().map(|_| ()).map_err(|err| err.message),
             Mode::Threaded => {
@@ -63,6 +80,9 @@ fn request(
                 })
             }
         };
+        if result.is_ok() {
+            assert_eq!(budget.used(), body.len() as u64, "{mode:?} {format}");
+        }
         // Report the VM's error before any server error it caused.
         result.and(
             server
@@ -73,7 +93,7 @@ fn request(
     })
 }
 
-fn serve(listener: TcpListener, body: &[u8]) -> std::io::Result<()> {
+fn serve(listener: TcpListener, body: &[u8], status: u16, headers: &[u8]) -> std::io::Result<()> {
     // Bound the wait even if a regression prevents dispatch.
     listener.set_nonblocking(true)?;
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -93,11 +113,12 @@ fn serve(listener: TcpListener, body: &[u8]) -> std::io::Result<()> {
             break;
         }
     }
-    write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    )?;
+    write!(stream, "HTTP/1.1 {status} Response\r\n")?;
+    stream.write_all(headers)?;
+    if !headers.starts_with(b"Content-Length:") {
+        write!(stream, "Content-Length: {}\r\n", body.len())?;
+    }
+    stream.write_all(b"Connection: close\r\n\r\n")?;
     stream.write_all(body)
 }
 
@@ -134,8 +155,12 @@ fn decoded_responses_match_canonical_constructors() {
             let check = format!(
                 r#"import Std.Json
                    import Std.Testing
-                   fun check response = Testing.equal response
-                     (200, [("content-length", "{}"), ("connection", "close")], {expected}) "response""#,
+                   fun check response = case response of
+                     Result.Ok (200, headers, body) =>
+                     let val _ = Testing.equal body ({expected}) "body"
+                     in case Client.header_text "Content-Length" headers of
+                         Result.Ok ["{}"] => () | _ => Testing.fail "headers" end
+                    | _ => Testing.fail "response""#,
                 body.len()
             );
             for mode in [Mode::Sync, Mode::Threaded] {
@@ -149,13 +174,233 @@ fn decoded_responses_match_canonical_constructors() {
 const IGNORE: &str = "fun check _ = ()";
 
 #[test]
+fn header_helpers_and_one_http_leaf_need_no_peer_grant() {
+    use hiko_vm::builder::VMBuilder;
+    let source = "import Http.Client\nimport Std.Result\nval _ = Client.header_text \"x\" []\nval _ = Client.header_bytes \"x\" []";
+    VMBuilder::new(common::compile_source_hermetic(source))
+        .with_core()
+        .build()
+        .run()
+        .unwrap();
+    for (leaf, allowed) in [("http_json", true), ("http_bytes", false)] {
+        let source = format!(
+            r#"{source}
+            val _ = Client.request_json ("GET", "invalid URI", [], "")"#
+        );
+        let result = VMBuilder::new(common::compile_source_hermetic(&source))
+            .with_core()
+            .allow_http_builtin(leaf, vec!["allowed.invalid".into()])
+            .build()
+            .run();
+        assert_eq!(result.is_ok(), allowed, "{leaf}: {result:?}");
+    }
+}
+
+#[test]
+fn final_response_before_upload_can_use_the_unsent_body_budget() {
+    for mode in [Mode::Sync, Mode::Threaded] {
+        response(mode, "early", b"x", IGNORE, 417, b"", |vm| {
+            vm.set_max_io_bytes(4)
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn response_cap_charges_the_consumed_prefix_before_stopping() {
+    for mode in [Mode::Sync, Mode::Threaded] {
+        let mut budget = None;
+        let err = request(mode, "get", b"oversized", IGNORE, |vm| {
+            let mut limits = vm.io_limits();
+            limits.max_http_response_bytes = 3;
+            vm.set_io_limits(limits);
+            budget = vm.heap().io_budget().cloned();
+        })
+        .unwrap_err();
+        assert!(err.contains("max_http_response_bytes"), "{mode:?}: {err}");
+        assert_eq!(budget.unwrap().used(), 4, "{mode:?}");
+        let mut budget = None;
+        let err = request(mode, "get", b"oversized", IGNORE, |vm| {
+            vm.set_max_io_bytes(3);
+            budget = vm.heap().io_budget().cloned();
+        })
+        .unwrap_err();
+        assert!(err.contains("io limit exceeded"), "{mode:?}: {err}");
+        assert_eq!(budget.unwrap().remaining(), 0, "{mode:?}");
+    }
+}
+
+#[test]
+fn depth_limits_stop_even_when_errors_are_ignored() {
+    for mode in [Mode::Sync, Mode::Threaded] {
+        let nested = |n| format!("{}null{}", "[".repeat(n), "]".repeat(n));
+        request(mode, "json", nested(127).as_bytes(), IGNORE, |_| {}).unwrap();
+        let deep = nested(128);
+        let packed = |n| [vec![0x91; n], vec![0xc0]].concat();
+        request(mode, "msgpack", &packed(127), IGNORE, |_| {}).unwrap();
+        for (format, bytes) in [
+            ("json", deep.as_bytes()),
+            ("msgpack", packed(128).as_slice()),
+            ("msgpack", packed(1100).as_slice()),
+        ] {
+            let mut budget = None;
+            let error = request(mode, format, bytes, IGNORE, |vm| {
+                budget = vm.heap().io_budget().cloned();
+            })
+            .unwrap_err();
+            assert_eq!(
+                budget.unwrap().used(),
+                bytes.len() as u64,
+                "{mode:?} {format}"
+            );
+            let limited = request(mode, format, bytes, IGNORE, |vm| {
+                vm.set_max_io_bytes(bytes.len() as u64 - 1)
+            })
+            .unwrap_err();
+            assert!(
+                limited.contains("max_io_bytes") || limited.contains("io limit exceeded"),
+                "{limited}"
+            );
+            assert!(
+                error.contains("depth") || error.contains("nesting limit"),
+                "{mode:?} {format}: {error}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "builtin-testing")]
+#[test]
+fn admission_precedes_method_and_header_checks() {
+    for (url, method, header, expected) in [
+        ("not a URI", "GET", "x", "InvalidRequest"),
+        ("ftp://allowed.invalid/", "GET", "x", "InvalidRequest"),
+        (
+            "http://allowed.invalid:65536/",
+            "GET",
+            "x",
+            "InvalidRequest",
+        ),
+        ("http://[::1]:bad/", "GET", "x", "InvalidRequest"),
+        ("http://[::1]/", "GET", "bad key", "InvalidHeader"),
+        ("http://[::1]/", "POST", "Content-Length", "InvalidHeader"),
+        ("https://allowed.invalid/", "BAD", "x", "InvalidRequest"),
+        (
+            "https://allowed.invalid/",
+            "GET",
+            "bad key",
+            "InvalidHeader",
+        ),
+        ("https://denied.invalid/", "BAD", "bad key", "denied"),
+    ] {
+        let case = if expected == "denied" {
+            "_ => ()".to_owned()
+        } else {
+            format!("Result.Err Client.{expected} => () | _ => Testing.fail \"classification\"")
+        };
+        let program = common::compile_source_hermetic(&format!(
+            r#"import Http.Client
+            import Std.Result
+            import Std.Testing
+            val _ = case Client.request ("{method}", "{url}", [("{header}", "v")], "no dispatch") of {case}"#
+        ));
+        for mode in [Mode::Sync, Mode::Threaded] {
+            let mut vm = VM::new(program.clone());
+            vm.set_http_allowed_hosts(vec!["allowed.invalid".into(), "[::1]".into()]);
+            let error = match mode {
+                Mode::Sync => vm.run().err().map(|e| e.message),
+                Mode::Threaded => {
+                    let runtime = ThreadedRuntime::new(1);
+                    let pid = runtime.spawn_root_vm(vm);
+                    runtime.run_to_completion().unwrap();
+                    runtime.failure(pid).map(|e| e.to_string())
+                }
+            };
+            if expected == "denied" {
+                assert!(error.unwrap().contains("not in allowed hosts"));
+            } else {
+                assert_eq!(error, None);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "builtin-testing")]
+#[test]
+fn bad_response_length_is_a_protocol_failure_not_a_request_error() {
+    let check = r#"import Std.Testing
+        fun check r = case r of Result.Err (Client.Transport Client.Protocol) => () | _ => Testing.fail "wrong origin""#;
+    for mode in [Mode::Sync, Mode::Threaded] {
+        response(
+            mode,
+            "get",
+            b"",
+            check,
+            200,
+            b"Content-Length: nope\r\n",
+            |_| {},
+        )
+        .unwrap();
+    }
+}
+
+#[cfg(feature = "builtin-testing")]
+#[test]
 fn malformed_bodies_keep_the_decoder_error() {
-    for (format, body) in [("json", b"{"), ("msgpack", b"\xc1")] {
-        let run =
-            |mode| request(mode, format, body, IGNORE, |vm| vm.set_max_io_bytes(1024)).unwrap_err();
-        let error = run(Mode::Sync);
-        assert!(error.starts_with(&format!("http_{format}:")), "{error}");
-        assert_eq!(run(Mode::Threaded), error);
+    for (format, body, pattern) in [
+        ("json", &b"{"[..], "Client.JsonDecode {line=1,column=1}"),
+        ("msgpack", b"\xc1", "Client.MessagePackDecode"),
+        ("json", b"x\xff", "Client.InvalidUtf8 1"),
+        ("get", b"x\xff", "Client.InvalidUtf8 1"),
+        ("text", b"x\xff", "Client.InvalidUtf8 1"),
+    ] {
+        let check = format!(
+            "import Std.Testing\nfun check r = case r of Result.Err ({pattern}) => () | _ => Testing.fail \"wrong error\""
+        );
+        for mode in [Mode::Sync, Mode::Threaded] {
+            request(mode, format, body, &check, |_| {}).unwrap();
+            let error = request(mode, format, body, &check, |vm| {
+                vm.set_max_io_bytes(body.len() as u64 - 1)
+            })
+            .unwrap_err();
+            assert!(
+                error.contains("max_io_bytes") || error.contains("io limit exceeded"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "builtin-testing")]
+#[test]
+fn status_and_raw_header_matrix() {
+    let headers=b"X-Test: first\r\nx-TEST: second\r\nX-Empty: \r\nX-Raw: good\r\nX-Raw: a\xff\r\nLocation: https://ungranted.invalid/\r\n";
+    for status in [200, 302, 404, 500] {
+        let check = format!(
+            r#"import Std.Testing
+            fun check response = case response of
+                Result.Err _ => Testing.fail "response"
+              | Result.Ok ({status}, h, _) =>
+                let
+                  val _ = case Client.header_text "x-test" h of Result.Ok ["first", "second"] => () | _ => Testing.fail "order"
+                  val _ = case Client.header_text "x-empty" h of Result.Ok [""] => () | _ => Testing.fail "empty"
+                  val _ = case Client.header_text "missing" h of Result.Ok [] => () | _ => Testing.fail "absent"
+                  val _ = case Client.header_bytes "X-RAW" h of [_, _] => () | _ => Testing.fail "raw"
+                in case Client.header_text "x-raw" h of Result.Err (Client.HeaderInvalidUtf8 {{value_index=1,byte_offset=1}}) => () | _ => Testing.fail "offset" end
+              | _ => Testing.fail "status""#
+        );
+        for mode in [Mode::Sync, Mode::Threaded] {
+            for (format, body) in [
+                ("get", &b"ok"[..]),
+                ("text", b"ok"),
+                ("bytes", b"x\xff"),
+                ("json", b"true"),
+                ("msgpack", b"\xc3"),
+            ] {
+                response(mode, format, body, &check, status, headers, |_| {})
+                    .unwrap_or_else(|e| panic!("{mode:?} {format} {status}: {e}"));
+            }
+        }
     }
 }
 
@@ -176,11 +421,11 @@ fn delivery_work_tracks_payload_not_tags() {
                 S::List(vec![
                     S::Tuple(vec![
                         S::String("content-length".into()),
-                        S::String(body.len().to_string().into()),
+                        S::Bytes(body.len().to_string().into_bytes().into()),
                     ]),
                     S::Tuple(vec![
                         S::String("connection".into()),
-                        S::String("close".into()),
+                        S::Bytes(b"close"[..].into()),
                     ]),
                 ]),
                 value,

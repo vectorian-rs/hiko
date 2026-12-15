@@ -1,7 +1,7 @@
 use super::*;
+use hiko_builtin_meta::DateError;
 use jiff::fmt::{strtime, temporal::DateTimeParser};
 use jiff::{Timestamp, Zoned, tz::Offset, tz::TimeZone};
-use smallvec::smallvec;
 
 pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
     &[
@@ -38,16 +38,12 @@ fn alloc_string(heap: &mut Heap, text: impl Into<String>) -> Result<Value, Strin
     heap_alloc(heap, HeapObject::String(text.into()))
 }
 
-fn make_bool_string_pair(
-    heap: &mut Heap,
-    ok: bool,
-    text: impl Into<String>,
-) -> Result<Value, String> {
-    let text_value = alloc_string(heap, text)?;
-    heap_alloc(
-        heap,
-        HeapObject::Tuple(smallvec![Value::Bool(ok), text_value,]),
-    )
+fn text_result(heap: &mut Heap, result: Result<String, DateError>) -> Result<Value, String> {
+    let value = match result {
+        Ok(text) => Ok(alloc_string(heap, text)?),
+        Err(error) => Err(error),
+    };
+    crate::outcome::alloc(heap, value)
 }
 
 fn extract_string_value(value: Value, heap: &Heap, name: &str) -> Result<String, String> {
@@ -173,18 +169,16 @@ fn canonical_offset_string(offset: Offset) -> String {
     }
 }
 
-fn canonical_timezone_from_time_zone(tz: &TimeZone) -> Result<String, String> {
+fn zone_name(tz: TimeZone) -> Result<String, DateError> {
     if tz.is_unknown() {
-        return Err("unknown system timezone".into());
+        return Err(DateError::TimezoneUnavailable);
     }
-
     if let Some(name) = tz.iana_name() {
-        return Ok(name.to_string());
+        return Ok(name.to_owned());
     }
-
-    Ok(canonical_offset_string(
-        Timestamp::now().to_zoned(tz.clone()).offset(),
-    ))
+    tz.to_fixed_offset()
+        .map(canonical_offset_string)
+        .map_err(|_| DateError::TimezoneUnavailable)
 }
 
 fn parse_timezone_canonical(text: &str) -> Result<TimeZone, String> {
@@ -208,11 +202,6 @@ fn parse_date_canonical(text: &str, name: &str) -> Result<Zoned, String> {
 fn extract_date_arg(args: &[Value], heap: &Heap, name: &str) -> Result<Zoned, String> {
     let text = extract_string_arg(args, heap, name)?;
     parse_date_canonical(&text, name)
-}
-
-fn extract_timezone_arg(args: &[Value], heap: &Heap, name: &str) -> Result<TimeZone, String> {
-    let text = extract_string_arg(args, heap, name)?;
-    parse_timezone_canonical(&text)
 }
 
 fn extract_rfc3339_offset(input: &str) -> Result<TimeZone, String> {
@@ -246,67 +235,112 @@ pub(super) fn utc_tz(_args: &[Value], heap: &mut Heap) -> Result<Value, String> 
 }
 
 pub(super) fn local_tz(_args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    match canonical_timezone_from_time_zone(&TimeZone::system()) {
-        Ok(text) => make_bool_string_pair(heap, true, text),
-        Err(_) => make_bool_string_pair(heap, false, ""),
-    }
+    local_zone(heap, TimeZone::try_system().ok())
+}
+
+pub(crate) fn local_zone(heap: &mut Heap, zone: Option<TimeZone>) -> Result<Value, String> {
+    text_result(
+        heap,
+        zone.ok_or(DateError::TimezoneUnavailable)
+            .and_then(zone_name),
+    )
 }
 
 pub(super) fn timezone_of(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let name = extract_string_arg(args, heap, "date_timezone_of")?;
-    match TimeZone::get(&name) {
-        Ok(tz) => make_bool_string_pair(heap, true, canonical_timezone_from_time_zone(&tz)?),
-        Err(_) => make_bool_string_pair(heap, false, ""),
-    }
+    let zone = TimeZone::get(&name).map_err(|_| DateError::TimezoneUnavailable);
+    text_result(heap, zone.and_then(zone_name))
 }
 
 pub(super) fn fixed_offset(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let minutes = extract_int_value(args[0], "date_fixed_offset")?;
-    let minutes = i32::try_from(minutes)
-        .map_err(|_| format!("date_fixed_offset: offset out of range: {minutes}"))?;
-    let _ = offset_from_minutes(minutes)?;
-    alloc_string(heap, format_offset_minutes(minutes))
+    if !(-1559..=1559).contains(&minutes) {
+        return text_result(heap, Err(DateError::InvalidOffset));
+    }
+    text_result(heap, Ok(format_offset_minutes(minutes as i32)))
+}
+
+pub(crate) fn clock_date(
+    heap: &mut Heap,
+    zone: TimeZone,
+    now: Option<Timestamp>,
+) -> Result<Value, String> {
+    text_result(
+        heap,
+        now.ok_or(DateError::ClockUnavailable)
+            .map(|ts| ts.to_zoned(zone).to_string()),
+    )
+}
+
+fn clock() -> Option<Timestamp> {
+    Timestamp::try_from(std::time::SystemTime::now()).ok()
 }
 
 pub(super) fn utc_now(_args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    alloc_string(heap, Timestamp::now().to_zoned(TimeZone::UTC).to_string())
+    clock_date(heap, TimeZone::UTC, clock())
 }
 
 pub(super) fn now_in(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let tz = extract_timezone_arg(args, heap, "date_now_in")?;
-    alloc_string(heap, Timestamp::now().to_zoned(tz).to_string())
+    let name = extract_string_arg(args, heap, "date_now_in")?;
+    match parse_timezone_canonical(&name) {
+        Ok(zone) => clock_date(heap, zone, clock()),
+        Err(_) => text_result(heap, Err(DateError::TimezoneUnavailable)),
+    }
 }
 
 pub(super) fn from_instant(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let (epoch_ms, tz_text) = extract_int_string_pair(args, heap, "date_from_instant")?;
-    let ts =
-        Timestamp::from_millisecond(epoch_ms).map_err(|e| format!("date_from_instant: {e}"))?;
-    let tz = parse_timezone_canonical(&tz_text)?;
-    alloc_string(heap, ts.to_zoned(tz).to_string())
+    let result = Timestamp::from_millisecond(epoch_ms)
+        .map_err(|_| DateError::OutOfRange)
+        .and_then(|ts| {
+            parse_timezone_canonical(&tz_text)
+                .map(|tz| ts.to_zoned(tz).to_string())
+                .map_err(|_| DateError::TimezoneUnavailable)
+        });
+    text_result(heap, result)
+}
+
+// A sealed canonical date has already parsed. Re-resolving its zone may fail
+// if the timezone database has changed; jiff has no finer typed cause.
+fn sealed_date(
+    args: &[Value],
+    heap: &Heap,
+    name: &str,
+) -> Result<Result<Zoned, DateError>, String> {
+    let text = extract_string_arg(args, heap, name)?;
+    Ok(text.parse().map_err(|_| DateError::TimezoneUnavailable))
 }
 
 pub(super) fn to_epoch_ms(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let zoned = extract_date_arg(args, heap, "date_to_epoch_ms")?;
-    Ok(Value::Int(zoned.timestamp().as_millisecond()))
+    let date = sealed_date(args, heap, "date_to_epoch_ms")?;
+    crate::outcome::alloc(
+        heap,
+        date.map(|zoned| Value::Int(zoned.timestamp().as_millisecond())),
+    )
 }
 
 pub(super) fn to_timezone(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let zoned = extract_date_arg(args, heap, "date_to_timezone")?;
-    alloc_string(
+    let date = sealed_date(args, heap, "date_to_timezone")?;
+    text_result(
         heap,
-        zoned
-            .time_zone()
-            .iana_name()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| canonical_offset_string(zoned.offset())),
+        date.map(|zoned| {
+            zoned
+                .time_zone()
+                .iana_name()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| canonical_offset_string(zoned.offset()))
+        }),
     )
 }
 
 pub(super) fn in_timezone(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let (date_text, tz_text) = extract_string_pair(args, heap, "date_in_timezone")?;
-    let zoned = parse_date_canonical(&date_text, "date_in_timezone")?;
-    let tz = parse_timezone_canonical(&tz_text)?;
-    alloc_string(heap, zoned.with_time_zone(tz).to_string())
+    let result = parse_date_canonical(&date_text, "date_in_timezone")
+        .and_then(|zoned| {
+            parse_timezone_canonical(&tz_text).map(|tz| zoned.with_time_zone(tz).to_string())
+        })
+        .map_err(|_| DateError::TimezoneUnavailable);
+    text_result(heap, result)
 }
 
 pub(super) fn year(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -360,73 +394,71 @@ pub(super) fn weekday(args: &[Value], heap: &mut Heap) -> Result<Value, String> 
     Ok(Value::Int(i64::from(weekday)))
 }
 
+fn render(heap: &mut Heap, date: Result<Zoned, DateError>, pattern: &str) -> Result<Value, String> {
+    text_result(
+        heap,
+        date.and_then(|zoned| {
+            strtime::format(pattern, &zoned).map_err(|_| DateError::InvalidFormat)
+        }),
+    )
+}
+
 pub(super) fn to_rfc3339(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let zoned = extract_date_arg(args, heap, "date_to_rfc3339")?;
-    let text = strtime::format("%Y-%m-%dT%H:%M:%S%.3f%:z", &zoned)
-        .map_err(|e| format!("date_to_rfc3339: {e}"))?;
-    alloc_string(heap, text)
+    let date = sealed_date(args, heap, "date_to_rfc3339")?;
+    render(heap, date, "%Y-%m-%dT%H:%M:%S%.3f%:z")
 }
 
 pub(super) fn to_rfc2822(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let zoned = extract_date_arg(args, heap, "date_to_rfc2822")?;
-    let text = strtime::format("%a, %d %b %Y %H:%M:%S %z", &zoned)
-        .map_err(|e| format!("date_to_rfc2822: {e}"))?;
-    alloc_string(heap, text)
+    let date = sealed_date(args, heap, "date_to_rfc2822")?;
+    render(heap, date, "%a, %d %b %Y %H:%M:%S %z")
 }
 
 pub(super) fn format(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let (pattern, date_text) = extract_string_pair(args, heap, "date_format")?;
-    let zoned = parse_date_canonical(&date_text, "date_format")?;
-    let text = strtime::format(pattern, &zoned).map_err(|e| format!("date_format: {e}"))?;
-    alloc_string(heap, text)
+    let (pattern, text) = extract_string_pair(args, heap, "date_format")?;
+    render(
+        heap,
+        text.parse().map_err(|_| DateError::TimezoneUnavailable),
+        &pattern,
+    )
 }
 
 pub(super) fn parse_rfc3339(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let input = extract_string_arg(args, heap, "date_parse_rfc3339")?;
-    match TEMPORAL_PARSER.parse_timestamp(&*input) {
-        Ok(timestamp) => match extract_rfc3339_offset(&input) {
-            Ok(tz) => make_bool_string_pair(heap, true, timestamp.to_zoned(tz).to_string()),
-            Err(_) => make_bool_string_pair(heap, false, ""),
-        },
-        Err(_) => make_bool_string_pair(heap, false, ""),
-    }
+    let result = TEMPORAL_PARSER
+        .parse_timestamp(&*input)
+        .map_err(|_| DateError::InvalidSyntax)
+        .and_then(|ts| {
+            extract_rfc3339_offset(&input)
+                .map(|tz| ts.to_zoned(tz).to_string())
+                .map_err(|_| DateError::InvalidSyntax)
+        });
+    text_result(heap, result)
 }
 
 pub(super) fn parse_rfc9557(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let input = extract_string_arg(args, heap, "date_parse_rfc9557")?;
-    match input.parse::<Zoned>() {
-        Ok(zoned) => make_bool_string_pair(heap, true, zoned.to_string()),
-        Err(_) => make_bool_string_pair(heap, false, ""),
-    }
+    text_result(
+        heap,
+        input
+            .parse::<Zoned>()
+            .map(|date| date.to_string())
+            .map_err(|_| DateError::InvalidSyntax),
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_helpers::{failure, success};
     use super::*;
+    use smallvec::smallvec;
 
     fn heap_string(value: Value, heap: &Heap) -> String {
-        match value {
+        match success(value, heap) {
             Value::Heap(r) => match heap.get(r).unwrap() {
                 HeapObject::String(text) => text.to_string(),
                 other => panic!("expected string, got {other:?}"),
             },
             other => panic!("expected heap string, got {other:?}"),
-        }
-    }
-
-    fn heap_bool_string_pair(value: Value, heap: &Heap) -> (bool, String) {
-        match value {
-            Value::Heap(r) => match heap.get(r).unwrap() {
-                HeapObject::Tuple(items) if items.len() == 2 => {
-                    let ok = match items[0] {
-                        Value::Bool(ok) => ok,
-                        other => panic!("expected bool, got {other:?}"),
-                    };
-                    (ok, heap_string(items[1], heap))
-                }
-                other => panic!("expected tuple pair, got {other:?}"),
-            },
-            other => panic!("expected tuple pair, got {other:?}"),
         }
     }
 
@@ -442,8 +474,7 @@ mod tests {
     fn timezone_lookup_accepts_budapest() {
         let mut heap = Heap::new();
         let result = timezone_of(&[string_arg(&mut heap, "Europe/Budapest")], &mut heap).unwrap();
-        let (ok, value) = heap_bool_string_pair(result, &heap);
-        assert!(ok);
+        let value = heap_string(result, &heap);
         assert_eq!(value, "Europe/Budapest");
     }
 
@@ -451,9 +482,7 @@ mod tests {
     fn timezone_lookup_rejects_unknown_name() {
         let mut heap = Heap::new();
         let result = timezone_of(&[string_arg(&mut heap, "Mars/Olympus")], &mut heap).unwrap();
-        let (ok, value) = heap_bool_string_pair(result, &heap);
-        assert!(!ok);
-        assert!(value.is_empty());
+        failure(result, &heap, 1);
     }
 
     #[test]
@@ -467,8 +496,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let (ok, canonical) = heap_bool_string_pair(parsed, &heap);
-        assert!(ok);
+        let canonical = heap_string(parsed, &heap);
         assert!(canonical.contains("[Europe/Budapest]"));
         let tz = to_timezone(&[string_arg(&mut heap, &canonical)], &mut heap).unwrap();
         assert_eq!(heap_string(tz, &heap), "Europe/Budapest");
@@ -482,8 +510,7 @@ mod tests {
             &mut heap,
         )
         .unwrap();
-        let (ok, canonical) = heap_bool_string_pair(parsed, &heap);
-        assert!(ok);
+        let canonical = heap_string(parsed, &heap);
         assert!(canonical.contains("[+02:00]"));
         let tz = to_timezone(&[string_arg(&mut heap, &canonical)], &mut heap).unwrap();
         assert_eq!(heap_string(tz, &heap), "+02:00");
@@ -501,7 +528,7 @@ mod tests {
         let converted_text = heap_string(converted, &heap);
         let converted_arg = string_arg(&mut heap, &converted_text);
         let converted_ms = to_epoch_ms(&[converted_arg], &mut heap).unwrap();
-        match (source_ms, converted_ms) {
+        match (success(source_ms, &heap), success(converted_ms, &heap)) {
             (Value::Int(source_ms), Value::Int(converted_ms)) => {
                 assert_eq!(source_ms, converted_ms)
             }

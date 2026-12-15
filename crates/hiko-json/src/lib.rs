@@ -53,5 +53,7 @@ mod owned;
 mod reader;
 
 pub use error::{Error, ErrorKind, Result};
+// Native consumers classify the typed causes carried by ErrorKind::Syntax.
+pub use jiter::{JiterErrorType, JsonErrorType};
 pub use owned::OwnedReader;
 pub use reader::{Array, Field, Kind, Limits, Object, Reader, Scratch, Stats, Value};

@@ -109,7 +109,12 @@ const INPUTS: &[(&str, &[&str], &str)] = &[
     (
         "parsed",
         &["json_array"],
-        "val parsed = BuiltinJson.parse json_array",
+        "val parsed = Result.unwrap_or Json.JNull (BuiltinJson.parse json_array)",
+    ),
+    (
+        "parsed_object",
+        &["json_object"],
+        "val parsed_object = Result.unwrap_or Json.JNull (BuiltinJson.parse json_object)",
     ),
     (
         "rng",
@@ -168,18 +173,18 @@ const CALLS: &[(&str, &str)] = &[
         "regex_replace/grow",
         "BuiltinRegex.replace (text, \"a\", \"0123456789abcdef\")",
     ),
-    ("json_length", "BuiltinJson.length json_array"),
-    ("json_get", "BuiltinJson.get (json_object, \"k.0\")"),
+    ("json_length", "BuiltinJson.length parsed"),
     (
-        "json_parse",
-        "(BuiltinJson.parse json_array : BuiltinJson.Json)",
+        "json_get",
+        "BuiltinJson.get (parsed_object, [Json.Key \"k\", Json.Index 0])",
     ),
+    ("json_parse", "BuiltinJson.parse json_array"),
     ("json_to_string", "BuiltinJson.to_string parsed"),
     ("random_bytes", "BuiltinRandom.random_bytes SIZE"),
     ("rng_bytes", "BuiltinRandom.bytes (rng, SIZE)"),
     ("rng_seed", "BuiltinRandom.seed bytes"),
     ("rng_int", "BuiltinRandom.int (rng, 1000)"),
-    ("json_keys", "BuiltinJson.keys json_object"),
+    ("json_keys", "BuiltinJson.keys parsed_object"),
 ];
 
 struct Run {
@@ -192,7 +197,17 @@ struct Run {
 fn compile(source: &str) -> CompiledProgram {
     let tokens = Lexer::new(source, 0).tokenize().expect("lex");
     let program = Parser::new(tokens).parse_program().expect("parse");
-    let (compiled, _warnings) = Compiler::compile(program).expect("compile");
+    let (compiled, _warnings) = Compiler::compile_file_with_options(
+        program,
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("inline.hml"),
+        hiko_compile::compiler::ModuleLoaderOptions {
+            local_package_root: Some(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../libraries"),
+            ),
+            ..Default::default()
+        },
+    )
+    .expect("compile");
     compiled
 }
 
@@ -260,7 +275,10 @@ fn program_for(call: &str, size: usize, k: usize) -> CompiledProgram {
             .replace("(K, 0)", &format!("({k}, 0)")),
     );
     for (needle, import) in [
-        ("BuiltinJson.", "import __Builtin.Json\n"),
+        (
+            "BuiltinJson.",
+            "import __Builtin.Json\nimport Std.Json\nimport Std.Result\n",
+        ),
         ("BuiltinString.", "import __Builtin.String\n"),
         ("BuiltinBytes.", "import __Builtin.Bytes\n"),
         ("BuiltinHash.", "import __Builtin.Hash\n"),
@@ -279,7 +297,7 @@ mod tests {
     #[test]
     fn typed_json_calibration_programs_run() {
         for &(name, call) in super::CALLS {
-            if matches!(name, "json_parse" | "json_to_string") {
+            if name.starts_with("json_") {
                 let program = super::program_for(call, 16, 1);
                 super::try_run(&program).unwrap_or_else(|error| panic!("{name}: {error}"));
             }

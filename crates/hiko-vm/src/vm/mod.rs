@@ -47,6 +47,8 @@ mod report_order_tests;
 mod runtime_bridge;
 #[cfg(test)]
 mod stdlib_growth_tests;
+#[cfg(all(test, feature = "builtin-default"))]
+mod stream_tests;
 
 pub use host::{ExecJob, OutputSink, StderrOutputSink, StdoutOutputSink};
 pub use runtime_bridge::{RunResult, RuntimeRequest};
@@ -1214,10 +1216,11 @@ mod tests {
     #[cfg(feature = "builtin-filesystem")]
     fn global_string_list(vm: &VM, name: &str) -> Vec<String> {
         let mut values = Vec::new();
-        let mut current = *vm
+        let outcome = *vm
             .get_global(name)
             .unwrap_or_else(|| panic!("no global: {name}"));
 
+        let mut current = crate::builtins::test_helpers::success(outcome, &vm.heap);
         loop {
             match current {
                 Value::Heap(r) => match vm.heap.get(r).unwrap() {
@@ -2665,8 +2668,10 @@ mod tests {
 
         vm.run().unwrap();
 
-        assert_eq!(global_str(&vm, "first"), "{\"path\":\"src/main.rs\"}");
-        assert_eq!(global_str(&vm, "second"), "");
+        use crate::builtins::test_helpers::{heap_string, success};
+        let read = |name| heap_string(success(*vm.get_global(name).unwrap(), &vm.heap), &vm.heap);
+        assert_eq!(read("first"), r#"{"path":"src/main.rs"}"#);
+        assert_eq!(read("second"), "");
     }
 
     // ── Capability / builder tests ───────────────────────────────────
@@ -2724,8 +2729,8 @@ mod tests {
         perms.set_mode(0o755);
         fs::set_permissions(&script, perms).unwrap();
 
-        let program = compile_program(&format!(
-            "import __Builtin.Exec\nval (code, out, err) = BuiltinExec.exec ({:?}, [])",
+        let program = crate::test_support::compile_source_hermetic(&format!(
+            "import Std.Exec\nimport Std.Result\nval (code, out, err) = case Exec.run {:?} [] of Result.Ok (Exec.Exited n, stdout, stderr) => (n, stdout, stderr) | _ => (~1, \"failed\", \"failed\")",
             script.to_string_lossy()
         ));
         let mut vm = VMBuilder::new(program)
@@ -2869,22 +2874,29 @@ mod tests {
         fs::write(outside.join("secret.txt"), "secret").unwrap();
         symlink(&outside, root.join("link")).unwrap();
 
-        let program =
-            compile_program("import __Builtin.Filesystem\nval _ = BuiltinFilesystem.walk \".\"");
-        let mut vm = VMBuilder::new(program)
-            .with_core()
-            .with_filesystem(FilesystemPolicy {
-                root: root.to_string_lossy().to_string(),
-                // Importing __Builtin.Filesystem binds every member eagerly,
-                // so the policy must enable them all; the root still scopes them.
-                allow_read: true,
-                allow_write: true,
-                allow_delete: true,
-            })
-            .build();
-
-        let err = vm.run().unwrap_err();
-        assert!(err.message.contains("outside allowed root"));
+        for missing in [false, true] {
+            if missing {
+                fs::remove_dir_all(&outside).unwrap();
+            }
+            for call in [r#"walk ".""#, r#"glob "*""#] {
+                let program = compile_program(&format!(
+                    "import __Builtin.Filesystem\nval _ = BuiltinFilesystem.{call}"
+                ));
+                let mut vm = VMBuilder::new(program)
+                    .with_core()
+                    .with_filesystem(FilesystemPolicy {
+                        root: root.to_string_lossy().to_string(),
+                        allow_read: true,
+                        allow_write: true,
+                        allow_delete: true,
+                    })
+                    .build();
+                let err = vm.run().unwrap_err();
+                if !missing {
+                    assert!(err.message.contains("outside allowed root"));
+                }
+            }
+        }
 
         let _ = fs::remove_dir_all(base);
     }

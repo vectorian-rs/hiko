@@ -1,5 +1,6 @@
 use super::super::tests::compile_vm as machine;
 use super::*;
+use crate::builtins::test_helpers::{failure, success};
 use crate::value::HostHandleKind;
 
 fn invoke(vm: &mut VM, op: ReaderOp, arg: Value) -> Result<Value, RuntimeError> {
@@ -78,7 +79,11 @@ fn finish_and_close_cycles_do_not_exhaust_32_slots() {
             .unwrap();
             assert_eq!(vm.heap.host_resource_count(), 0);
             invoke(&mut vm, ReaderOp::Close, reader).unwrap();
-            assert!(invoke(&mut vm, ReaderOp::Finish, reader).is_err());
+            failure(
+                invoke(&mut vm, ReaderOp::Finish, reader).unwrap(),
+                &vm.heap,
+                8,
+            );
         }
         assert_eq!(vm.heap.host_resource_peak_count(), 1);
     }
@@ -109,11 +114,11 @@ fn reachable_reader_roots_survive_forced_collection_and_still_refuse_limit() {
     assert_eq!(vm.heap.host_resource_count(), 1);
     invoke(&mut vm, ReaderOp::BeginArray, r).unwrap();
     assert!(matches!(
-        invoke(&mut vm, ReaderOp::NextItem, r).unwrap(),
+        success(invoke(&mut vm, ReaderOp::NextItem, r).unwrap(), &vm.heap),
         Value::Bool(true)
     ));
     assert!(matches!(
-        invoke(&mut vm, ReaderOp::ReadWord, r).unwrap(),
+        success(invoke(&mut vm, ReaderOp::ReadWord, r).unwrap(), &vm.heap),
         Value::Word(3)
     ));
     invoke(&mut vm, ReaderOp::Finish, r).unwrap();
@@ -176,13 +181,19 @@ fn scalar_alias_and_late_errors_close_every_alias() {
     invoke(&mut vm, ReaderOp::BeginArray, r).unwrap();
     invoke(&mut vm, ReaderOp::NextItem, r).unwrap();
     assert!(matches!(
-        invoke(&mut vm, ReaderOp::ReadInt, alias).unwrap(),
+        success(invoke(&mut vm, ReaderOp::ReadInt, alias).unwrap(), &vm.heap),
         Value::Int(37)
     ));
-    let error = invoke(&mut vm, ReaderOp::Finish, alias).unwrap_err();
-    assert!(error.message.contains("at byte 4"));
+    let error = invoke(&mut vm, ReaderOp::Finish, alias).unwrap();
+    let [Value::Heap(record)] = failure(error, &vm.heap, 0) else {
+        panic!()
+    };
+    let HeapObject::Tuple(fields) = vm.heap.get(*record).unwrap() else {
+        panic!()
+    };
+    assert!(matches!(fields[0], Value::Int(4)));
     assert_eq!(vm.heap.host_resource_count(), 0);
-    assert!(invoke(&mut vm, ReaderOp::Kind, r).is_err());
+    failure(invoke(&mut vm, ReaderOp::Kind, r).unwrap(), &vm.heap, 8);
 }
 
 #[test]
@@ -190,16 +201,17 @@ fn public_module_reads_nested_age_and_sums_array() {
     let program = crate::test_support::compile_source_hermetic(
         r#"
 import Std.JsonReader
+import Std.Result
 val r = JsonReader.of_string "{\"user\":{\"age\":37},\"events\":[10,20]}"
 val _ = JsonReader.begin_object r
-val found_user = JsonReader.find_next_field "user" r
+val found_user = (Result.unwrap_or false (JsonReader.find_next_field "user" r))
 val _ = JsonReader.begin_object r
-val found_age = JsonReader.find_next_field "age" r
-val age = JsonReader.read_int r
+val found_age = (Result.unwrap_or false (JsonReader.find_next_field "age" r))
+val age = (Result.unwrap_or 0 (JsonReader.read_int r))
 val _ = JsonReader.finish_object r
-val found_events = JsonReader.find_next_field "events" r
+val found_events = (Result.unwrap_or false (JsonReader.find_next_field "events" r))
 val _ = JsonReader.begin_array r
-fun sum total = if JsonReader.next_item r then sum (total + JsonReader.read_int r) else total
+fun sum total = if (Result.unwrap_or false (JsonReader.next_item r)) then sum (total + (Result.unwrap_or 0 (JsonReader.read_int r))) else total
 val total = sum 0
 val _ = JsonReader.finish r
 "#,
@@ -219,8 +231,9 @@ fn rooted_reader_survives_output_pressure_on_stack_and_register_paths() {
     let program = crate::test_support::compile_source_hermetic(
         r#"
 import Std.JsonReader
+import Std.Result
 fun allocating r = let
-    fun loop n = if n = 0 then () else let val _ = JsonReader.kind r in loop (n - 1) end
+    fun loop n = if n = 0 then () else let val _ = (Result.unwrap_or "" (JsonReader.kind r)) in loop (n - 1) end
     val _ = loop 256
 in 42 end
 fun caller r = let val _ = allocating r in r end
@@ -242,7 +255,7 @@ val total = 42
                 .unwrap();
             assert!(vm.register_code.is_register(caller));
         }
-        vm.heap.set_max_objects(100);
+        vm.heap.set_max_objects(192);
         vm.set_fuel(1_000_000_000);
         vm.set_max_host_work(1_000_000_000);
         vm.gc_test_trace = Some(Vec::new());
@@ -277,11 +290,11 @@ fn parsed_text_survives_gc_while_owner_is_leased() {
         if !field {
             invoke(&mut vm, ReaderOp::NextItem, r).unwrap();
         }
-        // Two unreachable objects can fund the field's two output objects.
+        // Garbage, source and previous Ok can fund a field and its wrappers.
         vm.heap.alloc(HeapObject::String("garbage".into())).unwrap();
         vm.heap.set_max_objects(vm.heap.live_count());
         vm.gc_test_trace = Some(Vec::new());
-        let Value::Heap(mut output) = invoke(&mut vm, op, r).unwrap() else {
+        let Value::Heap(mut output) = success(invoke(&mut vm, op, r).unwrap(), &vm.heap) else {
             panic!()
         };
         if field {
@@ -318,6 +331,7 @@ fn repeated_small_fields_do_not_force_gc_or_charge_unread_suffix() {
     invoke(&mut vm, ReaderOp::BeginObject, r).unwrap();
     let before = vm.heap.live_bytes();
     let (_, field_bytes) = Heap::json_output_bound(2, true).unwrap();
+    let field_bytes = field_bytes + size_of::<HeapObject>(); // read_null Ok
     vm.heap.set_max_bytes(before + n * field_bytes);
     vm.heap.begin_test_phase();
     vm.gc_test_trace = Some(Vec::new());
@@ -335,7 +349,7 @@ fn repeated_small_fields_do_not_force_gc_or_charge_unread_suffix() {
 }
 
 #[test]
-fn absent_field_admits_one_object_and_kind_admits_its_actual_name() {
+fn absent_field_admits_option_and_result_and_kind_admits_its_actual_name() {
     for (text, field, len) in [("{}", true, 0), ("null", false, 4)] {
         let mut vm = machine("val unused = 0");
         vm.heap.set_max_bytes(1_000_000);
@@ -429,6 +443,38 @@ fn tiny_outputs_admit_actual_size_not_unread_input() {
 }
 
 #[test]
+fn outcome_growth_reader_copies() {
+    let mut last = None;
+    for n in [4096, 8192, 16384] {
+        let mut vm = machine("val unused = 0");
+        let text = format!("\"{}\"", "x".repeat(n));
+        // Input bytes are charged at open, not again on every cursor operation.
+        let before = (vm.heap.host_work_used(), vm.heap.successful_allocations());
+        let r = open(&mut vm, &text);
+        let opened = (vm.heap.host_work_used(), vm.heap.live_bytes());
+        let value = invoke(&mut vm, ReaderOp::ReadJsonText, r).unwrap();
+        let copy = success(value, &vm.heap);
+        assert_eq!(
+            crate::builtins::test_helpers::heap_string(copy, &vm.heap),
+            text
+        );
+        let work = vm.heap.host_work_used() - before.0;
+        let objects = vm.heap.successful_allocations() - before.1;
+        let copy_work = vm.heap.host_work_used() - opened.0;
+        let copy_bytes = vm.heap.live_bytes() - opened.1;
+        assert!(copy_bytes >= text.len());
+        eprintln!(
+            "reader_open_copy n={n} host_work={work} gc_objects={objects} copy_work={copy_work} copy_heap_bytes={copy_bytes}"
+        );
+        if let Some((w, a)) = last {
+            assert!(work > w && work <= 2 * w && objects == a);
+        }
+        last = Some((work, objects));
+        invoke(&mut vm, ReaderOp::Close, r).unwrap();
+    }
+}
+
+#[test]
 fn json_text_copy_does_not_retain_original_owner_and_can_open_independently() {
     let mut vm = machine("val unused = 0");
     vm.heap.set_max_bytes(2_000_000);
@@ -437,7 +483,10 @@ fn json_text_copy_does_not_retain_original_owner_and_can_open_independently() {
     let r = invoke(&mut vm, ReaderOp::OfString, source).unwrap();
     invoke(&mut vm, ReaderOp::BeginArray, r).unwrap();
     invoke(&mut vm, ReaderOp::NextItem, r).unwrap();
-    let copy = invoke(&mut vm, ReaderOp::ReadJsonText, r).unwrap();
+    let copy = success(
+        invoke(&mut vm, ReaderOp::ReadJsonText, r).unwrap(),
+        &vm.heap,
+    );
     let Value::Heap(output) = copy else { panic!() };
     let HeapObject::String(text) = vm.heap.get(output).unwrap() else {
         panic!()
@@ -499,8 +548,9 @@ fn copied_json_text_survives_pressure_in_translated_callers_and_stack_fallback()
     let program = crate::test_support::compile_source_hermetic(&format!(
         r#"
 import Std.JsonReader
+import Std.Result
 fun allocating r = let
-    fun loop () = if JsonReader.next_item r then let val _ = JsonReader.read_json_text r in loop () end else ()
+    fun loop () = if (Result.unwrap_or false (JsonReader.next_item r)) then let val _ = (Result.unwrap_or "" (JsonReader.read_json_text r)) in loop () end else ()
 in loop () end
 fun caller r = let val _ = allocating r in r end
 val r = JsonReader.of_string "{text}"
@@ -522,7 +572,7 @@ val _ = JsonReader.finish owner
                 .unwrap();
             assert!(vm.register_code.is_register(caller));
         }
-        vm.heap.set_max_objects(100);
+        vm.heap.set_max_objects(192);
         vm.set_fuel(1_000_000_000);
         vm.set_max_host_work(1_000_000_000);
         vm.gc_test_trace = Some(Vec::new());

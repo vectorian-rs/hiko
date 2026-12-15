@@ -1,4 +1,7 @@
 use super::*;
+use crate::outcome::alloc;
+use hiko_builtin_meta::{CharError, IntError, WordError};
+use std::num::IntErrorKind;
 
 pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
     &[
@@ -42,11 +45,19 @@ pub(super) fn float_to_string(args: &[Value], heap: &mut Heap) -> Result<Value, 
 pub(super) fn string_to_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     match &args[0] {
         Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
-            HeapObject::String(s) => s
-                .trim()
-                .parse::<i64>()
-                .map(Value::Int)
-                .map_err(|e| format!("string_to_int: {e}")),
+            HeapObject::String(s) => {
+                let parsed = s
+                    .trim()
+                    .parse::<i64>()
+                    .map(Value::Int)
+                    .map_err(|e| match e.kind() {
+                        IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => {
+                            IntError::OutOfRange
+                        }
+                        _ => IntError::InvalidSyntax,
+                    });
+                alloc(heap, parsed)
+            }
             _ => Err("string_to_int: expected String".into()),
         },
         _ => Err("string_to_int: expected String".into()),
@@ -60,15 +71,16 @@ pub(super) fn char_to_int(args: &[Value], _heap: &mut Heap) -> Result<Value, Str
     }
 }
 
-pub(super) fn int_to_char(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
+pub(super) fn int_to_char(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     match &args[0] {
-        Value::Int(n) => {
-            let codepoint =
-                u32::try_from(*n).map_err(|_| format!("int_to_char: invalid codepoint {n}"))?;
-            char::from_u32(codepoint)
+        Value::Int(n) => alloc(
+            heap,
+            u32::try_from(*n)
+                .ok()
+                .and_then(char::from_u32)
                 .map(Value::Char)
-                .ok_or_else(|| format!("int_to_char: invalid codepoint {n}"))
-        }
+                .ok_or(CharError::InvalidScalar(*n)),
+        ),
         _ => Err("int_to_char: expected Int".into()),
     }
 }
@@ -80,20 +92,26 @@ pub(super) fn int_to_float(args: &[Value], _heap: &mut Heap) -> Result<Value, St
     }
 }
 
-pub(super) fn word_to_int(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
+pub(super) fn word_to_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     match &args[0] {
-        Value::Word(w) => i64::try_from(*w)
-            .map(Value::Int)
-            .map_err(|_| format!("word_to_int: value out of int range: {w}")),
+        Value::Word(w) => alloc(
+            heap,
+            i64::try_from(*w)
+                .map(Value::Int)
+                .map_err(|_| WordError::OutOfRange),
+        ),
         _ => Err("word_to_int: expected Word".into()),
     }
 }
 
-pub(super) fn int_to_word(args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
+pub(super) fn int_to_word(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     match &args[0] {
-        Value::Int(n) => u64::try_from(*n)
-            .map(Value::Word)
-            .map_err(|_| format!("int_to_word: value out of word range: {n}")),
+        Value::Int(n) => alloc(
+            heap,
+            u64::try_from(*n)
+                .map(Value::Word)
+                .map_err(|_| WordError::OutOfRange),
+        ),
         _ => Err("int_to_word: expected Int".into()),
     }
 }
@@ -108,11 +126,19 @@ pub(super) fn word_to_string(args: &[Value], heap: &mut Heap) -> Result<Value, S
 pub(super) fn string_to_word(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     match &args[0] {
         Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
-            HeapObject::String(s) => s
-                .trim()
-                .parse::<u64>()
-                .map(Value::Word)
-                .map_err(|e| format!("string_to_word: {e}")),
+            HeapObject::String(s) => {
+                let parsed = s
+                    .trim()
+                    .parse::<u64>()
+                    .map(Value::Word)
+                    .map_err(|e| match e.kind() {
+                        IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => {
+                            WordError::OutOfRange
+                        }
+                        _ => WordError::InvalidSyntax,
+                    });
+                alloc(heap, parsed)
+            }
             _ => Err("string_to_word: expected String".into()),
         },
         _ => Err("string_to_word: expected String".into()),
@@ -188,7 +214,7 @@ mod tests {
     fn string_to_int_valid() {
         let mut heap = Heap::new();
         let arg = string_arg(&mut heap, "42");
-        let result = string_to_int(&[arg], &mut heap).unwrap();
+        let result = success(string_to_int(&[arg], &mut heap).unwrap(), &heap);
         assert_int(result, 42);
     }
 
@@ -196,7 +222,7 @@ mod tests {
     fn string_to_int_negative() {
         let mut heap = Heap::new();
         let arg = string_arg(&mut heap, "-7");
-        let result = string_to_int(&[arg], &mut heap).unwrap();
+        let result = success(string_to_int(&[arg], &mut heap).unwrap(), &heap);
         assert_int(result, -7);
     }
 
@@ -204,7 +230,7 @@ mod tests {
     fn string_to_int_with_whitespace() {
         let mut heap = Heap::new();
         let arg = string_arg(&mut heap, "  123  ");
-        let result = string_to_int(&[arg], &mut heap).unwrap();
+        let result = success(string_to_int(&[arg], &mut heap).unwrap(), &heap);
         assert_int(result, 123);
     }
 
@@ -212,9 +238,7 @@ mod tests {
     fn string_to_int_invalid() {
         let mut heap = Heap::new();
         let arg = string_arg(&mut heap, "not_a_number");
-        let result = string_to_int(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("string_to_int"));
+        failure(string_to_int(&[arg], &mut heap).unwrap(), &heap, 0);
     }
 
     #[test]
@@ -250,14 +274,17 @@ mod tests {
     #[test]
     fn int_to_char_valid() {
         let mut heap = Heap::new();
-        let result = int_to_char(&[Value::Int(65)], &mut heap).unwrap();
+        let result = success(int_to_char(&[Value::Int(65)], &mut heap).unwrap(), &heap);
         assert_char(result, 'A');
     }
 
     #[test]
     fn int_to_char_unicode() {
         let mut heap = Heap::new();
-        let result = int_to_char(&[Value::Int(0x1F600)], &mut heap).unwrap();
+        let result = success(
+            int_to_char(&[Value::Int(0x1F600)], &mut heap).unwrap(),
+            &heap,
+        );
         assert_char(result, '\u{1F600}');
     }
 
@@ -265,25 +292,27 @@ mod tests {
     fn int_to_char_invalid_codepoint() {
         let mut heap = Heap::new();
         // 0xD800 is a surrogate, invalid as a char
-        let result = int_to_char(&[Value::Int(0xD800)], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("invalid codepoint"));
+        failure(
+            int_to_char(&[Value::Int(0xD800)], &mut heap).unwrap(),
+            &heap,
+            0,
+        );
     }
 
     #[test]
     fn int_to_char_rejects_negative_codepoint() {
         let mut heap = Heap::new();
-        let result = int_to_char(&[Value::Int(-1)], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("invalid codepoint"));
+        failure(int_to_char(&[Value::Int(-1)], &mut heap).unwrap(), &heap, 0);
     }
 
     #[test]
     fn int_to_char_rejects_too_large_codepoint_without_wrapping() {
         let mut heap = Heap::new();
-        let result = int_to_char(&[Value::Int(0x1_0000_0041)], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("invalid codepoint"));
+        failure(
+            int_to_char(&[Value::Int(0x1_0000_0041)], &mut heap).unwrap(),
+            &heap,
+            0,
+        );
     }
 
     #[test]
@@ -319,16 +348,21 @@ mod tests {
     #[test]
     fn word_to_int_valid() {
         let mut heap = Heap::new();
-        let result = word_to_int(&[Value::Word(i64::MAX as u64)], &mut heap).unwrap();
+        let result = success(
+            word_to_int(&[Value::Word(i64::MAX as u64)], &mut heap).unwrap(),
+            &heap,
+        );
         assert_int(result, i64::MAX);
     }
 
     #[test]
     fn word_to_int_overflow() {
         let mut heap = Heap::new();
-        let result = word_to_int(&[Value::Word(u64::MAX)], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("out of int range"));
+        failure(
+            word_to_int(&[Value::Word(u64::MAX)], &mut heap).unwrap(),
+            &heap,
+            1,
+        );
     }
 
     #[test]
@@ -342,7 +376,10 @@ mod tests {
     #[test]
     fn int_to_word_valid() {
         let mut heap = Heap::new();
-        let result = int_to_word(&[Value::Int(i64::MAX)], &mut heap).unwrap();
+        let result = success(
+            int_to_word(&[Value::Int(i64::MAX)], &mut heap).unwrap(),
+            &heap,
+        );
         match result {
             Value::Word(w) => assert_eq!(w, i64::MAX as u64),
             other => panic!("expected Word({}), got {other:?}", i64::MAX),
@@ -352,9 +389,7 @@ mod tests {
     #[test]
     fn int_to_word_negative() {
         let mut heap = Heap::new();
-        let result = int_to_word(&[Value::Int(-1)], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("out of word range"));
+        failure(int_to_word(&[Value::Int(-1)], &mut heap).unwrap(), &heap, 1);
     }
 
     #[test]
@@ -376,17 +411,13 @@ mod tests {
     fn string_to_word_overflow() {
         let mut heap = Heap::new();
         let arg = string_arg(&mut heap, "18446744073709551616");
-        let result = string_to_word(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("string_to_word"));
+        failure(string_to_word(&[arg], &mut heap).unwrap(), &heap, 1);
     }
 
     #[test]
     fn string_to_word_invalid() {
         let mut heap = Heap::new();
         let arg = string_arg(&mut heap, "not_a_word");
-        let result = string_to_word(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("string_to_word"));
+        failure(string_to_word(&[arg], &mut heap).unwrap(), &heap, 0);
     }
 }

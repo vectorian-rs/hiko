@@ -51,6 +51,7 @@ fn json_constructor_aliases_round_trip_on_both_runtimes() {
     let program = compile(
         r#"
         import Std.Json
+        import Std.Result
         import __Builtin.Int
         import __Builtin.Stdio
         import __Builtin.Testing
@@ -68,7 +69,7 @@ fn json_constructor_aliases_round_trip_on_both_runtimes() {
         fun check xs = case xs of [] => () | value :: rest =>
             let
                 val encoded = Json.to_string value
-                val decoded : Json.Json = Json.parse encoded
+                val decoded : Json.Json = Result.unwrap_or Json.JNull (Result.bind Json.parse encoded)
                 val _ = BuiltinTesting.assert_eq (Json.to_string decoded, encoded, "JSON round trip")
                 val _ = BuiltinStdio.println (describe decoded)
             in check rest end
@@ -95,11 +96,12 @@ fn trusted_json_converters_ignore_and_restore_user_bindings() {
     let program = compile(
         r#"
         import Std.Json
+        import Std.Result
         import __Builtin.Stdio
         import __Builtin.Testing
         fun json_parse (_ : String) = 99
         fun json_to_string (_ : Int) = "user serializer"
-        val _ = BuiltinTesting.assert_eq (Json.to_string (Json.parse "[7]"), "[7]", "trusted converters")
+        val _ = BuiltinTesting.assert_eq (Result.bind Json.to_string (Json.parse "[7]"), Result.Ok "[7]", "trusted converters")
         val _ = BuiltinTesting.assert_eq (json_parse "ignored", 99, "user parser survives import")
         val _ = BuiltinTesting.assert_eq (json_to_string 1, "user serializer", "user serializer survives import")
         val _ = BuiltinStdio.println "bindings preserved"
@@ -121,15 +123,17 @@ fn trusted_json_converters_ignore_and_restore_user_bindings() {
 }
 
 #[test]
-fn malformed_json_keeps_the_host_diagnostic() {
-    let program = compile("import Std.Json\nval _ = Json.parse \"{bad\"").unwrap();
-    let error = VM::new(program).run().unwrap_err();
-    assert!(format!("{error:?}").contains("json_parse:"), "{error:?}");
+fn malformed_json_reports_position() {
+    let program=compile(r#"import Std.Json
+        import Std.Result
+        import __Builtin.Testing
+        val _ = BuiltinTesting.assert_eq (Json.parse "{bad", Result.Err (Json.InvalidSyntax {line=1,column=2}), "position")"#).unwrap();
+    VM::new(program).run().unwrap();
 }
 
 #[test]
 fn json_wrappers_cannot_enable_denied_converters() {
-    let program = compile("import Std.Json\nval s = Json.to_string (Json.parse \"null\")").unwrap();
+    let program = compile("import Std.Json\nimport Std.Result\nval s = Result.bind Json.to_string (Json.parse \"null\")").unwrap();
     let names = [
         ("parse", "json_parse"),
         ("to_string", "json_to_string"),

@@ -13,6 +13,8 @@
    same lines to stderr. *)
 import Std.List
 import Std.Log
+import Std.Option
+import Std.Result
 import Std.Int
 import Std.Stdio
 
@@ -42,6 +44,6 @@ fun run orders =
 
 val orders = [("apples", 3), ("pears", 0), ("plums", 5)]
 
-val total = Log.to_stderr (Log.from_env "HIKO_LOG" Log.Info) (fn () => run orders)
+val total = Log.to_stderr (Log.from_env "HIKO_LOG" |> Result.unwrap_or Option.None |> Option.get_or Log.Info) (fn () => run orders)
 
 val _ = Stdio.println ("total: " ^ Int.to_string total)

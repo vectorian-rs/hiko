@@ -81,19 +81,25 @@ pub(super) fn substring(args: &[Value], heap: &mut Heap) -> Result<Value, String
     };
     match (v1, v2) {
         (Value::Int(start), Value::Int(len)) => {
-            let start = usize::try_from(start)
-                .map_err(|_| "substring: negative start index".to_string())?;
-            let len = usize::try_from(len).map_err(|_| "substring: negative length".to_string())?;
-            if len == 0 {
-                return heap_alloc(heap, HeapObject::String("".into()));
-            }
-            // Byte offsets of the `start`-th and `(start + len)`-th character
-            // boundaries, so the result is copied once, from a slice.
+            use crate::outcome::alloc;
+            use hiko_builtin_meta::{InvalidRange, StringError};
+            let invalid = StringError::InvalidRange(InvalidRange { start, count: len });
+            let (Ok(start), Ok(len)) = (usize::try_from(start), usize::try_from(len)) else {
+                return alloc(heap, Err(invalid));
+            };
             let mut boundaries = s
                 .char_indices()
                 .map(|(i, _)| i)
                 .chain(std::iter::once(s.len()));
-            let range = (boundaries.nth(start), boundaries.nth(len - 1));
+            let begin = boundaries.nth(start);
+            let range = (
+                begin,
+                if len == 0 {
+                    begin
+                } else {
+                    boundaries.nth(len - 1)
+                },
+            );
             // Charged after the walk: its length is the end offset found, or
             // the whole string when the range is out of bounds.
             let walked = match range {
@@ -105,12 +111,14 @@ pub(super) fn substring(args: &[Value], heap: &mut Heap) -> Result<Value, String
                 "substring",
                 host_work(0, SUBSTRING_PER_KIB_HOST_WORK, walked),
             )?;
-            match range {
-                (Some(begin), Some(end)) => {
-                    heap_alloc(heap, HeapObject::String(Arc::from(&s[begin..end])))
-                }
-                _ => Err("substring: out of bounds".to_string()),
-            }
+            let result = match range {
+                (Some(begin), Some(end)) => Ok(heap_alloc(
+                    heap,
+                    HeapObject::String(Arc::from(&s[begin..end])),
+                )?),
+                _ => Err(invalid),
+            };
+            alloc(heap, result)
         }
         _ => Err("substring: expected (String, Int, Int)".into()),
     }
@@ -440,7 +448,7 @@ mod tests {
         let mut heap = Heap::new();
         let s = string_arg(&mut heap, "hello world");
         let arg = tuple3(&mut heap, s, Value::Int(6), Value::Int(5));
-        let result = substring(&[arg], &mut heap).unwrap();
+        let result = success(substring(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_string(result, &heap), "world");
     }
 
@@ -449,7 +457,7 @@ mod tests {
         let mut heap = Heap::new();
         let s = string_arg(&mut heap, "abcdef");
         let arg = tuple3(&mut heap, s, Value::Int(0), Value::Int(3));
-        let result = substring(&[arg], &mut heap).unwrap();
+        let result = success(substring(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_string(result, &heap), "abc");
     }
 
@@ -458,7 +466,7 @@ mod tests {
         let mut heap = Heap::new();
         let s = string_arg(&mut heap, "caf\u{00E9}");
         let arg = tuple3(&mut heap, s, Value::Int(0), Value::Int(4));
-        let result = substring(&[arg], &mut heap).unwrap();
+        let result = success(substring(&[arg], &mut heap).unwrap(), &heap);
         assert_eq!(heap_string(result, &heap), "caf\u{00E9}");
     }
 
@@ -467,9 +475,7 @@ mod tests {
         let mut heap = Heap::new();
         let s = string_arg(&mut heap, "hi");
         let arg = tuple3(&mut heap, s, Value::Int(0), Value::Int(10));
-        let result = substring(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("out of bounds"));
+        failure(substring(&[arg], &mut heap).unwrap(), &heap, 0);
     }
 
     #[test]
@@ -478,7 +484,7 @@ mod tests {
         let s = string_arg(&mut heap, "hé");
         for (start, len, expected) in [
             (2, 0, Some("")),
-            (5, 0, Some("")),
+            (5, 0, None),
             (1, 1, Some("é")),
             (2, 1, None),
             (1, 2, None),
@@ -486,8 +492,10 @@ mod tests {
             let arg = tuple3(&mut heap, s, Value::Int(start), Value::Int(len));
             let result = substring(&[arg], &mut heap);
             match expected {
-                Some(text) => assert_eq!(heap_string(result.unwrap(), &heap), text),
-                None => assert!(result.unwrap_err().contains("out of bounds")),
+                Some(text) => assert_eq!(heap_string(success(result.unwrap(), &heap), &heap), text),
+                None => {
+                    failure(result.unwrap(), &heap, 0);
+                }
             }
         }
     }
@@ -497,9 +505,7 @@ mod tests {
         let mut heap = Heap::new();
         let s = string_arg(&mut heap, "hello");
         let arg = tuple3(&mut heap, s, Value::Int(-1), Value::Int(2));
-        let result = substring(&[arg], &mut heap);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("negative start"));
+        failure(substring(&[arg], &mut heap).unwrap(), &heap, 0);
     }
 
     #[test]
@@ -867,7 +873,7 @@ mod proptests {
             let mut heap = Heap::new();
             let len = s.chars().count() as i64;
             let arg = alloc_str_int_int(&mut heap, &s, 0, len);
-            let result = substring(&[arg], &mut heap).unwrap();
+            let result = crate::builtins::test_helpers::success(substring(&[arg], &mut heap).unwrap(),&heap);
             let result_str = extract_str(&heap, result);
             prop_assert_eq!(result_str, s);
         }
@@ -912,7 +918,7 @@ mod proptests {
             // string_to_int
             let int_val =
                 super::super::convert::string_to_int(&[str_val], &mut heap).unwrap();
-            match int_val {
+            match crate::builtins::test_helpers::success(int_val,&heap) {
                 Value::Int(m) => prop_assert_eq!(n, m),
                 other => prop_assert!(false, "expected Int, got {other:?}"),
             }

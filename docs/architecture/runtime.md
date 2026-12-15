@@ -132,9 +132,14 @@ Effects are NOT the I/O surface. I/O uses builtins/stdlib functions.
 I/O operations are exposed as ordinary builtins:
 
 ```sml
-val (status, headers, body) = http_get "https://api.example.com"
-val _ = sleep 1000
-val content = read_file "data.txt"
+import Http.Client
+import Std.Filesystem
+import Std.Result
+import Std.Time
+
+val response = Client.get "https://api.example.com"
+val delay = Time.from_ms 1000 |> Result.bind Time.sleep
+val content = Filesystem.run (fn () => Filesystem.read_text "data.txt")
 ```
 
 The same source code works in both runtimes:
@@ -142,7 +147,8 @@ The same source code works in both runtimes:
 - **Single-threaded runtime**: builtins block the thread
 - **Threaded runtime**: builtins suspend the process via `RuntimeRequest::Io`, the I/O backend handles the operation, and the process resumes when complete
 
-No function coloring. No `perform`. No effect declarations for I/O.
+The VM handles suspension. Library wrappers such as `Filesystem.run` can
+provide local effects without changing how the runtime schedules I/O.
 
 `exec` follows the same split. The VM resolves and authorizes the executable
 and arguments before suspending. A threaded runtime submits the owned,
@@ -191,7 +197,8 @@ case Fiber.join child of
 
 Joining a child no longer fails the parent process. Process-level outcomes such
 as cancellation, fuel exhaustion, heap exhaustion, and runtime failure are
-returned as `Fiber.error`.
+returned as `Result.Err (Fiber.Child cause)`. A child that returns its own
+`Result.Err` completes normally; the join wraps that value in `Result.Ok`.
 
 See [error-handling.md](../language/error-handling.md) for the standard library/application error-layering pattern.
 
@@ -280,17 +287,15 @@ val res = BuiltinFiber.await pid
 The intended user-facing layer is `Std.Fiber`:
 
 ```sml
+import Http.Client
 import Std.Fiber
+import Std.Result
 
-val fast =
-  Fiber.first (
-  (fn () => http_get url_a),
-  (fn () => http_get url_b)
-)
-
-case fast of
-    Result.Ok response => response
-  | Result.Err err => panic (Fiber.render_error err)
+fun first_body url_a url_b =
+  case Fiber.first (fn () => Client.get url_a, fn () => Client.get url_b) of
+      Result.Ok (Result.Ok (_, _, body)) => body
+    | Result.Ok (Result.Err _) => "request failed"
+    | Result.Err err => Fiber.render_error err
 ```
 
 Cancellation is cooperative:
@@ -301,7 +306,7 @@ Cancellation is cooperative:
   cancelled with the I/O backend, and a late result is discarded
 - a runnable or running child observes it at the start of its next slice
 - cancelling an already-finished child is a no-op
-- `Fiber.join` on a cancelled child returns `Result.Err ...`
+- `Fiber.join` on a cancelled child returns `Result.Err (Fiber.Child Fiber.Cancelled)`
 
 The threaded I/O backend publishes a queued HTTP request and its deadline under
 the same timer lock, taking locks in timer then work-queue order. Cancellation

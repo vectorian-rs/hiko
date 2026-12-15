@@ -90,10 +90,8 @@ These modules reuse existing immediate VM values:
 | `Word32.T`  | `Value::Word(u64)`     | Stored value fits `u32`                |
 | `Float32.T` | `Value::Float(f64)`    | Stored value was rounded through `f32` |
 
-Rust builtins validate inputs and canonicalize outputs at every boundary. This
-keeps the implementation allocation-free without adding `Value::I32`,
-`Value::U32`, or `Value::F32`. Dedicated value variants and opcodes remain a
-future optimization if profiling shows the builtin path is too slow.
+Rust builtins validate inputs and canonicalize outputs at every boundary. The
+payload uses the existing value representation, including inside a Result.
 
 ## Conversion Rules
 
@@ -113,36 +111,28 @@ Narrowing integer conversions from core types are checked by default:
 - `Word32.of_word` checks `0..=u32::MAX`
 - `Word32.of_int` rejects negative values and values above `u32::MAX`
 
-Modules may also expose explicit alternatives:
+These return `Result.Result`, with `Int32Error.OutOfRange` or
+`Word32Error.OutOfRange` for invalid inputs. Use the ordinary conversion
+names, not a second `checked_` API. The opaque width types are unchanged.
+`Word.to_int` also checks that the unsigned value fits the signed range;
+`Word.of_int` rejects negative values. Both report `Word.OutOfRange`.
 
-- `checked_of_int` / `checked_of_word` returns an option/result
-- `wrapping_of_int` / `wrapping_of_word` performs an explicitly named lossy
-  conversion
-
-Core `word_to_int` is not a widening conversion: `Word` is `u64`, and not every
-`u64` value fits in `i64`. Its semantics should be documented separately from
-the width-specific widening guarantees.
+`Int.of_string` and `Word.of_string` trim whitespace and distinguish
+`InvalidSyntax` from `OutOfRange`. A minus sign is invalid unsigned syntax.
+`Char.of_int` returns `Err (Char.InvalidScalar n)` outside the Unicode scalar
+range, including surrogates. `Float.ceil` and `Float.floor` report `NonFinite`
+or `OutOfRange` instead of converting to zero or clamping.
 
 ## Arithmetic Semantics
 
-Signed width modules should be checked by default and expose explicit variants:
+Both integer width modules return Results from `add`, `sub`, `mul`, `div` and
+`rem`. The companion error module distinguishes `Overflow` from
+`DivisionByZero`. Signed minimum divided by −1 overflows for both quotient
+and remainder. `Int32.neg` and `Int.abs` report overflow on their respective
+minima. `Int32.wrapping_add` and both modules' `saturating_add` still return
+bare values. These rules do not change the core operators.
 
-- `Int32.add`, `sub`, `mul`, `neg`, and `abs` check overflow
-- `Int32.checked_add` returns an option/result instead of failing
-- `Int32.wrapping_add` uses two's-complement wrapping
-- `Int32.saturating_add` saturates at the type bounds
-- `Int32.div` and `rem` check divide-by-zero and signed overflow such as
-  `i32::MIN / -1`
-
-Unsigned width modules should follow `Word`-style arithmetic:
-
-- `Word32.add`, `sub`, and `mul` wrap by default
-- `Word32.checked_add` and `saturating_add` make alternate behavior explicit
-- `Word32.div` and `rem` check divide-by-zero
-- shifts should check the shift amount by default, with explicit wrapping shift
-  functions if needed
-
-Float width modules should follow IEEE-754 behavior for their width:
+Float width modules follow IEEE-754 behavior for their width:
 
 - `Float32.of_float` rounds through `f32`
 - overflow, underflow, subnormals, infinity, NaN, and signed zero are valid

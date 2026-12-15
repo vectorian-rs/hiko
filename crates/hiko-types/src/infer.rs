@@ -64,7 +64,8 @@ pub struct SourceNames {
     /// same spelling must not replace the public declaration's interface.
     effect_declarations: HashMap<Span, (Type, Type)>,
     source_id: Option<u64>,
-    canonical_option: bool,
+    /// The verified Std module this source is, if it declares native layouts.
+    canonical_module: Option<&'static str>,
     runtime_module: Option<hiko_builtin_meta::InternalBuiltinModule>,
     type_identities: HashMap<String, String>,
     value_origins: HashMap<String, u64>,
@@ -96,7 +97,7 @@ impl Default for SourceNames {
             effect_sigs: HashMap::new(),
             effect_declarations: HashMap::new(),
             source_id: None,
-            canonical_option: false,
+            canonical_module: None,
             runtime_module: None,
             type_identities,
             value_origins: HashMap::new(),
@@ -333,7 +334,12 @@ fn lower_native_type(
             {
                 return Ok(Type::Con(name.into()));
             }
-            Type::primitive(name).ok_or_else(|| format!("unknown type constructor '{name}'"))
+            Type::primitive(name)
+                .or_else(|| {
+                    hiko_builtin_meta::datatype_abi(name, 0)
+                        .map(|abi| Type::Con(abi.type_key.into()))
+                })
+                .ok_or_else(|| format!("unknown type constructor '{name}'"))
         }
         NativeType::Var(name) => vars
             .get(name)
@@ -348,7 +354,10 @@ fn lower_native_type(
         NativeType::Tuple(ref fields) => Ok(Type::Tuple(
             fields.iter().map(lower).collect::<Result<_, _>>()?,
         )),
-        NativeType::App(key, ref arg) => Ok(Type::App(key.into(), vec![lower(arg)?])),
+        NativeType::App(key, ref args) => Ok(Type::App(
+            key.into(),
+            args.iter().map(lower).collect::<Result<_, _>>()?,
+        )),
     }
 }
 
@@ -978,8 +987,8 @@ impl InferCtx {
                                 .and_then(|id| self.source_labels.get(&id))
                                 .cloned()
                                 .unwrap_or_else(|| format!("source {id}"))
-                        } else if name == hiko_builtin_meta::OPTION_ABI.type_key {
-                            hiko_builtin_meta::OPTION_ABI.module.to_string()
+                        } else if let Some(abi) = hiko_builtin_meta::datatype_abi_by_key(name) {
+                            abi.module.to_string()
                         } else {
                             "initial basis".to_string()
                         }
@@ -1590,22 +1599,21 @@ impl InferCtx {
         let dt_name = self.interner.resolve(dt.name).to_string();
         self.check_new_type_name(&dt_name, dt.span)?;
         let arity = dt.tyvars.len();
-        let identity =
-            if self.names.canonical_option && dt_name == hiko_builtin_meta::OPTION_SOURCE_TYPE {
-                self.validate_option_layout(dt)?;
-                hiko_builtin_meta::OPTION_ABI.type_key.to_string()
-            } else if let Some(key) = self
-                .names
-                .runtime_module
-                .into_iter()
-                .flat_map(|owner| owner.owned_types())
-                .map(|&(key, _)| key)
-                .find(|key| hiko_builtin_meta::runtime_source_type_name(key) == dt_name)
-            {
-                key.to_owned()
-            } else {
-                self.names.identity(&dt_name)
-            };
+        let abi = self.names.canonical_abi(&dt_name);
+        let identity = if let Some(abi) = abi {
+            abi.type_key.to_string()
+        } else if let Some(key) = self
+            .names
+            .runtime_module
+            .into_iter()
+            .flat_map(|owner| owner.owned_types())
+            .map(|&(key, _)| key)
+            .find(|key| hiko_builtin_meta::runtime_source_type_name(key) == dt_name)
+        {
+            key.to_owned()
+        } else {
+            self.names.identity(&dt_name)
+        };
         self.names
             .type_identities
             .insert(dt_name.clone(), identity.clone());
@@ -1637,14 +1645,23 @@ impl InferCtx {
         let payload_row = self.annotation_row(&mut ann);
         all_vars.push(payload_row);
 
+        // Only a native layout's declaration keeps its resolved payloads.
+        let mut payloads = abi.map(|_| Vec::with_capacity(dt.constructors.len()));
         for con in &dt.constructors {
             let con_name = self.interner.resolve(con.name).to_string();
             if self.names.constructors.contains_key(&con_name) {
                 return Err(self.err(&format!("duplicate constructor name: {con_name}"), con.span));
             }
             let mut vars = all_vars.clone();
-            let con_ty = if let Some(ref payload_texpr) = con.payload {
-                let payload_ty = self.resolve_type_expr_strict(payload_texpr, &mut ann)?;
+            let payload_ty = con
+                .payload
+                .as_ref()
+                .map(|payload| self.resolve_type_expr_strict(payload, &mut ann))
+                .transpose()?;
+            if let Some(payloads) = &mut payloads {
+                payloads.push(payload_ty.clone());
+            }
+            let con_ty = if let Some(payload_ty) = payload_ty {
                 // A constructor performs nothing: its own row is open and
                 // quantified, separate from the rows inside the payload.
                 let row = self.fresh_id();
@@ -1658,6 +1675,9 @@ impl InferCtx {
                 .constructors
                 .insert(con_name.clone(), scheme.clone());
             self.bind(con_name, scheme);
+        }
+        if let (Some(abi), Some(payloads)) = (abi, payloads) {
+            self.validate_abi_layout(dt, abi, &payloads, &all_vars[..arity])?;
         }
         // Store metadata for exhaustiveness checking
         let con_info: Vec<(String, usize)> = dt

@@ -23,8 +23,10 @@
  *   ./hiko-vm-hiko-run-all-policy/target/release/hiko-vm-hiko-run-all-policy tools/run_all.hml
  *)
 
+import Std.Result
 import Std.List
 import Std.Env
+import Std.Option
 import Std.Exec
 import Std.Filesystem
 import Std.Int
@@ -33,16 +35,18 @@ import Std.String
 import Std.System
 import Std.Time
 
+fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem operation failed") result
+
 (* Milliseconds from the monotonic clock, for interval arithmetic. *)
 fun now_ms () = case Time.monotonic_now () of Time.Monotonic ms => ms
 
-val examples = Filesystem.run (fn () => Filesystem.glob_matches "examples/**/*.hml")
+val examples = require_fs (Filesystem.run (fn () => Filesystem.glob_matches "examples/**/*.hml"))
 
-val cwd = Env.get "PWD"
+val cwd = Env.get "PWD" |> Result.unwrap_or Option.None |> Option.get_or "."
 
 val cwd_prefix = cwd ^ "/"
 
-fun display_name file = if String.starts_with cwd_prefix file then String.substring (String.length cwd_prefix) (String.length file - String.length cwd_prefix) file else file
+fun display_name file = if String.starts_with cwd_prefix file then Result.unwrap_or file (String.substring (String.length cwd_prefix) (String.length file - String.length cwd_prefix) file) else file
 
 fun failure_suffix stderr = let
     val msg = String.trim stderr
@@ -72,13 +76,13 @@ val skip = [
 fun should_skip file =
   List.any (fn path => String.ends_with path file) skip orelse
   (String.ends_with "examples/benchmarks/benchmark.hml" file andalso
-   not (Filesystem.run (fn () => Filesystem.exists ".git/objects")))
+   not (require_fs (Filesystem.run (fn () => Filesystem.exists ".git/objects"))))
 
 val cli = "./target/release/hiko-cli"
 
 val runner = Filesystem.run (fn () =>
-  if Filesystem.exists runtime_runner_root then runtime_runner_root
-  else if Filesystem.exists runtime_runner_local then runtime_runner_local
+  if require_fs (Filesystem.exists runtime_runner_root) then runtime_runner_root
+  else if require_fs (Filesystem.exists runtime_runner_local) then runtime_runner_local
   else cli)
 
 (* The IPv6 example converts hexadecimal Word literals with Word.to_int, enabled under core. *)
@@ -91,11 +95,15 @@ fun example_args file =
 fun run_example file = let
     val name = display_name file
     val t0 = now_ms ()
-    val (code, _, stderr) = Exec.run runner (example_args file)
+    val (passed, stderr) =
+      case Exec.run runner (example_args file) of
+          Result.Ok (Exec.Exited code, _, errors) => (code = 0, errors)
+        | Result.Ok (_, _, errors) => (false, "terminated by signal: " ^ errors)
+        | Result.Err _ => (false, "execution failed")
     val elapsed = now_ms () - t0
-    val _ = if code = 0 then Stdio.println ("  PASS  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)") else Stdio.println ("  FAIL  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)" ^ failure_suffix stderr)
+    val _ = if passed then Stdio.println ("  PASS  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)") else Stdio.println ("  FAIL  " ^ name ^ " (" ^ Int.to_string elapsed ^ " ms)" ^ failure_suffix stderr)
   in
-    if code = 0 then (1, 0, elapsed) else (1, 1, elapsed)
+    if passed then (1, 0, elapsed) else (1, 1, elapsed)
   end
 
 fun run_examples files run skipped failed child_ms = case files of

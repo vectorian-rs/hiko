@@ -2,15 +2,23 @@
 
 (* Read environment variables *)
 import Std.Env
+import Std.Option
+import Std.Result
 import Std.Int
 import Std.Stdio
 import Std.Time
 
-val home = Env.get "HOME"
+fun display name =
+  case Env.get name of
+      Result.Ok (Option.Some text) => text
+    | Result.Ok Option.None => "<unset>"
+    | Result.Err _ => "<invalid>"
 
-val path = Env.get "PATH"
+val home = display "HOME"
 
-val user = Env.get "USER"
+val path = display "PATH"
+
+val user = display "USER"
 
 val _ = Stdio.println ("HOME = " ^ home)
 
@@ -18,12 +26,13 @@ val _ = Stdio.println ("USER = " ^ user)
 
 val _ = Stdio.println ("PATH = " ^ path)
 
-(* Missing env var returns empty string *)
-val missing = Env.get "THIS_VAR_DOES_NOT_EXIST"
+(* An absent variable differs from a present empty value. *)
+val missing = display "THIS_VAR_DOES_NOT_EXIST"
 
 val _ = Stdio.println ("missing var: \"" ^ missing ^ "\"")
 
 (* Unix epoch timestamp *)
-val now = Time.to_epoch_ms (Time.now ())
-
-val _ = Stdio.println ("epoch seconds: " ^ Int.to_string now)
+val _ =
+  case Time.now () of
+      Result.Ok now => Stdio.println ("epoch milliseconds: " ^ Int.to_string (Time.to_epoch_ms now))
+    | Result.Err _ => Stdio.eprintln "clock unavailable"
