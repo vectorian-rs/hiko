@@ -1,5 +1,5 @@
 (* Logging through the LogEvent effect (Std.Log). The same program as
-   examples/log_plain.hml, which passes a logger value instead.
+   examples/effects/log_plain.hml, which passes a logger value instead.
 
    No function takes a logger: `validate` performs LogEvent, and the handler
    installed at the top decides what a line does. Swap `Log.to_stderr` for

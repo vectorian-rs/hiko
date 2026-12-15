@@ -53,7 +53,7 @@ async function fixture(options: { jit?: boolean; worktree?: boolean } = {}) {
   const repo = join(temp, "repo with spaces");
   const bin = join(temp, "tools with spaces");
   const commonGit = join(temp, "common.git");
-  for (const directory of ["scripts", "benchmarks/compare", "examples"]) {
+  for (const directory of ["scripts", "benchmarks/compare", "examples/benchmarks"]) {
     await mkdir(join(repo, directory), { recursive: true });
   }
   await mkdir(bin);
@@ -65,7 +65,7 @@ async function fixture(options: { jit?: boolean; worktree?: boolean } = {}) {
   for (const file of ["common.ts", "lint.ts", "bench.ts", "compare.ts"]) {
     await copyFile(join(import.meta.dir, file), join(repo, "scripts", file));
   }
-  for (const file of ["benchmarks/fanout_hash.hml", "examples/benchmark.hml", "examples/benchmark.py"]) {
+  for (const file of ["benchmarks/fanout_hash.hml", "examples/benchmarks/benchmark.hml", "examples/benchmarks/benchmark.py"]) {
     await writeFile(join(repo, file), 'root = ".git"\n');
   }
   for (const name of ["fib", "tak"]) await writeFile(join(repo, `benchmarks/compare/${name}.hml`), "fixture\n");
@@ -440,6 +440,18 @@ test("VM gate subprocess execution preserves separate bytes and kills/reaps a ti
   expect(Buffer.from(ok.stderr, "base64").toString()).toBe("error");
   const timed = await execute({ argv: [process.execPath, "-e", "setInterval(()=>{},1000)"], cwd: tmpdir(), env, timeoutMs: 50 });
   expect(timed.timedOut).toBe(true); expect(timed.status).not.toBe(0);
+});
+
+test("example scripts live in indexed topic directories", async () => {
+  const cwd = join(root, "examples");
+  const index = await readFile(join(cwd, "README.md"), "utf8");
+  const scripts = Array.from(new Bun.Glob("**/*.hml").scanSync({ cwd }));
+  expect(scripts.length).toBeGreaterThan(0);
+  for (const script of scripts) {
+    const topic = dirname(script);
+    expect(topic, script).not.toBe(".");
+    expect(index.includes(`](${script})`) || index.includes(`](${topic}/)`), script).toBe(true);
+  }
 });
 
 test("call-path doc matches the tests/calls corpus", async () => {

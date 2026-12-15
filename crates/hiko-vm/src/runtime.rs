@@ -1012,7 +1012,8 @@ mod tests {
 
     #[test]
     fn test_spawn_stress_example() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/spawn_stress.hml");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/concurrency/spawn_stress.hml");
         let program = compile_example(&path);
         let mut runtime = Runtime::new();
         let pid = runtime.spawn_root(program);
@@ -1024,7 +1025,8 @@ mod tests {
 
     #[test]
     fn test_spawn_stress_example_verifies() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/spawn_stress.hml");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/concurrency/spawn_stress.hml");
         let program = compile_example(&path);
         if let Err(err) = VM::try_new(program) {
             panic!("verifier rejected spawn_stress example: {err}");

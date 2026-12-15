@@ -15,7 +15,7 @@ val _ = List.map Stdio.println rs_files
 (* Find all hml files in examples *)
 val _ = Stdio.println "\n=== Example scripts ==="
 
-val examples = Filesystem.run (fn () => Filesystem.glob_matches "examples/*.hml")
+val examples = Filesystem.run (fn () => Filesystem.glob_matches "examples/**/*.hml")
 
 val _ = Stdio.println (Int.to_string (List.length examples) ^ " examples found")
 

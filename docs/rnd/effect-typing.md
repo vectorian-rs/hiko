@@ -309,7 +309,7 @@ escape the limit.
     hold pure functions;
   - or give the datatype an implicit row parameter, as Koka does.
 
-  In the repository only `examples/generator.hml` stores a function in a
+  In the repository only `examples/functional/generator.hml` stores a function in a
   datatype (`Next of 'a * (unit -> 'a stream)`), and that function is pure,
   so closed rows would break nothing today. It still needs a decision
   before the `perform` rule lands.

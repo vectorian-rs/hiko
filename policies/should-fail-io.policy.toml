@@ -1,5 +1,5 @@
 # Intentionally tiny I/O budget for limit-failure examples.
-# Use with examples/should_fail_io_*.hml to verify that byte-charged
+# Use with examples/limits/should_fail_io_*.hml to verify that byte-charged
 # host-boundary operations fail cleanly once they exceed the configured limit.
 
 [limits]
