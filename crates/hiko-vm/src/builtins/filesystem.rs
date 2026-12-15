@@ -412,11 +412,14 @@ fn visit_ambient_glob(
     use std::path::PathBuf;
     // glob 0.3.3 skips verbatim namespaces except canonical drive paths.
     #[cfg(windows)]
-    if let Some(std::path::Component::Prefix(prefix)) = Path::new(pattern).components().next()
-        && prefix.kind().is_verbatim()
-        && !matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_))
-    {
-        return Ok(());
+    if let Some(std::path::Component::Prefix(prefix)) = Path::new(pattern).components().next() {
+        // Validate before skipping a namespace or splitting off its prefix.
+        glob::Pattern::new(pattern).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?;
+        if prefix.kind().is_verbatim()
+            && !matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_))
+        {
+            return Ok(());
+        }
     }
     let (scope, rest) = glob_scope(pattern);
     // Only the starting scope defaults to the current directory. A later
@@ -768,6 +771,10 @@ mod tests {
     fn ambient_glob_skips_verbatim_unc_but_accepts_canonical_drives() {
         let unc = r"\\?\UNC\server\share\*.txt";
         assert!(ambient_glob(unc).unwrap().is_empty());
+        assert!(matches!(
+            ambient_glob(r"\\?\UNC\server\share\["),
+            Err(Failure::Ordinary(Error::InvalidPattern))
+        ));
         let file = std::fs::canonicalize("Cargo.toml").unwrap();
         if matches!(file.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::VerbatimDisk(_)))
         {
