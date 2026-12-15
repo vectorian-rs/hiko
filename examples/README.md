@@ -1,107 +1,58 @@
 # Examples
 
-Run an example from the repository root:
-
-```sh
-hiko run --config hiko.toml --policy core examples/hello.hml
-```
-
-Some examples use regex, JSON or dates, which the default build leaves out.
-Examples needing filesystem, HTTP or exec use an appropriate named policy,
-such as `--policy software-developer-role`, instead of `core`.
-Build with every builtin to run them all:
+Run commands from the repository root. Build the CLI with all builtins for
+examples that use regex, JSON or dates:
 
 ```sh
 cargo build --release -p hiko-cli --features builtin-all
-```
-
-`tools/run_all.hml` runs every example except the ones that must fail. Those
-are checked by `crates/hiko-cli/tests/examples.rs`. Examples that import named
-modules (`import Std.List`) need modules installed from the registry in
-`hiko.toml`. Serve it locally with:
-
-```sh
 python3 -m http.server 8000 -d libraries --bind 127.0.0.1
 ```
 
-From another terminal in the repository root, populate the module cache:
+In another terminal, install the modules from the local registry, then run one
+example or the whole suite:
 
 ```sh
-hiko install
+target/release/hiko-cli install
+target/release/hiko-cli run --policy core examples/basics/hello.hml
+target/release/hiko-cli run --policy test-runner tools/run_all.hml
 ```
 
-Compilation then reads verified installed modules offline. Run `hiko install`
-again to restore missing or corrupt cache entries.
+Compilation reads the installed modules offline. Keep the server running for the
+HTTP example. For filesystem and HTTP access, use the repository default policy
+instead of `core`.
 
-## Language
+[The runner](../tools/run_all.hml) discovers scripts recursively. It skips the live
+CloudWatch example, the intentional failures checked by [CLI tests](../crates/hiko-cli/tests/examples.rs)
+and the Git benchmark when no local `.git/objects` directory exists (including linked
+worktrees). Use `bun scripts/bench.ts` for the benchmark in a worktree.
 
-| File | Shows |
-| --- | --- |
-| `hello.hml` | Hello, world. |
-| `factorial.hml` | Clausal function definitions. |
-| `fibonacci.hml` | Recursion. |
-| `fizzbuzz.hml` | A tuple pattern match. |
-| `closures.hml` | Closures and higher-order functions. |
-| `list_ops.hml` | `map`, `filter` and folds written by hand. |
-| `quicksort.hml` | Quicksort with pattern matching. |
-| `binary_tree.hml` | A binary search tree datatype. |
-| `expr_eval.hml` | A small expression evaluator. |
-| `word_count.hml` | Counting words with `split`. |
-| `option.hml` | An option datatype written by hand. |
-| `either.hml` | An either datatype for errors. |
-| `error_handling.hml` | Recoverable errors with `Std.Result`. |
-| `generator.hml` | Generators built from closures. |
-| `state.hml` | State passed along instead of mutated. |
-| `string_ops.hml` | `trim`, `split`, `substring` and friends. |
-| `string_utils.hml` | Case conversion, prefixes and suffixes. |
-| `numeric_modules.hml` | `Std.Int32`, `Std.Word32` and `Std.Float32`. |
-| `stdlib_test.hml` | `Std.List` folds and helpers. |
-| `testing.hml` | `assert`, `assert_eq` and `Result` in tests. |
+## Examples by topic
 
-## Modules
+| Topic | Programs | What to try |
+| --- | --- | --- |
+| Basics | [hello](basics/hello.hml), [factorial](basics/factorial.hml), [fibonacci](basics/fibonacci.hml), [fizzbuzz](basics/fizzbuzz.hml) | Printing, recursion and pattern matching. |
+| Functional | [closures](functional/closures.hml), [expr_eval](functional/expr_eval.hml), [generator](functional/generator.hml), [state](functional/state.hml) | Higher-order functions, an expression evaluator, lazy sequences and explicit state. |
+| Collections | [binary_tree](collections/binary_tree.hml), [list_ops](collections/list_ops.hml), [quicksort](collections/quicksort.hml) | Tree datatypes, list folds and sorting. |
+| Strings | [word_count](strings/word_count.hml), [string_ops](strings/string_ops.hml), [string_utils](strings/string_utils.hml), [regex_demo](strings/regex_demo.hml) | Splitting, trimming, searching and matching. |
+| Numerics | [numeric_modules](numerics/numeric_modules.hml) | 32-bit integer, word and float modules. |
+| Modules | [import_test](modules/import_test.hml), [cycle_a](modules/cycle_a.hml) | Import [Proj.Math](../src/Math.hml) twice, then try a separate [circular import](../src/CycleA.hml) that must fail. |
+| Effects | [effects_overview](effects/effects_overview.hml), [effects_and_io](effects/effects_and_io.hml), [log_plain](effects/log_plain.hml), [log_effect](effects/log_effect.hml) | Providers, aborts and two ways to pass a logger. Set `HIKO_LOG=debug` for more detail. |
+| Concurrency | [spawn_stress](concurrency/spawn_stress.hml) | Spawn and await many isolated processes. |
+| Filesystem | [file_io](filesystem/file_io.hml), [io_builtins](filesystem/io_builtins.hml), [dir_walk](filesystem/dir_walk.hml), [glob_walk](filesystem/glob_walk.hml), [pipeline](filesystem/pipeline.hml) | Read and write files, walk directories and process matching files. |
+| HTTP | [http_effect_wrapper_test](http/http_effect_wrapper_test.hml) | Run the same code with mock and real HTTP handlers. Keep the local server running. |
+| JSON | [json](json/json.hml), [json_typed](json/json_typed.hml) | Compare path lookups with pattern matching on JSON values. |
+| System | [env_and_time](system/env_and_time.hml), [exec_demo](system/exec_demo.hml), [random_demo](system/random_demo.hml), [rng_demo](system/rng_demo.hml) | Environment, clocks, command policy, entropy and seeded random numbers. |
+| Error handling | [option](error-handling/option.hml), [either](error-handling/either.hml), [error_handling](error-handling/error_handling.hml) | Define option and either types, then handle errors with `Std.Result`. |
+| Testing | [testing](testing/testing.hml), [stdlib_test](testing/stdlib_test.hml) | Use `Std.Testing` to check values and library functions. |
+| Limits | [work_budget_demo](limits/work_budget_demo.hml) | Compare `--policy work-demo-tight` and `--policy work-demo-enough`. See the I/O cases below. |
+| Benchmarks | [benchmark](benchmarks/benchmark.hml) | Hash files in `.git`. [The Python version](benchmarks/benchmark.py) runs alongside Hiko via `bun scripts/bench.ts`. |
+| SRE | [report_demo](sre/report_demo.hml), [cloudwatch_alarms](sre/cloudwatch_alarms.hml) | Print a local report or read live alarms. The latter requires the AWS extension, an SSO session and the `sre-cloudwatch` policy. |
 
-| File | Shows |
-| --- | --- |
-| `import_test.hml` | Local file inclusion with `use`; a repeated `use` is included once. |
-| `math.hml` | Helpers included by `import_test.hml`. |
-| `cycle_a.hml`, `cycle_b.hml` | Must fail: two files that `use` each other. |
+## I/O limits
 
-## Effects
+Each of these examples must fail under `--policy should-fail-io` with its four-byte
+budget. The file readers use [a local fixture](limits/should_fail_io_fixture.txt).
 
-| File | Shows |
-| --- | --- |
-| `effects_overview.hml` | Provider and abort clauses. |
-| `effects_and_io.hml` | Effects next to ordinary I/O builtins. |
-| `http_effect_wrapper_test.hml` | One HTTP effect with a mock and a real handler. The real handler needs the local module server. |
-| `log_plain.hml`, `log_effect.hml` | One program logging with `Std.Log` two ways: a logger passed down, and the `LogEvent` effect with a handler at the top. Both print the same lines; `HIKO_LOG=debug` shows more. |
-
-## Runtime and host builtins
-
-| File | Shows |
-| --- | --- |
-| `file_io.hml` | Writing and reading a file under `target/`. |
-| `io_builtins.hml` | I/O through builtins, not effects. |
-| `dir_walk.hml` | A recursive walk with `list_dir`. |
-| `glob_walk.hml` | `glob` and `walk_dir`. |
-| `pipeline.hml` | A data pipeline that replaces a shell pipe. |
-| `regex_demo.hml` | Regular expression matching and replacement. |
-| `json.hml` | JSON path builtins. |
-| `json_typed.hml` | JSON as an algebraic datatype. |
-| `env_and_time.hml` | `getenv` and the clock. |
-| `exec_demo.hml` | How `exec` is enabled by policy. |
-| `random_demo.hml` | OS entropy and a seeded generator. |
-| `rng_demo.hml` | Deterministic random numbers. |
-| `spawn_stress.hml` | Spawning and awaiting many isolated processes. |
-
-## Limits and policy
-
-| File | Shows |
-| --- | --- |
-| `work_budget_demo.hml` | The work budget, with the `work-demo-tight` and `work-demo-enough` policies. |
-| `should_fail_io_*.hml` | Must fail under the `should-fail-io` policy: each I/O builtin hits a 4-byte I/O budget. `should_fail_io_fixture.txt` is the file they read. |
-
-## Benchmarks
-
-| File | Shows |
-| --- | --- |
-| `benchmark.hml`, `benchmark.py` | Walk `.git` and hash every file, in Hiko and in Python. `bun scripts/bench.ts` runs both. |
+- Streams: [should_fail_io_stdin](limits/should_fail_io_stdin.hml) (pipe in `abcdef`), [should_fail_io_stdout](limits/should_fail_io_stdout.hml).
+- Files: [should_fail_io_read_file](limits/should_fail_io_read_file.hml), [should_fail_io_read_file_bytes](limits/should_fail_io_read_file_bytes.hml), [should_fail_io_write_file](limits/should_fail_io_write_file.hml).
+- Discovery: [should_fail_io_glob](limits/should_fail_io_glob.hml), [should_fail_io_list_dir](limits/should_fail_io_list_dir.hml), [should_fail_io_walk_dir](limits/should_fail_io_walk_dir.hml).

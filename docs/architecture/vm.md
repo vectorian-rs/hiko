@@ -21,6 +21,17 @@ optimization targets; long-horizon concerns such as heap compaction,
 cache-pruning, or daemon-runtime tuning are secondary unless the embedding
 model changes.
 
+## Stack verification at load
+
+Before execution the [bytecode verifier](../verification/verification.md#bytecode-verifier)
+checks the minimum reachable stack depth at each instruction. Paths may join
+at different depths if every path supplies enough values. A reachable loop
+that can lose stack depth on every lap is invalid, even if its first lap is
+safe. The verifier may report the cycle directly rather than the eventual
+underflow. For multiple faults, the first diagnostic depends on traversal
+order; it identifies the chunk, instruction offset and cause of the stack error.
+This does not change register translation's stricter equal-depth requirement.
+
 ## State Ownership
 
 Execution-local state is owned by `VM`:

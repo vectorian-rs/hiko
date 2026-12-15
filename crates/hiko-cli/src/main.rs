@@ -1345,13 +1345,19 @@ mod tests {
 
     #[test]
     fn parse_fmt_args_file_list() {
-        let args = vec!["examples/hello.hml".to_string(), "script.hml".to_string()];
+        let args = vec![
+            "examples/basics/hello.hml".to_string(),
+            "script.hml".to_string(),
+        ];
         assert_eq!(
             parse_fmt_args(&args),
             FmtOptions {
                 check: false,
                 recurse: false,
-                paths: vec!["examples/hello.hml".to_string(), "script.hml".to_string()],
+                paths: vec![
+                    "examples/basics/hello.hml".to_string(),
+                    "script.hml".to_string()
+                ],
             }
         );
     }
@@ -1360,7 +1366,7 @@ mod tests {
     fn parse_fmt_args_with_check() {
         let args = vec![
             "--check".to_string(),
-            "examples/hello.hml".to_string(),
+            "examples/basics/hello.hml".to_string(),
             "script.hml".to_string(),
         ];
         assert_eq!(
@@ -1368,7 +1374,10 @@ mod tests {
             FmtOptions {
                 check: true,
                 recurse: false,
-                paths: vec!["examples/hello.hml".to_string(), "script.hml".to_string()],
+                paths: vec![
+                    "examples/basics/hello.hml".to_string(),
+                    "script.hml".to_string()
+                ],
             }
         );
     }
@@ -1515,10 +1524,10 @@ mod tests {
 
     #[test]
     fn parse_inspect_work_args_file_only() {
-        let args = vec!["examples/work_budget_demo.hml".to_string()];
+        let args = vec!["examples/limits/work_budget_demo.hml".to_string()];
         assert_eq!(
             parse_inspect_work_args(&args),
-            "examples/work_budget_demo.hml".to_string()
+            "examples/limits/work_budget_demo.hml".to_string()
         );
     }
 

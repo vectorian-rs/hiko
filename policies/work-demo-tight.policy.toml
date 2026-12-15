@@ -1,4 +1,4 @@
-# Intentionally too little work for examples/work_budget_demo.hml.
+# Intentionally too little work for examples/limits/work_budget_demo.hml.
 
 [limits]
 max_work = 15

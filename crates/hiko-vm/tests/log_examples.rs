@@ -1,4 +1,4 @@
-//! `examples/log_plain.hml` and `examples/log_effect.hml` log the same
+//! `examples/effects/log_plain.hml` and `examples/effects/log_effect.hml` log the same
 //! program two ways (Std.Log): they must print the same stdout and the same
 //! stderr lines, apart from the time.
 #![cfg(feature = "builtin-default")]
@@ -26,7 +26,7 @@ fn run(example: &str) -> (String, String) {
 fn run_with(example: &str, policy: &str) -> (String, String) {
     let root = ROOT;
     let config = RunConfig::from_toml(policy).unwrap();
-    let program = common::compile_file_hermetic(&format!("{root}/examples/{example}"));
+    let program = common::compile_file_hermetic(&format!("{root}/examples/effects/{example}"));
     let mut vm = config.apply_to_builder(VMBuilder::new(program)).build();
     let (out, err) = (Arc::new(Captured::default()), Arc::new(Captured::default()));
     vm.set_output_sink(out.clone());

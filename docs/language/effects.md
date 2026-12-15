@@ -151,7 +151,7 @@ The rules:
   (* result = 116: Ask is answered with 10, the inner handler catches Fail 15 *)
   ```
 
-`examples/http_effect_wrapper_test.hml` runs the same code against a mock HTTP
+`examples/http/http_effect_wrapper_test.hml` runs the same code against a mock HTTP
 provider and a real one. `Std.Filesystem` is a provider over its
 builtins.
 
@@ -217,16 +217,16 @@ fun take n s = if n = 0 then [] else case s () of
 ```
 
 State is an argument that a function takes and returns, usually as an
-accumulator or a `(result, new_state)` pair. See `examples/generator.hml` and
-`examples/state.hml`.
+accumulator or a `(result, new_state)` pair. See `examples/functional/generator.hml` and
+`examples/functional/state.hml`.
 
 Effect-based generators and state, which wrap `resume` in a new handler call,
 do not compile.
 
 ## Example: Logging Both Ways
 
-`Std.Log` offers both styles, and `examples/log_plain.hml` and
-`examples/log_effect.hml` run one program each way:
+`Std.Log` offers both styles, and `examples/effects/log_plain.hml` and
+`examples/effects/log_effect.hml` run one program each way:
 
 | | Logger value | `LogEvent` effect |
 | --- | --- | --- |

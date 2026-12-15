@@ -32,7 +32,7 @@ The runner uses Bun (pinned in `mise.toml`) and
 | `benchmarks/string_args.hml` | A 10,000-character string passed to builtins 400,000 times. |
 | `benchmarks/spawn_strings.hml` | A 100,000-character string sent to 200 children and back. |
 | `benchmarks/fanout_hash.hml` | Walk `.git` once, then 32 children each read and BLAKE3-hash a 32nd of the files, at 1, 2, 4 and 8 workers. |
-| `examples/benchmark.hml` vs `examples/benchmark.py` | Walk `.git` and hash every file, against Python. |
+| `examples/benchmarks/benchmark.hml` vs `examples/benchmarks/benchmark.py` | Walk `.git` and hash every file, against Python. |
 | `fs_open_cost` example | Open and read every file under a directory with `std::fs`, cap-std, and `O_RESOLVE_BENEATH`. |
 
 In a git worktree, where `.git` is a file, the `.git` workloads run on a copy
@@ -208,7 +208,7 @@ after a probe shows the kernel enforces it, and fall back to cap-std on any
 error. `test_resolve_beneath_matches_cap_std` checks both refuse the same
 escapes. (On Linux, cap-std already uses `openat2`.)
 
-`examples/benchmark.hml` (walk and hash the 5,880 files):
+`examples/benchmarks/benchmark.hml` (walk and hash the 5,880 files):
 
 | | Time |
 |---|---|

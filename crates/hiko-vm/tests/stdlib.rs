@@ -164,7 +164,7 @@ fn test_stdlib_wrappers() {
 
 #[test]
 fn test_numeric_module_examples() {
-    run_hiko_file("../../examples/numeric_modules.hml");
+    run_hiko_file("../../examples/numerics/numeric_modules.hml");
 }
 
 #[test]

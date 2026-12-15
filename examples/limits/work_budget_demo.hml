@@ -1,7 +1,7 @@
 (* Example:
- *   hiko inspect-work examples/work_budget_demo.hml
- *   hiko run --policy work-demo-tight examples/work_budget_demo.hml
- *   hiko run --policy work-demo-enough examples/work_budget_demo.hml
+ *   hiko inspect-work examples/limits/work_budget_demo.hml
+ *   hiko run --policy work-demo-tight examples/limits/work_budget_demo.hml
+ *   hiko run --policy work-demo-enough examples/limits/work_budget_demo.hml
  *
  * `inspect-work` reports static opcode counts for the compiled bytecode.
  * `max_work` currently counts executed opcodes, so straight-line code can use
