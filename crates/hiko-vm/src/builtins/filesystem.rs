@@ -387,16 +387,28 @@ fn matches_native(pattern: &glob::Pattern, path: &Path) -> bool {
         .is_ok_and(|p| p.matches(&symbols(path.as_os_str().as_encoded_bytes())))
 }
 
+// Slice the original spelling, not a reconstructed root: a UNC share can
+// have an implicit RootDir with no separator in the input.
+fn glob_scope(pattern: &str) -> (&str, &str) {
+    let prefix = match Path::new(pattern).components().next() {
+        Some(std::path::Component::Prefix(p)) => p.as_os_str().len(),
+        _ => 0,
+    };
+    let rest = pattern[prefix..].trim_start_matches(std::path::is_separator);
+    pattern.split_at(pattern.len() - rest.len())
+}
+
 fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
-    use std::path::{Component, PathBuf};
-    // Only use components for the platform root. In the rest of a glob,
-    // literal dots affect both the spelling and whether a directory is required.
-    let mut prefix: PathBuf = Path::new(pattern)
-        .components()
-        .take_while(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
-        .collect();
+    use std::path::PathBuf;
+    let (scope, rest) = glob_scope(pattern);
+    let mut prefix = PathBuf::from(scope);
     let mut parts = Vec::new();
-    for text in pattern[prefix.as_os_str().len()..].split_terminator(std::path::is_separator) {
+    for text in rest.split_terminator(std::path::is_separator) {
+        // glob::Paths treats a leading . as implicit scope, but a dot
+        // beneath a named directory is part of the returned spelling.
+        if prefix == Path::new(".") {
+            prefix.clear();
+        }
         if parts.is_empty() && !text.contains(['*', '?', '[']) {
             prefix.push(text);
             continue;
@@ -503,7 +515,7 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
         if part.as_str().starts_with('.') {
             for special in [".", ".."] {
                 if part.matches(special) {
-                    pending.push(Step::Visit(path.join(special), index + 1, false));
+                    pending.push(Step::Visit(dir.join(special), index + 1, false));
                 }
             }
         }
@@ -654,6 +666,32 @@ mod tests {
             heap.alloc(HeapObject::String(text.into()))
                 .expect("allocate string"),
         )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ambient_glob_unc_scope_needs_no_trailing_separator() {
+        let share = r"\servershare";
+        assert_eq!(glob_scope(share), (share, ""));
+    }
+
+    #[test]
+    fn ambient_glob_preserves_relative_spelling() {
+        for pattern in ["./Cargo.*", "././Cargo.toml", "./src/*.rs", ".?", "./.?"] {
+            let expected = glob::glob(pattern)
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(!expected.is_empty(), "{pattern}");
+            let actual = ambient_glob(pattern).unwrap();
+            assert!(
+                actual
+                    .iter()
+                    .map(|p| p.as_os_str())
+                    .eq(expected.iter().map(|p| p.as_os_str())),
+                "{pattern}: {actual:?} != {expected:?}"
+            );
+        }
     }
 
     #[cfg(unix)]
