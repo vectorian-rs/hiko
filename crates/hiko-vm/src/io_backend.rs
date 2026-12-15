@@ -91,6 +91,8 @@ pub enum IoResult {
     /// The value to resume the process with. A typed `Result.Err` is a value
     /// too: its bytes are charged before the process sees it.
     Ok { value: SendableValue, io_bytes: u64 },
+    /// A terminal failure after a measured transfer, e.g. a decoder guard.
+    CountedErr { message: String, io_bytes: u64 },
     /// The operation stops the process, with this message.
     Err(String),
 }
@@ -921,7 +923,7 @@ pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
             url,
             max_response,
             timeouts,
-        } => aio_http_get(&url, max_response, timeouts).into(),
+        } => aio_http_get(&url, max_response, timeouts).unwrap_or_else(IoResult::Err),
         IoRequest::Http {
             method,
             url,
@@ -940,7 +942,7 @@ pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
             max_response,
             timeouts,
         )
-        .into(),
+        .unwrap_or_else(IoResult::Err),
         IoRequest::ReadFile { path, max_bytes } => {
             read_text_file(&path, max_bytes).map(encode_text).into()
         }
@@ -1128,7 +1130,7 @@ fn aio_http_get(
     url: &HttpUri,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
-) -> Result<(SendableValue, u64), String> {
+) -> Result<IoResult, String> {
     aio_http(
         "http_get",
         "GET",
@@ -1230,7 +1232,7 @@ fn aio_http(
     format: HttpResponseFormat,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
-) -> Result<(SendableValue, u64), String> {
+) -> Result<IoResult, String> {
     use crate::outcome::encode;
     use SendableValue as S;
     let request_headers = req_headers
@@ -1240,29 +1242,40 @@ fn aio_http(
     let response =
         match hiko_common::dispatch_client(method, url.clone(), &request_headers, body, timeouts) {
             Ok(response) => response,
-            Err(error) => return Ok((encode(Err(transport(builtin, error)?)), 0)),
+            Err(error) => {
+                return Ok(IoResult::Ok {
+                    value: encode(Err(transport(builtin, error)?)),
+                    io_bytes: 0,
+                });
+            }
         };
-    let status = S::Int(i64::from(response.status().as_u16()));
-    let headers = S::List(
-        response
-            .headers()
-            .iter()
-            .map(|(name, value)| {
-                S::Tuple(vec![
-                    S::String(name.as_str().into()),
-                    S::Bytes(value.as_bytes().into()),
-                ])
-            })
-            .collect(),
-    );
-    let (result, count) = read_counted(response.into_body().into_reader(), max_response, builtin)?;
+    let (parts, body) = response.into_parts();
+    let (result, io_bytes) = read_counted(body.into_reader(), max_response, builtin)?;
     let outcome = match result {
-        Ok(bytes) => {
-            decode_response(format, bytes)?.map(|body| S::Tuple(vec![status, headers, body]))
-        }
-        Err(error) => Err(transport(builtin, error.into())?),
+        Ok(bytes) => decode_response(format, bytes),
+        Err(error) => transport(builtin, error.into()).map(Err),
     };
-    Ok((encode(outcome), count))
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(message) => return Ok(IoResult::CountedErr { message, io_bytes }),
+    };
+    let value = encode(outcome.map(|body| {
+        let status = S::Int(i64::from(parts.status.as_u16()));
+        let headers = S::List(
+            parts
+                .headers
+                .iter()
+                .map(|(name, value)| {
+                    S::Tuple(vec![
+                        S::String(name.as_str().into()),
+                        S::Bytes(value.as_bytes().into()),
+                    ])
+                })
+                .collect(),
+        );
+        S::Tuple(vec![status, headers, body])
+    }));
+    Ok(IoResult::Ok { value, io_bytes })
 }
 
 #[cfg(not(feature = "builtin-http"))]
@@ -1270,7 +1283,7 @@ fn aio_http_get(
     url: &str,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
-) -> Result<(SendableValue, u64), String> {
+) -> Result<IoResult, String> {
     let _ = (url, max_response, timeouts);
     Err("http_get is not available in this build".into())
 }
@@ -1286,7 +1299,7 @@ fn aio_http(
     format: HttpResponseFormat,
     max_response: ReadLimit,
     timeouts: HttpTimeouts,
-) -> Result<(SendableValue, u64), String> {
+) -> Result<IoResult, String> {
     let _ = (
         builtin,
         method,

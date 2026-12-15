@@ -207,8 +207,24 @@ fn depth_limits_stop_even_when_errors_are_ignored() {
             ("msgpack", packed(128).as_slice()),
             ("msgpack", packed(1100).as_slice()),
         ] {
-            let error =
-                request(mode, format, bytes, IGNORE, |vm| vm.set_max_io_bytes(16384)).unwrap_err();
+            let mut budget = None;
+            let error = request(mode, format, bytes, IGNORE, |vm| {
+                budget = vm.heap().io_budget().cloned();
+            })
+            .unwrap_err();
+            assert_eq!(
+                budget.unwrap().used(),
+                bytes.len() as u64,
+                "{mode:?} {format}"
+            );
+            let limited = request(mode, format, bytes, IGNORE, |vm| {
+                vm.set_max_io_bytes(bytes.len() as u64 - 1)
+            })
+            .unwrap_err();
+            assert!(
+                limited.contains("max_io_bytes") || limited.contains("io limit exceeded"),
+                "{limited}"
+            );
             assert!(
                 error.contains("depth") || error.contains("nesting limit"),
                 "{mode:?} {format}: {error}"

@@ -140,6 +140,11 @@ fn direct(args: &[Value], heap: &mut Heap, name: &str, format: Format) -> Result
     };
     match crate::io_backend::execute_io_request(request) {
         IoResult::Err(message) => Err(message),
+        IoResult::CountedErr { message, io_bytes } => {
+            heap.charge_io_bytes(io_bytes)
+                .map_err(|e| format!("{name}: {e}"))?;
+            Err(message)
+        }
         IoResult::Ok { value, io_bytes } => {
             heap.charge_io_bytes(io_bytes)
                 .map_err(|e| format!("{name}: {e}"))?;

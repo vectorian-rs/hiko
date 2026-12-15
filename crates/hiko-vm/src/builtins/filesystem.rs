@@ -389,12 +389,16 @@ fn matches_native(pattern: &glob::Pattern, path: &Path) -> bool {
 
 fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
     use std::path::{Component, PathBuf};
-    let mut prefix = PathBuf::new();
+    // Only use components for the platform root. In the rest of a glob,
+    // literal dots affect both the spelling and whether a directory is required.
+    let mut prefix: PathBuf = Path::new(pattern)
+        .components()
+        .take_while(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+        .collect();
     let mut parts = Vec::new();
-    for component in Path::new(pattern).components() {
-        let text = component.as_os_str().to_str().expect("pattern is Unicode");
+    for text in pattern[prefix.as_os_str().len()..].split_terminator(std::path::is_separator) {
         if parts.is_empty() && !text.contains(['*', '?', '[']) {
-            prefix.push(component);
+            prefix.push(text);
             continue;
         }
         if text == "**"
@@ -404,11 +408,7 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
         {
             continue;
         }
-        if !matches!(component, Component::CurDir) {
-            parts.push(
-                glob::Pattern::new(text).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?,
-            );
-        }
+        parts.push(glob::Pattern::new(text).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?);
     }
     // Only ancestors of this branch are cycles: aliases in sibling branches
     // must still match under their own names. A trailing ** selects descendant
@@ -670,6 +670,9 @@ mod tests {
         for suffix in [
             "*",
             "*/",
+            "*/.",
+            "./*.txt",
+            "*/./*",
             "dangling",
             ".?",
             ".*",

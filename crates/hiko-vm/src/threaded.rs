@@ -957,10 +957,13 @@ fn handle_io_completion(cx: Ctx<'_>, token: IoToken, result: IoResult) {
                 Err(failure) => failure,
             }
         }
-        IoResult::Err(msg) => match process.vm.heap.charge_io_bytes(msg.len() as u64) {
-            Ok(()) => ProcessFailure::runtime(msg),
-            Err(err) => ProcessFailure::runtime(err.to_string()),
-        },
+        IoResult::CountedErr { message, io_bytes } => {
+            match process.vm.heap.charge_io_bytes(io_bytes) {
+                Ok(()) => ProcessFailure::runtime(message),
+                Err(err) => ProcessFailure::runtime(err.to_string()),
+            }
+        }
+        IoResult::Err(message) => ProcessFailure::runtime(message),
     };
     terminate_process(cx, process, ChildOutcome::Err(failure));
 }
