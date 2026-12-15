@@ -246,16 +246,17 @@ pub(super) fn list_dir(args: &[Value], heap: &mut Heap) -> Result<Value, String>
     let path = string_arg(args, heap, name)?;
     let result = (|| {
         let mut entries = Vec::new();
-        let names: Box<dyn Iterator<Item = Operation<std::ffi::OsString>>> =
-            if heap.has_cap_fs_policy() {
-                let dir = lookup(heap, name, &path, |dir, path| dir.read_dir(path))?;
-                Box::new(dir.map(|e| e.map(|e| e.file_name()).map_err(rooted("list_dir"))))
-            } else {
-                let dir = std::fs::read_dir(&*path).map_err(ambient(name))?;
-                Box::new(dir.map(|e| e.map(|e| e.file_name()).map_err(ambient("list_dir"))))
-            };
-        for raw in names {
-            let raw = raw?;
+        let dir = if heap.has_cap_fs_policy() {
+            lookup(heap, name, &path, |dir, path| dir.read_dir(path))?
+        } else {
+            // Even without configured folders, list_dir is scoped to cwd.
+            cap_std::fs::Dir::open_ambient_dir(".", cap_std::ambient_authority())
+                .map_err(ambient(name))?
+                .read_dir(&*path)
+                .map_err(rooted(name))?
+        };
+        for entry in dir {
+            let raw = entry.map_err(rooted(name))?.file_name();
             heap.charge_io_bytes(raw.as_encoded_bytes().len() as u64)
                 .map_err(|e| format!("{name}: {e}"))?;
             entries.push(heap_alloc(heap, HeapObject::String(os_text(raw)?.into()))?);
@@ -837,6 +838,14 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn list_dir_without_configured_folders_still_refuses_parent() {
+        let mut heap = Heap::new();
+        let arg = string_value(&mut heap, "..");
+        let refusal = list_dir(&[arg], &mut heap).unwrap_err();
+        assert!(refusal.starts_with("list_dir:"), "{refusal}");
+    }
+
     /// Linux only: macOS (APFS) refuses file names that are not UTF-8.
     #[cfg(target_os = "linux")]
     #[test]
@@ -846,7 +855,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system time before epoch")
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("hiko-non-utf8-{nanos}"));
+        let dir = std::path::Path::new("target").join(format!("hiko-non-utf8-{nanos}"));
         std::fs::create_dir_all(&dir).expect("create temp dir");
         std::fs::write(dir.join(std::ffi::OsStr::from_bytes(b"bad\xff")), "")
             .expect("write file with a non-UTF-8 name");

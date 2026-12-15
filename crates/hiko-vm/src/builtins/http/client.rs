@@ -242,7 +242,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         drop(listener);
-        for cancel in [false, true] {
+        for legacy_backend in [false, true] {
             let mut heap = Heap::new();
             heap.set_max_io_bytes(4);
             let method = string_arg(&mut heap, "POST");
@@ -257,11 +257,12 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(heap.remaining_io_bytes(), Some(0));
-            if cancel {
-                let queued = request.clone();
+            if legacy_backend {
+                // The backend did not report how much it sent. Dropping
+                // the request must not replenish the shared quota.
                 drop(request);
                 assert_eq!(heap.remaining_io_bytes(), Some(0));
-                drop(queued);
+                continue;
             } else {
                 let completion = crate::io_backend::execute_io_request(request);
                 completion.deliver(&mut heap, Some("http")).unwrap();

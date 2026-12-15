@@ -48,8 +48,8 @@ impl HttpResponseFormat {
 }
 
 /// One shared reservation per request, including any backend queue copies.
-/// Dropping an undispatched request must return the entire shared debit even
-/// when the owning process has already been cancelled and cannot resume.
+/// Dropping a request is not proof that the transport consumed nothing.
+/// Keep unknown transfers charged, including for legacy backends.
 #[derive(Debug)]
 pub struct UploadReservation {
     budget: Option<Arc<crate::budget::SharedBudget>>,
@@ -67,7 +67,7 @@ impl UploadReservation {
 
     /// Call once after dispatch, before reading the response, even if the
     /// process was cancelled. Pass zero for a fully consumed request. If the
-    /// request never started, dropping all copies refunds it automatically.
+    /// request never started, use [IoRequest::cancel_before_dispatch].
     pub fn settle(&self, unread: u64) -> UploadReceipt {
         let pending = self.pending.swap(0, std::sync::atomic::Ordering::Relaxed);
         let unread = unread.min(pending);
@@ -94,10 +94,19 @@ impl UploadReceipt {
     }
 }
 
-impl Drop for UploadReservation {
-    fn drop(&mut self) {
-        if let Some(budget) = &self.budget {
-            budget.refund(*self.pending.get_mut());
+impl IoRequest {
+    pub(crate) fn upload(&self) -> Option<&Arc<UploadReservation>> {
+        match self {
+            Self::Http { reservation, .. } => reservation.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Return a queued upload's shared reservation only when cancellation
+    /// proves no dispatch occurred. Running uploads must settle normally.
+    pub fn cancel_before_dispatch(&self) {
+        if let Some(upload) = self.upload() {
+            upload.settle(u64::MAX);
         }
     }
 }
@@ -575,7 +584,9 @@ impl WorkQueue {
         // Running jobs stay discoverable until the worker finishes cleanup,
         // so concurrent cancellers share the same completion barrier.
         let exec = state.execs.get(&token).cloned();
-        state.remove_queued(token);
+        if let Some(job) = state.remove_queued(token) {
+            job.request.cancel_before_dispatch();
+        }
         exec
     }
 
@@ -584,6 +595,9 @@ impl WorkQueue {
         let mut state = self.lock();
         state.shutdown = true;
         let execs: Vec<_> = state.execs.drain().map(|(_, exec)| exec).collect();
+        for job in state.queues.values().flatten() {
+            job.request.cancel_before_dispatch();
+        }
         state.queues.clear();
         state.order.clear();
         self.available.notify_all();
@@ -1638,7 +1652,11 @@ mod tests {
             (E::HostNotFound, C::Transport(T::Connect)),
             (E::Tls("private"), C::Transport(T::Tls)),
             (E::Protocol(P::ChunkExpectedCrLf), C::Transport(T::Protocol)),
-            (E::Protocol(P::BadContentLengthHeader), C::InvalidHeader),
+            (
+                E::Protocol(P::BadContentLengthHeader),
+                C::Transport(T::Protocol),
+            ),
+            (E::Protocol(P::BadHostHeader), C::InvalidHeader),
             (
                 E::Io(K::ConnectionReset.into()),
                 C::Transport(T::OtherTransport),
@@ -2275,26 +2293,15 @@ mod tests {
 
     #[cfg(feature = "builtin-http")]
     #[test]
-    fn test_thread_pool_cancel_removes_queued_request() {
-        let (url, accepted) = slow_server(Duration::from_millis(300));
-        let backend = ThreadPoolIoBackend::with_max_threads(1, 1);
-        backend
-            .register(IoToken(1), http_get_request(&url, Duration::from_secs(5)))
-            .unwrap();
-        // Wait until the only worker is busy with the first request, so the
-        // second one stays queued.
-        let start = Instant::now();
-        while accepted.load(std::sync::atomic::Ordering::SeqCst) == 0
-            && start.elapsed() < Duration::from_secs(1)
-        {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+    fn backend_upload_cancel_before_dispatch_refunds_shared_bytes() {
+        let backend = publication_backend();
+        let url = "http://example.invalid/";
         let budget = crate::budget::SharedBudget::with_used(4, 4);
         let IoRequest::HttpGet {
             url,
             max_response,
             timeouts,
-        } = http_get_request(&url, Duration::from_secs(5))
+        } = http_get_request(url, Duration::from_secs(5))
         else {
             unreachable!()
         };
@@ -2316,6 +2323,31 @@ mod tests {
         assert_eq!(budget.remaining(), 0);
         backend.cancel(IoToken(2));
         assert_eq!(budget.remaining(), 4);
+        assert!(backend.work.lock().queues.is_empty());
+
+        assert!(backend.timers.lock().pending.is_empty());
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
+    fn test_thread_pool_cancel_removes_queued_request() {
+        let (url, accepted) = slow_server(Duration::from_millis(300));
+        let backend = ThreadPoolIoBackend::with_max_threads(1, 1);
+        backend
+            .register(IoToken(1), http_get_request(&url, Duration::from_secs(5)))
+            .unwrap();
+        // Wait until the only worker is busy with the first request, so the
+        // second one stays queued.
+        let start = Instant::now();
+        while accepted.load(std::sync::atomic::Ordering::SeqCst) == 0
+            && start.elapsed() < Duration::from_secs(1)
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        backend
+            .register(IoToken(2), http_get_request(&url, Duration::from_secs(5)))
+            .unwrap();
+        backend.cancel(IoToken(2));
         assert!(backend.work.lock().queues.is_empty());
 
         let results = collect(&backend, 2, Duration::from_secs(1));
