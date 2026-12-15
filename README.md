@@ -1,41 +1,64 @@
 # Hiko
 
-A strict, statically typed, ML-family scripting language implemented in Rust with a bytecode VM.
+Hiko is a statically typed scripting language derived from Standard ML. It runs on a bytecode VM written in Rust.
 
-Hiko's semantics are anchored in Core SML (Standard ML), with Hindley-Milner type inference, algebraic data types, and exhaustive pattern matching. Algebraic effects are a small research feature, kept separate from the core language. Hiko is SML-derived, but it deliberately repairs or omits several historically messy parts of the SML specification; see [docs/language/sml-deltas.md](docs/language/sml-deltas.md).
+## Why Hiko?
 
-## Current Snapshot
+A script that checks a build report might need to read one file. It shouldn't
+need permission to run a shell command or make an HTTP request. Hiko lets you
+check the script's types before running it and choose what it can do at runtime.
 
-Hiko today is a short-lived scripting/runtime system optimized for agent and
-tooling workloads where correctness, sandboxing, and debuggability matter more
-than daemon-style runtime tuning.
+That separation is useful for short-lived tools and agent-written scripts.
+You can review the code and its permissions independently, then run the same
+script under a different policy without editing it.
 
-- Stack-based bytecode VM with 16-byte `Copy` values and `GcRef(u32)` heap references
-- Mark-and-sweep GC with iterative marking, free-list reuse, and adaptive thresholds
-- Two cooperative runtimes: simple single-threaded execution and multi-worker threaded execution with async I/O
-- Local algebraic effects (research): provider and abort handlers, kept local to each process
-- Capability-based sandboxing at the VM boundary for filesystem, HTTP, and `exec`
-- `hiko-vm` uses zero `unsafe`
+## Features
 
-For the runtime model and VM/process creation details, start with
-[docs/architecture/runtime.md](docs/architecture/runtime.md) and [docs/architecture/vm.md](docs/architecture/vm.md).
+- **Type inference.** Write functions without annotating every parameter. Use
+  `check` to catch type errors without executing the script.
+- **Data types and pattern matching.** Model the cases your tool handles with
+  datatypes. Hiko reports missing cases and redundant patterns.
+- **Explicit permissions and limits.** Control filesystem access, HTTP requests
+  and command execution. Set fuel and heap limits to bound a run.
+- **Concurrent tasks.** Spawn and join Hiko processes. Choose a
+  single-threaded runtime or multiple workers with asynchronous I/O.
+- **Local effects (research).** A handler can answer an operation where it was
+  requested or abort to the handler. Handlers stay local to the process.
+
+Coming from Standard ML? See [what changes in Hiko](docs/language/sml-deltas.md).
+For implementation details, see the [runtime](docs/architecture/runtime.md)
+and [VM](docs/architecture/vm.md).
 
 ## Quick Start
 
+From the repository root, try a script that needs no downloaded modules:
+
 ```bash
-cargo build --release
+example=$(mktemp -d)/jobs.hml
+cat > "$example" <<'HIKO'
+datatype Status = Pending | Finished of Int
+fun succeeded Pending = false
+  | succeeded (Finished code) = code = 0
+val ok = succeeded (Finished 0)
+HIKO
+
+cargo run -p hiko-cli -- check "$example"
+cargo run -p hiko-cli -- run --config hiko.toml --policy core "$example"
+```
+
+The checker reports `OK`. The script computes `ok` without printing anything.
+In `$example`, change `Finished 0` to `Finished "0"` and run the checker again.
+
+### Optional release builds
+
+```bash
+cargo build --release -p hiko-cli
 
 # Regex, JSON and date builtins are not in the default build
 cargo build --release -p hiko-cli --features builtin-all
 
 # GitHub and AWS are extensions (docs/architecture/extensions.md)
 cargo build --release -p hiko-cli --features ext-github,ext-aws
-
-# Run a program
-cargo run -- run --config hiko.toml --policy core examples/basics/factorial.hml
-
-# Type-check without executing
-cargo run -- check examples/functional/closures.hml
 ```
 
 ## Language Overview
@@ -234,6 +257,9 @@ cutover and name their replacement when used.
 | `Testing.check` / `Testing.equal` | `Bool -> String -> Unit` / `a -> a -> String -> Unit` | Runtime assertions |
 
 ## Architecture
+
+The `hiko-vm` crate uses no `unsafe` Rust. Both cooperative runtimes share
+the same bytecode VM.
 
 ```
 Source (.hml)

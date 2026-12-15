@@ -1,83 +1,74 @@
 # Hiko vs SML
 
-Hiko is **SML-derived, not SML-obedient**.
+Hiko keeps Core Standard ML's strict evaluation, curried functions,
+Hindley–Milner type inference, algebraic datatypes and pattern matching.
+It is not a drop-in SML implementation. The first changes you'll notice when
+porting a script are how you write types, resolve names and run the program.
 
-Its core semantics are rooted in Core SML, but Hiko does not aim to reproduce every historical quirk, ambiguity, or under-specified corner of SML'97. This document tracks the most important known SML defect clusters and triages them for Hiko.
+## Porting a function
 
-The goal is practical:
+In Standard ML, a function can select a field from a record like this:
 
-- keep the parts of SML that are strong foundations
-- simplify or omit areas that are historically messy
-- document deliberate divergences instead of drifting into them accidentally
+```sml
+type job = {name : string, done : bool}
+fun jobName (j : job) = #name j
+```
 
-This is a design note, not a complete catalog of all issues in the SML definition. For the underlying source material, see Rossberg's defect list and HaMLet/HaMLet S.
+In Hiko, capitalize the type names and put the field after the record:
 
-## Defects We Already Avoided
+```sml
+type Job = {name : String, done : Bool}
+fun jobName (j : Job) = j.name
+```
 
-| SML defect                                                        | Why it is avoided in Hiko                                                        | Practical implication                                                    |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `val rec` weirdness and static/dynamic mismatch                   | Hiko chose the simpler recursive-binding surface                                 | Keep only the simplified rule; do not reintroduce legacy `val rec` forms |
-| `abstype` incoherence                                             | Hiko does not have `abstype`                                                     | No need to model its equality and principality problems                  |
-| Large parts of SML's grammar ambiguity                            | Hiko's surface is much smaller than full SML                                     | Keep specifying one parse, not “whatever the implementation does”        |
-| Module-system complexity from full SML                            | Hiko stopped at minimal modules: `structure`, `signature`, `:>`, qualified names | Do not rush into full SML module features                                |
-| Ticked variables and postfix type application | Hiko uses uppercase type names, lowercase variables and explicit applications | Write `List(a)`, `Result(a, e)`, and `M.Box(a)`; keep products and arrows |
+The annotation tells Hiko the complete set of fields. Adding another field
+changes the record's type, even though `jobName` only reads `name`.
 
-## Defects We Still Need To Guard Against
+## Language differences
 
-| SML defect                               | Why it still matters for Hiko                                                                                                                      | Practical implication                                                                                                                                                                                                                   |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Under-specified defaulting machinery     | SML leaves the context in which an overloaded operator is defaulted to each implementation | Hiko has no default: an operator's operand type is decided within its top-level declaration or the program is rejected (`numerics.md`); keep it that way, and keep literals monomorphic |
-| Parser ambiguity from new sugar          | Every new convenience feature can reintroduce SML-style ambiguity                                                                                  | For each syntax feature, specify precedence and a unique parse up front                                                                                                                                                                 |
-| Exhaustiveness and redundancy edge cases | Hiko already performs pattern analysis; richer patterns make it subtle quickly                                                                     | Keep pattern features modest unless the checker story stays precise                                                                                                                                                                     |
-| Module elaboration complexity creep      | Adding functors, `where type`, local modules, or first-class modules would import the hard part of SML                                             | Treat new module features as expensive and require a concrete use case; in particular, do not add functors just to get `MakeSet`/`MakeMap`, because Hiko can cover that use case with ordinary modules plus explicit comparator-passing |
-| Toplevel and type-inference corner cases | HM inference plus declaration forms always has sharp edges                                                                                         | Keep the implementation explicit and regression-test every deliberate divergence                                                                                                                                                        |
-| Executable-spec drift                    | SML and HaMLet show how easily parser, typechecker, and implementation behavior can drift apart                                                    | Keep docs, semantics, and tests aligned                                                                                                                                                                                                 |
+| In Standard ML | In Hiko |
+| --- | --- |
+| `'a list`, `int * string` | Write `List(a)` and `Int * String`. Named types start uppercase; type variables start lowercase. See [type syntax](definition.md#type-syntax). |
+| `#name` and flexible record patterns such as `{name, ...}` | Use `j.name`. Patterns must account for the exact field set. Annotate the receiver if its shape is unresolved. See [closed records](definition.md#closed-records). |
+| Overloaded arithmetic can default to `int` | Hiko doesn't default an unresolved operator. Write `fun add (x : Int) y = x + y` or otherwise fix the operand type within the declaration. See [numeric policy](numerics.md). |
+| Recursive value bindings | Hiko accepts `val rec f = fn x => ...` with a single name and a function on the right. Use `fun` and `and` for mutually recursive functions. |
+| `open` brings a structure's bindings into scope | Use [selective imports](imports.md#import) to name the types, constructors and values you want to use unqualified. |
+| Structures, signatures and functors | Hiko supports structures, signatures, transparent (`:`) and opaque (`:>`) ascription. It omits functors, sharing constraints and `where type`. See [modules](modules.md). |
 
-## Defects That Are Irrelevant Because Hiko Intentionally Diverges
+## Running a script
 
-| SML defect                                               | Why it is irrelevant for Hiko                                                  | Practical implication                                                                                                                   |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Full Basis overloading complexity (`word`, `real`, etc.) | Hiko is not trying to replicate the full SML Basis surface                     | Do not import that hierarchy unless it is clearly needed                                                                                |
-| Flexible-record under-specification                       | Hiko requires an exact record shape and uses dot projection, not SML selectors | Annotate unresolved receivers; no open patterns or inferred rows ([definition](definition.md#closed-records)) |
-| Sharing, `where type`, and manifest-type oddities        | Hiko intentionally omitted those advanced module corners                       | Keep them out unless there is a strong need                                                                                             |
-| Higher-order functor principal-typing problems           | Hiko does not have higher-order functors                                       | Keep it that way unless there is a concrete reason to pay that complexity; generic collections are not a sufficient reason on their own |
-| Views, transformation patterns, and first-class modules  | Those are Successor ML experiments, not part of Hiko's core direction          | Treat them as out of scope                                                                                                              |
-| `use`/REPL/Basis-loading oddities from SML               | Hiko has a different config, runtime, and module-delivery story                | Build explicit import and config rules instead of inheriting historical SML behavior                                                    |
-| Mailbox-style language features                          | Hiko already moved to `spawn` / `await_process` and runtime-managed suspension | Keep message passing out unless intentionally reintroduced                                                                              |
+Hiko resolves imports through project configuration and a lockfile rather
+than an interactive sequence of `use` commands. A successful type check does
+not grant access to the host. For example, the repository's
+[core policy](../../policies/core.policy.toml) allows standard I/O but disables
+filesystem, HTTP and command execution. See the [quick start](../../README.md#quick-start).
 
-## Design Policy
+Two Hiko features have no direct counterpart in Standard ML '97:
 
-When Hiko overlaps with SML in an area that is known to be historically messy:
+- **Local algebraic effects** (research). Hiko's `handle … with` handles
+  operations, not SML exceptions. A provider answers at the request site;
+  an abort clause unwinds to the handler. See [effects](effects.md).
+- **Concurrent processes.** The runtime schedules processes and suspends them
+  while they wait for children or I/O. A parent's effect handlers do not
+  handle a child's operations. See [the runtime model](../architecture/runtime.md).
 
-1. treat the ambiguity or under-specification as a bug, not as tradition
-2. choose the smallest rule that supports Hiko's goals
-3. document the choice explicitly
-4. add parser, typechecker, or runtime tests for the chosen behavior
+## Design policy
 
-That policy matters more than whether Hiko tracks any particular “Successor ML” proposal.
+When SML leaves room for different interpretations, Hiko favors a rule that
+can be stated in the [language definition](definition.md) and tested.
 
-### On Toplevel and Type Inference
+- **Problems avoided by restricting the language.** Closed records rule out
+  unresolved flexible record types. Omitting functors and sharing constraints
+  avoids the corresponding module elaboration problems. Revisit these choices
+  only for a concrete use case.
+- **Problems that still need tests.** Keep the value restriction consistent
+  across local and top-level bindings. Reject unclear types rather than adding
+  special inference rules for recursive bindings. Test generalization, opaque
+  types, pattern coverage and redundant clauses when extending the language.
+  New syntax needs explicit precedence and a single parse.
 
-Hiko should treat HM inference as a strength, but not as something to stretch aggressively.
-
-In particular, Hiko should avoid **heroic inference**: implementation tricks that try very hard to infer a type in awkward corner cases by adding special-case reasoning, hidden top-level rules, or inference behavior that is difficult to explain from the language surface.
-
-Examples of what to avoid:
-
-- special top-level generalization rules that differ from local scope without a clear language-level reason
-- ad hoc recovery heuristics for recursive bindings
-- context-sensitive inference tricks that silently change behavior depending on declaration ordering
-- inference extensions whose behavior is hard to state simply in the language docs
-
-The preferred policy is:
-
-- keep inference conservative
-- prefer explicit rules over clever recovery
-- keep the value restriction simple
-- reject unclear cases with a precise error instead of trying to guess what the programmer meant
-- add regression tests whenever generalization, recursion, abstract types, or declaration forms are changed
-
-This is especially important because Hiko already combines HM inference with modules, opaque abstraction, effects, and a non-trivial runtime model. Simplicity in the inference story is worth preserving.
+The references below give historical context for those choices. Differences
+in syntax and runtime facilities are design choices, not defects in SML.
 
 ## References
 
