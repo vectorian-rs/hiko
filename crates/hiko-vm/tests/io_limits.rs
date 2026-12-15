@@ -348,11 +348,11 @@ fn exec_invalid_output_counts_both_streams_and_quota_wins() {
     let program = common::compile_source_hermetic(&format!(
         r#"import Std.Exec
         import Std.Result
-        import __Builtin.Stdio
+        import Std.System
         val offset = case Exec.run {:?} [] of
             Result.Err (Exec.InvalidUtf8 {{stream=Exec.Stderr,offset=n}}) => n
           | _ => ~1
-        val _ = if offset = 1 then BuiltinStdio.print "" else BuiltinStdio.print "unexpected""#,
+        val _ = if offset = 1 then () else System.panic "unexpected Exec decode outcome""#,
         script.to_string_lossy()
     ));
     for threaded in [false, true] {
@@ -370,11 +370,15 @@ fn exec_invalid_output_counts_both_streams_and_quota_wins() {
                 let pid = runtime.spawn_root_vm(vm);
                 let output = runtime.run_to_completion().unwrap();
                 if limit == 5 {
-                    assert_eq!(output.concat(), "");
                     assert!(runtime.failure(pid).is_none());
                 } else {
-                    assert!(runtime.failure(pid).is_some());
+                    let failure = runtime.failure(pid);
+                    assert!(
+                        matches!(&failure, Some(hiko_vm::process::ProcessFailure::RuntimeError(message)) if message.starts_with("io limit exceeded:")),
+                        "{failure:?}"
+                    );
                 }
+                assert_eq!(output.concat(), "");
             } else if limit == 5 {
                 vm.run().unwrap();
                 assert_eq!(global_int(&vm, "offset"), 1);

@@ -567,14 +567,15 @@ fn glob_paths(heap: &mut Heap, pattern: &str) -> Operation<Value> {
             let matcher =
                 glob::Pattern::new(&text).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?;
             for path in collect_rooted("glob", &candidate, true)? {
-                if matches_native(&matcher, &path) && seen.insert(path.clone()) {
+                if matches_native(&matcher, &path) && seen.insert(path.as_os_str().to_owned()) {
                     values.push(path_value(heap, "glob", path)?);
                 }
             }
         }
     } else {
         visit_ambient_glob(pattern, |path| {
-            if seen.insert(path.clone()) {
+            // Path equality erases interior dots; callers see exact spellings.
+            if seen.insert(path.as_os_str().to_owned()) {
                 values.push(path_value(heap, "glob", path)?);
             }
             Ok(())
@@ -780,6 +781,33 @@ mod tests {
         {
             assert_eq!(ambient_glob(file.to_str().unwrap()).unwrap(), [file]);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ambient_glob_deduplicates_only_identical_spellings() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = Path::new("target").join(format!("hiko-spelling-{nanos}"));
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("a/b/file"), "").unwrap();
+        let pattern = format!("{}/**/*/./**/*", root.display());
+        let expected: Vec<_> = glob::glob(&pattern)
+            .unwrap()
+            .map(|p| p.unwrap().into_os_string().into_string().unwrap())
+            .collect();
+        assert_eq!(expected.iter().filter(|p| p.ends_with("/file")).count(), 2);
+        let mut heap = Heap::new();
+        let paths = glob_paths(&mut heap, &pattern).unwrap();
+        let actual: Vec<_> = super::super::support::collect_list(&heap, paths)
+            .unwrap()
+            .into_iter()
+            .map(|p| string_arg(&[p], &heap, "glob").unwrap().to_string())
+            .collect();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(actual, expected);
     }
 
     #[test]
