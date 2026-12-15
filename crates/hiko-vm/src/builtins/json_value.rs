@@ -232,13 +232,23 @@ fn json_escape(s: &str) -> String {
 const MAX_JSON_DEPTH: usize = 128;
 
 #[cfg(feature = "builtin-json")]
-pub(crate) fn hiko_to_json_string(val: Value, heap: &Heap) -> Result<String, WriteError> {
-    json_string_at_depth(val, heap, 0)
+pub(crate) fn hiko_to_json_string(
+    val: Value,
+    heap: &Heap,
+    written: &mut usize,
+) -> Result<String, WriteError> {
+    json_string_at_depth(val, heap, 0, written)
 }
 
 #[cfg(feature = "builtin-json")]
-fn json_string_at_depth(val: Value, heap: &Heap, depth: usize) -> Result<String, WriteError> {
-    match val {
+fn json_string_at_depth(
+    val: Value,
+    heap: &Heap,
+    depth: usize,
+    written: &mut usize,
+) -> Result<String, WriteError> {
+    let before = *written;
+    let result = match val {
         Value::Heap(r) => match heap.get(r).map_err(|e| e.to_string())? {
             HeapObject::Data { tag, fields } => match *tag {
                 TAG_JNULL => check_json_output(heap, "json_to_string", "null".into()),
@@ -277,7 +287,10 @@ fn json_string_at_depth(val: Value, heap: &Heap, depth: usize) -> Result<String,
                     check_string_vec_capacity(heap, "json_to_string", elems.len())?;
                     let items: Result<Vec<String>, WriteError> = elems
                         .into_iter()
-                        .map(|v| json_string_at_depth(v, heap, depth + 1))
+                        .map(|v| {
+                            *written = written.saturating_add(1);
+                            json_string_at_depth(v, heap, depth + 1, written)
+                        })
                         .collect();
                     check_json_output(heap, "json_to_string", format!("[{}]", items?.join(",")))
                 }
@@ -299,7 +312,9 @@ fn json_string_at_depth(val: Value, heap: &Heap, depth: usize) -> Result<String,
                                         }
                                         _ => return Err("json_to_string: bad key".into()),
                                     };
-                                    let val_str = json_string_at_depth(pair[1], heap, depth + 1)?;
+                                    *written = written.saturating_add(key.len()).saturating_add(2);
+                                    let val_str =
+                                        json_string_at_depth(pair[1], heap, depth + 1, written)?;
                                     entries.push(format!("{key}:{val_str}"));
                                 }
                                 _ => return Err("json_to_string: bad object entry".into()),
@@ -314,5 +329,10 @@ fn json_string_at_depth(val: Value, heap: &Heap, depth: usize) -> Result<String,
             _ => Err("json_to_string: expected json value".into()),
         },
         _ => Err("json_to_string: expected json value".into()),
+    };
+    if let Ok(text) = &result {
+        // Completed containers already include their children.
+        *written = before.saturating_add(text.len());
     }
+    result
 }

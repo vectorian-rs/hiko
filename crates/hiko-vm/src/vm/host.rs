@@ -81,6 +81,7 @@ struct ExecJobInner {
     exec: ResolvedExec,
     timeout: std::time::Duration,
     output_limit: ReadLimit,
+    output_bytes: std::sync::atomic::AtomicU64,
     state: Mutex<ExecState>,
     changed: std::sync::Condvar,
 }
@@ -103,6 +104,11 @@ impl std::fmt::Debug for ExecJob {
 }
 
 impl ExecJob {
+    pub(crate) fn output_bytes(&self) -> u64 {
+        self.inner
+            .output_bytes
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
     pub fn timeout(&self) -> std::time::Duration {
         self.inner.timeout
     }
@@ -246,10 +252,17 @@ impl ExecJob {
                     Box::new(guard.child.stderr.take().expect("stderr is piped"))
                 };
                 scope.spawn(move || {
-                    let _ = tx.send((
-                        is_stdout,
-                        read_exec_pipe(pipe, self.inner.output_limit, stream),
-                    ));
+                    // Both readers finish before the scoped job returns, even if the
+                    // first failure makes the receiver stop listening.
+                    let result = read_exec_pipe(pipe, self.inner.output_limit, stream);
+                    let count = match &result {
+                        Ok((_, count)) => *count,
+                        Err(e) => e.io_bytes,
+                    };
+                    self.inner
+                        .output_bytes
+                        .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+                    let _ = tx.send((is_stdout, result));
                 });
             }
             drop(tx);
@@ -279,7 +292,7 @@ impl ExecJob {
                             stderr = Some(text);
                         }
                     }
-                    Ok((_, Err(err))) => return Err(err),
+                    Ok((_, Err(err))) => return Err(err.message),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => {
                         return Err("exec: output reader thread panicked".into());
@@ -405,14 +418,17 @@ fn exec_output(
     ]))
 }
 
-type PipeResult = Result<(Result<Vec<u8>, ExecError>, u64), String>;
+type PipeResult = Result<(Result<Vec<u8>, ExecError>, u64), crate::io_backend::ReadFailure>;
 fn read_exec_pipe<R: std::io::Read>(reader: R, limit: ReadLimit, stream: &str) -> PipeResult {
     let context = format!("exec: {stream}");
     let (result, count) = crate::io_backend::read_counted(reader, limit, &context)?;
     let result = match result {
         Ok(data) => Ok(data),
         Err(e) => Err(ExecError::Io(
-            ExecIoKind::operational(e.kind()).ok_or_else(|| format!("{context}: {e}"))?,
+            ExecIoKind::operational(e.kind()).ok_or_else(|| crate::io_backend::ReadFailure {
+                message: format!("{context}: {e}"),
+                io_bytes: count,
+            })?,
         )),
     };
     Ok((result, count))
@@ -819,6 +835,7 @@ impl VM {
                 exec: self.prepare_exec(command, args)?,
                 timeout: self.heap.io_limits().exec_timeout,
                 output_limit: self.heap.exec_output_limit(),
+                output_bytes: Default::default(),
                 state: Mutex::new(ExecState::default()),
                 changed: std::sync::Condvar::new(),
             }),
@@ -858,7 +875,7 @@ mod tests {
     fn read_exec_pipe_rejects_output_over_limit() {
         let err = read_exec_pipe(std::io::Cursor::new("abcd"), LIMIT_3, "stdout").unwrap_err();
         assert_eq!(
-            err,
+            err.message,
             "exec: stdout: result exceeds max_exec_output_bytes (3 bytes)"
         );
     }

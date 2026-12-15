@@ -46,16 +46,18 @@ pub(super) fn json_to_string(args: &[Value], heap: &mut Heap) -> Result<Value, S
     // The fixed part first, so a spent budget fails before serializing; the
     // size of the text is known only afterwards.
     charge(heap, "json_to_string", JSON_SERIALIZE_HOST_WORK)?;
-    let result = match hiko_to_json_string(args[0], heap) {
+    let mut written = 0;
+    let result = hiko_to_json_string(args[0], heap, &mut written);
+    charge(
+        heap,
+        "json_to_string",
+        host_work(0, JSON_SERIALIZE_PER_KIB_HOST_WORK, written),
+    )?;
+    let result = match result {
         Ok(output) => output,
         Err(WriteError::Terminal(message)) => return Err(message),
         Err(WriteError::NonFinite) => return outcome::alloc(heap, Err(JsonError::NonFinite)),
     };
-    charge(
-        heap,
-        "json_to_string",
-        host_work(0, JSON_SERIALIZE_PER_KIB_HOST_WORK, result.len()),
-    )?;
     let text = heap_alloc(heap, HeapObject::String(result.into()))?;
     outcome::alloc(heap, Ok::<_, JsonError>(text))
 }
@@ -218,6 +220,39 @@ mod tests {
             value = data(heap, 5, smallvec::smallvec![list]); // JArray
         }
         value
+    }
+
+    #[test]
+    fn nonfinite_still_charges_the_serialized_prefix() {
+        let mut heap = Heap::new();
+        let text = string_arg(&mut heap, &"x".repeat(4096));
+        let mut wrap = |tag, v| {
+            heap_alloc(
+                &mut heap,
+                HeapObject::Data {
+                    tag,
+                    fields: smallvec::smallvec![v],
+                },
+            )
+            .unwrap()
+        };
+        let prefix = wrap(TAG_JSTR, text);
+        let infinity = wrap(3, Value::Float(f64::INFINITY));
+        let list = alloc_list(&mut heap, vec![prefix, infinity]).unwrap();
+        let array = heap_alloc(
+            &mut heap,
+            HeapObject::Data {
+                tag: TAG_JARRAY,
+                fields: smallvec::smallvec![list],
+            },
+        )
+        .unwrap();
+        heap.set_max_host_work(JSON_SERIALIZE_HOST_WORK);
+        assert!(
+            json_to_string(&[array], &mut heap)
+                .unwrap_err()
+                .contains("host work")
+        );
     }
 
     #[test]

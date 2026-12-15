@@ -91,10 +91,50 @@ pub enum IoResult {
     /// The value to resume the process with. A typed `Result.Err` is a value
     /// too: its bytes are charged before the process sees it.
     Ok { value: SendableValue, io_bytes: u64 },
+    /// Unconsumed part of a pre-admitted HTTP upload.
+    Upload(UploadCompletion),
+    /// Extension output size is an estimate, not a completed byte transfer.
+    Estimated { value: SendableValue, io_bytes: u64 },
     /// A terminal failure after a measured transfer, e.g. a decoder guard.
     CountedErr { message: String, io_bytes: u64 },
     /// The operation stops the process, with this message.
     Err(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadCompletion {
+    unread: u64,
+    result: Box<IoResult>,
+}
+
+impl IoResult {
+    pub(crate) fn deliver(
+        self,
+        heap: &mut crate::heap::Heap,
+        builtin: Option<&str>,
+    ) -> Result<SendableValue, String> {
+        let (debit, result) = match self {
+            Self::Upload(upload) => {
+                heap.release_unwritten(upload.unread);
+                return upload.result.deliver(heap, builtin);
+            }
+            Self::Ok { value, io_bytes } => (heap.charge_transferred_bytes(io_bytes), Ok(value)),
+            Self::Estimated { value, io_bytes } => (heap.charge_io_bytes(io_bytes), Ok(value)),
+            Self::CountedErr { message, io_bytes } => {
+                (heap.charge_transferred_bytes(io_bytes), Err(message))
+            }
+            // Legacy unmeasured backend failures use the diagnostic size only on resume.
+            Self::Err(message) if builtin.is_none() => {
+                (heap.charge_io_bytes(message.len() as u64), Err(message))
+            }
+            Self::Err(message) => return Err(message),
+        };
+        debit.map_err(|e| match builtin {
+            Some(name) => format!("{name}: {e}"),
+            None => e.to_string(),
+        })?;
+        result
+    }
 }
 
 fn timer_result(result: Result<(), hiko_builtin_meta::TimeError>) -> IoResult {
@@ -533,9 +573,19 @@ fn queued_timeout_error(request: &IoRequest) -> IoResult {
         IoRequest::Http { format, .. } => format.builtin_name(),
         _ => "http_get",
     };
-    IoResult::Err(format!(
-        "{builtin}: http: timeout: deadline passed while the request was queued"
-    ))
+    let message = format!("{builtin}: http: timeout: deadline passed while the request was queued");
+    if let IoRequest::Http { body, .. } = request
+        && !body.is_empty()
+    {
+        return IoResult::Upload(UploadCompletion {
+            unread: body.len() as u64,
+            result: Box::new(IoResult::CountedErr {
+                message,
+                io_bytes: 0,
+            }),
+        });
+    }
+    IoResult::Err(message)
 }
 
 /// A request dequeued with less time than this before its deadline fails
@@ -879,7 +929,7 @@ impl Drop for ThreadPoolIoBackend {
 /// Run an extension job; its result is charged as I/O like any other.
 fn extension_result(job: &crate::extension::ExtensionJob) -> IoResult {
     match job.run() {
-        Ok(value) => IoResult::Ok {
+        Ok(value) => IoResult::Estimated {
             io_bytes: value.estimated_bytes() as u64,
             value,
         },
@@ -892,7 +942,13 @@ fn exec_result(job: &crate::vm::ExecJob, deadline: Option<Instant>) -> IoResult 
         Some(deadline) => job.run_until(deadline),
         None => job.run(),
     };
-    result.into()
+    match result {
+        Err(message) if job.output_bytes() > 0 => IoResult::CountedErr {
+            message,
+            io_bytes: job.output_bytes(),
+        },
+        other => other.into(),
+    }
 }
 
 fn mock_http(body: String, format: HttpResponseFormat) -> IoResult {
@@ -943,18 +999,14 @@ pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
             timeouts,
         )
         .unwrap_or_else(IoResult::Err),
-        IoRequest::ReadFile { path, max_bytes } => {
-            read_text_file(&path, max_bytes).map(encode_text).into()
-        }
+        IoRequest::ReadFile { path, max_bytes } => read_text_file(&path, max_bytes).into(),
         #[cfg(feature = "builtin-filesystem")]
         IoRequest::CapReadFile {
             candidates,
             preopen_error,
             max_bytes,
             ..
-        } => read_text_in(&candidates, preopen_error, max_bytes)
-            .map(encode_text)
-            .into(),
+        } => read_text_in(&candidates, preopen_error, max_bytes).into(),
     }
 }
 
@@ -979,16 +1031,56 @@ pub(crate) fn stream_output(
     writer.flush().map_err(|e| (written, e))
 }
 
+#[derive(Debug)]
+pub(crate) struct ReadFailure {
+    pub message: String,
+    pub io_bytes: u64,
+}
+
+impl From<String> for ReadFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            io_bytes: 0,
+        }
+    }
+}
+
+impl ReadFailure {
+    #[cfg(feature = "builtin-filesystem")]
+    pub(crate) fn debit(self, heap: &mut crate::heap::Heap) -> String {
+        // Preserve the more specific read-limit diagnostic.
+        let _ = heap.charge_transferred_bytes(self.io_bytes);
+        self.message
+    }
+}
+
+impl From<TextRead> for IoResult {
+    fn from(read: TextRead) -> Self {
+        match read {
+            Ok(text) => Ok(encode_text(text)).into(),
+            Err(ReadFailure {
+                message,
+                io_bytes: 0,
+            }) => Self::Err(message),
+            Err(ReadFailure { message, io_bytes }) => Self::CountedErr { message, io_bytes },
+        }
+    }
+}
+
 /// Read until EOF, stopping one byte past the limit so an oversized source is
 /// never buffered in full.
 pub(crate) fn read_counted<R: Read>(
     reader: R,
     limit: ReadLimit,
     context: &str,
-) -> Result<(std::io::Result<Vec<u8>>, u64), String> {
+) -> Result<(std::io::Result<Vec<u8>>, u64), ReadFailure> {
     let (result, count) = read_bounded(reader, limit);
     if count > limit.max_bytes {
-        return Err(limit.exceeded_message(context));
+        return Err(ReadFailure {
+            message: limit.exceeded_message(context),
+            io_bytes: count,
+        });
     }
     Ok((result, count))
 }
@@ -1009,7 +1101,7 @@ fn read_to_bytes_limited<R: Read>(
     limit: ReadLimit,
     context: &str,
 ) -> Result<(Vec<u8>, u64), String> {
-    let (result, count) = read_counted(reader, limit, context)?;
+    let (result, count) = read_counted(reader, limit, context).map_err(|e| e.message)?;
     Ok((result.map_err(|e| format!("{context}: {e}"))?, count))
 }
 
@@ -1033,7 +1125,7 @@ fn mock_read_text(path: &str) -> IoResult {
 /// A text read: the outer `Err` stops the script, the inner result is what
 /// the script sees. The count is the bytes read, which the caller charges
 /// before the script sees the outcome, `Err` included.
-pub(crate) type TextRead = Result<(Result<String, FilesystemError>, u64), String>;
+pub(crate) type TextRead = Result<(Result<String, FilesystemError>, u64), ReadFailure>;
 
 fn encode_text((text, io_bytes): (Result<String, FilesystemError>, u64)) -> (SendableValue, u64) {
     let text = text.map(|text| SendableValue::String(text.into()));
@@ -1059,7 +1151,7 @@ pub(crate) fn read_text_in(
     match (opened, preopen_error) {
         (Ok(file), _) => read_text_from(file, max_bytes),
         (Err(FilesystemError::Io(hiko_builtin_meta::FilesystemIoKind::NotFound)), Some(err)) => {
-            Err(format!("read_file: cannot preopen allowed folder: {err}"))
+            Err(format!("read_file: cannot preopen allowed folder: {err}").into())
         }
         (Err(error), _) => Ok((Err(error), 0)),
     }
@@ -1119,7 +1211,13 @@ fn read_text_from(file: impl Read, max_bytes: ReadLimit) -> TextRead {
     let (result, io_bytes) = read_counted(file, max_bytes, "read_file")?;
     let bytes = match result {
         Ok(data) => data,
-        Err(err) => return Ok((Err(classify_ambient("read_file", err)?), io_bytes)),
+        Err(err) => {
+            return Ok((
+                Err(classify_ambient("read_file", err)
+                    .map_err(|message| ReadFailure { message, io_bytes })?),
+                io_bytes,
+            ));
+        }
     };
     let text = String::from_utf8(bytes).map_err(|err| {
         // The offset is below the read limit, so it fits.
@@ -1240,21 +1338,41 @@ fn aio_http(
     timeouts: HttpTimeouts,
 ) -> Result<IoResult, String> {
     use crate::outcome::encode;
-    use SendableValue as S;
     let request_headers = req_headers
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect::<Vec<_>>();
+    let mut unread = body.as_bytes();
     let response =
-        match hiko_common::dispatch_client(method, url.clone(), &request_headers, body, timeouts) {
-            Ok(response) => response,
-            Err(error) => {
-                return Ok(IoResult::Ok {
-                    value: encode(Err(transport(builtin, error)?)),
-                    io_bytes: 0,
-                });
-            }
-        };
+        hiko_common::dispatch_counted(method, url.clone(), &request_headers, &mut unread, timeouts);
+    let result = match response {
+        Ok(response) => finish_response(builtin, format, max_response, response),
+        Err(error) => transport(builtin, error).map(|cause| IoResult::Ok {
+            value: encode(Err(cause)),
+            io_bytes: 0,
+        }),
+    };
+    if unread.is_empty() {
+        return result;
+    }
+    Ok(IoResult::Upload(UploadCompletion {
+        unread: unread.len() as u64,
+        result: Box::new(result.unwrap_or_else(|message| IoResult::CountedErr {
+            message,
+            io_bytes: 0,
+        })),
+    }))
+}
+
+#[cfg(feature = "builtin-http")]
+fn finish_response(
+    builtin: &str,
+    format: HttpResponseFormat,
+    max_response: ReadLimit,
+    response: hiko_common::ClientResponse,
+) -> Result<IoResult, String> {
+    use crate::outcome::encode;
+    use SendableValue as S;
     let (parts, body) = response.into_parts();
     let (result, io_bytes) = read_bounded(body.into_reader(), max_response);
     if io_bytes > max_response.max_bytes {

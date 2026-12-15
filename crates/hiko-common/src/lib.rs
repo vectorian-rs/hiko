@@ -7,7 +7,11 @@ mod timeouts;
 #[cfg(feature = "hash")]
 pub use hash::blake3_hex;
 #[cfg(feature = "http")]
-pub use http::{dispatch_client, dispatch_ureq, http_get_text_limited, request_host, uri_host};
+pub type ClientResponse = ureq::http::Response<ureq::Body>;
+#[cfg(feature = "http")]
+pub use http::{
+    dispatch_client, dispatch_counted, dispatch_ureq, http_get_text_limited, request_host, uri_host,
+};
 pub use timeouts::HttpTimeouts;
 #[cfg(feature = "http")]
 pub use ureq::{

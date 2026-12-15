@@ -321,10 +321,15 @@ impl VM {
                     callee_pos,
                 );
             }
-            let (value, bytes) = prepared.run().map_err(|message| RuntimeError { message })?;
-            self.heap.charge_io_bytes(bytes).map_err(|e| RuntimeError {
-                message: format!("exec: {e}"),
+            let (value, bytes) = prepared.run().map_err(|message| {
+                let _ = self.heap.charge_transferred_bytes(prepared.output_bytes());
+                RuntimeError { message }
             })?;
+            self.heap
+                .charge_transferred_bytes(bytes)
+                .map_err(|e| RuntimeError {
+                    message: format!("exec: {e}"),
+                })?;
             let result =
                 crate::sendable::deserialize(&value, &mut self.heap).map_err(|e| RuntimeError {
                     message: e.to_string(),

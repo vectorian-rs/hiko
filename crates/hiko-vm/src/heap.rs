@@ -860,11 +860,11 @@ impl Heap {
         let Some(budget) = &self.io_budget else {
             return self.charge_io_bytes(bytes);
         };
-        let charged = budget.reserve_up_to(bytes);
+        let (used_bytes, charged) = budget.reserve_with_usage(bytes);
         self.io_bytes_used = self.io_bytes_used.saturating_add(charged);
-        if charged < bytes {
+        if charged < bytes || used_bytes > budget.limit() {
             return Err(IoLimitExceeded {
-                used_bytes: budget.limit() - charged,
+                used_bytes,
                 limit_bytes: budget.limit(),
                 attempted_bytes: bytes,
             });

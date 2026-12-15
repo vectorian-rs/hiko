@@ -161,7 +161,7 @@ fn read_file_over_max_file_read_bytes_fails() {
         err.message,
         "read_file: result exceeds max_file_read_bytes (1024 bytes)"
     );
-    assert_eq!(vm.io_bytes_used(), 0);
+    assert_eq!(vm.io_bytes_used(), 1025);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -332,7 +332,7 @@ fn exec_output_over_limit_is_cut_off_without_waiting_for_timeout() {
         "exec: stdout: result exceeds max_exec_output_bytes (65536 bytes)"
     );
     assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
-    assert_eq!(vm.io_bytes_used(), 0);
+    assert_eq!(vm.io_bytes_used(), 64 * 1024 + 1);
     let _ = std::fs::remove_dir_all(dir);
 }
 

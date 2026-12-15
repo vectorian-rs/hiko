@@ -52,14 +52,18 @@ impl SharedBudget {
 
     /// Charge as much of `amount` as is left and return the charged amount.
     pub fn reserve_up_to(&self, amount: u64) -> u64 {
+        self.reserve_with_usage(amount).1
+    }
+
+    pub(crate) fn reserve_with_usage(&self, amount: u64) -> (u64, u64) {
         let mut reserved = 0;
-        let _ = self
+        let previous = self
             .used
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 reserved = amount.min(self.limit.saturating_sub(used));
                 (reserved > 0).then_some(used + reserved)
             });
-        reserved
+        (previous.unwrap_or_else(|used| used), reserved)
     }
 
     /// Return `amount` that was charged earlier.

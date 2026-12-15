@@ -1,5 +1,5 @@
 use super::*;
-use crate::io_backend::{HttpResponseFormat as Format, IoRequest, IoResult};
+use crate::io_backend::{HttpResponseFormat as Format, IoRequest};
 use hiko_builtin_meta::{ClientError as Error, HeaderPosition};
 use hiko_common::{HeaderName, HeaderValue, Uri};
 
@@ -138,19 +138,8 @@ fn direct(args: &[Value], heap: &mut Heap, name: &str, format: Format) -> Result
         Ok(r) => r,
         Err(e) => return crate::outcome::alloc(heap, Err(e)),
     };
-    match crate::io_backend::execute_io_request(request) {
-        IoResult::Err(message) => Err(message),
-        IoResult::CountedErr { message, io_bytes } => {
-            heap.charge_transferred_bytes(io_bytes)
-                .map_err(|e| format!("{name}: {e}"))?;
-            Err(message)
-        }
-        IoResult::Ok { value, io_bytes } => {
-            heap.charge_transferred_bytes(io_bytes)
-                .map_err(|e| format!("{name}: {e}"))?;
-            crate::sendable::deserialize(&value, heap).map_err(|e| e.to_string())
-        }
-    }
+    let value = crate::io_backend::execute_io_request(request).deliver(heap, Some(name))?;
+    crate::sendable::deserialize(&value, heap).map_err(|e| e.to_string())
 }
 
 fn pair(heap: &Heap, value: Value) -> Result<(Value, Value), String> {
@@ -240,6 +229,34 @@ fn lookup(args: &[Value], heap: &mut Heap, text: bool) -> Result<Value, String> 
 mod tests {
     use super::*;
     use crate::builtins::test_helpers::{failure, string_arg, success, tuple2};
+
+    #[test]
+    fn refused_upload_returns_the_whole_reservation() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        for threaded in [false, true] {
+            let mut heap = Heap::new();
+            heap.set_max_io_bytes(4);
+            let method = string_arg(&mut heap, "POST");
+            let url = string_arg(&mut heap, &format!("http://{addr}/"));
+            let headers = alloc_list(&mut heap, vec![]).unwrap();
+            let arg = heap_alloc(
+                &mut heap,
+                HeapObject::Tuple(smallvec::smallvec![method, url, headers, method]),
+            )
+            .unwrap();
+            let request = prepare(&[arg], &mut heap, "http", Format::Text)
+                .unwrap()
+                .unwrap();
+            assert_eq!(heap.remaining_io_bytes(), Some(0));
+            let completion = crate::io_backend::execute_io_request(request);
+            completion
+                .deliver(&mut heap, (!threaded).then_some("http"))
+                .unwrap();
+            assert_eq!(heap.remaining_io_bytes(), Some(4));
+        }
+    }
 
     #[test]
     fn only_sent_request_bodies_consume_io_budget() {

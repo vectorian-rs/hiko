@@ -103,11 +103,12 @@ pub(super) fn read_file(args: &[Value], heap: &mut Heap) -> Result<Value, String
         let candidates = heap
             .cap_candidates_for("read_file", &path)
             .map_err(|e| format!("read_file: {e}"))?;
-        crate::io_backend::read_text_in(&candidates, heap.preopen_error("read_file"), max_bytes)?
+        crate::io_backend::read_text_in(&candidates, heap.preopen_error("read_file"), max_bytes)
     } else {
-        crate::io_backend::read_text_file(&path, max_bytes)?
-    };
-    heap.charge_io_bytes(io_bytes)
+        crate::io_backend::read_text_file(&path, max_bytes)
+    }
+    .map_err(|failure| failure.debit(heap))?;
+    heap.charge_transferred_bytes(io_bytes)
         .map_err(|e| format!("read_file: {e}"))?;
     let text = match text {
         Ok(text) => Ok(heap_alloc(heap, HeapObject::String(text.into()))?),
@@ -125,8 +126,9 @@ pub(super) fn read_file_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, 
         } else {
             std::fs::File::open(&*path).map_err(ambient(name))?
         };
-        let (bytes, count) = read_counted(file, heap.file_read_limit(), name)?;
-        heap.charge_io_bytes(count)
+        let (bytes, count) = read_counted(file, heap.file_read_limit(), name)
+            .map_err(|failure| failure.debit(heap))?;
+        heap.charge_transferred_bytes(count)
             .map_err(|e| format!("{name}: {e}"))?;
         Ok(heap_alloc(
             heap,
@@ -527,7 +529,7 @@ fn visit_ambient_glob(
 
 fn glob_paths(heap: &mut Heap, pattern: &str) -> Operation<Value> {
     let mut seen = std::collections::BTreeSet::new();
-    let mut paths = Vec::new();
+    let mut values = Vec::new();
     if heap.has_cap_fs_policy() {
         let absolute = Path::new(pattern).is_absolute();
         if !absolute {
@@ -544,21 +546,19 @@ fn glob_paths(heap: &mut Heap, pattern: &str) -> Operation<Value> {
                 glob::Pattern::new(&text).map_err(|_| Failure::Ordinary(Error::InvalidPattern))?;
             for path in collect_rooted("glob", &candidate, true)? {
                 if matches_native(&matcher, &path) && seen.insert(path.clone()) {
-                    paths.push(path);
+                    values.push(path_value(heap, "glob", path)?);
                 }
             }
         }
     } else {
-        let mut values = Vec::new();
         visit_ambient_glob(pattern, |path| {
             if seen.insert(path.clone()) {
                 values.push(path_value(heap, "glob", path)?);
             }
             Ok(())
         })?;
-        return Ok(alloc_list(heap, values)?);
     }
-    path_list(heap, "glob", paths)
+    Ok(alloc_list(heap, values)?)
 }
 
 pub(super) fn glob(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -583,7 +583,17 @@ fn walk_paths(heap: &mut Heap, dir: &str) -> Operation<Value> {
     } else {
         let mut pending = vec![std::path::PathBuf::from(dir)];
         while let Some(path) = pending.pop() {
-            let metadata = std::fs::metadata(&path).map_err(ambient("walk_dir"))?;
+            let metadata = match std::fs::metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(e)
+                    if e.kind() == io::ErrorKind::NotFound
+                        && path != Path::new(dir)
+                        && path.is_symlink() =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(ambient("walk_dir")(e)),
+            };
             if !metadata.is_dir() && path != Path::new(dir) {
                 if metadata.is_file() {
                     files.push(path);
@@ -680,6 +690,35 @@ mod tests {
             Ok(())
         })?;
         Ok(paths)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn ambient_glob_root_order_and_walk_dangling_child() {
+        let base = temp_file("glob-roots", "");
+        std::fs::remove_file(&base).unwrap();
+        let first = Path::new(&base).join("one");
+        let second = Path::new(&base).join("two");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(first.join("a"), "file").unwrap();
+        std::os::unix::fs::symlink("../one/a", second.join("escape")).unwrap();
+        let mut heap = Heap::new();
+        let dirs = vec![first.display().to_string(), second.display().to_string()];
+        heap.set_fs_builtin_folders([("glob".into(), dirs)].into());
+        heap.set_max_io_bytes(0);
+        assert!(
+            matches!(glob_paths(&mut heap,"*"),Err(Failure::Terminal(msg)) if msg.contains("io limit exceeded"))
+        );
+        std::os::unix::fs::symlink("missing", first.join("dangling")).unwrap();
+        let mut heap = Heap::new();
+        walk_paths(&mut heap, first.to_str().unwrap()).unwrap();
+        assert_eq!(
+            heap.io_bytes_used(),
+            first.join("a").as_os_str().len() as u64
+        );
+        assert!(walk_paths(&mut heap, first.join("dangling").to_str().unwrap()).is_err());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -835,6 +874,7 @@ mod tests {
         heap.set_max_io_bytes(3);
         let path_value = string_value(&mut heap, &path);
         let result = read_file(&[path_value], &mut heap);
+        assert_eq!(heap.remaining_io_bytes(), Some(0));
         let _ = std::fs::remove_file(path);
         assert!(result.is_err());
         assert!(
@@ -851,6 +891,7 @@ mod tests {
         heap.set_max_io_bytes(3);
         let path_value = string_value(&mut heap, &path);
         let result = read_file_bytes(&[path_value], &mut heap);
+        assert_eq!(heap.remaining_io_bytes(), Some(0));
         let _ = std::fs::remove_file(path);
         assert!(result.is_err());
         assert!(
