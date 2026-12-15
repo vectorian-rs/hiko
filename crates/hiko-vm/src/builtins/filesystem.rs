@@ -460,6 +460,16 @@ fn visit_ambient_glob(
             {
                 continue;
             }
+            // glob treats a looping link as a non-directory, but can still
+            // select the link itself when no directory is required.
+            #[cfg(unix)]
+            Err(e)
+                if need_dir
+                    && e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+                    && dir.is_symlink() =>
+            {
+                continue;
+            }
             Err(e) => return Err(ambient("glob")(e)),
         };
         let Some(part) = parts.get(index) else {
@@ -784,6 +794,7 @@ mod tests {
         std::fs::write(root.join("sub/deep/nested.txt"), "").unwrap();
         symlink("sub", root.join("alias")).unwrap();
         symlink("missing", root.join("dangling")).unwrap();
+        symlink("loop", root.join("loop")).unwrap();
         let root_only = glob::glob("//").unwrap().next().unwrap().unwrap();
         assert_eq!(
             ambient_glob("//").unwrap()[0].as_os_str(),
@@ -793,6 +804,7 @@ mod tests {
             "*",
             "*/",
             "*/.",
+            "*/leaf",
             "./*.txt",
             "*/./*",
             "dangling",

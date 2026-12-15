@@ -81,6 +81,7 @@ pub(crate) fn prepare(
     ) {
         return Ok(Err(Error::InvalidRequest));
     }
+    let mut has_length = false;
     let mut headers = Vec::new();
     let mut string_bytes = 0usize;
     let header_storage = |capacity: usize| capacity.saturating_mul(size_of::<(String, String)>());
@@ -99,6 +100,8 @@ pub(crate) fn prepare(
             .map_err(|e| format!("{name}: {e}"))?;
         if HeaderName::from_bytes(key.as_bytes()).is_err()
             || HeaderValue::from_bytes(value.as_bytes()).is_err()
+            || (key.eq_ignore_ascii_case("content-length")
+                && (std::mem::replace(&mut has_length, true) || value.parse::<u64>().is_err()))
         {
             return Ok(Err(Error::InvalidHeader));
         }
@@ -108,7 +111,7 @@ pub(crate) fn prepare(
         headers.push((key.to_string(), value.to_string()));
     }
     let supplied = extract_string_arg(&[body], heap, name)?;
-    // dispatch_client sends a body only for these methods.
+    // dispatch_counted sends a body only for these methods.
     let body = match method.as_str() {
         "POST" | "PATCH" | "PUT" => &*supplied,
         _ => "",
@@ -127,8 +130,8 @@ pub(crate) fn prepare(
         method,
         url,
         headers,
-        reservation: heap.io_budget().filter(|_| !body.is_empty()).map(|budget| {
-            crate::io_backend::UploadReservation::new(budget.clone(), body.len() as u64)
+        reservation: (!body.is_empty()).then(|| {
+            crate::io_backend::UploadReservation::new(heap.io_budget().cloned(), body.len() as u64)
         }),
         body,
         format,

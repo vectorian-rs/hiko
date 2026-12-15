@@ -52,28 +52,53 @@ impl HttpResponseFormat {
 /// when the owning process has already been cancelled and cannot resume.
 #[derive(Debug)]
 pub struct UploadReservation {
-    budget: Arc<crate::budget::SharedBudget>,
+    budget: Option<Arc<crate::budget::SharedBudget>>,
     pending: std::sync::atomic::AtomicU64,
 }
 
 impl UploadReservation {
     #[cfg(feature = "builtin-http")]
-    pub(crate) fn new(budget: Arc<crate::budget::SharedBudget>, bytes: u64) -> Arc<Self> {
+    pub(crate) fn new(budget: Option<Arc<crate::budget::SharedBudget>>, bytes: u64) -> Arc<Self> {
         Arc::new(Self {
             budget,
             pending: bytes.into(),
         })
     }
 
-    fn settle(&self, unread: u64) {
+    /// Call once after dispatch, before reading the response, even if the
+    /// process was cancelled. Pass zero for a fully consumed request. If the
+    /// request never started, dropping all copies refunds it automatically.
+    pub fn settle(&self, unread: u64) -> UploadReceipt {
         let pending = self.pending.swap(0, std::sync::atomic::Ordering::Relaxed);
-        self.budget.refund(unread.min(pending));
+        let unread = unread.min(pending);
+        if let Some(budget) = &self.budget {
+            budget.refund(unread);
+        }
+        UploadReceipt(unread)
+    }
+}
+
+/// The VM-local adjustment for an already settled shared reservation.
+pub struct UploadReceipt(u64);
+
+impl UploadReceipt {
+    /// Wrap the completion returned by the backend to reconcile local usage.
+    pub fn complete(self, result: IoResult) -> IoResult {
+        if self.0 == 0 {
+            return result;
+        }
+        IoResult::Upload(UploadCompletion {
+            unread: self.0,
+            result: Box::new(result),
+        })
     }
 }
 
 impl Drop for UploadReservation {
     fn drop(&mut self) {
-        self.budget.refund(*self.pending.get_mut());
+        if let Some(budget) = &self.budget {
+            budget.refund(*self.pending.get_mut());
+        }
     }
 }
 
@@ -230,6 +255,8 @@ impl Default for IoContext {
 
 pub trait IoBackend: Send + Sync {
     /// Register an I/O request. The backend will eventually produce a result.
+    /// For dispatched HTTP uploads, call [UploadReservation::settle] and
+    /// return [UploadReceipt::complete] with the response or terminal error.
     fn register(&self, token: IoToken, request: IoRequest) -> Result<(), String>;
 
     /// Register a request on behalf of `context`. Backends that schedule
@@ -623,16 +650,18 @@ fn queued_timeout_error(request: &IoRequest) -> IoResult {
         _ => "http_get",
     };
     let message = format!("{builtin}: http: timeout: deadline passed while the request was queued");
-    if let IoRequest::Http { body, .. } = request
-        && !body.is_empty()
+    if let IoRequest::Http {
+        reservation: Some(upload),
+        body,
+        ..
+    } = request
     {
-        return IoResult::Upload(UploadCompletion {
-            unread: body.len() as u64,
-            result: Box::new(IoResult::CountedErr {
+        return upload
+            .settle(body.len() as u64)
+            .complete(IoResult::CountedErr {
                 message,
                 io_bytes: 0,
-            }),
-        });
+            });
     }
     IoResult::Err(message)
 }
@@ -1311,15 +1340,13 @@ fn transport(
         E::HostNotFound | E::ConnectionFailed => T::Connect,
         E::Tls(_) | E::Rustls(_) => T::Tls,
         E::Protocol(
-            P::BadHeader(_)
-            | P::TooManyHostHeaders
-            | P::TooManyContentLengthHeaders
-            | P::BadHostHeader
-            | P::BadAuthorizationHeader
-            | P::BadContentLengthHeader,
+            P::BadHeader(_) | P::TooManyHostHeaders | P::BadHostHeader | P::BadAuthorizationHeader,
         ) => return Ok(hiko_builtin_meta::ClientError::InvalidHeader),
         E::Protocol(
-            P::ChunkLenNotAscii
+            // Request lengths were validated before dispatch.
+            P::BadContentLengthHeader
+            | P::TooManyContentLengthHeaders
+            | P::ChunkLenNotAscii
             | P::ChunkLenNotANumber
             | P::ChunkExpectedCrLf
             | P::HttpParseFail(_)
@@ -1400,12 +1427,12 @@ fn aio_http(
         hiko_common::dispatch_counted(method, url.clone(), &request_headers, &mut unread, timeouts);
     // An early final response (Expect: 100-continue) can leave the entire
     // body unread. Release it before bounding the response, not at resume.
-    let max_response = if let Some(reservation) = reservation {
-        reservation.settle(unread.len() as u64);
+    let receipt = reservation.map(|r| r.settle(unread.len() as u64));
+    let max_response = if let Some(budget) = reservation.and_then(|r| r.budget.as_ref()) {
         ReadLimit::new(
             max_response.max_bytes,
             max_response.limit_name,
-            Some(reservation.budget.remaining()),
+            Some(budget.remaining()),
         )
     } else {
         max_response
@@ -1417,16 +1444,15 @@ fn aio_http(
             io_bytes: 0,
         }),
     };
-    if unread.is_empty() {
-        return result;
+    match receipt {
+        Some(receipt) if !unread.is_empty() => Ok(receipt.complete(result.unwrap_or_else(
+            |message| IoResult::CountedErr {
+                message,
+                io_bytes: 0,
+            },
+        ))),
+        _ => result,
     }
-    Ok(IoResult::Upload(UploadCompletion {
-        unread: unread.len() as u64,
-        result: Box::new(result.unwrap_or_else(|message| IoResult::CountedErr {
-            message,
-            io_bytes: 0,
-        })),
-    }))
 }
 
 #[cfg(feature = "builtin-http")]
@@ -2226,6 +2252,29 @@ mod tests {
 
     #[cfg(feature = "builtin-http")]
     #[test]
+    fn backend_upload_receipt_reconciles_partial_and_full_transfers() {
+        for unread in [0, 2, 4] {
+            let mut heap = crate::heap::Heap::new();
+            heap.set_max_io_bytes(4);
+            heap.charge_io_bytes(4).unwrap();
+            let reservation = UploadReservation::new(heap.io_budget().cloned(), 4);
+            let receipt = reservation.settle(unread);
+            drop(reservation);
+            assert_eq!(heap.remaining_io_bytes(), Some(unread));
+            receipt
+                .complete(IoResult::Ok {
+                    value: SendableValue::Unit,
+                    io_bytes: 0,
+                })
+                .deliver(&mut heap, None)
+                .unwrap();
+            assert_eq!(heap.io_bytes_used(), 4 - unread);
+            assert_eq!(heap.remaining_io_bytes(), Some(unread));
+        }
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
     fn test_thread_pool_cancel_removes_queued_request() {
         let (url, accepted) = slow_server(Duration::from_millis(300));
         let backend = ThreadPoolIoBackend::with_max_threads(1, 1);
@@ -2240,10 +2289,33 @@ mod tests {
         {
             std::thread::sleep(Duration::from_millis(1));
         }
+        let budget = crate::budget::SharedBudget::with_used(4, 4);
+        let IoRequest::HttpGet {
+            url,
+            max_response,
+            timeouts,
+        } = http_get_request(&url, Duration::from_secs(5))
+        else {
+            unreachable!()
+        };
         backend
-            .register(IoToken(2), http_get_request(&url, Duration::from_secs(5)))
+            .register(
+                IoToken(2),
+                IoRequest::Http {
+                    method: "POST".into(),
+                    url,
+                    headers: vec![],
+                    body: "data".into(),
+                    reservation: Some(UploadReservation::new(Some(budget.clone()), 4)),
+                    format: HttpResponseFormat::Text,
+                    max_response,
+                    timeouts,
+                },
+            )
             .unwrap();
+        assert_eq!(budget.remaining(), 0);
         backend.cancel(IoToken(2));
+        assert_eq!(budget.remaining(), 4);
         assert!(backend.work.lock().queues.is_empty());
 
         let results = collect(&backend, 2, Duration::from_secs(1));

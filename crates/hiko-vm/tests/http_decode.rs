@@ -115,11 +115,10 @@ fn serve(listener: TcpListener, body: &[u8], status: u16, headers: &[u8]) -> std
     }
     write!(stream, "HTTP/1.1 {status} Response\r\n")?;
     stream.write_all(headers)?;
-    write!(
-        stream,
-        "Content-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    )?;
+    if !headers.starts_with(b"Content-Length:") {
+        write!(stream, "Content-Length: {}\r\n", body.len())?;
+    }
+    stream.write_all(b"Connection: close\r\n\r\n")?;
     stream.write_all(body)
 }
 
@@ -284,6 +283,7 @@ fn admission_precedes_method_and_header_checks() {
         ),
         ("http://[::1]:bad/", "GET", "x", "InvalidRequest"),
         ("http://[::1]/", "GET", "bad key", "InvalidHeader"),
+        ("http://[::1]/", "POST", "Content-Length", "InvalidHeader"),
         ("https://allowed.invalid/", "BAD", "x", "InvalidRequest"),
         (
             "https://allowed.invalid/",
@@ -322,6 +322,25 @@ fn admission_precedes_method_and_header_checks() {
                 assert_eq!(error, None);
             }
         }
+    }
+}
+
+#[cfg(feature = "builtin-testing")]
+#[test]
+fn bad_response_length_is_a_protocol_failure_not_a_request_error() {
+    let check = r#"import Std.Testing
+        fun check r = case r of Result.Err (Client.Transport Client.Protocol) => () | _ => Testing.fail "wrong origin""#;
+    for mode in [Mode::Sync, Mode::Threaded] {
+        response(
+            mode,
+            "get",
+            b"",
+            check,
+            200,
+            b"Content-Length: nope\r\n",
+            |_| {},
+        )
+        .unwrap();
     }
 }
 
