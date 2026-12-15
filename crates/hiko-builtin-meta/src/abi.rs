@@ -475,15 +475,8 @@ pub const DATATYPE_ABIS: &[DatatypeAbi] = &[
 /// locked package is the layout's owner. A same-named module from another
 /// package gets no native identity.
 pub fn canonical_layout_module(module: &str, package: Option<&str>) -> Option<&'static str> {
-    canonical_layout_module_in(DATATYPE_ABIS, module, package)
-}
-
-fn canonical_layout_module_in(
-    abis: &'static [DatatypeAbi],
-    module: &str,
-    package: Option<&str>,
-) -> Option<&'static str> {
-    abis.iter()
+    DATATYPE_ABIS
+        .iter()
         .find(|abi| abi.module == module && package == Some(abi.package()))
         .map(|abi| abi.module)
 }
@@ -563,16 +556,7 @@ mod tests {
 
     #[test]
     fn only_the_owning_package_may_declare_a_layout() {
-        // A non-Std owner, as an Http.Client error will be.
-        const HTTP: &[DatatypeAbi] = &[DatatypeAbi {
-            module: "Http.Client",
-            type_name: "Client.error",
-            source_name: "Client.Error",
-            type_key: "$abi:Client.error",
-            parameters: 0,
-            constructors: &[],
-        }];
-        let canonical = |module, package| canonical_layout_module_in(HTTP, module, package);
+        let canonical = canonical_layout_module;
         assert_eq!(canonical("Http.Client", Some("Http")), Some("Http.Client"));
         assert_eq!(canonical("Http.Client", Some("Std")), None);
         assert_eq!(canonical("Http.Client", Some("Acme")), None);

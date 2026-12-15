@@ -645,20 +645,31 @@ impl Heap {
         }
     }
 
+    /// Only an empty global list means unrestricted access. An empty
+    /// per-builtin grant denies every host, and a missing grant denies the call.
+    pub(crate) fn http_host_grant(&self, builtin: &str) -> Result<Option<&[String]>, String> {
+        if self.http_allowed_hosts_by_builtin.is_empty() {
+            let hosts = self.http_allowed_hosts();
+            return Ok((!hosts.is_empty()).then_some(hosts));
+        }
+        self.http_allowed_hosts_by_builtin
+            .get(builtin)
+            .map(|hosts| Some(hosts.as_slice()))
+            .ok_or_else(|| format!("builtin '{builtin}' has no HTTP permission"))
+    }
+
     /// Check if a URL's host is allowed for a specific HTTP builtin.
     pub fn check_http_host_for(&self, builtin: &str, url: &str) -> Result<(), String> {
-        if self.http_allowed_hosts_by_builtin.is_empty() {
-            return self.check_http_host(url);
-        }
-
-        let allowed_hosts = self
-            .http_allowed_hosts_by_builtin
-            .get(builtin)
-            .ok_or_else(|| format!("builtin '{builtin}' has no HTTP permission"))?;
-
+        let Some(allowed_hosts) = self.http_host_grant(builtin)? else {
+            return Ok(());
+        };
         let host = parse_http_url_host(url)?;
-        if allowed_hosts.iter().any(|h| h == &host) {
+        if allowed_hosts.contains(&host) {
             Ok(())
+        } else if self.http_allowed_hosts_by_builtin.is_empty() {
+            Err(format!(
+                "host '{host}' not in allowed hosts: {allowed_hosts:?}"
+            ))
         } else {
             Err(format!(
                 "host '{}' not in allowed hosts for '{}': {:?}",
@@ -1702,7 +1713,18 @@ mod tests {
         let mut heap = Heap::new();
         let mut hosts = HashMap::new();
         hosts.insert("http_get".to_string(), vec!["api.example.com".to_string()]);
+        hosts.insert("http_json".to_string(), vec![]);
         heap.set_http_allowed_hosts_by_builtin(hosts);
+        assert!(
+            heap.check_http_host_for("http_json", "https://api.example.com")
+                .unwrap_err()
+                .contains("not in allowed hosts")
+        );
+        assert!(
+            heap.check_http_host_for("http_bytes", "invalid")
+                .unwrap_err()
+                .contains("no HTTP permission")
+        );
 
         heap.check_http_host_for("http_get", "https://api.example.com/v1/ok")
             .expect("allowed host should pass");

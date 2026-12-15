@@ -475,6 +475,12 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
             .map(|entry| entry.map(|e| e.file_name()))
             .collect::<io::Result<Vec<_>>>()
             .map_err(ambient("glob"))?;
+        // Like glob::Paths, only a leading literal dot can select the two
+        // directory entries omitted by read_dir. Never feed them to **.
+        if part.as_str().starts_with('.') {
+            children.push(".".into());
+            children.push("..".into());
+        }
         children.sort();
         for child in children.into_iter().rev() {
             if part.as_str() == "**" {
@@ -648,6 +654,7 @@ mod tests {
             "*",
             "*/",
             "dangling",
+            ".?",
             "**",
             "**/*",
             "**/*.txt",

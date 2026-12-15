@@ -32,14 +32,7 @@ pub(crate) fn prepare(
     name: &str,
     format: Format,
 ) -> Result<Result<IoRequest, Error>, String> {
-    let grants = heap.http_allowed_hosts_by_builtin();
-    let allowed = if grants.is_empty() {
-        heap.http_allowed_hosts()
-    } else {
-        grants
-            .get(name)
-            .ok_or_else(|| format!("builtin '{name}' has no HTTP permission"))?
-    };
+    let allowed = heap.http_host_grant(name)?;
     let [Value::Heap(arg)] = args else {
         return Err(format!("{name}: expected HTTP argument"));
     };
@@ -63,7 +56,7 @@ pub(crate) fn prepare(
     let Ok(host) = hiko_common::uri_host(&url, &raw) else {
         return Ok(Err(Error::InvalidRequest));
     };
-    if (!grants.is_empty() || !allowed.is_empty()) && !allowed.contains(&host) {
+    if allowed.is_some_and(|hosts| !hosts.contains(&host)) {
         return Err(format!("{name}: host '{host}' not in allowed hosts"));
     }
     // http::Uri accepts an authority with a non-numeric or overflowing port.
