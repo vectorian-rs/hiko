@@ -405,6 +405,68 @@ fn glob_scope(pattern: &str) -> (&str, &str) {
     pattern.split_at(prefix + usize::from(rooted))
 }
 
+#[derive(Clone, Copy)]
+enum GlobSource {
+    Literal,
+    Entry(Option<std::fs::FileType>),
+}
+
+fn glob_link_limit(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    return error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error());
+    #[cfg(windows)]
+    return error.raw_os_error() == Some(1921); // ERROR_CANT_RESOLVE_FILENAME
+    #[cfg(not(any(unix, windows)))]
+    false
+}
+
+// Like glob::PathWrapper, trust enumerated names and non-link entry types.
+// A name can be visible even when looking it up separately is forbidden.
+fn glob_candidate(path: &Path, source: GlobSource, need_dir: bool) -> Operation<bool> {
+    if let GlobSource::Entry(kind) = source {
+        if !need_dir {
+            return Ok(true);
+        }
+        if let Some(kind) = kind
+            && !kind.is_symlink()
+        {
+            return Ok(kind.is_dir());
+        }
+    }
+    let stat = if need_dir {
+        std::fs::metadata(path)
+    } else {
+        std::fs::symlink_metadata(path)
+    };
+    match stat {
+        Ok(m) => Ok(!need_dir || m.is_dir()),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        // A recursive alias can reach the spelling or link limit before
+        // descent. Never apply this exception to read_dir or policy errors.
+        Err(e)
+            if matches!(source, GlobSource::Entry(_))
+                && e.kind() == io::ErrorKind::InvalidFilename =>
+        {
+            Ok(false)
+        }
+        Err(e)
+            if need_dir
+                && glob_link_limit(&e)
+                && (matches!(source, GlobSource::Entry(_)) || path.is_symlink()) =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(ambient("glob")(e)),
+    }
+}
+
 fn visit_ambient_glob(
     pattern: &str,
     mut emit: impl FnMut(std::path::PathBuf) -> Operation<()>,
@@ -438,50 +500,19 @@ fn visit_ambient_glob(
     }
     // Like glob::Paths, resolve each complete spelling through the OS. An
     // ancestor symlink can still yield matches until the link limit is hit.
-    let mut pending = vec![(prefix, 0, false)];
-    while let Some((path, index, descendant)) = pending.pop() {
+    let mut pending = vec![(prefix, 0, false, GlobSource::Literal)];
+    while let Some((path, index, descendant, source)) = pending.pop() {
         let dir = path.as_path();
-        // A final component may be a dangling symlink. Follow links only
-        // when we need a directory, including for a trailing separator.
         let need_dir = index < parts.len() || pattern.ends_with(std::path::is_separator);
-        let stat = if need_dir {
-            std::fs::metadata(dir)
-        } else {
-            std::fs::symlink_metadata(dir)
-        };
-        let metadata = match stat {
-            Ok(m) => m,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
-            {
-                continue;
-            }
-            // glob treats a looping link as a non-directory, but can still
-            // select the link itself when no directory is required.
-            #[cfg(unix)]
-            Err(e)
-                if need_dir
-                    && e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
-                    && dir.is_symlink() =>
-            {
-                continue;
-            }
-            Err(e) => return Err(ambient("glob")(e)),
-        };
+        if !glob_candidate(dir, source, need_dir)? {
+            continue;
+        }
         let Some(part) = parts.get(index) else {
-            if !pattern.is_empty()
-                && (!pattern.ends_with(std::path::is_separator) || metadata.is_dir())
-            {
+            if !pattern.is_empty() {
                 emit(path)?;
             }
             continue;
         };
-        if !metadata.is_dir() {
-            continue;
-        }
         // A literal or synthesized . is an implicit scope only when it
         // stands alone. Keep interior dots in the returned spelling.
         let base = if dir == Path::new(".") {
@@ -489,34 +520,39 @@ fn visit_ambient_glob(
         } else {
             dir
         };
-        if part.as_str() == "**" {
+        let recursive = part.as_str() == "**";
+        let next = index + usize::from(recursive);
+        if recursive {
             // A trailing ** selects descendant directories, not its prefix.
             if index + 1 == parts.len() && descendant {
                 emit(path.clone())?;
             }
         } else if !part.as_str().contains(['*', '?', '[']) {
-            pending.push((base.join(part.as_str()), index + 1, false));
+            pending.push((
+                base.join(part.as_str()),
+                index + 1,
+                false,
+                GlobSource::Literal,
+            ));
             continue;
         }
         let mut children = std::fs::read_dir(dir)
             .map_err(ambient("glob"))?
-            .map(|entry| entry.map(|e| e.file_name()))
+            .map(|entry| entry.map(|e| (e.file_name(), GlobSource::Entry(e.file_type().ok()))))
             .collect::<io::Result<Vec<_>>>()
             .map_err(ambient("glob"))?;
-        children.sort();
-        for child in children.into_iter().rev() {
+        children.sort_by(|a, b| a.0.cmp(&b.0));
+        for (child, source) in children.into_iter().rev() {
             // ** also tries the following component on the same entry,
             // before descending. It never synthesizes dot entries itself.
-            let mut next = index;
-            if part.as_str() == "**" {
-                pending.push((base.join(&child), index, true));
-                next += 1;
+            if recursive {
+                pending.push((base.join(&child), index, true, source));
             }
             if parts
                 .get(next)
                 .is_some_and(|p| matches_native(p, Path::new(&child)))
             {
-                pending.push((base.join(child), next + 1, false));
+                pending.push((base.join(child), next + 1, false, source));
             }
         }
         // glob::Paths visits .. and . before ordinary matches. Only a
@@ -524,7 +560,7 @@ fn visit_ambient_glob(
         if part.as_str().starts_with('.') {
             for special in [".", ".."] {
                 if part.matches(special) {
-                    pending.push((dir.join(special), index + 1, false));
+                    pending.push((dir.join(special), index + 1, false, GlobSource::Literal));
                 }
             }
         }
@@ -699,6 +735,25 @@ mod tests {
             Ok(())
         })?;
         Ok(paths)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ambient_glob_lists_visible_names_without_child_lookup() {
+        use std::os::unix::fs::PermissionsExt;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = Path::new("target").join(format!("hiko-list-only-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let leaf = dir.join("leaf");
+        std::fs::write(&leaf, "").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o400)).unwrap();
+        let result = ambient_glob(&format!("{}/*", dir.display()));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(result.unwrap(), [leaf]);
     }
 
     #[test]
@@ -876,20 +931,30 @@ mod tests {
         let cycle = root.join("cycle");
         std::fs::create_dir(&cycle).unwrap();
         std::fs::write(cycle.join("leaf"), "").unwrap();
-        symlink(".", cycle.join("back")).unwrap();
-        for suffix in ["**", "**/leaf", "**/*"] {
-            let pattern = format!("{}/{suffix}", cycle.display());
-            let expected = glob::glob(&pattern)
-                .unwrap()
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap();
-            assert!(expected.contains(&cycle.join(if suffix == "**" {
-                "back"
-            } else {
-                "back/leaf"
-            })));
-            let actual = ambient_glob(&pattern).unwrap();
-            assert_eq!(actual, expected, "{suffix}");
+        for alias in ["back", &"x".repeat(220)] {
+            symlink(".", cycle.join(alias)).unwrap();
+            for suffix in ["**", "**/leaf", "**/*"] {
+                let pattern = format!("{}/{suffix}", cycle.display());
+                let expected = glob::glob(&pattern)
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                let first = cycle.join(alias);
+                assert!(expected.contains(&if suffix == "**" {
+                    first
+                } else {
+                    first.join("leaf")
+                }));
+                let actual = ambient_glob(&pattern).unwrap();
+                assert!(
+                    actual
+                        .iter()
+                        .map(|p| p.as_os_str())
+                        .eq(expected.iter().map(|p| p.as_os_str())),
+                    "{suffix}"
+                );
+            }
+            std::fs::remove_file(cycle.join(alias)).unwrap();
         }
         std::fs::remove_dir_all(root).unwrap();
     }
