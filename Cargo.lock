@@ -1564,6 +1564,7 @@ dependencies = [
  "loom",
  "proptest",
  "regex",
+ "regex-syntax",
  "rmp-serde",
  "rustix",
  "serde",

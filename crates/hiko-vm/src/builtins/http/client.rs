@@ -107,7 +107,12 @@ pub(crate) fn prepare(
             .map_err(|_| format!("{name}: header allocation failed"))?;
         headers.push((key.to_string(), value.to_string()));
     }
-    let body = extract_string_arg(&[body], heap, name)?;
+    let supplied = extract_string_arg(&[body], heap, name)?;
+    // dispatch_client sends a body only for these methods.
+    let body = match method.as_str() {
+        "POST" | "PATCH" | "PUT" => &*supplied,
+        _ => "",
+    };
     heap.ensure_can_allocate_bytes(
         string_bytes
             .saturating_add(header_storage(headers.capacity()))
@@ -230,6 +235,28 @@ fn lookup(args: &[Value], heap: &mut Heap, text: bool) -> Result<Value, String> 
 mod tests {
     use super::*;
     use crate::builtins::test_helpers::{failure, string_arg, success, tuple2};
+
+    #[test]
+    fn only_sent_request_bodies_consume_io_budget() {
+        for method in ["GET", "HEAD", "DELETE", "POST", "PATCH", "PUT"] {
+            let mut heap = Heap::new();
+            heap.set_max_io_bytes(0);
+            let verb = string_arg(&mut heap, method);
+            let url = string_arg(&mut heap, "https://example.invalid/");
+            let headers = alloc_list(&mut heap, vec![]).unwrap();
+            let arg = heap_alloc(
+                &mut heap,
+                HeapObject::Tuple(smallvec::smallvec![verb, url, headers, verb]),
+            )
+            .unwrap();
+            let result = prepare(&[arg], &mut heap, "http", Format::Text);
+            if matches!(method, "GET" | "HEAD" | "DELETE") {
+                assert!(matches!(result, Ok(Ok(IoRequest::Http { body, .. })) if body.is_empty()));
+            } else {
+                assert!(result.unwrap_err().contains("io limit exceeded"));
+            }
+        }
+    }
 
     #[test]
     fn request_checks_authority_before_walking_or_owning_headers() {

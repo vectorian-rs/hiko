@@ -309,7 +309,16 @@ fn collect_rooted(
             None => (true, false),
             Some((is_dir, is_file, false)) => (is_dir, is_file),
             Some((_, _, true)) => {
-                absolute = std::fs::canonicalize(absolute).map_err(rooted(name))?;
+                // Absolute links back into the root are supported. A failed
+                // ambient resolution cannot prove containment, though: only
+                // the capability can establish an ordinary missing target.
+                absolute = match std::fs::canonicalize(&absolute) {
+                    Ok(path) => path,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => candidate
+                        .root
+                        .join(candidate.dir.canonicalize(relative).map_err(rooted(name))?),
+                    Err(e) => return Err(format!("{name}: {e}").into()),
+                };
                 let relative = absolute
                     .strip_prefix(&candidate.root)
                     .map_err(|_| format!("{name}: path contains symlink outside allowed root"))?;
@@ -461,9 +470,7 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
                 continue;
             }
             pending.push(Step::Leave(key, index));
-            if index + 1 < parts.len() {
-                pending.push(Step::Visit(path.clone(), index + 1, false));
-            } else if descendant {
+            if index + 1 == parts.len() && descendant {
                 paths.push(path.clone());
             }
         } else if !part.as_str().contains(['*', '?', '[']) {
@@ -475,22 +482,32 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
             .map(|entry| entry.map(|e| e.file_name()))
             .collect::<io::Result<Vec<_>>>()
             .map_err(ambient("glob"))?;
-        // Like glob::Paths, only a leading literal dot can select the two
-        // directory entries omitted by read_dir. Never feed them to **.
-        if part.as_str().starts_with('.') {
-            children.push(".".into());
-            children.push("..".into());
-        }
         children.sort();
         for child in children.into_iter().rev() {
+            // ** also tries the following component on the same entry,
+            // before descending. It never synthesizes dot entries itself.
+            let mut next = index;
             if part.as_str() == "**" {
-                pending.push(Step::Visit(path.join(child), index, true));
-            } else if matches_native(part, Path::new(&child)) {
-                pending.push(Step::Visit(path.join(child), index + 1, false));
+                pending.push(Step::Visit(path.join(&child), index, true));
+                next += 1;
+            }
+            if parts
+                .get(next)
+                .is_some_and(|p| matches_native(p, Path::new(&child)))
+            {
+                pending.push(Step::Visit(path.join(child), next + 1, false));
+            }
+        }
+        // glob::Paths visits .. and . before ordinary matches. Only a
+        // leading literal dot can select these entries omitted by read_dir.
+        if part.as_str().starts_with('.') {
+            for special in [".", ".."] {
+                if part.matches(special) {
+                    pending.push(Step::Visit(path.join(special), index + 1, false));
+                }
             }
         }
     }
-    paths.sort();
     Ok(paths)
 }
 
@@ -655,6 +672,8 @@ mod tests {
             "*/",
             "dangling",
             ".?",
+            ".*",
+            "**/.*",
             "**",
             "**/*",
             "**/*.txt",
@@ -666,7 +685,14 @@ mod tests {
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
-            assert_eq!(ambient_glob(&pattern).unwrap(), expected, "{suffix}");
+            let actual = ambient_glob(&pattern).unwrap();
+            assert!(
+                actual
+                    .iter()
+                    .map(|p| p.as_os_str())
+                    .eq(expected.iter().map(|p| p.as_os_str())),
+                "{suffix}: {actual:?} != {expected:?}"
+            );
         }
         symlink("../..", root.join("sub/deep/back")).unwrap();
         let pattern = format!("{}/**/*.txt", root.display());

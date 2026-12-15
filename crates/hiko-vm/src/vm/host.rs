@@ -13,6 +13,12 @@ use hiko_builtin_meta::{ExecError, ExecIoKind, ExecOffset, ExecStatus, ExecStrea
 pub trait OutputSink: Send + Sync {
     fn write(&self, text: &str) -> std::io::Result<()>;
 
+    /// Opt in only for failures known to come from the write itself.
+    /// A host refusal (including a policy denial) must stay terminal.
+    fn is_operational_error(&self, _error: &std::io::Error) -> bool {
+        false
+    }
+
     /// Atomic sinks need only implement write. Streaming sinks must report
     /// the emitted prefix (including all bytes on a flush failure).
     fn write_counted(&self, text: &str) -> Result<(), (usize, std::io::Error)> {
@@ -28,6 +34,10 @@ pub struct StdoutOutputSink {
 }
 
 impl OutputSink for StdoutOutputSink {
+    fn is_operational_error(&self, _: &std::io::Error) -> bool {
+        true
+    }
+
     fn write(&self, text: &str) -> std::io::Result<()> {
         self.write_counted(text).map_err(|(_, e)| e)
     }
@@ -42,6 +52,10 @@ impl OutputSink for StdoutOutputSink {
 pub struct StderrOutputSink;
 
 impl OutputSink for StderrOutputSink {
+    fn is_operational_error(&self, _: &std::io::Error) -> bool {
+        true
+    }
+
     fn write(&self, text: &str) -> std::io::Result<()> {
         self.write_counted(text).map_err(|(_, e)| e)
     }

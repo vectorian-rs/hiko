@@ -2874,22 +2874,29 @@ mod tests {
         fs::write(outside.join("secret.txt"), "secret").unwrap();
         symlink(&outside, root.join("link")).unwrap();
 
-        let program =
-            compile_program("import __Builtin.Filesystem\nval _ = BuiltinFilesystem.walk \".\"");
-        let mut vm = VMBuilder::new(program)
-            .with_core()
-            .with_filesystem(FilesystemPolicy {
-                root: root.to_string_lossy().to_string(),
-                // Importing __Builtin.Filesystem binds every member eagerly,
-                // so the policy must enable them all; the root still scopes them.
-                allow_read: true,
-                allow_write: true,
-                allow_delete: true,
-            })
-            .build();
-
-        let err = vm.run().unwrap_err();
-        assert!(err.message.contains("outside allowed root"));
+        for missing in [false, true] {
+            if missing {
+                fs::remove_dir_all(&outside).unwrap();
+            }
+            for call in [r#"walk ".""#, r#"glob "*""#] {
+                let program = compile_program(&format!(
+                    "import __Builtin.Filesystem\nval _ = BuiltinFilesystem.{call}"
+                ));
+                let mut vm = VMBuilder::new(program)
+                    .with_core()
+                    .with_filesystem(FilesystemPolicy {
+                        root: root.to_string_lossy().to_string(),
+                        allow_read: true,
+                        allow_write: true,
+                        allow_delete: true,
+                    })
+                    .build();
+                let err = vm.run().unwrap_err();
+                if !missing {
+                    assert!(err.message.contains("outside allowed root"));
+                }
+            }
+        }
 
         let _ = fs::remove_dir_all(base);
     }

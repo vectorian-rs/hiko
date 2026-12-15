@@ -22,6 +22,10 @@ impl Sink {
 }
 
 impl OutputSink for Sink {
+    fn is_operational_error(&self, error: &io::Error) -> bool {
+        error.kind() == ErrorKind::BrokenPipe
+    }
+
     fn write(&self, _: &str) -> io::Result<()> {
         panic!("expected counted write")
     }
@@ -150,9 +154,32 @@ fn stream_partial_write_flush_and_success() {
 }
 
 #[test]
+fn host_refusal_is_terminal_even_when_the_result_is_ignored() {
+    struct Denied;
+    impl OutputSink for Denied {
+        fn write(&self, _: &str) -> io::Result<()> {
+            Err(ErrorKind::PermissionDenied.into())
+        }
+    }
+    let program = compile_source_hermetic(
+        r#"import Std.Stdio
+        val _ = Stdio.print "denied""#,
+    );
+    for (_, mut vm) in vms(&program) {
+        vm.set_output_sink(Arc::new(Denied));
+        assert!(vm.run().unwrap_err().message.contains("stdout"));
+        assert_eq!(vm.io_bytes_used(), 0);
+    }
+}
+
+#[test]
 fn stream_capture_retains_only_complete_scalars_even_on_terminal_failure() {
     struct Partial(ErrorKind);
     impl OutputSink for Partial {
+        fn is_operational_error(&self, error: &io::Error) -> bool {
+            error.kind() == ErrorKind::Interrupted
+        }
+
         fn write(&self, _: &str) -> io::Result<()> {
             panic!("expected counted write")
         }

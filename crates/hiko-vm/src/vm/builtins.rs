@@ -385,6 +385,12 @@ impl VM {
         let result = match result {
             Ok(value) => Ok(value),
             Err(error) => {
+                if !sink
+                    .as_ref()
+                    .is_some_and(|s| s.is_operational_error(&error))
+                {
+                    return Err(write_error(&error));
+                }
                 let cause = hiko_builtin_meta::StdioIoKind::operational(error.kind())
                     .ok_or_else(|| write_error(&error))?;
                 Err(hiko_builtin_meta::StdioError::Io(cause))
