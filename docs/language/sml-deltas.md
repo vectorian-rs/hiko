@@ -32,16 +32,18 @@ changes the record's type, even though `jobName` only reads `name`.
 | `#name` and flexible record patterns such as `{name, ...}` | Use `j.name`. Patterns must account for the exact field set. Annotate the receiver if its shape is unresolved. See [closed records](definition.md#closed-records). |
 | Overloaded arithmetic can default to `int` | Hiko doesn't default an unresolved operator. Write `fun add (x : Int) y = x + y` or otherwise fix the operand type within the declaration. See [numeric policy](numerics.md). |
 | Recursive value bindings | Hiko accepts `val rec f = fn x => ...` with a single name and a function on the right. Use `fun` and `and` for mutually recursive functions. |
-| `open` brings a structure's bindings into scope | Use [selective imports](imports.md#import) to name the types, constructors and values you want to use unqualified. |
+| `open` brings a structure's bindings into scope | Qualify names from a structure in the same file. For imported modules, use [selective imports](imports.md#import) to bring individual names into scope. |
 | Structures, signatures and functors | Hiko supports structures, signatures, transparent (`:`) and opaque (`:>`) ascription. It omits functors, sharing constraints and `where type`. See [modules](modules.md). |
 
 ## Running a script
 
-Hiko resolves imports through project configuration and a lockfile rather
-than an interactive sequence of `use` commands. A successful type check does
-not grant access to the host. For example, the repository's
+Use `import` rather than an interactive sequence of `use` commands. Project
+imports such as `Proj.Util` resolve under `src/` without a lockfile pin.
+Library imports such as `Std.List` use the project manifest and lockfile.
+
+A successful type check does not grant access to the host. For example, the repository's
 [core policy](../../policies/core.policy.toml) allows standard I/O but disables
-filesystem, HTTP and command execution. See the [quick start](../../README.md#quick-start).
+filesystem, HTTP and command execution. See [run config files](../../README.md#run-config-files).
 
 Two Hiko features have no direct counterpart in Standard ML '97:
 
