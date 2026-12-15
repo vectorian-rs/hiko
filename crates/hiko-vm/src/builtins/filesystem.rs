@@ -450,12 +450,8 @@ fn glob_candidate(path: &Path, source: GlobSource, need_dir: bool) -> Operation<
         }
         // A recursive alias can reach the spelling or link limit before
         // descent. Never apply this exception to read_dir or policy errors.
-        Err(e)
-            if matches!(source, GlobSource::Entry(_))
-                && e.kind() == io::ErrorKind::InvalidFilename =>
-        {
-            Ok(false)
-        }
+        // A literal suffix can cross the same limit as an enumerated name.
+        Err(e) if e.kind() == io::ErrorKind::InvalidFilename => Ok(false),
         Err(e)
             if need_dir
                 && glob_link_limit(&e)
@@ -532,13 +528,26 @@ fn visit_ambient_glob(
                 base.join(part.as_str()),
                 index + 1,
                 false,
-                GlobSource::Literal,
+                if matches!(part.as_str(), "." | "..") {
+                    GlobSource::Entry(None)
+                } else {
+                    GlobSource::Literal
+                },
             ));
             continue;
         }
+        let names_only =
+            !recursive && index + 1 == parts.len() && !pattern.ends_with(std::path::is_separator);
         let mut children = std::fs::read_dir(dir)
             .map_err(ambient("glob"))?
-            .map(|entry| entry.map(|e| (e.file_name(), GlobSource::Entry(e.file_type().ok()))))
+            .map(|entry| {
+                entry.map(|e| {
+                    (
+                        e.file_name(),
+                        GlobSource::Entry(if names_only { None } else { e.file_type().ok() }),
+                    )
+                })
+            })
             .collect::<io::Result<Vec<_>>>()
             .map_err(ambient("glob"))?;
         children.sort_by(|a, b| a.0.cmp(&b.0));
@@ -560,7 +569,7 @@ fn visit_ambient_glob(
         if part.as_str().starts_with('.') {
             for special in [".", ".."] {
                 if part.matches(special) {
-                    pending.push((dir.join(special), index + 1, false, GlobSource::Literal));
+                    pending.push((dir.join(special), index + 1, false, GlobSource::Entry(None)));
                 }
             }
         }
@@ -737,6 +746,17 @@ mod tests {
         Ok(paths)
     }
 
+    #[cfg(unix)]
+    fn assert_spellings(actual: &[std::path::PathBuf], expected: &[std::path::PathBuf]) {
+        assert!(
+            actual
+                .iter()
+                .map(|p| p.as_os_str())
+                .eq(expected.iter().map(|p| p.as_os_str())),
+            "{actual:?} != {expected:?}"
+        );
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn ambient_glob_lists_visible_names_without_child_lookup() {
@@ -750,10 +770,18 @@ mod tests {
         let leaf = dir.join("leaf");
         std::fs::write(&leaf, "").unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o400)).unwrap();
-        let result = ambient_glob(&format!("{}/*", dir.display()));
+        let results = ["*", ".", "..", ".*"].map(|suffix| {
+            let pattern = format!("{}/{suffix}", dir.display());
+            (
+                ambient_glob(&pattern),
+                glob::glob(&pattern).unwrap().collect::<Result<Vec<_>, _>>(),
+            )
+        });
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
-        assert_eq!(result.unwrap(), [leaf]);
+        for (result, expected) in results {
+            assert_spellings(&result.unwrap(), &expected.unwrap());
+        }
     }
 
     #[test]
@@ -931,6 +959,8 @@ mod tests {
         let cycle = root.join("cycle");
         std::fs::create_dir(&cycle).unwrap();
         std::fs::write(cycle.join("leaf"), "").unwrap();
+        let long_leaf = "y".repeat(250);
+        std::fs::write(cycle.join(&long_leaf), "").unwrap();
         for alias in ["back", &"x".repeat(220)] {
             symlink(".", cycle.join(alias)).unwrap();
             for suffix in ["**", "**/leaf", "**/*"] {
@@ -946,14 +976,15 @@ mod tests {
                     first.join("leaf")
                 }));
                 let actual = ambient_glob(&pattern).unwrap();
-                assert!(
-                    actual
-                        .iter()
-                        .map(|p| p.as_os_str())
-                        .eq(expected.iter().map(|p| p.as_os_str())),
-                    "{suffix}"
-                );
+                assert_spellings(&actual, &expected);
             }
+            let pattern = format!("{}/**/*/{long_leaf}", cycle.display());
+            let expected = glob::glob(&pattern)
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(!expected.is_empty());
+            assert_spellings(&ambient_glob(&pattern).unwrap(), &expected);
             std::fs::remove_file(cycle.join(alias)).unwrap();
         }
         std::fs::remove_dir_all(root).unwrap();
