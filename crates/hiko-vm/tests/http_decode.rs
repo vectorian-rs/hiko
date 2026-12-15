@@ -195,6 +195,22 @@ fn header_helpers_and_one_http_leaf_need_no_peer_grant() {
 }
 
 #[test]
+fn response_cap_charges_the_consumed_prefix_before_stopping() {
+    for mode in [Mode::Sync, Mode::Threaded] {
+        let mut budget = None;
+        let err = request(mode, "get", b"oversized", IGNORE, |vm| {
+            let mut limits = vm.io_limits();
+            limits.max_http_response_bytes = 3;
+            vm.set_io_limits(limits);
+            budget = vm.heap().io_budget().cloned();
+        })
+        .unwrap_err();
+        assert!(err.contains("max_http_response_bytes"), "{mode:?}: {err}");
+        assert_eq!(budget.unwrap().used(), 4, "{mode:?}");
+    }
+}
+
+#[test]
 fn depth_limits_stop_even_when_errors_are_ignored() {
     for mode in [Mode::Sync, Mode::Threaded] {
         let nested = |n| format!("{}null{}", "[".repeat(n), "]".repeat(n));

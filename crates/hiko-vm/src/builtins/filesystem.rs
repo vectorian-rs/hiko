@@ -394,25 +394,16 @@ fn glob_scope(pattern: &str) -> (&str, &str) {
         Some(std::path::Component::Prefix(p)) => p.as_os_str().len(),
         _ => 0,
     };
-    let rest = pattern[prefix..].trim_start_matches(std::path::is_separator);
-    pattern.split_at(pattern.len() - rest.len())
+    let rooted = pattern[prefix..].starts_with(std::path::is_separator);
+    pattern.split_at(prefix + usize::from(rooted))
 }
 
 fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
     use std::path::PathBuf;
     let (scope, rest) = glob_scope(pattern);
-    let mut prefix = PathBuf::from(scope);
+    let prefix = PathBuf::from(scope);
     let mut parts = Vec::new();
     for text in rest.split_terminator(std::path::is_separator) {
-        // glob::Paths treats a leading . as implicit scope, but a dot
-        // beneath a named directory is part of the returned spelling.
-        if prefix == Path::new(".") {
-            prefix.clear();
-        }
-        if parts.is_empty() && !text.contains(['*', '?', '[']) {
-            prefix.push(text);
-            continue;
-        }
         if text == "**"
             && parts
                 .last()
@@ -476,6 +467,13 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
         if !metadata.is_dir() {
             continue;
         }
+        // A literal or synthesized . is an implicit scope only when it
+        // stands alone. Keep interior dots in the returned spelling.
+        let base = if dir == Path::new(".") {
+            Path::new("")
+        } else {
+            dir
+        };
         if part.as_str() == "**" {
             let key = std::fs::canonicalize(dir).map_err(ambient("glob"))?;
             if !active.insert((key.clone(), index)) {
@@ -486,7 +484,7 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
                 paths.push(path.clone());
             }
         } else if !part.as_str().contains(['*', '?', '[']) {
-            pending.push(Step::Visit(path.join(part.as_str()), index + 1, false));
+            pending.push(Step::Visit(base.join(part.as_str()), index + 1, false));
             continue;
         }
         let mut children = std::fs::read_dir(dir)
@@ -500,14 +498,14 @@ fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
             // before descending. It never synthesizes dot entries itself.
             let mut next = index;
             if part.as_str() == "**" {
-                pending.push(Step::Visit(path.join(&child), index, true));
+                pending.push(Step::Visit(base.join(&child), index, true));
                 next += 1;
             }
             if parts
                 .get(next)
                 .is_some_and(|p| matches_native(p, Path::new(&child)))
             {
-                pending.push(Step::Visit(path.join(child), next + 1, false));
+                pending.push(Step::Visit(base.join(child), next + 1, false));
             }
         }
         // glob::Paths visits .. and . before ordinary matches. Only a
@@ -671,13 +669,21 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn ambient_glob_unc_scope_needs_no_trailing_separator() {
-        let share = r"\servershare";
+        let share = r"\\server\share";
         assert_eq!(glob_scope(share), (share, ""));
     }
 
     #[test]
     fn ambient_glob_preserves_relative_spelling() {
-        for pattern in ["./Cargo.*", "././Cargo.toml", "./src/*.rs", ".?", "./.?"] {
+        for pattern in [
+            "./Cargo.*",
+            "././Cargo.toml",
+            "./src/*.rs",
+            ".?",
+            "./.?",
+            ".*/Cargo.toml",
+            ".*/Cargo.*",
+        ] {
             let expected = glob::glob(pattern)
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
@@ -705,6 +711,11 @@ mod tests {
         std::fs::write(root.join("sub/deep/nested.txt"), "").unwrap();
         symlink("sub", root.join("alias")).unwrap();
         symlink("missing", root.join("dangling")).unwrap();
+        let root_only = glob::glob("//").unwrap().next().unwrap().unwrap();
+        assert_eq!(
+            ambient_glob("//").unwrap()[0].as_os_str(),
+            root_only.as_os_str()
+        );
         for suffix in [
             "*",
             "*/",

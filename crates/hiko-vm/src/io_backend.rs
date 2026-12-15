@@ -986,15 +986,21 @@ pub(crate) fn read_counted<R: Read>(
     limit: ReadLimit,
     context: &str,
 ) -> Result<(std::io::Result<Vec<u8>>, u64), String> {
+    let (result, count) = read_bounded(reader, limit);
+    if count > limit.max_bytes {
+        return Err(limit.exceeded_message(context));
+    }
+    Ok((result, count))
+}
+
+// Retain the measured prefix even when the last byte proves overflow.
+fn read_bounded(reader: impl Read, limit: ReadLimit) -> (std::io::Result<Vec<u8>>, u64) {
     let mut buf = Vec::new();
     let result = reader
         .take(limit.max_bytes.saturating_add(1))
         .read_to_end(&mut buf);
     let count = buf.len() as u64;
-    if count > limit.max_bytes {
-        return Err(limit.exceeded_message(context));
-    }
-    Ok((result.map(|_| buf), count))
+    (result.map(|_| buf), count)
 }
 
 #[cfg(test)]
@@ -1250,7 +1256,13 @@ fn aio_http(
             }
         };
     let (parts, body) = response.into_parts();
-    let (result, io_bytes) = read_counted(body.into_reader(), max_response, builtin)?;
+    let (result, io_bytes) = read_bounded(body.into_reader(), max_response);
+    if io_bytes > max_response.max_bytes {
+        return Ok(IoResult::CountedErr {
+            message: max_response.exceeded_message(builtin),
+            io_bytes,
+        });
+    }
     let outcome = match result {
         Ok(bytes) => decode_response(format, bytes),
         Err(error) => transport(builtin, error.into()).map(Err),

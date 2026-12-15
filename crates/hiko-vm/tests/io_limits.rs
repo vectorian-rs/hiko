@@ -121,8 +121,8 @@ fn http_response_is_cut_off_at_max_http_response_bytes() {
         "{}",
         err.message
     );
-    // Nothing is charged for a rejected body, and the VM heap never held it.
-    assert_eq!(vm.io_bytes_used(), 0);
+    // The overflow probe is consumed too, but never allocated on the VM heap.
+    assert_eq!(vm.io_bytes_used(), LIMIT + 1);
     assert!(
         (vm.heap_peak_bytes() as u64) < LIMIT,
         "heap peak {} bytes",
