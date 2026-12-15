@@ -871,7 +871,6 @@ fn handle_slice_result(
                 request.cancel_before_dispatch();
                 return;
             }
-            let upload = request.upload().cloned();
             match cx.io.register_for(token, request, context) {
                 Ok(()) => {
                     // Cancelled before the backend knew the token: release it.
@@ -880,10 +879,6 @@ fn handle_slice_result(
                     }
                 }
                 Err(message) => {
-                    // Registration failed before the backend accepted the job.
-                    if let Some(upload) = upload {
-                        upload.settle(u64::MAX);
-                    }
                     if cx.table.io_waiters.remove(&token).is_some()
                         && let Some(process) = cx.table.take_blocked(
                             pid,

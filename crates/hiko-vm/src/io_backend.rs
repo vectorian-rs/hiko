@@ -76,6 +76,10 @@ impl UploadReservation {
         }
         UploadReceipt(unread)
     }
+
+    fn undispatched(&self) -> UploadReceipt {
+        self.settle(u64::MAX)
+    }
 }
 
 /// The VM-local adjustment for an already settled shared reservation.
@@ -95,7 +99,7 @@ impl UploadReceipt {
 }
 
 impl IoRequest {
-    pub(crate) fn upload(&self) -> Option<&Arc<UploadReservation>> {
+    fn upload(&self) -> Option<&Arc<UploadReservation>> {
         match self {
             Self::Http { reservation, .. } => reservation.as_ref(),
             _ => None,
@@ -106,7 +110,7 @@ impl IoRequest {
     /// proves no dispatch occurred. Running uploads must settle normally.
     pub fn cancel_before_dispatch(&self) {
         if let Some(upload) = self.upload() {
-            upload.settle(u64::MAX);
+            upload.undispatched();
         }
     }
 }
@@ -664,18 +668,11 @@ fn queued_timeout_error(request: &IoRequest) -> IoResult {
         _ => "http_get",
     };
     let message = format!("{builtin}: http: timeout: deadline passed while the request was queued");
-    if let IoRequest::Http {
-        reservation: Some(upload),
-        body,
-        ..
-    } = request
-    {
-        return upload
-            .settle(body.len() as u64)
-            .complete(IoResult::CountedErr {
-                message,
-                io_bytes: 0,
-            });
+    if let Some(upload) = request.upload() {
+        return upload.undispatched().complete(IoResult::CountedErr {
+            message,
+            io_bytes: 0,
+        });
     }
     IoResult::Err(message)
 }
@@ -963,6 +960,7 @@ impl IoBackend for ThreadPoolIoBackend {
             return self.timers.add(token, duration);
         }
         let deadline = request_deadline(&request, Instant::now());
+        let upload = request.upload().cloned();
         let job = Job {
             token,
             request,
@@ -972,9 +970,16 @@ impl IoBackend for ThreadPoolIoBackend {
         let grow = match deadline {
             Some(deadline) => self
                 .timers
-                .publish_queued(token, deadline, || self.work.push(job))?,
-            None => self.work.push(job)?,
-        };
+                .publish_queued(token, deadline, || self.work.push(job)),
+            None => self.work.push(job),
+        }
+        .inspect_err(|_| {
+            // Only this backend knows that failed publication means no
+            // dispatch. A custom backend may have already sent the body.
+            if let Some(upload) = upload {
+                upload.undispatched();
+            }
+        })?;
         if grow {
             self.spawn_worker();
         }
@@ -2305,26 +2310,25 @@ mod tests {
         else {
             unreachable!()
         };
-        backend
-            .register(
-                IoToken(2),
-                IoRequest::Http {
-                    method: "POST".into(),
-                    url,
-                    headers: vec![],
-                    body: "data".into(),
-                    reservation: Some(UploadReservation::new(Some(budget.clone()), 4)),
-                    format: HttpResponseFormat::Text,
-                    max_response,
-                    timeouts,
-                },
-            )
-            .unwrap();
+        let upload = || IoRequest::Http {
+            method: "POST".into(),
+            url: url.clone(),
+            headers: vec![],
+            body: "data".into(),
+            reservation: Some(UploadReservation::new(Some(budget.clone()), 4)),
+            format: HttpResponseFormat::Text,
+            max_response,
+            timeouts,
+        };
+        backend.register(IoToken(2), upload()).unwrap();
         assert_eq!(budget.remaining(), 0);
         backend.cancel(IoToken(2));
         assert_eq!(budget.remaining(), 4);
+        backend.work.shutdown();
+        budget.try_charge(4).unwrap();
+        assert!(backend.register(IoToken(3), upload()).is_err());
+        assert_eq!(budget.remaining(), 4);
         assert!(backend.work.lock().queues.is_empty());
-
         assert!(backend.timers.lock().pending.is_empty());
     }
 

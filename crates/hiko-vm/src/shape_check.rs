@@ -1724,7 +1724,9 @@ mod tests {
             },
             BuiltinShapeCase {
                 name: "list_dir",
-                args: below_file_arg,
+                // Exercise NotADirectory inside the cwd capability, not a
+                // terminal refusal of the absolute temporary path.
+                args: |heap| vec![heap_string(heap, "Cargo.toml/child")],
             },
             BuiltinShapeCase {
                 name: "remove_file",

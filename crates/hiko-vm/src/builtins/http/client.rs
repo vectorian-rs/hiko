@@ -262,13 +262,12 @@ mod tests {
                 // the request must not replenish the shared quota.
                 drop(request);
                 assert_eq!(heap.remaining_io_bytes(), Some(0));
-                continue;
             } else {
                 let completion = crate::io_backend::execute_io_request(request);
                 completion.deliver(&mut heap, Some("http")).unwrap();
                 assert_eq!(heap.io_bytes_used(), 0);
+                assert_eq!(heap.remaining_io_bytes(), Some(4));
             }
-            assert_eq!(heap.remaining_io_bytes(), Some(4));
         }
     }
 
