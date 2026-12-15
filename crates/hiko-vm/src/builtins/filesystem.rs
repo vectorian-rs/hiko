@@ -410,6 +410,14 @@ fn visit_ambient_glob(
     mut emit: impl FnMut(std::path::PathBuf) -> Operation<()>,
 ) -> Operation<()> {
     use std::path::PathBuf;
+    // glob 0.3.3 skips verbatim namespaces except canonical drive paths.
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = Path::new(pattern).components().next()
+        && prefix.kind().is_verbatim()
+        && !matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_))
+    {
+        return Ok(());
+    }
     let (scope, rest) = glob_scope(pattern);
     // Only the starting scope defaults to the current directory. A later
     // empty literal (e.g. .//file) must undergo the normal metadata check.
@@ -753,6 +761,18 @@ mod tests {
     fn ambient_glob_unc_scope_needs_no_trailing_separator() {
         let share = r"\\server\share";
         assert_eq!(glob_scope(share), (share, ""));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ambient_glob_skips_verbatim_unc_but_accepts_canonical_drives() {
+        let unc = r"\\?\UNC\server\share\*.txt";
+        assert!(ambient_glob(unc).unwrap().is_empty());
+        let file = std::fs::canonicalize("Cargo.toml").unwrap();
+        if matches!(file.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::VerbatimDisk(_)))
+        {
+            assert_eq!(ambient_glob(file.to_str().unwrap()).unwrap(), [file]);
+        }
     }
 
     #[test]
