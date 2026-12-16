@@ -59,7 +59,42 @@ impl IoLimits {
     }
 }
 
-pub use hiko_std_native::io::ReadLimit;
+/// Byte limit for one streaming read, and the policy key that sets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadLimit {
+    pub max_bytes: u64,
+    pub limit_name: &'static str,
+}
+
+impl ReadLimit {
+    /// The smaller of a per-operation limit and the remaining cumulative
+    /// `max_io_bytes` budget.
+    pub fn new(per_op_bytes: u64, per_op_name: &'static str, remaining_io: Option<u64>) -> Self {
+        match remaining_io {
+            Some(remaining) if remaining < per_op_bytes => Self {
+                max_bytes: remaining,
+                limit_name: "max_io_bytes",
+            },
+            _ => Self {
+                max_bytes: per_op_bytes,
+                limit_name: per_op_name,
+            },
+        }
+    }
+
+    pub fn exceeded_message(&self, context: &str) -> String {
+        hiko_std_native::io::ReadLimit::from(*self).exceeded_message(context)
+    }
+}
+
+impl From<ReadLimit> for hiko_std_native::io::ReadLimit {
+    fn from(limit: ReadLimit) -> Self {
+        Self {
+            max_bytes: limit.max_bytes,
+            limit_name: limit.limit_name,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -78,6 +113,9 @@ mod tests {
             (limit.max_bytes, limit.limit_name),
             (100, "max_file_read_bytes")
         );
+
+        let tie = ReadLimit::new(100, "max_file_read_bytes", Some(100));
+        assert_eq!(tie, limit);
 
         let limit = ReadLimit::new(100, "max_file_read_bytes", Some(40));
         assert_eq!((limit.max_bytes, limit.limit_name), (40, "max_io_bytes"));

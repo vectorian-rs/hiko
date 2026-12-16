@@ -96,15 +96,34 @@ fn host_controls_the_entire_surface() {
 #[test]
 fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
     let p = Project::new("denied");
+    for command in ["check", "run"] {
+        let out = p
+            .host()
+            .env("FIXTURE_TRACE", "1")
+            .args([command, "main.hml"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stderr
+                .lines()
+                .filter(|line| *line == "fixture:configure")
+                .count(),
+            1,
+            "{stderr}"
+        );
+    }
     let out = p
         .host()
-        .env("FIXTURE_TRACE", "1")
-        .args(["check", "main.hml"])
+        .args(["build-vm", "policy.toml", "--out", "bad"])
         .output()
         .unwrap();
     assert!(
-        out.status.success() && String::from_utf8_lossy(&out.stderr).contains("fixture:configure")
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("--hiko-path"),
+        "{out:?}"
     );
+    assert!(!p.0.join("bad").exists());
     for args in [
         &["check", "main.hml"][..],
         &["run", "main.hml"],
@@ -152,7 +171,7 @@ fn build(dir: &Path) {
     success(
         Command::new(env!("CARGO"))
             .env_remove("CARGO_TARGET_DIR")
-            .args(["build", "--quiet"])
+            .args(["build", "--offline", "--quiet"])
             .current_dir(dir)
             .output()
             .unwrap(),

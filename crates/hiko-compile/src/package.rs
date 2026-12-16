@@ -299,15 +299,15 @@ impl ModuleCatalog {
     /// A bundle supplies bytes only. The project still chooses the owner,
     /// authorizes the import and provides every pin and dependency edge.
     #[cfg(feature = "loader-integrity-blake3")]
-    pub(crate) fn bundled_source(
+    pub(crate) fn matches_bundle(
         &self,
         owner: &PackageOwner,
         import: &str,
         dependencies: &[String],
         pins: &HashMap<String, String>,
-    ) -> Result<Option<String>, CompileError> {
+    ) -> Result<bool, CompileError> {
         let Some(package) = self.owners.get(owner) else {
-            return Ok(None);
+            return Ok(false);
         };
         let ModuleSources::Pinned {
             hashes,
@@ -329,13 +329,7 @@ impl ModuleCatalog {
                 owner.name()
             )));
         }
-        // Authority has already been checked by the live compiler. Resolve
-        // only within this exact owner, not through the bundle's other edges.
-        Ok(Some(
-            self.resolve(Some(owner), import)?
-                .read_source()?
-                .into_owned(),
-        ))
+        Ok(true)
     }
 
     /// Resolve relative to the supplied source owner, never the consuming project.

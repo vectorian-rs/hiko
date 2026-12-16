@@ -1092,14 +1092,14 @@ pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
             timeouts,
         )
         .unwrap_or_else(IoResult::Err),
-        IoRequest::ReadFile { path, max_bytes } => read_text_file(&path, max_bytes).into(),
+        IoRequest::ReadFile { path, max_bytes } => read_text_file(&path, max_bytes.into()).into(),
         #[cfg(feature = "builtin-filesystem")]
         IoRequest::CapReadFile {
             candidates,
             preopen_error,
             max_bytes,
             ..
-        } => read_text_in(&candidates, preopen_error, max_bytes).into(),
+        } => read_text_in(&candidates, preopen_error, max_bytes.into()).into(),
     }
 }
 
@@ -1202,7 +1202,7 @@ fn finish_response(
 ) -> Result<IoResult, String> {
     use crate::outcome::encode;
     use SendableValue as S;
-    let (outcome, io_bytes) = match http::finish(builtin, format, max_response, response) {
+    let (outcome, io_bytes) = match http::finish(builtin, format, max_response.into(), response) {
         Ok(result) => result,
         Err(ReadFailure { message, io_bytes }) => {
             return Ok(IoResult::CountedErr { message, io_bytes });
@@ -1328,7 +1328,7 @@ mod tests {
         let mut heap = crate::heap::Heap::new();
         heap.set_max_io_bytes(1025);
         let limit = ReadLimit::new(1024, "max_file_read_bytes", heap.remaining_io_bytes());
-        let completion = IoResult::from(read_text_from(&[0; 1025][..], limit));
+        let completion = IoResult::from(read_text_from(&[0; 1025][..], limit.into()));
         heap.io_budget().unwrap().try_charge(1).unwrap();
         assert_eq!(
             completion.deliver(&mut heap, None).unwrap_err(),

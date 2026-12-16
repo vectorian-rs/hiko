@@ -24,7 +24,7 @@ impl HttpResponseFormat {
 
 use hiko_builtin_meta::FilesystemError;
 
-/// Byte limit for one streaming read, and the policy key that sets it.
+/// Caller-selected streaming bound and diagnostic label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadLimit {
     pub max_bytes: u64,
@@ -32,21 +32,6 @@ pub struct ReadLimit {
 }
 
 impl ReadLimit {
-    /// The smaller of a per-operation limit and the remaining cumulative
-    /// `max_io_bytes` budget.
-    pub fn new(per_op_bytes: u64, per_op_name: &'static str, remaining_io: Option<u64>) -> Self {
-        match remaining_io {
-            Some(remaining) if remaining < per_op_bytes => Self {
-                max_bytes: remaining,
-                limit_name: "max_io_bytes",
-            },
-            _ => Self {
-                max_bytes: per_op_bytes,
-                limit_name: per_op_name,
-            },
-        }
-    }
-
     pub fn exceeded_message(&self, context: &str) -> String {
         format!(
             "{context}: result exceeds {} ({} bytes)",

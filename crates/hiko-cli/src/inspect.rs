@@ -12,10 +12,9 @@ use hiko_compile::disasm::{
 use hiko_vm::config::RunConfig;
 
 use super::{
-    Compiled, Host, ResolvedPolicy, RuntimeSurface, ScriptOptions, build_vm_or_exit,
-    compile_or_exit, compile_source_or_exit, load_policy_config, load_surface_config,
-    parse_flag_value, parse_script_args, read_source_or_exit, resolve_runtime_surface,
-    runtime_error_message,
+    Compiled, Host, ResolvedPolicy, RuntimeSurface, ScriptOptions, compile_or_exit,
+    compile_source_or_exit, load_policy_config, load_surface_config, parse_flag_value,
+    parse_script_args, read_source_or_exit, resolve_runtime_surface, runtime_error_message,
 };
 
 const DISASM_USAGE: &str = "Usage: hiko disasm [--config <hiko.toml>] [--policy <name>] [--calls] [--function <name>] <file.hml>";
@@ -67,7 +66,7 @@ pub(crate) fn disasm_command(host: &Host, args: &[String]) {
     });
     let config = load_surface_config(&resolve_runtime_surface(&options));
     let path = options.script_path.expect("disasm requires a script");
-    let compiled = compile_or_exit(&path, host.loader(config.as_ref()));
+    let compiled = compile_or_exit(&path, host.prepare(config.as_ref()).0);
     let result = if calls {
         calls_report(&compiled, only.as_deref())
     } else {
@@ -217,8 +216,10 @@ fn measure(
     config: &RunConfig,
     policy: &ResolvedPolicy,
 ) -> Cost {
-    let compiled = compile_source_or_exit(path, source, host.loader(Some(config)));
-    let mut vm = build_vm_or_exit(host, config, compiled.program);
+    let (loader, prepared) = host.prepare(Some(config));
+    let compiled = compile_source_or_exit(path, source, loader);
+    let builder = hiko_vm::builder::VMBuilder::from_prepared(compiled.program, prepared);
+    let mut vm = config.apply_to_builder(builder).build();
     if vm.fuel_budget().is_none() {
         vm.set_max_work(u64::MAX);
     }

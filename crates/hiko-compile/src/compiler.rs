@@ -1035,6 +1035,11 @@ struct ImportLockfile {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LockedPackage {
+    // One lockfile and immutable host catalog per compilation. Cache only the
+    // package comparison, never local override selection or byte verification.
+    #[cfg(feature = "loader-integrity-blake3")]
+    #[serde(skip)]
+    bundled: std::sync::OnceLock<bool>,
     version: String,
     base_url: String,
     // Deliberately required: old metadata must fail closed.
@@ -2659,17 +2664,37 @@ impl Compiler {
             });
         }
 
-        if let Some(catalog) = bundled
-            && let Some(source) = catalog
-                .bundled_source(&owner, module_name, &package.dependencies, &package.modules)
-                .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?
-        {
-            return Ok(ResolvedImport::VerifiedFile {
-                key: ImportSourceKey::Bundled(module_name.to_string()),
-                display_name: module_name.to_string(),
-                source,
-                owner,
-            });
+        if let Some(catalog) = bundled {
+            let matches = match package.bundled.get() {
+                Some(&matches) => matches,
+                None => {
+                    let matches = catalog
+                        .matches_bundle(
+                            &owner,
+                            module_name,
+                            &package.dependencies,
+                            &package.modules,
+                        )
+                        .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?;
+                    let _ = package.bundled.set(matches);
+                    matches
+                }
+            };
+            if matches {
+                let module = catalog
+                    .resolve(Some(&owner), module_name)
+                    .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?;
+                let source = module
+                    .read_source()
+                    .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?
+                    .into_owned();
+                return Ok(ResolvedImport::VerifiedFile {
+                    key: ImportSourceKey::Bundled(module_name.to_string()),
+                    display_name: module_name.to_string(),
+                    source,
+                    owner,
+                });
+            }
         }
 
         let module_url = format!(
@@ -2680,6 +2705,14 @@ impl Compiler {
                 .to_string_lossy()
                 .replace('\\', "/")
         );
+        let default_cache;
+        let cache_dir = match cache_dir {
+            Some(dir) => dir,
+            None => {
+                default_cache = default_module_cache_dir()?;
+                &default_cache
+            }
+        };
         let cache_path = module_cache_path(cache_dir, &module_url, &expected_hash);
 
         let cache_failed = |error| match extension {
@@ -2753,8 +2786,8 @@ impl Compiler {
         &mut self,
         module_name: &str,
         needed_package: Option<&str>,
-    ) -> Result<(&ImportLockfile, &PathBuf, &PathBuf), CompileError> {
-        if self.import_lockfile.is_none() || self.module_cache_dir.is_none() {
+    ) -> Result<(&ImportLockfile, &PathBuf, Option<&Path>), CompileError> {
+        if self.import_lockfile.is_none() {
             let entry_file = self.entry_file.as_ref().ok_or_else(|| {
                 CompileError::codegen(format!(
                     "named import '{module_name}' requires file-based compilation context"
@@ -2785,18 +2818,20 @@ impl Compiler {
             )?;
             self.import_lockfile = Some(lockfile);
             self.import_lockfile_path = Some(loader_config.lockfile_path.clone());
-            // The embedder's choice, then the manifest's, then the default.
-            self.module_cache_dir = Some(match &self.loader_options.cache_dir {
-                Some(dir) => dir.clone(),
-                None => project_module_cache_dir(
-                    &loader_config.manifest_path,
-                    loader_config.manifest.defaults.lib_cache.as_deref(),
-                )?,
-            });
+            // Don't require HOME for a bundled package. Resolve the default
+            // only if resolution actually reaches the external cache.
+            self.module_cache_dir = match (
+                &self.loader_options.cache_dir,
+                loader_config.manifest.defaults.lib_cache.as_deref(),
+            ) {
+                (Some(dir), _) => Some(dir.clone()),
+                (None, None) if self.loader_options.bundled.is_some() => None,
+                (None, dir) => Some(project_module_cache_dir(&loader_config.manifest_path, dir)?),
+            };
         }
         let lockfile = self.import_lockfile.as_ref().unwrap();
         let lockfile_path = self.import_lockfile_path.as_ref().unwrap();
-        let cache_dir = self.module_cache_dir.as_ref().unwrap();
+        let cache_dir = self.module_cache_dir.as_deref();
         Ok((lockfile, lockfile_path, cache_dir))
     }
 

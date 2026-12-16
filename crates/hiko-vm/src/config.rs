@@ -1,6 +1,6 @@
 #[cfg(feature = "builtin-exec")]
 use crate::builder::ExecPolicy as VmExecPolicy;
-use crate::builder::VMBuilder;
+use crate::builder::{PreparedExtensions, VMBuilder};
 use crate::extension::{Extension, NativeHost};
 use crate::vm::VM;
 use hiko_builtin_meta::{
@@ -999,12 +999,25 @@ impl RunConfig {
         linked: &[&'static Extension],
         host: NativeHost,
     ) -> Result<VM, String> {
+        let prepared = self.prepare_extensions(linked, host)?;
+        Ok(self
+            .apply_to_builder(VMBuilder::from_prepared(program, prepared))
+            .build())
+    }
+
+    /// Validate the registry and configure selected providers once, before
+    /// compilation. Install this same state with [`VMBuilder::from_prepared`].
+    pub fn prepare_extensions(
+        &self,
+        linked: &[&'static Extension],
+        host: NativeHost,
+    ) -> Result<PreparedExtensions, String> {
         Extension::validated_surface(linked)?;
-        let mut builder = self.apply_to_builder(VMBuilder::new_with_host(program, host));
+        let mut prepared = PreparedExtensions::new(host);
         for extension in self.configured_extensions(linked)? {
-            builder = builder.with_extension(extension, &self.extensions[extension.name])?;
+            prepared = prepared.with_extension(extension, &self.extensions[extension.name])?;
         }
-        Ok(builder.build())
+        Ok(prepared)
     }
 
     /// Return builtin names enabled by this run config, including internal
@@ -1052,8 +1065,8 @@ impl RunConfig {
     /// binary gets its program and modules.
     ///
     /// `extensions` names the Rust path of each extension this config turns
-    /// on, such as `("github", "hiko_ext_github::GITHUB")`; the generated
-    /// crate must depend on those crates and on `toml` 0.8. A configured
+    /// on, such as `("example", "example_provider::EXAMPLE")`; the generated
+    /// crate must depend on those provider crates. A configured
     /// extension missing from `extensions` is an error.
     pub fn to_rust_source_for(
         &self,
@@ -1080,7 +1093,7 @@ impl RunConfig {
             s.push_str("mod embedded;\n\n");
         }
         if !paths.is_empty() {
-            let tables = toml::to_string(&self.extensions)
+            let tables = toml::to_string(&BTreeMap::from([("extensions", &self.extensions)]))
                 .map_err(|e| format!("cannot write the [extensions] tables: {e}"))?;
             s.push_str("/// The run config's `[extensions]` tables.\n");
             s.push_str(&format!("static EXTENSIONS: &str = {tables:?};\n\n"));
@@ -1129,11 +1142,19 @@ impl RunConfig {
                 "    let extensions: [&'static hiko_vm::extension::Extension; {}] = [{list}];\n",
                 paths.len()
             ));
-            s.push_str("    let extension_tables: toml::Table = toml::from_str(EXTENSIONS).expect(\"[extensions] tables\");\n");
             for (i, (name, _)) in paths.iter().enumerate() {
                 s.push_str(&format!("    if extensions[{i}].name != {name:?} {{ eprintln!(\"error: linked provider differs from generated registration\"); std::process::exit(1); }}\n"));
             }
-            s.push_str("    let surface = hiko_vm::extension::Extension::validated_surface(&extensions).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
+            let NativeHost::Trusted {
+                max_live_calls,
+                max_calls,
+            } = host
+            else {
+                unreachable!("checked before generation")
+            };
+            s.push_str(&format!("    let native: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {{ max_live_calls: {max_live_calls}, max_calls: {max_calls} }};\n"));
+            s.push_str("    let prepared = hiko_vm::config::RunConfig::from_toml(EXTENSIONS).and_then(|config| config.prepare_extensions(&extensions, native)).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
+            s.push_str("    let surface = hiko_vm::extension::Extension::compile_surface(&prepared.extensions());\n");
             s.push_str(
                 "    let options = ModuleLoaderOptions { extensions: surface, ..options };\n",
             );
@@ -1148,15 +1169,10 @@ impl RunConfig {
             );
         }
         s.push_str("    let mut vm = {\n");
-        if let NativeHost::Trusted {
-            max_live_calls,
-            max_calls,
-        } = host
-            && !paths.is_empty()
-        {
-            s.push_str(&format!("        let builder = VMBuilder::new_with_host(compiled, hiko_vm::extension::NativeHost::Trusted {{ max_live_calls: {max_live_calls}, max_calls: {max_calls} }})\n"));
-        } else {
+        if paths.is_empty() {
             s.push_str("        let builder = VMBuilder::new(compiled)\n");
+        } else {
+            s.push_str("        let builder = VMBuilder::from_prepared(compiled, prepared)\n");
         }
         self.capabilities.emit(&mut s);
         if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {
@@ -1209,11 +1225,6 @@ impl RunConfig {
             s.push_str(&format!("            .{name}({value})\n"));
         }
         s.push_str("            ;\n");
-        for (i, (name, _)) in paths.iter().enumerate() {
-            s.push_str(&format!(
-                "        let builder = builder.with_extension(extensions[{i}], &extension_tables[{name:?}]).unwrap_or_else(|e| {{ eprintln!(\"error: [extensions.{name}]: {{e}}\"); std::process::exit(1) }});\n"
-            ));
-        }
         s.push_str("        builder.build()\n");
         s.push_str("    };\n");
         s.push_str(

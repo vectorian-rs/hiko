@@ -14,12 +14,12 @@ name = "hiko"
 path = "src/main.rs"
 
 [features]
-ext-aws = ["dep:hiko-ext-aws", "dep:hiko-compile", "dep:toml", "dep:blake3"]
+ext-aws = ["dep:hiko-ext-aws", "dep:hiko-compile", "dep:toml"]
 ext-github = ["dep:hiko-ext-github"]
 
 [build-dependencies]
 toml = { version = "0.8", optional = true }
-blake3 = { version = "1", optional = true }
+hiko-compile = { path = "../crates/hiko-compile", optional = true, default-features = false, features = ["loader-integrity-blake3"] }
 
 [dependencies]
 hiko-compile = { path = "../crates/hiko-compile", optional = true, default-features = false }

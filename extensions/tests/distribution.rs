@@ -143,6 +143,13 @@ fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
     p.write("main.hml", "import Aws.S3\nval _ = ()");
     for command in ["check", "run"] {
         p.invoke(&[command, "main.hml"], true);
+        let out = Command::new(p.0.join("hiko"))
+            .current_dir(&p.0)
+            .env_clear()
+            .args([command, "main.hml"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
     }
     let err = p.invoke(&["build-vm", "policy.toml", "--script", "main.hml"], false);
     assert!(
@@ -157,6 +164,8 @@ fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
             "main.hml",
             "--lock",
             "hiko.lock.toml",
+            "--hiko-path",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
             "--out",
             "sealed",
         ],
@@ -220,7 +229,7 @@ fn sealed_github_host_runs_without_credentials() {
     assert!(
         Command::new(env!("CARGO"))
             .env_remove("CARGO_TARGET_DIR")
-            .args(["build", "--quiet"])
+            .args(["build", "--offline", "--quiet"])
             .current_dir(&dir)
             .status()
             .unwrap()
@@ -265,9 +274,9 @@ fn github_selection_is_shared_by_the_driver_and_generated_host() {
     for text in [
         "vectorian-rs/hiko",
         "hiko_ext_github::GITHUB",
-        "Extension::validated_surface",
+        "config.prepare_extensions",
         "NativeHost::Trusted { max_live_calls: 32, max_calls: 100000 }",
-        "with_extension",
+        "VMBuilder::from_prepared",
     ] {
         assert!(main.contains(text), "missing {text}");
     }

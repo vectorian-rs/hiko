@@ -582,7 +582,6 @@ dependencies = [
  "hiko-common",
  "hiko-compile",
  "hiko-syntax",
- "hiko-types",
  "hiko-vm",
  "serde",
  "serde_json",

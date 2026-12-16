@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use hiko_compile::compiler::ModuleLoaderOptions;
 use hiko_compile::package::ModuleCatalog;
+use hiko_vm::builder::PreparedExtensions;
 use hiko_vm::config::RunConfig;
 use hiko_vm::extension::{Extension, NativeHost};
 
@@ -35,7 +36,7 @@ pub(crate) struct Host {
     pub native: NativeHost,
     pub providers: &'static [Provider],
     pub linked: Vec<&'static Extension>,
-    pub bundled: Option<Arc<ModuleCatalog>>,
+    pub bundled: Option<fn() -> Arc<ModuleCatalog>>,
 }
 
 fn identifier(name: &str) -> bool {
@@ -47,7 +48,7 @@ fn identifier(name: &str) -> bool {
 impl Host {
     pub fn new(
         providers: &'static [Provider],
-        bundled: Option<ModuleCatalog>,
+        bundled: Option<fn() -> Arc<ModuleCatalog>>,
         native: NativeHost,
     ) -> Result<Self, String> {
         let mut crates = HashSet::new();
@@ -86,28 +87,24 @@ impl Host {
             native,
             providers,
             linked,
-            bundled: bundled.map(Arc::new),
+            bundled,
         })
     }
 
-    pub fn configured(&self, config: &RunConfig) -> Result<Vec<&'static Extension>, String> {
-        let selected = config.configured_extensions(&self.linked)?;
-        for ext in &selected {
-            self.native.require_trusted()?;
-            (ext.configure)(&config.extensions[ext.name])
-                .map_err(|e| format!("[extensions.{}]: {e}", ext.name))?;
-        }
-        Ok(selected)
+    pub fn configured(&self, config: &RunConfig) -> Result<PreparedExtensions, String> {
+        config.prepare_extensions(&self.linked, self.native)
     }
 
-    pub fn loader(&self, config: Option<&RunConfig>) -> ModuleLoaderOptions {
-        let selected = config
-            .map(|c| self.configured(c).unwrap_or_else(super::fail))
-            .unwrap_or_default();
-        ModuleLoaderOptions {
-            extensions: Extension::compile_surface(&selected),
-            bundled: self.bundled.clone(),
+    pub fn prepare(&self, config: Option<&RunConfig>) -> (ModuleLoaderOptions, PreparedExtensions) {
+        let prepared = match config {
+            Some(config) => self.configured(config).unwrap_or_else(super::fail),
+            None => PreparedExtensions::new(self.native),
+        };
+        let options = ModuleLoaderOptions {
+            extensions: Extension::compile_surface(&prepared.extensions()),
+            bundled: self.bundled.map(|load| load()),
             ..Default::default()
-        }
+        };
+        (options, prepared)
     }
 }

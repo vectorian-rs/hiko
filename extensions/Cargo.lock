@@ -1241,7 +1241,6 @@ dependencies = [
  "hiko-common",
  "hiko-compile",
  "hiko-syntax",
- "hiko-types",
  "hiko-vm",
  "serde",
  "serde_json",
@@ -1273,7 +1272,6 @@ dependencies = [
 name = "hiko-distribution"
 version = "0.8.0"
 dependencies = [
- "blake3",
  "hiko-cli",
  "hiko-compile",
  "hiko-ext-aws",

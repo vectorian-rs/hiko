@@ -55,12 +55,53 @@ impl ExecArgvRule {
     }
 }
 
+/// Host-authorized state prepared once, before compiling a script. Consumed
+/// by the VM builder so installation cannot substitute a different host.
+pub struct PreparedExtensions {
+    native: NativeHost,
+    states: Vec<(&'static Extension, ExtensionState)>,
+}
+
+impl PreparedExtensions {
+    pub fn new(native: NativeHost) -> Self {
+        Self {
+            native,
+            states: Vec::new(),
+        }
+    }
+
+    pub fn extensions(&self) -> Vec<&'static Extension> {
+        self.states.iter().map(|(ext, _)| *ext).collect()
+    }
+
+    pub(crate) fn with_extension(
+        mut self,
+        extension: &'static Extension,
+        config: &toml::Value,
+    ) -> Result<Self, String> {
+        self.native.require_trusted()?;
+        if self.states.iter().any(|(e, _)| e.name == extension.name) {
+            return Err(format!(
+                "extension '{}' is configured twice",
+                extension.name
+            ));
+        }
+        let state = (extension.configure)(config)
+            .map_err(|e| format!("extensions.{}: {e}", extension.name))?;
+        self.states.push((extension, state));
+        Ok(self)
+    }
+}
+
+enum Registration {
+    Core(BuiltinFn),
+    Native(BuiltinFn),
+}
+
 /// Builder for creating VMs with specific capabilities.
 pub struct VMBuilder {
     program: CompiledProgram,
-    builtins: Vec<(&'static str, BuiltinFn)>,
-    native: NativeHost,
-    callbacks: Vec<(&'static str, BuiltinFn)>,
+    builtins: Vec<(&'static str, Registration)>,
     exec_allowed: Vec<String>,
     exec_rules: Vec<ExecArgvRule>,
     fs_root: String,
@@ -79,7 +120,7 @@ pub struct VMBuilder {
     max_spawns: Option<u64>,
     max_message_bytes: Option<u64>,
     max_join_group_bytes: Option<u64>,
-    extensions: Vec<(&'static Extension, ExtensionState)>,
+    extensions: PreparedExtensions,
 }
 
 fn find_builtin(name: &str) -> Option<BuiltinFn> {
@@ -96,9 +137,11 @@ impl VMBuilder {
 
     /// Choose native authority once, independently of any run configuration.
     pub fn new_with_host(program: CompiledProgram, native: NativeHost) -> Self {
+        Self::from_prepared(program, PreparedExtensions::new(native))
+    }
+
+    pub fn from_prepared(program: CompiledProgram, extensions: PreparedExtensions) -> Self {
         Self {
-            native,
-            callbacks: Vec::new(),
             program,
             builtins: Vec::new(),
             exec_allowed: Vec::new(),
@@ -119,20 +162,16 @@ impl VMBuilder {
             max_spawns: None,
             max_message_bytes: None,
             max_join_group_bytes: None,
-            extensions: Vec::new(),
+            extensions,
         }
-    }
-
-    fn has_builtin(&self, name: &str) -> bool {
-        self.builtins.iter().any(|(existing, _)| *existing == name)
     }
 
     /// Register a builtin by its public name.
     pub fn register_builtin_name(mut self, name: &'static str) -> Self {
-        if !self.has_builtin(name)
+        if !self.builtins.iter().any(|(existing, _)| *existing == name)
             && let Some(func) = find_builtin(name)
         {
-            self.builtins.push((name, func));
+            self.builtins.push((name, Registration::Core(func)));
         }
         self
     }
@@ -140,31 +179,24 @@ impl VMBuilder {
     /// Register a filesystem builtin with a per-builtin folder allowlist.
     #[cfg(feature = "builtin-filesystem")]
     pub fn allow_filesystem_builtin(mut self, name: &'static str, folders: Vec<String>) -> Self {
-        if !self.has_builtin(name)
-            && let Some(func) = find_builtin(name)
-        {
-            self.builtins.push((name, func));
-        }
         self.fs_builtin_folders.insert(name.to_string(), folders);
-        self
+        self.register_builtin_name(name)
     }
 
     /// Register an HTTP builtin with a per-builtin host allowlist.
     #[cfg(feature = "builtin-http")]
     pub fn allow_http_builtin(mut self, name: &'static str, allowed_hosts: Vec<String>) -> Self {
-        if !self.has_builtin(name)
-            && let Some(func) = find_builtin(name)
-        {
-            self.builtins.push((name, func));
-        }
         self.http_allowed_hosts_by_builtin
             .insert(name.to_string(), allowed_hosts);
-        self
+        self.register_builtin_name(name)
     }
 
     /// Include all builtins with no restrictions (current behavior).
     pub fn with_all(mut self) -> Self {
-        self.builtins = builtins::builtin_entries();
+        self.builtins = builtins::builtin_entries()
+            .into_iter()
+            .map(|(name, f)| (name, Registration::Core(f)))
+            .collect();
         self
     }
 
@@ -246,8 +278,8 @@ impl VMBuilder {
 
     /// Register a custom host function.
     pub fn register(mut self, name: &'static str, func: BuiltinFn) -> Result<Self, String> {
-        self.native.require_trusted()?;
-        self.callbacks.push((name, func));
+        self.extensions.native.require_trusted()?;
+        self.builtins.push((name, Registration::Native(func)));
         Ok(self)
     }
 
@@ -260,20 +292,11 @@ impl VMBuilder {
         extension: &'static Extension,
         config: &toml::Value,
     ) -> Result<Self, String> {
-        self.native.require_trusted()?;
-        if self
-            .extensions
-            .iter()
-            .any(|(e, _)| e.name == extension.name)
-        {
-            return Err(format!(
-                "extension '{}' is configured twice",
-                extension.name
-            ));
-        }
-        let state = (extension.configure)(config)
-            .map_err(|e| format!("extensions.{}: {e}", extension.name))?;
-        self.extensions.push((extension, state));
+        self.extensions.native.require_trusted()?;
+        let mut linked = self.extensions.extensions();
+        linked.push(extension);
+        Extension::validated_surface(&linked)?;
+        self.extensions = self.extensions.with_extension(extension, config)?;
         Ok(self)
     }
 
@@ -408,16 +431,16 @@ impl VMBuilder {
 
     /// Build the VM.
     pub fn build(self) -> VM {
-        let mut vm = VM::from_program_with_host(self.program, self.native);
-
-        for (name, func) in &self.builtins {
-            vm.register_core_builtin(name, *func);
+        let mut vm = VM::from_program_with_host(self.program, self.extensions.native);
+        for (name, registration) in self.builtins {
+            match registration {
+                Registration::Core(func) => vm.register_core_builtin(name, func),
+                Registration::Native(func) => vm
+                    .register_builtin(name, func)
+                    .expect("host checked at registration"),
+            }
         }
-        for (name, func) in self.callbacks {
-            vm.register_builtin(name, func)
-                .expect("host checked at registration");
-        }
-        for (extension, state) in self.extensions {
+        for (extension, state) in self.extensions.states {
             for builtin in extension.builtins {
                 match builtin.func {
                     ExtensionFn::Sync(func) => vm.register_builtin(builtin.name, func),

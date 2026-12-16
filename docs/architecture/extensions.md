@@ -73,7 +73,8 @@ cargo build --release --locked --manifest-path extensions/Cargo.toml --features 
 ```
 
 A Rust host calls `hiko_cli::run` with its static provider catalog, bundled
-packages and [host authority](#native-host-authority). Each provider pairs its extension with a Cargo package, source
+packages and [host authority](#native-host-authority). Each provider pairs
+its extension with a Cargo package, source
 and Rust export for generated crates. These are host inputs, not policy keys.
 Use `hiko modules` for the sorted compiled list, or
 `hiko modules --config hiko.toml --policy sre-cloudwatch --json` for the
@@ -99,7 +100,9 @@ The extension is fail-closed:
 
 `hiko build-vm` links the extensions a run config turns on into the
 generated crate: it depends on their crates, embeds the `[extensions]` tables
-in `src/main.rs`, and registers each with `VMBuilder::with_extension`. Both sealed
+in `src/main.rs`, and configures each once before compilation. Pass
+`--hiko-path <checkout>` for a relative provider directory, including the
+reference distribution. An absolute host path needs no base directory. Both sealed
 and unsealed generation require every configured provider in the generating
 host. A missing provider or invalid table stops generation; rebuild the host
 with that provider or correct the policy. Generated hosts check tables again.
@@ -201,7 +204,8 @@ modules or list them in `requires`. Use the public library modules instead. A li
 
 The check is per module: `import Aws.Config`, which imports nothing, needs
 no lockfile. A project that uses `Aws.S3`, `Aws.SQS` or `Aws.CloudWatch`
-declares `Std` in `[dependencies]` and runs `hiko install`.
+declares `Std` in `[dependencies]`. With a matching lock the distribution
+supplies its sources [without installation](../language/imports.md).
 
 An extension module cannot `use` a file, because that would load code from
 outside the extension, unchecked. The compiler refuses it with `module

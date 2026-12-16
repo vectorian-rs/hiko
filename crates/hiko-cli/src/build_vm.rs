@@ -77,11 +77,11 @@ pub fn generate(
     config: &RunConfig,
     host: &Host,
 ) -> Result<PathBuf, String> {
-    let configured = host.configured(config)?;
+    let configured = host.configured(config)?.extensions();
     let extensions: Vec<_> = host
         .providers
         .iter()
-        .filter(|p| config.extensions.contains_key(p.extension.name))
+        .filter(|p| configured.iter().any(|ext| ext.name == p.extension.name))
         .collect();
 
     let sealed = if options.lock.is_some() || options.script.is_some() {
@@ -283,7 +283,7 @@ fn collect_sealed(
             ModuleLoaderOptions {
                 local_package_root: options.local_package_root.clone(),
                 cache_dir: options.cache_dir.clone(),
-                bundled: host.bundled.clone(),
+                bundled: host.bundled.map(|load| load()),
                 ..ModuleLoaderOptions::default()
             },
         )
@@ -493,40 +493,35 @@ fn cargo_toml(
     for provider in extensions {
         let krate = provider.package;
         let path = Path::new(provider.directory);
-        let source = if let Some(repo) =
-            hiko_path.or_else(|| path.is_absolute().then(|| Path::new("")))
-        {
-            let dir = repo.join(path);
-            let dir = fs::canonicalize(&dir)
-                .map_err(|e| format!("cannot find provider '{krate}' in {}: {e}", dir.display()))?;
-            let manifest = fs::read_to_string(dir.join("Cargo.toml"))
-                .map_err(|e| format!("cannot read Cargo.toml for provider '{krate}': {e}"))?;
-            let package: toml::Table = manifest
-                .parse()
-                .map_err(|e| format!("invalid Cargo.toml for provider '{krate}': {e}"))?;
-            if package
-                .get("package")
-                .and_then(|p| p.get("name"))
-                .and_then(toml::Value::as_str)
-                != Some(krate)
-            {
-                return Err(format!(
-                    "expected provider package '{krate}' in {}",
-                    dir.display()
-                ));
-            }
-            format!(
-                "path = {}",
-                toml::Value::String(dir.to_string_lossy().into_owned())
-            )
+        let dir = if path.is_absolute() {
+            path.to_owned()
         } else {
-            format!("version = \"={version}\"")
+            hiko_path
+                .ok_or_else(|| {
+                    format!("relative provider path for '{krate}' requires --hiko-path <checkout>")
+                })?
+                .join(path)
         };
-        writeln!(toml, "{krate} = {{ {source} }}").unwrap();
-    }
-    if !extensions.is_empty() {
-        // The same toml as hiko-vm, for the [extensions] tables.
-        toml.push_str("toml = \"0.8\"\n");
+        let dir = fs::canonicalize(&dir)
+            .map_err(|e| format!("cannot find provider '{krate}' in {}: {e}", dir.display()))?;
+        let manifest = fs::read_to_string(dir.join("Cargo.toml"))
+            .map_err(|e| format!("cannot read Cargo.toml for provider '{krate}': {e}"))?;
+        let package: toml::Table = manifest
+            .parse()
+            .map_err(|e| format!("invalid Cargo.toml for provider '{krate}': {e}"))?;
+        if package
+            .get("package")
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str)
+            != Some(krate)
+        {
+            return Err(format!(
+                "expected provider package '{krate}' in {}",
+                dir.display()
+            ));
+        }
+        let path = toml::Value::String(dir.to_string_lossy().into_owned());
+        writeln!(toml, "{krate} = {{ path = {path} }}").unwrap();
     }
     if sealed.is_some() {
         toml.push_str("\n[build-dependencies]\nblake3 = \"1\"\n");

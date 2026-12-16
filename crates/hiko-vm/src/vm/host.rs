@@ -200,7 +200,7 @@ impl ExecJob {
             display_command: &exec.display_command,
             args: &exec.args,
             deadline,
-            output_limit: self.inner.output_limit,
+            output_limit: self.inner.output_limit.into(),
             output_bytes: &self.inner.output_bytes,
         };
         let check = || {

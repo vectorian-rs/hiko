@@ -44,7 +44,7 @@ pub fn list(host: &Host, args: &[String]) -> Result<(), String> {
         let selected = host.configured(&config).map_err(
             |_| "unavailable extension or invalid extension table; check the build and policy",
         )?;
-        ("enabled", selected)
+        ("enabled", selected.extensions())
     } else if policy.is_some() {
         return Err(format!("--policy needs --config; {USAGE}"));
     } else {

@@ -158,6 +158,20 @@ fn raw_callbacks_and_child_table_copies_share_the_same_limits() {
     assert!(vm.run().unwrap_err().message.contains("call budget"));
     assert_eq!(vm.heap().host_work_used(), 0);
 
+    // with_all replaces earlier registrations, including native ones.
+    let mut vm = VMBuilder::new_with_host(
+        common::native::compile_native(
+            "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"hi\"",
+        ),
+        host,
+    )
+    .register("println", |_, _| Err("raw println".into()))
+    .unwrap()
+    .with_all()
+    .build();
+    vm.enable_output_capture();
+    vm.run().unwrap();
+
     // The raw function must not inherit special core dispatch from its name.
     let mut vm = VMBuilder::new_with_host(
         common::native::compile_native(

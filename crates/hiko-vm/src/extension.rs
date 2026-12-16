@@ -1,5 +1,5 @@
 //! Extensions: builtins, opaque types and Hiko modules defined outside the
-//! core, such as the GitHub and AWS crates under `extensions/`.
+//! core, such as the providers under `extensions/`.
 //!
 //! An [`Extension`] is a static description. A host links the extension
 //! crates it wants, and a run config turns one on with an
@@ -120,10 +120,10 @@ pub struct Extension {
     /// Name of the run-config table, `[extensions.<name>]`, and of the
     /// state in the heap.
     pub name: &'static str,
-    /// Opaque types, such as `aws_config`.
+    /// Opaque types, such as `example_client`.
     pub types: &'static [&'static str],
     pub builtins: &'static [ExtensionBuiltin],
-    /// Hiko modules by import name, such as `("Github.Issue", source)`.
+    /// Hiko modules by import name, such as `("Example.Client", source)`.
     pub modules: &'static [(&'static str, &'static str)],
     /// Library modules those modules import directly, such as
     /// `"Std.Result"`. They come from the project's lockfile like any named

@@ -1,6 +1,6 @@
 fn main() {
     #[cfg(feature = "ext-aws")]
-    let bundled = Some(std_catalog());
+    let bundled = Some(std_catalog as fn() -> _);
     #[cfg(not(feature = "ext-aws"))]
     let bundled = None;
     static PROVIDERS: &[hiko_cli::Provider] = &[
@@ -24,7 +24,15 @@ fn main() {
 }
 
 #[cfg(feature = "ext-aws")]
-fn std_catalog() -> hiko_compile::package::ModuleCatalog {
+fn std_catalog() -> std::sync::Arc<hiko_compile::package::ModuleCatalog> {
+    use std::sync::{Arc, LazyLock};
+    static STD: LazyLock<Arc<hiko_compile::package::ModuleCatalog>> =
+        LazyLock::new(|| Arc::new(load_std()));
+    STD.clone()
+}
+
+#[cfg(feature = "ext-aws")]
+fn load_std() -> hiko_compile::package::ModuleCatalog {
     use hiko_compile::package::{
         ModuleCatalog, ModuleSources, PackageDefinition, PackageOwner, PinnedSource,
     };

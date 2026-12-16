@@ -50,7 +50,11 @@ fn fail<T>(message: String) -> T {
 }
 
 /// Run the command-line driver with the distribution's static registrations.
-pub fn run(providers: &'static [Provider], bundled: Option<ModuleCatalog>, native: NativeHost) {
+pub fn run(
+    providers: &'static [Provider],
+    bundled: Option<fn() -> Arc<ModuleCatalog>>,
+    native: NativeHost,
+) {
     let host = Host::new(providers, bundled, native).unwrap_or_else(fail);
     let args: Vec<String> = env::args().collect();
 
@@ -349,12 +353,6 @@ pub(crate) fn check_script_project(path: &Path) -> Result<(), String> {
     };
     let manifest = load_project_manifest(&manifest_path)?;
     bounded_lockfile_path(&manifest_path, manifest.defaults.lockfile.as_deref()).map(|_| ())
-}
-
-fn build_vm_or_exit(host: &Host, config: &RunConfig, program: CompiledProgram) -> VM {
-    config
-        .build_vm_with_extensions(program, &host.linked, host.native)
-        .unwrap_or_else(fail)
 }
 
 fn compile_or_exit(path: &str, options: ModuleLoaderOptions) -> Compiled {
@@ -971,18 +969,18 @@ fn run_file(host: &Host, options: &ScriptOptions) {
             process::exit(1);
         }
     }
-    let compiled = compile_or_exit(&path, host.loader(Some(&config)));
+    let (loader, prepared) = host.prepare(Some(&config));
+    let compiled = compile_or_exit(&path, loader);
     if options.strict {
         enforce_strict_or_exit(&compiled, Some(&config), &surface);
     }
 
-    let output_sink = Arc::new(StdoutOutputSink::default());
+    let builder = hiko_vm::builder::VMBuilder::from_prepared(compiled.program, prepared);
+    let mut vm = config.apply_to_builder(builder).build();
+    report_exec_notes(&vm);
+    vm.set_output_sink(Arc::new(StdoutOutputSink::default()));
+    vm.set_error_sink(Arc::new(StderrOutputSink));
     if config.requires_runtime() {
-        let mut vm = build_vm_or_exit(host, &config, compiled.program);
-        report_exec_notes(&vm);
-        vm.set_output_sink(output_sink);
-        vm.set_error_sink(Arc::new(StderrOutputSink));
-
         let runtime = ThreadedRuntime::new(options.workers);
         let pid = runtime.spawn_root_vm(vm);
         if let Err(message) = runtime.run_to_completion() {
@@ -998,10 +996,6 @@ fn run_file(host: &Host, options: &ScriptOptions) {
         return;
     }
 
-    let mut vm = build_vm_or_exit(host, &config, compiled.program);
-    report_exec_notes(&vm);
-    vm.set_output_sink(output_sink);
-    vm.set_error_sink(Arc::new(StderrOutputSink));
     if let Err(e) = vm.run() {
         let message = runtime_error_message(&e.message, policy);
         compiled.ctx.error(&message, vm.error_span());
@@ -1024,7 +1018,7 @@ fn check_file(host: &Host, options: &ScriptOptions) {
         .as_deref()
         .expect("check requires a script");
     let config = load_surface_config(&surface);
-    let compiled = compile_or_exit(path, host.loader(config.as_ref()));
+    let compiled = compile_or_exit(path, host.prepare(config.as_ref()).0);
     if options.strict {
         enforce_strict_or_exit(&compiled, config.as_ref(), &surface);
     }
