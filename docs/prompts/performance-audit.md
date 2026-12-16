@@ -5,10 +5,10 @@ claim about a named workload. Choose the metric before measuring: emitted calls,
 VM work, heap allocations, elapsed time or throughput. Do not substitute one
 for another.
 
-1. Record the revision, toolchain, build profile, features, allocator, platform,
-   worker count, policy, fixture and input sizes. A single-revision claim needs
-   no baseline. For comparisons, record both commits, match conditions and
-   verify equivalent results before timing.
+1. Record the revision, fixture and conditions relevant to the metric: toolchain,
+   profile, features, allocator, platform, worker count, policy and input sizes.
+   A single-revision claim needs no baseline. For comparisons, record both
+   commits, match conditions and verify equivalent results before timing.
 2. Choose only the [tools](../architecture/call-paths.md#tools) that answer the
    question. Use `hiko disasm --calls` for emitted sites, not execution counts.
    Use `hiko probe` for deterministic single-VM work, not spawn workloads. Report

@@ -75,14 +75,14 @@ plan revisions and merges ready PRs.
 ## Required PR skills
 
 Before presenting any PR, including docs-only changes, the coordinating worker
-must run [simplify](.agents/skills/simplify/SKILL.md), verify the result with
+(or the agent preparing the PR outside the issue cycle) must run
+[simplify](.agents/skills/simplify/SKILL.md), verify the result with
 all [six PR audits](docs/project/delivery.md#required-pr-audits) and applicable
 tests, then run [code-review](.agents/skills/code-review/SKILL.md). Keep the PR
 in draft until all six results have evidence and required checks pass at the
 current head. Apply in-scope fixes and repeat affected checks and reviews.
-The two skills supply the
-`simplicity` and `correctness` reviews; other selected lenses and required
-independent reviews still apply.
+The two skills supply the `simplicity` and `correctness` reviews; other
+selected lenses and required independent reviews still apply.
 
 Follow the skills' delegated reviewer passes when the host supports and permits
 delegation, in waves within its concurrency limit. Reviewers stay read-only;

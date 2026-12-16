@@ -194,6 +194,10 @@ affected checks and reviews at the resulting head.
 
 During Verify on **every PR**, including docs-only changes, the coordinating
 worker runs or assigns all six audits on the complete base-to-head diff.
+Outside the issue cycle, the agent preparing the PR coordinates the audits,
+records the results and handles [evidence refresh and carryover](#ready)
+in the PR. No issue or separate lead is needed for those duties.
+
 Read each linked prompt. Check the affected contracts, examples and claims,
 not just the changed filenames. Scope the probes to the change, not the whole
 repository. Assigned reviewers report only their area and do not edit.
