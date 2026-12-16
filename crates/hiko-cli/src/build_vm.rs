@@ -16,12 +16,7 @@ use hiko_syntax::{lexer::Lexer, parser::Parser};
 use hiko_vm::config::{GeneratedProgram, RunConfig};
 use hiko_vm::extension::Extension;
 
-/// Extensions a generated crate can link: run-config name, crate, and the
-/// Rust path of its `Extension`.
-const KNOWN_EXTENSIONS: &[(&str, &str, &str)] = &[
-    ("github", "hiko-ext-github", "hiko_ext_github::GITHUB"),
-    ("aws", "hiko-ext-aws", "hiko_ext_aws::AWS"),
-];
+use crate::{Host, Provider};
 
 pub const USAGE: &str = "Usage: hiko build-vm <config.toml> [--lock <hiko.lock.toml>] [--script <entry.hml>] [--hiko-path <repo>] [--out <dir>]";
 
@@ -76,47 +71,21 @@ struct Sealed {
 
 /// Generate the crate. Returns its directory.
 ///
-/// `linked` are the extensions this `hiko` binary links: a configured one is
-/// checked with its `configure` now, and a `--script` program is compiled
-/// with them.
+/// Use the same selection and table checks for both generation modes.
 pub fn generate(
     options: &BuildVmOptions,
     config: &RunConfig,
-    linked: &[&'static Extension],
+    host: &Host,
 ) -> Result<PathBuf, String> {
-    let mut extensions = Vec::new();
-    for (name, table) in &config.extensions {
-        let known = KNOWN_EXTENSIONS
-            .iter()
-            .find(|(known, _, _)| known == name)
-            .ok_or_else(|| {
-                format!("build-vm cannot link extension '{name}'; it knows github and aws")
-            })?;
-        match linked.iter().find(|e| e.name == name) {
-            Some(extension) => {
-                (extension.configure)(table).map_err(|e| format!("[extensions.{name}]: {e}"))?;
-            }
-            // A --script program is compiled now, with the extension's types
-            // and modules, so it must be linked here.
-            None if options.script.is_some() => {
-                return Err(format!(
-                    "--script with [extensions.{name}] needs a hiko built with feature ext-{name}"
-                ));
-            }
-            // Otherwise the generated binary checks the table when it starts
-            // and reports a bad one as an error.
-            None => {}
-        }
-        extensions.push(*known);
-    }
-    let configured: Vec<&'static Extension> = linked
+    let configured = host.configured(config)?;
+    let extensions: Vec<_> = host
+        .providers
         .iter()
-        .filter(|e| config.extensions.contains_key(e.name))
-        .copied()
+        .filter(|p| config.extensions.contains_key(p.extension.name))
         .collect();
 
     let sealed = if options.lock.is_some() || options.script.is_some() {
-        Some(collect_sealed(options, &configured)?)
+        Some(collect_sealed(options, &configured, host)?)
     } else {
         None
     };
@@ -146,7 +115,16 @@ pub fn generate(
             script: sealed.script.is_some(),
         },
     };
-    let paths: Vec<(&str, &str)> = extensions.iter().map(|(n, _, p)| (*n, *p)).collect();
+    let manifest = cargo_toml(
+        &name,
+        options.hiko_path.as_deref(),
+        sealed.as_ref(),
+        &extensions,
+    )?;
+    let paths: Vec<(&str, &str)> = extensions
+        .iter()
+        .map(|p| (p.extension.name, p.export))
+        .collect();
     write(
         &out_dir.join("src/main.rs"),
         &config.to_rust_source_for(program, &paths)?,
@@ -154,15 +132,7 @@ pub fn generate(
     if let Some(sealed) = &sealed {
         write_sealed(&out_dir, sealed)?;
     }
-    write(
-        &out_dir.join("Cargo.toml"),
-        &cargo_toml(
-            &name,
-            options.hiko_path.as_deref(),
-            sealed.as_ref(),
-            &extensions,
-        )?,
-    )?;
+    write(&out_dir.join("Cargo.toml"), &manifest)?;
     Ok(out_dir)
 }
 
@@ -172,7 +142,7 @@ const SEALED_FILES: &[&str] = &["build.rs", "src/embedded.rs", "sealed"];
 
 /// Names Cargo refuses for a package: Rust keywords and its own reserved
 /// names.
-const RESERVED_NAMES: &[&str] = &[
+pub(crate) const RESERVED_NAMES: &[&str] = &[
     "as",
     "async",
     "await",
@@ -275,6 +245,7 @@ pub fn package_name(out_dir: &Path) -> String {
 fn collect_sealed(
     _options: &BuildVmOptions,
     _extensions: &[&'static Extension],
+    _host: &Host,
 ) -> Result<Sealed, String> {
     Err("--lock and --script need a hiko built with cargo features loader-integrity-blake3 and loader-embedded".into())
 }
@@ -283,6 +254,7 @@ fn collect_sealed(
 fn collect_sealed(
     options: &BuildVmOptions,
     extensions: &[&'static Extension],
+    host: &Host,
 ) -> Result<Sealed, String> {
     // Resolve --lock once; the check and the loader then see one project.
     let lock = match &options.lock {
@@ -311,6 +283,7 @@ fn collect_sealed(
             ModuleLoaderOptions {
                 local_package_root: options.local_package_root.clone(),
                 cache_dir: options.cache_dir.clone(),
+                bundled: host.bundled.clone(),
                 ..ModuleLoaderOptions::default()
             },
         )
@@ -476,7 +449,7 @@ fn cargo_toml(
     name: &str,
     hiko_path: Option<&Path>,
     sealed: Option<&Sealed>,
-    extensions: &[(&str, &str, &str)],
+    extensions: &[&Provider],
 ) -> Result<String, String> {
     let version = env!("CARGO_PKG_VERSION");
     let source_in = |dir: &str, krate: &str| -> Result<String, String> {
@@ -517,8 +490,39 @@ fn cargo_toml(
         source("hiko-vm")?
     )
     .unwrap();
-    for (_, krate, _) in extensions {
-        writeln!(toml, "{krate} = {{ {} }}", source_in("extensions", krate)?).unwrap();
+    for provider in extensions {
+        let krate = provider.package;
+        let path = Path::new(provider.directory);
+        let source = if let Some(repo) =
+            hiko_path.or_else(|| path.is_absolute().then(|| Path::new("")))
+        {
+            let dir = repo.join(path);
+            let dir = fs::canonicalize(&dir)
+                .map_err(|e| format!("cannot find provider '{krate}' in {}: {e}", dir.display()))?;
+            let manifest = fs::read_to_string(dir.join("Cargo.toml"))
+                .map_err(|e| format!("cannot read Cargo.toml for provider '{krate}': {e}"))?;
+            let package: toml::Table = manifest
+                .parse()
+                .map_err(|e| format!("invalid Cargo.toml for provider '{krate}': {e}"))?;
+            if package
+                .get("package")
+                .and_then(|p| p.get("name"))
+                .and_then(toml::Value::as_str)
+                != Some(krate)
+            {
+                return Err(format!(
+                    "expected provider package '{krate}' in {}",
+                    dir.display()
+                ));
+            }
+            format!(
+                "path = {}",
+                toml::Value::String(dir.to_string_lossy().into_owned())
+            )
+        } else {
+            format!("version = \"={version}\"")
+        };
+        writeln!(toml, "{krate} = {{ {source} }}").unwrap();
     }
     if !extensions.is_empty() {
         // The same toml as hiko-vm, for the [extensions] tables.
@@ -589,6 +593,7 @@ mod tests {
         out.join(&line[start..end])
     }
 
+    #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
     fn read(path: PathBuf) -> String {
         fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     }
@@ -636,7 +641,7 @@ mod tests {
         std::os::unix::fs::symlink("nested/real.lock", dir.join("hiko.lock.toml")).unwrap();
 
         let options = sealing(dir.join("hiko.lock.toml"), dir.join("out"));
-        let out = generate(&options, &config(), &[]).unwrap_or_else(|e| panic!("{e}"));
+        let out = generate(&options, &config(), &Host::default()).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             read(module_file(&out, "Std.Option")),
             read(repo().join("libraries/Std-v0.1.0/modules/Option.hml"))
@@ -658,7 +663,7 @@ mod tests {
         write(&dir.join("sub/deep/hiko.lock.toml"), "schema_version = 1\n").unwrap();
 
         let options = sealing(dir.join("sub/deep/../l.toml"), dir.join("out"));
-        let out = generate(&options, &config(), &[]).unwrap_or_else(|e| panic!("{e}"));
+        let out = generate(&options, &config(), &Host::default()).unwrap_or_else(|e| panic!("{e}"));
         assert!(module_file(&out, "Std.Option").is_file());
     }
 
@@ -675,7 +680,7 @@ mod tests {
             local_package_root: Some(repo().join("libraries")),
             cache_dir: Some(temp_dir("cache")),
         };
-        let out = generate(&options, &config(), &[]).unwrap_or_else(|e| panic!("{e}"));
+        let out = generate(&options, &config(), &Host::default()).unwrap_or_else(|e| panic!("{e}"));
 
         let main = read(out.join("src/main.rs"));
         assert!(main.contains("mod embedded;"));
@@ -734,7 +739,7 @@ mod tests {
             cache_dir: Some(temp_dir("catalog-cache").join("not-created")),
             ..BuildVmOptions::default()
         };
-        let sealed = collect_sealed(&options, &[]).unwrap();
+        let sealed = collect_sealed(&options, &[], &Host::default()).unwrap();
         let owner = sealed
             .modules
             .iter()
@@ -794,7 +799,8 @@ mod tests {
             cache_dir: Some(temp_dir("cache")),
             ..BuildVmOptions::default()
         };
-        let err = generate(&options, &config(), &[]).expect_err("Std.Option is not embedded");
+        let err = generate(&options, &config(), &Host::default())
+            .expect_err("Std.Option is not embedded");
         assert!(err.contains("not embedded in this artifact"), "{err}");
         assert!(!dir.join("out").exists(), "nothing is written on failure");
     }
@@ -851,7 +857,7 @@ mod tests {
     fn generated_script_argument_binary_rejects_internal_imports() {
         let dir = temp_dir("script-arg");
         let options = sealing(repo().join("hiko.lock.toml"), dir.join("script-arg"));
-        let out = generate(&options, &config(), &[]).unwrap();
+        let out = generate(&options, &config(), &Host::default()).unwrap();
         assert!(
             std::process::Command::new(env!("CARGO"))
                 .args(["build", "--quiet"])
@@ -886,7 +892,7 @@ mod tests {
             cache_dir: Some(temp_dir("cache")),
             ..BuildVmOptions::default()
         };
-        let out = generate(&options, &config(), &[]).unwrap_or_else(|e| panic!("{e}"));
+        let out = generate(&options, &config(), &Host::default()).unwrap_or_else(|e| panic!("{e}"));
         let main = read(out.join("src/main.rs"));
         assert!(main.contains("compile_file_with_options"));
         assert!(main.contains("embedded: Some(&embedded::SOURCES)"));
@@ -894,56 +900,6 @@ mod tests {
             !read(out.join("src/embedded.rs")).contains("files"),
             "sealed sources hold only modules"
         );
-    }
-
-    fn github_config() -> RunConfig {
-        RunConfig::from_toml(
-            "[capabilities.stdio.println]\nenabled = true\n\n[extensions.github]\nview = [\"vectorian-rs/hiko\"]\n",
-        )
-        .unwrap()
-    }
-
-    #[cfg(feature = "ext-github")]
-    #[test]
-    fn extensions_are_linked_and_configured_in_the_generated_crate() {
-        let dir = temp_dir("ext");
-        let options = BuildVmOptions {
-            config_path: "run.toml".into(),
-            hiko_path: Some(repo()),
-            out_dir: Some(dir.join("out")),
-            local_package_root: Some(repo().join("libraries")),
-            cache_dir: Some(temp_dir("cache")),
-            ..BuildVmOptions::default()
-        };
-        let out = generate(&options, &github_config(), &[&hiko_ext_github::GITHUB])
-            .unwrap_or_else(|e| panic!("{e}"));
-        let main = read(out.join("src/main.rs"));
-        assert!(main.contains("static EXTENSIONS: &str"));
-        assert!(main.contains("vectorian-rs/hiko"));
-        assert!(main.contains("[&hiko_ext_github::GITHUB]"));
-        assert!(main.contains("Extension::compile_surface(&extensions)"));
-        assert!(
-            main.contains("builder.with_extension(extensions[0], &extension_tables[\"github\"])")
-        );
-        let cargo = read(out.join("Cargo.toml"));
-        assert!(cargo.contains("hiko-ext-github = { path = "), "{cargo}");
-        assert!(cargo.contains("toml = \"0.8\""));
-    }
-
-    #[test]
-    fn unlinked_extensions_are_checked_when_the_artifact_starts() {
-        let options = BuildVmOptions {
-            config_path: "run.toml".into(),
-            hiko_path: Some(repo()),
-            out_dir: Some(temp_dir("unlinked-ext").join("out")),
-            ..BuildVmOptions::default()
-        };
-        let out = generate(&options, &github_config(), &[]).unwrap_or_else(|e| panic!("{e}"));
-        let main = read(out.join("src/main.rs"));
-        assert!(main.contains("[&hiko_ext_github::GITHUB]"), "{main}");
-        assert!(main.contains("error: [extensions.github]"), "{main}");
-        assert!(!main.contains(".expect(\"extension"), "{main}");
-        assert!(read(out.join("Cargo.toml")).contains("hiko-ext-github = { path = "));
     }
 
     #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
@@ -963,7 +919,8 @@ mod tests {
             cache_dir: Some(temp_dir("cache")),
             ..BuildVmOptions::default()
         };
-        let err = generate(&options, &config(), &[]).expect_err("release.lock.toml is not used");
+        let err = generate(&options, &config(), &Host::default())
+            .expect_err("release.lock.toml is not used");
         assert!(
             err.contains("is not the lockfile its project uses"),
             "{err}"
@@ -980,7 +937,7 @@ mod tests {
             out_dir: Some(out),
             ..BuildVmOptions::default()
         };
-        let err = generate(&options, &config(), &[]).expect_err("stale build.rs");
+        let err = generate(&options, &config(), &Host::default()).expect_err("stale build.rs");
         assert!(err.contains("holds a sealed build"), "{err}");
     }
 
@@ -1005,120 +962,11 @@ mod tests {
             cache_dir: Some(temp_dir("cache")),
             ..BuildVmOptions::default()
         };
-        let err = generate(&options, &config, &[]).expect_err("nope is not an extension");
-        assert!(err.contains("cannot link extension 'nope'"), "{err}");
-    }
-
-    #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
-    #[test]
-    fn script_with_an_extension_needs_it_linked_here() {
-        let dir = temp_dir("script-ext");
-        write(
-            &dir.join("main.hml"),
-            "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"x\"\n",
-        )
-        .unwrap();
-        let options = BuildVmOptions {
-            config_path: "run.toml".into(),
-            script: Some(dir.join("main.hml")),
-            out_dir: Some(dir.join("out")),
-            local_package_root: Some(repo().join("libraries")),
-            cache_dir: Some(temp_dir("cache")),
-            ..BuildVmOptions::default()
-        };
-        let err = generate(&options, &github_config(), &[]).expect_err("github is not linked");
-        assert!(err.contains("feature ext-github"), "{err}");
-    }
-
-    #[cfg(feature = "ext-github")]
-    #[test]
-    fn extension_tables_are_checked_by_configure() {
-        let config = RunConfig::from_toml("[extensions.github]\nbogus = 1\n").unwrap();
-        let options = BuildVmOptions {
-            config_path: "run.toml".into(),
-            out_dir: Some(temp_dir("bad-ext").join("out")),
-            local_package_root: Some(repo().join("libraries")),
-            cache_dir: Some(temp_dir("cache")),
-            ..BuildVmOptions::default()
-        };
         let err =
-            generate(&options, &config, &[&hiko_ext_github::GITHUB]).expect_err("unknown key");
-        assert!(err.contains("[extensions.github]"), "{err}");
-    }
-
-    #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
-    #[cfg(feature = "ext-aws")]
-    #[test]
-    fn a_sealed_script_must_embed_what_its_extension_modules_import() {
-        // Aws.S3 imports Std.Result; without --lock nothing is sealed, so
-        // build-vm refuses the script instead of building an artifact that
-        // fails on its import. A script that imports no AWS module needs
-        // nothing.
-        let config = RunConfig::from_toml("[extensions.aws]\n").unwrap();
-        let build = |name: &str, source: &str| {
-            let dir = temp_dir(name);
-            write(&dir.join("main.hml"), source).unwrap();
-            let options = BuildVmOptions {
-                config_path: "run.toml".into(),
-                script: Some(dir.join("main.hml")),
-                out_dir: Some(dir.join("out")),
-                local_package_root: Some(repo().join("libraries")),
-                cache_dir: Some(temp_dir("cache")),
-                ..BuildVmOptions::default()
-            };
-            generate(&options, &config, &[&hiko_ext_aws::AWS])
-        };
-        let err = build(
-            "ext-s3",
-            "import Aws.S3\nimport __Builtin.Stdio\nval _ = BuiltinStdio.println \"hi\"\n",
-        )
-        .expect_err("not embedded");
-        assert_eq!(
-            err,
-            "the script does not compile with only the embedded sources: module Aws.S3 of extension 'aws' needs Std.Result, which this artifact does not embed; build it with --lock and a lockfile that pins Std.Result"
-        );
-        build("ext-none", "val _ = ()\n").expect("needs nothing");
-    }
-
-    #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
-    /// Builds a sealed crate that links the GitHub extension (about a
-    /// minute): `cargo test -p hiko-cli --features ext-github build_vm --
-    /// --ignored`.
-    #[cfg(feature = "ext-github")]
-    #[test]
-    #[ignore]
-    fn sealed_artifact_with_an_extension_builds_and_runs() {
-        let dir = temp_dir("e2e-ext");
-        write(
-            &dir.join("main.hml"),
-            "import Github.Issue\nimport Std.Stdio\nval _ = Stdio.println \"extension linked\"\n",
-        )
-        .unwrap();
-        let options = BuildVmOptions {
-            config_path: "run.toml".into(),
-            script: Some(dir.join("main.hml")),
-            hiko_path: Some(repo()),
-            out_dir: Some(dir.join("hiko-vm-e2e-ext")),
-            lock: Some(repo().join("hiko.lock.toml")),
-            local_package_root: Some(repo().join("libraries")),
-            cache_dir: Some(temp_dir("cache")),
-        };
-        let out = generate(&options, &github_config(), &[&hiko_ext_github::GITHUB])
-            .unwrap_or_else(|e| panic!("{e}"));
-        let built = std::process::Command::new(env!("CARGO"))
-            .args(["build", "--release", "--quiet"])
-            .current_dir(&out)
-            .status()
-            .unwrap();
-        assert!(built.success());
-        let run = std::process::Command::new(out.join("target/release/hiko-vm-e2e-ext"))
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&run.stdout),
-            "extension linked\n",
-            "{}",
-            String::from_utf8_lossy(&run.stderr)
+            generate(&options, &config, &Host::default()).expect_err("nope is not an extension");
+        assert!(
+            err.contains("extension 'nope' is not in this build"),
+            "{err}"
         );
     }
 
@@ -1138,7 +986,7 @@ mod tests {
             local_package_root: Some(repo().join("libraries")),
             cache_dir: Some(temp_dir("cache")),
         };
-        let out = generate(&options, &config(), &[]).unwrap_or_else(|e| panic!("{e}"));
+        let out = generate(&options, &config(), &Host::default()).unwrap_or_else(|e| panic!("{e}"));
         let cargo = |dir: &Path| {
             std::process::Command::new(env!("CARGO"))
                 .args(["build", "--release", "--quiet"])

@@ -1,0 +1,40 @@
+fn main() {
+    #[cfg(feature = "ext-aws")]
+    let bundled = Some(std_catalog());
+    #[cfg(not(feature = "ext-aws"))]
+    let bundled = None;
+    static PROVIDERS: &[hiko_cli::Provider] = &[
+        #[cfg(feature = "ext-aws")]
+        hiko_cli::provider!("hiko-ext-aws", "extensions/hiko-ext-aws", hiko_ext_aws::AWS),
+        #[cfg(feature = "ext-github")]
+        hiko_cli::provider!(
+            "hiko-ext-github",
+            "extensions/hiko-ext-github",
+            hiko_ext_github::GITHUB
+        ),
+    ];
+    hiko_cli::run(PROVIDERS, bundled);
+}
+
+#[cfg(feature = "ext-aws")]
+fn std_catalog() -> hiko_compile::package::ModuleCatalog {
+    use hiko_compile::package::{
+        ModuleCatalog, ModuleSources, PackageDefinition, PackageOwner, PinnedSource,
+    };
+    let (version, url, modules) = include!(concat!(env!("OUT_DIR"), "/std.rs"));
+    let mut hashes = std::collections::BTreeMap::new();
+    let mut sources = std::collections::BTreeMap::new();
+    for (name, hash, source) in modules {
+        hashes.insert(name.to_owned(), hash.to_owned());
+        sources.insert(name.to_owned(), source.to_owned());
+    }
+    ModuleCatalog::new(vec![PackageDefinition {
+        owner: PackageOwner::locked("Std", version, url),
+        dependencies: Default::default(),
+        sources: ModuleSources::Pinned {
+            hashes,
+            source: PinnedSource::Embedded(sources),
+        },
+    }])
+    .expect("valid bundled Std")
+}

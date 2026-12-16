@@ -12,8 +12,8 @@ use hiko_compile::disasm::{
 use hiko_vm::config::RunConfig;
 
 use super::{
-    Compiled, ResolvedPolicy, RuntimeSurface, ScriptOptions, build_vm_or_exit, compile_or_exit,
-    compile_source_or_exit, extension_surface_or_exit, load_policy_config, load_surface_config,
+    Compiled, Host, ResolvedPolicy, RuntimeSurface, ScriptOptions, build_vm_or_exit,
+    compile_or_exit, compile_source_or_exit, load_policy_config, load_surface_config,
     parse_flag_value, parse_script_args, read_source_or_exit, resolve_runtime_surface,
     runtime_error_message,
 };
@@ -53,7 +53,7 @@ fn script_options(
     parse_script_args(&rest, usage, true)
 }
 
-pub(crate) fn disasm_command(args: &[String]) {
+pub(crate) fn disasm_command(host: &Host, args: &[String]) {
     let (mut calls, mut only) = (false, None);
     let options = script_options(args, DISASM_USAGE, |args, i| {
         if args[i] == "--calls" {
@@ -67,7 +67,7 @@ pub(crate) fn disasm_command(args: &[String]) {
     });
     let config = load_surface_config(&resolve_runtime_surface(&options));
     let path = options.script_path.expect("disasm requires a script");
-    let compiled = compile_or_exit(&path, extension_surface_or_exit(config.as_ref()));
+    let compiled = compile_or_exit(&path, host.loader(config.as_ref()));
     let result = if calls {
         calls_report(&compiled, only.as_deref())
     } else {
@@ -130,7 +130,7 @@ fn calls_report(compiled: &Compiled, only: Option<&str>) -> Result<String, Strin
     Ok(out)
 }
 
-pub(crate) fn probe_command(args: &[String]) {
+pub(crate) fn probe_command(host: &Host, args: &[String]) {
     let mut sizes = vec![0, 10, 100, 1000];
     let options = script_options(args, PROBE_USAGE, |args, i| {
         parse_flag_value(args, "--sizes", i, PROBE_USAGE).map_or(0, |(value, consumed)| {
@@ -151,7 +151,15 @@ pub(crate) fn probe_command(args: &[String]) {
 
     let list: Vec<String> = sizes.iter().map(u64::to_string).collect();
     println!("probe file={path} sizes={}", list.join(","));
-    let run = |entry: String| measure(&path, format!("{source}\n{entry}\n"), &config, &policy);
+    let run = |entry: String| {
+        measure(
+            host,
+            &path,
+            format!("{source}\n{entry}\n"),
+            &config,
+            &policy,
+        )
+    };
     let mut rows = Vec::with_capacity(sizes.len());
     for &n in &sizes {
         let base = run(format!("val _ = setup {n}"));
@@ -202,9 +210,15 @@ fn show(value: Option<u64>) -> String {
     value.map_or("n/a".into(), |v| v.to_string())
 }
 
-fn measure(path: &str, source: String, config: &RunConfig, policy: &ResolvedPolicy) -> Cost {
-    let compiled = compile_source_or_exit(path, source, extension_surface_or_exit(Some(config)));
-    let mut vm = build_vm_or_exit(config, compiled.program);
+fn measure(
+    host: &Host,
+    path: &str,
+    source: String,
+    config: &RunConfig,
+    policy: &ResolvedPolicy,
+) -> Cost {
+    let compiled = compile_source_or_exit(path, source, host.loader(Some(config)));
+    let mut vm = build_vm_or_exit(host, config, compiled.program);
     if vm.fuel_budget().is_none() {
         vm.set_max_work(u64::MAX);
     }

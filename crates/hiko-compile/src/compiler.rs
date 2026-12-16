@@ -39,6 +39,8 @@ pub struct ModuleLoaderOptions {
     /// `<root>/Pkg-vV/modules/Mod.hml` if that file exists (the layout of the
     /// repository's `libraries/` directory). A hash mismatch is an error.
     pub local_package_root: Option<PathBuf>,
+    /// Optional host package bytes, selected only for matching project pins.
+    pub bundled: Option<Arc<crate::package::ModuleCatalog>>,
     /// Types, builtins and modules contributed by extensions.
     pub extensions: ExtensionSurface,
     /// Sources compiled into a sealed `build-vm` artifact. When set, named
@@ -53,7 +55,7 @@ pub struct ModuleLoaderOptions {
 pub struct ExtensionSurface {
     pub types: Vec<&'static str>,
     pub builtins: Vec<(&'static str, hiko_builtin_meta::BuiltinTypeSignature)>,
-    /// `(import name, source)`, such as `("Github.Issue", "structure ...")`.
+    /// `(import name, source)`, such as `("Example.Issue", "structure ...")`.
     pub modules: Vec<(&'static str, &'static str)>,
     /// Library modules that extension modules import, per extension.
     pub requires: Vec<ExtensionRequires>,
@@ -84,6 +86,41 @@ pub struct ExtensionRequires {
 }
 
 impl ExtensionSurface {
+    /// Check the provider namespace without compiling or executing a script.
+    pub fn validate(&self) -> Result<(), CompileError> {
+        self.package_providers().map(|_| ())
+    }
+
+    fn package_providers(&self) -> Result<HashMap<&str, &str>, CompileError> {
+        let mut extensions = HashMap::new();
+        let mut extension_modules = HashSet::new();
+        for requires in &self.requires {
+            for import in requires.imports {
+                crate::package::extension_requirement(import)?;
+            }
+        }
+        for (name, _) in &self.modules {
+            if !extension_modules.insert(name) {
+                return Err(CompileError::codegen(format!(
+                    "duplicate extension module {name}"
+                )));
+            }
+            let (package, _) = split_import_name(name)?;
+            crate::package::validate_package_name(package)?;
+            let provider = self
+                .requires_for(name)
+                .map_or(package, |requires| requires.extension);
+            if let Some(previous) = extensions.insert(package, provider)
+                && previous != provider
+            {
+                return Err(CompileError::codegen(format!(
+                    "package name {package} collides between extensions {previous} and {provider}"
+                )));
+            }
+        }
+        Ok(extensions)
+    }
+
     fn module(&self, import_name: &str) -> Option<(&'static str, &'static str)> {
         self.modules
             .iter()
@@ -1004,6 +1041,8 @@ enum ImportSourceKey {
     File(PathBuf),
     #[cfg(feature = "loader-integrity-blake3")]
     VerifiedFile(PathBuf),
+    #[cfg(feature = "loader-integrity-blake3")]
+    Bundled(String),
     Synthetic(&'static str),
 }
 
@@ -1036,7 +1075,7 @@ enum ResolvedImport {
     },
     #[cfg(feature = "loader-integrity-blake3")]
     VerifiedFile {
-        canonical: PathBuf,
+        key: ImportSourceKey,
         display_name: String,
         source: String,
         owner: PackageOwner,
@@ -1067,9 +1106,7 @@ impl ResolvedImport {
         let source = match self {
             Self::File { canonical, .. } => ImportSourceKey::File(canonical.clone()),
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { canonical, .. } => {
-                ImportSourceKey::VerifiedFile(canonical.clone())
-            }
+            Self::VerifiedFile { key, .. } => key.clone(),
             Self::Synthetic { import_name, .. } => ImportSourceKey::Synthetic(import_name),
             Self::Embedded { key, .. } => key.clone(),
         };
@@ -1118,10 +1155,13 @@ impl ResolvedImport {
                 Ok((Cow::Owned(source), base_dir))
             }
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile {
-                canonical, source, ..
-            } => {
-                let base_dir = canonical.parent().unwrap_or(Path::new(".")).to_path_buf();
+            Self::VerifiedFile { key, source, .. } => {
+                let base_dir = match key {
+                    ImportSourceKey::VerifiedFile(path) => {
+                        path.parent().unwrap_or(Path::new(".")).to_path_buf()
+                    }
+                    _ => PathBuf::new(),
+                };
                 Ok((Cow::Borrowed(source.as_str()), base_dir))
             }
             Self::Synthetic {
@@ -2270,34 +2310,7 @@ impl Compiler {
 
     /// Validate supplied metadata before any module can shadow a namespace.
     fn validate_package_metadata(&self) -> Result<(), CompileError> {
-        let mut extensions = HashMap::new();
-        let mut extension_modules = HashSet::new();
-        for requires in &self.loader_options.extensions.requires {
-            for import in requires.imports {
-                crate::package::extension_requirement(import)?;
-            }
-        }
-        for (name, _) in &self.loader_options.extensions.modules {
-            if !extension_modules.insert(name) {
-                return Err(CompileError::codegen(format!(
-                    "duplicate extension module {name}"
-                )));
-            }
-            let (package, _) = split_import_name(name)?;
-            crate::package::validate_package_name(package)?;
-            let provider = self
-                .loader_options
-                .extensions
-                .requires_for(name)
-                .map_or(package, |requires| requires.extension);
-            if let Some(previous) = extensions.insert(package, provider)
-                && previous != provider
-            {
-                return Err(CompileError::codegen(format!(
-                    "package name {package} collides between extensions {previous} and {provider}"
-                )));
-            }
-        }
+        let extensions = self.loader_options.extensions.package_providers()?;
         if let Some(embedded) = self.loader_options.embedded {
             let mut packages: HashMap<&str, &EmbeddedModule> = HashMap::new();
             let mut modules = HashSet::new();
@@ -2573,6 +2586,7 @@ impl Compiler {
         package_name: &str,
         leaf_module: &str,
     ) -> Result<ResolvedImport, CompileError> {
+        let bundled = self.loader_options.bundled.clone();
         let local_package_root = self.loader_options.local_package_root.clone();
         let extension = self.importing_extension;
         let load_failed =
@@ -2624,7 +2638,20 @@ impl Compiler {
             .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?;
             let canonical = std::fs::canonicalize(&local_path).unwrap_or(local_path);
             return Ok(ResolvedImport::VerifiedFile {
-                canonical,
+                key: ImportSourceKey::VerifiedFile(canonical),
+                display_name: module_name.to_string(),
+                source,
+                owner,
+            });
+        }
+
+        if let Some(catalog) = bundled
+            && let Some(source) = catalog
+                .bundled_source(&owner, module_name, &package.dependencies, &package.modules)
+                .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?
+        {
+            return Ok(ResolvedImport::VerifiedFile {
+                key: ImportSourceKey::Bundled(module_name.to_string()),
                 display_name: module_name.to_string(),
                 source,
                 owner,
@@ -2671,7 +2698,7 @@ impl Compiler {
         )
         .map_err(cache_failed)?;
         Ok(ResolvedImport::VerifiedFile {
-            canonical: cache_path,
+            key: ImportSourceKey::VerifiedFile(cache_path),
             display_name: module_name.to_string(),
             source,
             owner,

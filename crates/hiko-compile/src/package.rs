@@ -296,6 +296,48 @@ impl ModuleCatalog {
         Ok(catalog)
     }
 
+    /// A bundle supplies bytes only. The project still chooses the owner,
+    /// authorizes the import and provides every pin and dependency edge.
+    #[cfg(feature = "loader-integrity-blake3")]
+    pub(crate) fn bundled_source(
+        &self,
+        owner: &PackageOwner,
+        import: &str,
+        dependencies: &[String],
+        pins: &HashMap<String, String>,
+    ) -> Result<Option<String>, CompileError> {
+        let Some(package) = self.owners.get(owner) else {
+            return Ok(None);
+        };
+        let ModuleSources::Pinned {
+            hashes,
+            source: PinnedSource::Embedded(_),
+        } = &package.sources
+        else {
+            return Err(CompileError::codegen(format!(
+                "expected embedded sources for {import}"
+            )));
+        };
+        if package.dependencies != dependencies.iter().cloned().collect()
+            || hashes.len() != pins.len()
+            || pins.iter().any(|(name, hash)| {
+                hashes.get(name) != Some(&crate::compiler::normalize_blake3(hash))
+            })
+        {
+            return Err(CompileError::codegen(format!(
+                "locked pins or dependencies differ from bundled package {}; use the matching lock or rebuild the distribution",
+                owner.name()
+            )));
+        }
+        // Authority has already been checked by the live compiler. Resolve
+        // only within this exact owner, not through the bundle's other edges.
+        Ok(Some(
+            self.resolve(Some(owner), import)?
+                .read_source()?
+                .into_owned(),
+        ))
+    }
+
     /// Resolve relative to the supplied source owner, never the consuming project.
     /// The caller keeps this identity with inferred and compiled source.
     pub fn resolve(
@@ -427,6 +469,7 @@ enum ModuleTarget<'a> {
         relative: PathBuf,
         hash: Option<&'a str>,
     },
+    #[cfg(feature = "loader-integrity-blake3")]
     File {
         path: PathBuf,
         hash: Option<&'a str>,
@@ -467,6 +510,7 @@ impl ResolvedModule<'_> {
                 })?;
                 (Cow::Owned(source), *hash)
             }
+            #[cfg(feature = "loader-integrity-blake3")]
             ModuleTarget::File { path, hash } => {
                 let source = std::fs::read_to_string(path).map_err(|e| {
                     CompileError::codegen(format!(

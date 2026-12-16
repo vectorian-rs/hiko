@@ -1,0 +1,34 @@
+//! Test-only provider; the compiler and driver know nothing about it.
+use hiko_builtin_meta::BuiltinTypeSignature;
+use hiko_vm::extension::{Extension, ExtensionBuiltin, ExtensionFn};
+use hiko_vm::value::Value;
+
+pub static FIXTURE: Extension = Extension {
+    name: "fixture",
+    types: &[],
+    builtins: &[ExtensionBuiltin {
+        name: "fixture_emit",
+        signature: BuiltinTypeSignature {
+            vars: &[],
+            ty: "int -> int",
+        },
+        func: ExtensionFn::Sync(|args, _| {
+            let Value::Int(42) = args[0] else {
+                return Err("expected 42".into());
+            };
+            println!("fixture:42");
+            Ok(args[0])
+        }),
+    }],
+    modules: &[(
+        "Fixture.Signal",
+        "structure Signal = struct fun emit x = fixture_emit x end",
+    )],
+    requires: &[],
+    configure: |table| {
+        if !table.as_table().is_some_and(|t| t.is_empty()) {
+            return Err("expected empty table".into());
+        }
+        Ok(std::sync::Arc::new(()))
+    },
+};

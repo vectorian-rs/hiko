@@ -1974,6 +1974,125 @@ fn write_pinned_module_project(name: &str, module_source: &str) -> (PathBuf, Pat
     (project_dir, entry_path, cache_path)
 }
 
+#[cfg(feature = "loader-integrity-blake3")]
+fn answer_bundle(url: &str, source: &str, pin: &str) -> Arc<crate::package::ModuleCatalog> {
+    use crate::package::{ModuleCatalog, ModuleSources, PackageDefinition, PinnedSource};
+    Arc::new(
+        ModuleCatalog::new(vec![PackageDefinition {
+            owner: PackageOwner::locked("Test", "0.1.0", url),
+            dependencies: Default::default(),
+            sources: ModuleSources::Pinned {
+                hashes: [("Answer".into(), pin.into())].into(),
+                source: PinnedSource::Embedded([("Answer".into(), source.into())].into()),
+            },
+        }])
+        .unwrap(),
+    )
+}
+
+#[cfg(feature = "loader-integrity-blake3")]
+#[test]
+fn bundled_sources_require_the_exact_owner_edges_and_pins_and_never_repair_corruption() {
+    let source = "structure Answer = struct val n = 42 end";
+    let pin = blake3_hex(source.as_bytes());
+    let (dir, entry, cache) = write_pinned_module_project("bundle", source);
+    let url = "http://127.0.0.1:9/Test-v0.1.0";
+    let compile = |url: &str, bytes: &str, pin: &str| {
+        let options = ModuleLoaderOptions {
+            bundled: Some(answer_bundle(url, bytes, pin)),
+            cache_dir: Some(test_cache_dir(&entry)),
+            local_package_root: Some(dir.join("libraries")),
+            ..Default::default()
+        };
+        Compiler::compile_file_with_options(
+            parse_program("import Test.Answer\nimport Proj.Util\nval n = Answer.n + Util.n"),
+            &entry,
+            options,
+        )
+        .map_err(codegen_message)
+    };
+    write_file(
+        &dir.join("src/Util.hml"),
+        "structure Util = struct val n = 1 end",
+    );
+    // A different origin is unrelated: the valid cache wins. A matching
+    // origin cannot hide corrupt embedded bytes behind that same valid cache.
+    let other = "http://127.0.0.1:10/Test-v0.1.0";
+    compile(other, "corrupt", &pin).unwrap();
+    let error = compile(url, "corrupt", &pin).unwrap_err();
+    assert!(
+        error.contains("hash") || error.contains("BLAKE3"),
+        "{error}"
+    );
+    assert!(
+        compile(url, source, &"0".repeat(64))
+            .unwrap_err()
+            .contains("differ from bundled")
+    );
+    std::fs::remove_file(&cache).unwrap();
+    assert!(
+        compile(other, source, &pin)
+            .unwrap_err()
+            .contains("missing from module cache")
+    );
+    compile(url, source, &pin).unwrap();
+    assert!(!cache.exists());
+    let lock = dir.join("hiko.lock.toml");
+    let original = std::fs::read_to_string(&lock).unwrap();
+    for changed in [
+        original.replace("dependencies = []", "dependencies = [\"Other\"]"),
+        format!("{original}Unused = \"blake3:{pin}\"\n"),
+    ] {
+        write_file(&lock, &changed);
+        assert!(
+            compile(url, source, &pin)
+                .unwrap_err()
+                .contains("differ from bundled")
+        );
+    }
+    write_file(&lock, &original);
+    let local = dir.join("libraries/Test-v0.1.0/modules/Answer.hml");
+    write_file(&local, source);
+    compile(url, "corrupt", &pin).unwrap();
+    write_file(&local, "corrupt");
+    assert!(
+        compile(url, source, &pin)
+            .unwrap_err()
+            .contains("local named import")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(feature = "loader-integrity-blake3")]
+#[test]
+fn a_bundled_package_cannot_borrow_project_authority() {
+    for (source, denial) in [
+        ("import __Builtin.String", "cannot import"),
+        ("import Other.Secret", "declare Other as its dependency"),
+        ("use \"./helper.hml\"", "not allowed in a remote module"),
+    ] {
+        let (dir, entry, _) = write_pinned_module_project("bundle-owner", source);
+        let options = ModuleLoaderOptions {
+            bundled: Some(answer_bundle(
+                "http://127.0.0.1:9/Test-v0.1.0",
+                source,
+                &blake3_hex(source.as_bytes()),
+            )),
+            cache_dir: Some(test_cache_dir(&entry)),
+            ..Default::default()
+        };
+        let error = Compiler::compile_file_with_options(
+            parse_program("import Test.Answer"),
+            &entry,
+            options,
+        )
+        .map_err(codegen_message)
+        .unwrap_err();
+        assert!(error.contains(denial), "{error}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// Compiles `script` against a cached, pinned module `module_source`,
 /// with a `helper.hml` in the project, `../helper.hml` from the cache.
 #[cfg(feature = "loader-integrity-blake3")]
@@ -2518,7 +2637,7 @@ fn pinned_module_does_not_reuse_unverified_inference_or_codegen() {
     // A verified snapshot at the same canonical path must contribute its
     // own declarations, regardless of previously inferred/compiled bytes.
     let verified = ResolvedImport::VerifiedFile {
-        canonical,
+        key: ImportSourceKey::VerifiedFile(canonical),
         owner: PackageOwner::locked("Test", "0.1.0", "https://example.com/Test-v0.1.0"),
         display_name: "Test.Answer".into(),
         source: "val answer = 42".into(),
@@ -2541,7 +2660,7 @@ fn verified_file_import_uses_verified_source_without_rereading_disk() {
     write_file(&cache_path, "val answer = 0\n");
     let import = ResolvedImport::VerifiedFile {
         owner: PackageOwner::locked("Test", "0.1.0", "https://example.com/Test-v0.1.0"),
-        canonical: cache_path.clone(),
+        key: ImportSourceKey::VerifiedFile(cache_path.clone()),
         display_name: "Test.Module".into(),
         source: "val answer = 42\n".into(),
     };

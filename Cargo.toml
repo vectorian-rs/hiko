@@ -10,8 +10,6 @@ members = [
     "crates/hiko-json",
     "crates/hiko-cli",
     "crates/tree-sitter-hiko",
-    "extensions/hiko-ext-github",
-    "extensions/hiko-ext-aws",
 ]
-exclude = ["hiko-vm-*"]
+exclude = ["hiko-vm-*", "extensions"]
 resolver = "2"

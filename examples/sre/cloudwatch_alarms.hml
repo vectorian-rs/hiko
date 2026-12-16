@@ -4,7 +4,7 @@
    is firing), 3 UNKNOWN (an alarm has insufficient data, or the alarms
    could not be read).
 
-   Needs a hiko built with `--features ext-aws`, an SSO session for the
+   Needs a hiko built with `--manifest-path extensions/Cargo.toml --features ext-aws`, an SSO session for the
    profile below (`aws sso login --profile dev`), and a run config that
    allows it: policies/sre-cloudwatch.policy.toml lists `dev`. To use
    another profile, change it in both places. A profile the policy does not
