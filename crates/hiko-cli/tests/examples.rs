@@ -151,6 +151,9 @@ fn string_example_passes_strict_check_under_the_default_policy() {
 
 // Exit is tested only in subprocesses with a private integrity cache.
 #[cfg(all(feature = "cli-lock", feature = "loader-named-imports"))]
+mod common;
+
+#[cfg(all(feature = "cli-lock", feature = "loader-named-imports"))]
 mod thin_modules {
     use std::fs;
     use std::path::PathBuf;
@@ -165,30 +168,7 @@ mod thin_modules {
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).unwrap();
             let root = fs::canonicalize(root).unwrap();
-            fs::write(root.join("hiko.toml"), "[defaults]\npolicy = \"test\"\nlib_cache = \"cache\"\n[policies.test]\npath = \"policy.toml\"\n[registries.test]\nurl = \"http://127.0.0.1:9\"\n[dependencies]\nStd = { version = \"0.1.0\", registry = \"test\" }\n").unwrap();
-            fs::write(root.join("main.hml"), source).unwrap();
-            fs::write(root.join("policy.toml"), policy).unwrap();
-            let base = "http://127.0.0.1:9/Std-v0.1.0";
-            let mut lock = format!(
-                "schema_version = 1\n[packages.Std]\ndependencies = []\nversion = \"0.1.0\"\nbase_url = {base:?}\n[packages.Std.modules]\n"
-            );
-            for module in modules {
-                let module_source = fs::read(format!(
-                    "{}/../../libraries/Std-v0.1.0/modules/{module}.hml",
-                    env!("CARGO_MANIFEST_DIR")
-                ))
-                .unwrap();
-                let hash = hiko_common::blake3_hex(&module_source);
-                lock.push_str(&format!("{module} = \"blake3:{hash}\"\n"));
-                let cache = hiko_compile::compiler::module_cache_path(
-                    &root.join("cache"),
-                    &format!("{base}/modules/{module}.hml"),
-                    &hash,
-                );
-                fs::create_dir_all(cache.parent().unwrap()).unwrap();
-                fs::write(cache, module_source).unwrap();
-            }
-            fs::write(root.join("hiko.lock.toml"), lock).unwrap();
+            crate::common::write_project(&root, modules, source, policy);
             Self(root)
         }
 
@@ -302,6 +282,36 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
         assert!(!String::from_utf8_lossy(&output.stdout).contains("secret"));
     }
 
+    #[test]
+    fn check_and_run_locate_entry_but_not_nested_builtin_denials() {
+        let project = Project::new("builtin-span", &[], "\n  import __Builtin.String", "");
+        fs::create_dir(project.0.join("src")).unwrap();
+        fs::write(
+            project.0.join("src/Bad.hml"),
+            "import __Builtin.String (length)",
+        )
+        .unwrap();
+        fs::write(project.0.join("nested.hml"), "import Proj.Bad").unwrap();
+        for command in ["check", "run"] {
+            let entry = project.hiko(&[command, "main.hml"]);
+            let msg = stderr(&entry);
+            assert!(
+                !entry.status.success()
+                    && msg.contains("main.hml:2:3")
+                    && msg.contains("`entry module` cannot import"),
+                "{msg}"
+            );
+            let nested = project.hiko(&[command, "nested.hml"]);
+            let msg = stderr(&nested);
+            assert!(
+                !nested.status.success()
+                    && msg.contains("`Proj.Bad` cannot import")
+                    && !msg.contains(".hml:"),
+                "{msg}"
+            );
+        }
+    }
+
     #[cfg(feature = "builtin-convert")]
     #[test]
     fn runtime_aliases_are_private_and_cannot_be_replaced_by_user_bindings() {
@@ -315,18 +325,22 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
             let output = project.hiko(&["check", "main.hml"]);
             assert!(!output.status.success(), "raw alias was accepted");
             assert!(
-                stderr(&output).contains("import Std.Int32"),
+                stderr(&output).contains(if import.is_empty() {
+                    "import Std.Int32"
+                } else {
+                    "import `Std.Int32`"
+                }),
                 "{}",
                 stderr(&output)
             );
         }
         let project = Project::new(
             "runtime-alias-shadow",
-            &["Result"],
-            "import Std.Result\nimport __Builtin.Numeric\n\
+            &["Result", "Int32"],
+            "import Std.Result\nimport Std.Int32\n\
              val numeric_int32_add = fn (x : Int) => x\n\
-             val answer = BuiltinNumeric.int32_add (2, 3)\n\
-             val _ = case answer of Result.Ok 5 => () | _ => let val fail = 1 / 0 in () end",
+             val answer = case (Int32.of_int 2, Int32.of_int 3) of (Result.Ok a, Result.Ok b) => (case Int32.add a b of Result.Ok n => Int32.to_int n | _ => 0) | _ => 0\n\
+             val _ = if answer = 5 then () else let val fail = 1 / 0 in () end",
             "",
         );
         let output = project.hiko(&["run", "main.hml"]);
@@ -575,25 +589,25 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
 
     #[cfg(feature = "builtin-process")]
     #[test]
-    fn internal_fiber_forwarders_require_their_own_policy_leaf() {
+    fn fiber_forwarders_require_their_own_policy_leaf() {
         for (name, call, leaf, sibling, builtin) in [
             (
                 "join",
-                "BuiltinFiber.await_result (BuiltinFiber.spawn (fn () => 7))",
+                "Fiber.join (Fiber.spawn (fn () => 7))",
                 "join",
                 "join_or_fail",
                 "await_process_result",
             ),
             (
                 "join-or-fail",
-                "BuiltinFiber.await (BuiltinFiber.spawn (fn () => 7))",
-                "join_or_fail",
+                "Fiber.join_or_fail (Fiber.spawn (fn () => 7))",
                 "join",
-                "await_process",
+                "join_or_fail",
+                "await_process_result",
             ),
             (
                 "join-all",
-                "BuiltinFiber.await_all []",
+                "Fiber.join_all []",
                 "join_all",
                 "join",
                 "fiber_await_all",
@@ -602,8 +616,8 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
             for granted in [leaf, sibling] {
                 let project = Project::new(
                     &format!("internal-fiber-{name}-{granted}"),
-                    &[],
-                    &format!("import __Builtin.Fiber\nval result = {call}"),
+                    &["Fiber", "Either", "Result"],
+                    &format!("import Std.Fiber\nval result = {call}"),
                     &format!(
                         "[capabilities.fiber.spawn]\nenabled = true\n[capabilities.fiber.{granted}]\nenabled = true\n"
                     ),

@@ -485,11 +485,7 @@ fn a_configured_entry_in_another_project_requires_explicit_config() {
 #[test]
 fn run_requires_policy_but_check_stays_non_executing() {
     let dir = empty_dir("no-policy");
-    fs::write(
-        dir.join("a.hml"),
-        "import __Builtin.Testing\nval _ = BuiltinTesting.panic \"must not execute\"\n",
-    )
-    .unwrap();
+    fs::write(dir.join("a.hml"), "val _ = 1 / 0\n").unwrap();
     let output = hiko(&dir, &["run", "a.hml"]);
     assert!(!output.status.success());
     let message = stderr(&output);
@@ -501,7 +497,7 @@ fn run_requires_policy_but_check_stays_non_executing() {
         message.contains("--config") && message.contains("--policy core"),
         "{message}"
     );
-    assert!(!message.contains("must not execute"), "{message}");
+    assert!(!message.contains("division by zero"), "{message}");
     let output = hiko(&dir, &["check", "a.hml"]);
     assert!(output.status.success(), "{}", stderr(&output));
     fs::remove_dir_all(dir).unwrap();

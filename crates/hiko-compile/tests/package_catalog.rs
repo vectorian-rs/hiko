@@ -345,7 +345,7 @@ fn namespace_validation_rejects_reserved_names_and_package_extension_collisions(
 }
 
 #[test]
-fn extensions_keep_exact_library_requirements_including_compiler_modules() {
+fn extensions_keep_exact_library_requirements_without_compiler_modules() {
     let owner = PackageOwner::extension("aws", "Aws");
     let catalog = ModuleCatalog::new(vec![
         PackageDefinition {
@@ -374,7 +374,51 @@ fn extensions_keep_exact_library_requirements_including_compiler_modules() {
     assert!(catalog.resolve(Some(&owner), "Std.Result").is_ok());
     assert!(error(catalog.resolve(Some(&owner), "Std.List")).contains("requires does not list"));
     assert!(
-        error(catalog.resolve(Some(&owner), "__Builtin.Fiber")).contains("requires does not list")
+        error(catalog.resolve(Some(&owner), "__Builtin.Fiber")).contains("`Aws` cannot import")
+    );
+}
+
+#[test]
+fn builtin_admission_uses_only_locked_provenance_and_precedes_features() {
+    let catalog = ModuleCatalog::new(vec![]).unwrap();
+    assert!(
+        error(catalog.resolve(None, "__Builtin.Unknown"))
+            .contains("unknown internal builtin module")
+    );
+    for owner in [
+        None,
+        Some(PackageOwner::extension("test", "Std")),
+        Some(locked("Other")),
+        Some(locked("StdExtra")),
+        Some(PackageOwner::project(&Scratch::new().0).unwrap()),
+    ] {
+        assert!(
+            error(catalog.resolve(owner.as_ref(), "__Builtin.String")).contains("cannot import")
+        );
+    }
+    for name in ["Std", "Hash", "Http"] {
+        for leaf in ["String", "Numeric", "Hash", "Http"] {
+            let result = catalog.resolve(Some(&locked(name)), &format!("__Builtin.{leaf}"));
+            let module = hiko_builtin_meta::internal_builtin_module(leaf).unwrap();
+            if name != "Std" && name != leaf {
+                assert!(error(result).contains("cannot import"));
+            } else if module.enabled {
+                result.unwrap();
+            } else {
+                assert!(error(result).contains(module.feature_name));
+            }
+        }
+    }
+    let invalid = PackageDefinition {
+        owner: PackageOwner::extension("test", "Lib"),
+        dependencies: deps(&[]),
+        sources: ModuleSources::Extension {
+            modules: Default::default(),
+            requires: deps(&["__Builtin.String"]),
+        },
+    };
+    assert!(
+        error(ModuleCatalog::new(vec![invalid])).contains("requires cannot list internal module")
     );
 }
 

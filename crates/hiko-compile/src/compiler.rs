@@ -721,10 +721,46 @@ fn split_import_name(module_name: &str) -> Result<(&str, &str), CompileError> {
 pub(crate) fn checked_builtin_module(
     import: &str,
     module: &str,
+    owner: Option<&PackageOwner>,
+    importer: &str,
+    allow_ownerless: bool,
 ) -> Result<&'static InternalBuiltinModule, CompileError> {
     let module = internal_builtin_module(module).ok_or_else(|| {
         CompileError::codegen(format!("unknown internal builtin module '{import}'"))
     })?;
+    // The Option ABI supplies the same locked Std identity as layout checks.
+    let std = hiko_builtin_meta::OPTION_DATATYPE.package();
+    let admitted = match owner {
+        None => allow_ownerless,
+        Some(owner) => {
+            owner.is_builtin()
+                || owner
+                    .locked_identity()
+                    .is_some_and(|(name, _, _)| name == std || name == module.package())
+        }
+    };
+    if !admitted {
+        let mut paths = Vec::new();
+        for path in module.replacement_modules() {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        let mut message = format!(
+            "`{importer}` cannot import `{import}`: only Std, or Hash and Http for their own module, may; import `{}`",
+            paths.join("`, `")
+        );
+        let package = module.package();
+        if package != std {
+            message.push_str(&format!(
+                " and declare the `{package}` dependency in hiko.toml"
+            ));
+        }
+        return Err(CompileError::Type(TypeError {
+            span: Span::dummy(),
+            message,
+        }));
+    }
     if !module.enabled {
         return Err(CompileError::codegen(format!(
             "internal builtin module '{import}' is not available in this build of hiko; enable cargo feature '{}'",
@@ -1100,6 +1136,7 @@ impl ResolvedImport {
 
 #[derive(Debug)]
 struct CachedImportedProgram {
+    source_label: String,
     base_dir: PathBuf,
     decls: Vec<Decl>,
     builtin_module: Option<&'static InternalBuiltinModule>,
@@ -1153,6 +1190,8 @@ pub struct Compiler {
     base_dir: PathBuf,
     /// Provenance of the source being inferred or compiled, including cached ASTs.
     source_owner: Option<PackageOwner>,
+    source_label: Option<String>,
+    allow_ownerless_builtins: bool,
     /// Builtin names, interned once for builtin-module desugaring. The
     /// interner is shared across imports, so the set never invalidates.
     reserved_builtin_names: Option<std::collections::HashSet<Symbol>>,
@@ -1233,7 +1272,7 @@ impl Compiler {
         let base_dir = file_path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let canonical =
             std::fs::canonicalize(file_path).unwrap_or_else(|_| file_path.to_path_buf());
-        Self::compile_with_ctx(program, base_dir, Some(canonical), loader_options)
+        Self::compile_with_ctx(program, base_dir, Some(canonical), loader_options, false)
     }
 
     /// The lockfile that named imports in the project of `entry_file` use:
@@ -1302,19 +1341,14 @@ impl Compiler {
         program: Program,
         options: ModuleLoaderOptions,
     ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
-        Self::compile_with_ctx(program, PathBuf::new(), None, options)
+        Self::compile_with_ctx(program, PathBuf::new(), None, options, false)
     }
 
     /// Compile a program without a file context (e.g., from a string).
     pub fn compile(
         program: Program,
     ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
-        Self::compile_with_ctx(
-            program,
-            PathBuf::from("."),
-            None,
-            ModuleLoaderOptions::default(),
-        )
+        Self::compile_with_options(program, ModuleLoaderOptions::default())
     }
 
     /// Like [`Compiler::compile`], with loader options (and so extensions).
@@ -1322,7 +1356,17 @@ impl Compiler {
         program: Program,
         loader_options: ModuleLoaderOptions,
     ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
-        Self::compile_with_ctx(program, PathBuf::from("."), None, loader_options)
+        Self::compile_with_ctx(program, PathBuf::from("."), None, loader_options, false)
+    }
+
+    /// For Rust tools and tests of native interfaces. Only an ownerless entry
+    /// may import internal modules; imported sources and runtime policy checks
+    /// retain their normal restrictions.
+    pub fn compile_with_internal_builtins(
+        program: Program,
+        loader_options: ModuleLoaderOptions,
+    ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
+        Self::compile_with_ctx(program, PathBuf::from("."), None, loader_options, true)
     }
 
     fn new(
@@ -1348,6 +1392,8 @@ impl Compiler {
             codegen_source_id: None,
             base_dir,
             source_owner,
+            source_label: None,
+            allow_ownerless_builtins: false,
             entry_file,
             loading_imports: HashSet::new(),
             importing_extension: None,
@@ -1380,6 +1426,7 @@ impl Compiler {
         base_dir: PathBuf,
         entry_file: Option<PathBuf>,
         loader_options: ModuleLoaderOptions,
+        allow_ownerless_builtins: bool,
     ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
         // Desugar and constant-fold
         let program = hiko_syntax::desugar::desugar_program(program);
@@ -1388,6 +1435,7 @@ impl Compiler {
         let desugared = program.decls;
 
         let mut c = Compiler::new(base_dir, entry_file, loader_options, interner);
+        c.allow_ownerless_builtins = allow_ownerless_builtins;
         if let Some(entry) = &c.entry_file {
             c.loading_imports.insert(ImportKey {
                 owner: c.source_owner.clone(),
@@ -2224,6 +2272,11 @@ impl Compiler {
     fn validate_package_metadata(&self) -> Result<(), CompileError> {
         let mut extensions = HashMap::new();
         let mut extension_modules = HashSet::new();
+        for requires in &self.loader_options.extensions.requires {
+            for import in requires.imports {
+                crate::package::extension_requirement(import)?;
+            }
+        }
         for (name, _) in &self.loader_options.extensions.modules {
             if !extension_modules.insert(name) {
                 return Err(CompileError::codegen(format!(
@@ -2350,6 +2403,9 @@ impl Compiler {
 
     fn resolve_named_import(&mut self, module_name: &str) -> Result<ResolvedImport, CompileError> {
         let (package_name, leaf_module) = split_import_name(module_name)?;
+        if is_internal_builtin_package(package_name) {
+            return self.resolve_internal_builtin_import(module_name, leaf_module);
+        }
         self.check_package_dependency(module_name)?;
         if package_name == "Proj" {
             return self.resolve_proj_import(module_name, leaf_module);
@@ -2389,9 +2445,6 @@ impl Compiler {
                     package_name,
                 ),
             });
-        }
-        if is_internal_builtin_package(package_name) {
-            return self.resolve_internal_builtin_import(module_name, leaf_module);
         }
         if let Some(embedded) = self.loader_options.embedded {
             return resolve_embedded_module(embedded, module_name, self.importing_extension);
@@ -2452,10 +2505,6 @@ impl Compiler {
             return Err(CompileError::codegen(format!(
                 "{who} imports {import}, which the extension does not list in its requires; add it to requires in the extension's Extension"
             )));
-        }
-        // Part of the compiler: not in a lockfile and not embedded.
-        if is_internal_builtin_package(split_import_name(import)?.0) {
-            return Ok(());
         }
         match self.loader_options.embedded {
             Some(embedded) if embedded.modules.iter().any(|m| m.import_name == import) => Ok(()),
@@ -2634,7 +2683,20 @@ impl Compiler {
         module_name: &str,
         leaf_module: &str,
     ) -> Result<ResolvedImport, CompileError> {
-        let module = checked_builtin_module(module_name, leaf_module)?;
+        let module = checked_builtin_module(
+            module_name,
+            leaf_module,
+            self.source_owner.as_ref(),
+            self.source_label.as_deref().unwrap_or("entry module"),
+            self.allow_ownerless_builtins,
+        )
+        .map_err(|error| match error {
+            // Imported lexers share file id 0. Never draw their spans on the entry.
+            CompileError::Type(error) if self.source_label.is_some() => {
+                CompileError::codegen(error.message)
+            }
+            other => other,
+        })?;
         Ok(ResolvedImport::Synthetic {
             import_name: module.import_name,
             display_name: module_name.to_string(),
@@ -3042,7 +3104,9 @@ impl Compiler {
             (Some(suffix), Some((owner, _, _))) => format!("{owner}.{suffix}"),
             _ => display_name.clone(),
         };
-        self.infer_ctx.set_source_label(source_id, source_label);
+        self.infer_ctx
+            .set_source_label(source_id, source_label.clone());
+        let old_label = self.source_label.replace(source_label);
         // Only the module of the locked package that owns a native layout may
         // declare it.
         let package = key
@@ -3088,6 +3152,7 @@ impl Compiler {
 
         self.importing_extension = old_extension;
         self.source_owner = old_owner;
+        let source_label = std::mem::replace(&mut self.source_label, old_label).unwrap();
         self.base_dir = old_base;
         self.loading_imports.remove(&key);
 
@@ -3095,6 +3160,7 @@ impl Compiler {
         self.imported_programs.insert(
             key,
             CachedImportedProgram {
+                source_label,
                 base_dir: imported_base_dir,
                 decls: desugared,
                 builtin_module,
@@ -3180,6 +3246,9 @@ impl Compiler {
         let old_extension = self.importing_extension;
         let old_owner = std::mem::replace(&mut self.source_owner, key.owner.clone());
         self.importing_extension = self.extension_of(&key);
+        let old_label = self
+            .source_label
+            .replace(std::mem::take(&mut cached.source_label));
         let old_builtin = std::mem::replace(&mut self.compiling_builtin, cached.builtin_module);
         let mut caller_names = CodegenNames {
             source_id: Some(cached.source_id),
@@ -3206,6 +3275,7 @@ impl Compiler {
         std::mem::swap(&mut self.infer_ctx.codegen, &mut cached.codegen);
         self.swap_codegen_names(&mut caller_names);
         self.compiling_builtin = old_builtin;
+        cached.source_label = std::mem::replace(&mut self.source_label, old_label).unwrap();
         self.importing_extension = old_extension;
         self.source_owner = old_owner;
         self.base_dir = old_base;

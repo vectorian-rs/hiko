@@ -15,6 +15,31 @@ pub struct InternalBuiltinModule {
 }
 
 impl InternalBuiltinModule {
+    /// Public import paths, including families disabled in this build. Preserve
+    /// declaration order for diagnostics such as Numeric's three alternatives.
+    pub fn replacement_modules(&self) -> impl Iterator<Item = &'static str> {
+        crate::ALL_FAMILIES
+            .iter()
+            .flat_map(|(_, family)| *family)
+            .filter(|meta| meta.surface.is_owned_by(self.import_name))
+            .map(|meta| {
+                let (crate::BuiltinSurface::ModuleOnly { replacement, .. }
+                | crate::BuiltinSurface::RuntimeOnly { replacement, .. }) = meta.surface;
+                replacement
+                    .rsplit_once('.')
+                    .expect("qualified builtin replacement")
+                    .0
+            })
+    }
+
+    pub fn package(&self) -> &'static str {
+        self.replacement_modules()
+            .next()
+            .and_then(|path| path.split_once('.'))
+            .expect("each internal module has one public package")
+            .0
+    }
+
     pub fn owned_types(&self) -> &'static [(&'static str, usize)] {
         match self.leaf_name {
             "Fiber" => PROCESS_RUNTIME_TYPES,
@@ -393,6 +418,69 @@ pub fn internal_builtin_module(leaf_name: &str) -> Option<&'static InternalBuilt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_replacements_have_one_package_and_exist_in_its_manifest() {
+        let std = [
+            "Filesystem",
+            "Path",
+            "Json",
+            "String",
+            "Bytes",
+            "Random",
+            "Regex",
+            "Env",
+            "Testing",
+            "Stdio",
+            "Fiber",
+            "Exec",
+            "System",
+            "Time",
+            "Numeric",
+            "Date",
+            "Int",
+            "Float",
+            "Char",
+            "Word",
+            "PathJoin",
+            "SystemExit",
+            "SystemPanic",
+            "JsonReader",
+        ];
+        assert_eq!(MODULES.len(), std.len() + 2);
+        for module in MODULES {
+            let (package, manifest) = match module.leaf_name {
+                "Hash" => (
+                    "Hash",
+                    include_str!("../../../libraries/Hash-v0.1.0/package.toml"),
+                ),
+                "Http" => (
+                    "Http",
+                    include_str!("../../../libraries/Http-v0.1.0/package.toml"),
+                ),
+                leaf if std.contains(&leaf) => (
+                    "Std",
+                    include_str!("../../../libraries/Std-v0.1.0/package.toml"),
+                ),
+                leaf => panic!("unclassified internal module {leaf}"),
+            };
+            assert_eq!(module.package(), package);
+            let modules = manifest.split_once("[modules]").unwrap().1;
+            for path in module.replacement_modules() {
+                let (owner, name) = path.split_once('.').unwrap();
+                assert_eq!(owner, package, "{path}");
+                assert!(
+                    modules
+                        .lines()
+                        .take_while(|line| !line.starts_with('['))
+                        .any(|line| line
+                            .split_once('=')
+                            .is_some_and(|(key, _)| key.trim() == name)),
+                    "{path}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn import_names_live_in_the_internal_package() {
