@@ -126,7 +126,8 @@ reference distribution. An absolute host path needs no base directory. Canonical
 dependency paths must be UTF-8 for Cargo.toml. At host build time, pin each
 provider’s `Cargo.toml`, `src/` tree and optional `build.rs` with
 `hiko_common::provider_source_hash` (see `extensions/fixture-host/build.rs`). Keep
-provider code and included files in that tree. Generation requires `cli-hash`
+provider code and included files in that tree. The library entry must be under
+`src/` and build scripts must be there or at `build.rs`. Generation requires `cli-hash`
 for providers and refuses different bytes before writing the crate. This checks
 the provider source, not its dependencies or toolchain. Use a trusted checkout
 and keep it unchanged through the Cargo build.
@@ -163,7 +164,8 @@ one cumulative call and one unit of host work. The policy's `max_host_work`,
 when set, also covers these debits. Refusal starts no callback. Errors and
 cancellation after admission never refund work. Queued cancellation releases
 the slot; a running job holds it until exit even if its process stops waiting.
-Returned async values still incur their separate estimated I/O charge.
+Delivered async values incur a separate estimated I/O charge. A late result
+discarded after cancellation does not, but the admission debits stand.
 
 This is not a CPU or memory sandbox. Configuration runs outside the call
 budgets. The per-call debit does not measure arbitrary Rust CPU time, SDK

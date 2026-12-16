@@ -37,10 +37,8 @@ pub fn list(host: &Host, args: &[String]) -> Result<(), String> {
         let policy =
             resolve_policy_from_manifest(path.as_ref(), ManifestSource::ExplicitConfig, policy)
                 .map_err(|_| "cannot resolve policy; check --config and --policy")?;
-        let text = std::fs::read_to_string(policy.policy_path)
-            .map_err(|_| "cannot read the selected policy; check the manifest path")?;
-        let config = hiko_vm::config::RunConfig::from_toml(&text)
-            .map_err(|_| "invalid policy; check the selected policy's TOML")?;
+        let config = super::read_run_config(&policy.policy_path, "policy")
+            .map_err(|_| "cannot load the selected policy; check its path and TOML")?;
         let selected = host.inventory(&config).map_err(
             |_| "unavailable extension or invalid extension table; check the build and policy",
         )?;

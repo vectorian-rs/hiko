@@ -108,8 +108,8 @@ pub struct CapAllowedDir {
 
 #[cfg(feature = "builtin-filesystem")]
 pub use hiko_std_native::filesystem::CapFsCandidate;
-#[cfg(feature = "builtin-filesystem")]
-pub(crate) use hiko_std_native::filesystem::open_for_read;
+#[cfg(feature = "builtin-regex")]
+use hiko_std_native::regex::RegexCache;
 
 pub struct Heap {
     objects: Vec<Option<HeapObject>>,
@@ -162,7 +162,7 @@ pub struct Heap {
     fs: Arc<FsPolicy>,
     /// Compiled regexes, shared with child processes.
     #[cfg(feature = "builtin-regex")]
-    regex_cache: Arc<crate::builtins::RegexCache>,
+    regex_cache: Arc<RegexCache>,
     /// Allowed HTTP hosts (empty = unrestricted).
     http_allowed_hosts: Vec<String>,
     /// Per-builtin HTTP host allowlists.
@@ -407,7 +407,7 @@ impl Heap {
     }
 
     #[cfg(feature = "builtin-regex")]
-    pub(crate) fn regex_cache(&self) -> &crate::builtins::RegexCache {
+    pub(crate) fn regex_cache(&self) -> &RegexCache {
         &self.regex_cache
     }
 

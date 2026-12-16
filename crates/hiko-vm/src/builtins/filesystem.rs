@@ -99,7 +99,7 @@ pub(super) fn read_file_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, 
     let name = "read_file_bytes";
     let result = (|| {
         let file = if heap.has_cap_fs_policy() {
-            lookup(heap, name, &path, crate::heap::open_for_read)?.into_std()
+            lookup(heap, name, &path, filesystem::open_for_read)?.into_std()
         } else {
             std::fs::File::open(&*path).map_err(ambient(name))?
         };

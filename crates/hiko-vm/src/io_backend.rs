@@ -9,7 +9,6 @@ use hiko_std_native::filesystem::{open_beneath, open_for_read};
 use hiko_std_native::io::ReadFailure;
 #[cfg(any(test, feature = "builtin-filesystem"))]
 use hiko_std_native::io::read_text_from;
-pub(crate) use hiko_std_native::io::stream_output;
 use hiko_std_native::io::{TextRead, read_text_file};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

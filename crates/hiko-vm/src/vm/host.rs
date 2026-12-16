@@ -28,7 +28,7 @@ pub trait OutputSink: Send + Sync {
     }
 }
 
-use crate::io_backend::stream_output;
+use hiko_std_native::io::stream_output;
 
 #[derive(Default)]
 pub struct StdoutOutputSink {

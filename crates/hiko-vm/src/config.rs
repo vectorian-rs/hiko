@@ -1002,14 +1002,24 @@ impl RunConfig {
         &self,
         linked: &[&'static Extension],
     ) -> Result<Vec<&'static Extension>, String> {
+        Extension::validated_surface(linked)?;
+        self.select_extensions(linked, |ext| ext.name, "is not in this build of hiko")
+    }
+
+    fn select_extensions<T: Copy>(
+        &self,
+        linked: &[T],
+        name_of: impl Fn(T) -> &'static str,
+        missing: &str,
+    ) -> Result<Vec<T>, String> {
         self.extensions
             .keys()
             .map(|name| {
                 linked
                     .iter()
-                    .find(|extension| extension.name == name)
                     .copied()
-                    .ok_or_else(|| format!("extension '{name}' is not in this build of hiko"))
+                    .find(|&item| name_of(item) == name)
+                    .ok_or_else(|| format!("extension '{name}' {missing}"))
             })
             .collect()
     }
@@ -1034,7 +1044,6 @@ impl RunConfig {
         linked: &[&'static Extension],
         host: NativeHost,
     ) -> Result<PreparedRun<'_>, String> {
-        Extension::validated_surface(linked)?;
         let mut prepared = PreparedExtensions::new(host);
         for extension in self.configured_extensions(linked)? {
             prepared = prepared.with_extension(extension, &self.extensions[extension.name])?;
@@ -1097,17 +1106,20 @@ impl RunConfig {
         extensions: &[&ProviderExport],
         host: NativeHost,
     ) -> Result<String, String> {
-        let mut selected = Vec::new();
-        for name in self.extensions.keys() {
-            let export = extensions
-                .iter()
-                .find(|p| p.extension.name == name)
-                .ok_or_else(|| format!("extension '{name}' has no crate to link"))?;
-            host.require_trusted()?;
-            if !std::ptr::eq(*export, export.declaration) {
-                return Err(format!("invalid provider export for '{name}'"));
+        let linked: Vec<_> = extensions.iter().map(|p| p.extension).collect();
+        Extension::validated_surface(&linked)?;
+        for &export in extensions {
+            if !std::ptr::eq(export, export.declaration) {
+                return Err(format!(
+                    "invalid provider export for '{}'",
+                    export.extension.name
+                ));
             }
-            selected.push(*export);
+        }
+        let selected =
+            self.select_extensions(extensions, |p| p.extension.name, "has no crate to link")?;
+        if !selected.is_empty() {
+            host.require_trusted()?;
         }
         let mut s = String::new();
         if selected.is_empty() {

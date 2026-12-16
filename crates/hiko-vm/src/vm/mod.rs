@@ -358,6 +358,7 @@ impl<'a> FuelEntry<'a> {
         let remaining = if let Some(budget) = &grant {
             let reserved = budget.reserve_up_to(quantum.unwrap_or(u64::MAX));
             if reserved == 0 {
+                vm.abandon_runtime_request();
                 return Err(RuntimeError {
                     message: crate::process::FUEL_EXHAUSTED_MESSAGE.into(),
                 });

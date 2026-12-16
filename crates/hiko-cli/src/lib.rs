@@ -404,7 +404,7 @@ fn compile_source_or_exit(path: &str, source: String, options: ModuleLoaderOptio
 
 fn load_policy_config(policy: &ResolvedPolicy) -> RunConfig {
     load_run_config(
-        &policy.policy_path.to_string_lossy(),
+        &policy.policy_path,
         &format!("policy '{}'", policy.policy_name),
     )
 }
@@ -417,11 +417,15 @@ fn load_surface_config(surface: &RuntimeSurface) -> Option<RunConfig> {
     }
 }
 
-fn load_run_config(config_path: &str, label: &str) -> RunConfig {
-    let toml = read_source_or_exit(config_path);
+fn read_run_config(path: &Path, label: &str) -> Result<RunConfig, String> {
+    let toml = fs::read_to_string(path)
+        .map_err(|e| format!("error: cannot read {}: {e}", path.display()))?;
+    RunConfig::from_toml(&toml).map_err(|e| format!("Invalid {label} '{}': {e}", path.display()))
+}
 
-    RunConfig::from_toml(&toml).unwrap_or_else(|e| {
-        eprintln!("Invalid {label} '{config_path}': {e}");
+fn load_run_config(path: &Path, label: &str) -> RunConfig {
+    read_run_config(path, label).unwrap_or_else(|message| {
+        eprintln!("{message}");
         process::exit(1);
     })
 }
@@ -1156,7 +1160,7 @@ fn push_unique_path(path: &Path, seen: &mut BTreeSet<PathBuf>, resolved: &mut Ve
 }
 
 fn build_vm(host: &Host, options: &build_vm::BuildVmOptions) {
-    let config = load_run_config(&options.config_path, "run config");
+    let config = load_run_config(Path::new(&options.config_path), "run config");
     let out_dir = build_vm::generate(options, &config, host).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         process::exit(1);

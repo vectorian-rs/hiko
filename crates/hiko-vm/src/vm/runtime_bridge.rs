@@ -94,6 +94,14 @@ impl VM {
         });
     }
 
+    // run() can leave an unclaimed request in a VM that outlives its siblings.
+    // Never let a terminal transition retain it or hand it out later.
+    pub(super) fn abandon_runtime_request(&mut self) {
+        if let Some(RuntimeRequest::Io(request)) = self.pending_runtime_request.take() {
+            request.cancel_before_dispatch();
+        }
+    }
+
     /// Take ownership of the next pending runtime request.
     pub fn take_runtime_request(&mut self) -> Option<RuntimeRequest> {
         if self.gc_failure.is_some() {
@@ -254,11 +262,7 @@ impl VM {
             )));
         }
         if self.cancelled {
-            // run() can leave an unclaimed request here. A cancelled VM may
-            // outlive its siblings; do not retain its job or hand it out later.
-            if let Some(RuntimeRequest::Io(request)) = self.pending_runtime_request.take() {
-                request.cancel_before_dispatch();
-            }
+            self.abandon_runtime_request();
             return RunResult::Cancelled;
         }
         let result = {

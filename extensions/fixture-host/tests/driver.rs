@@ -211,6 +211,8 @@ fn generation_refuses_a_different_source_with_the_same_package_and_export() {
     let changed = source.replace("fixture:42", "other:42");
     assert_ne!(source, changed);
     fs::write(lib, changed).unwrap();
+    // Reject the provider before attempting to compile even an invalid sealed entry.
+    fs::write(p.0.join("main.hml"), "val _ = Signal.emit true").unwrap();
     for sealed in [false, true] {
         let mut cmd = p.host();
         cmd.args([
@@ -232,6 +234,25 @@ fn generation_refuses_a_different_source_with_the_same_package_and_export() {
         );
         assert!(!p.0.join("bad").exists());
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn inventory_check_and_run_open_the_same_policy_in_a_non_utf8_directory() {
+    use std::os::unix::ffi::OsStrExt;
+    let p = Project::new("policy-path");
+    let dir = p.0.join(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));
+    fs::create_dir(&dir).unwrap();
+    for file in ["main.hml", "hiko.toml", "policy.toml"] {
+        fs::rename(p.0.join(file), dir.join(file)).unwrap();
+    }
+    let invoke = |args: &[&str]| success(p.host().current_dir(&dir).args(args).output().unwrap());
+    assert_eq!(
+        invoke(&["modules", "--config", "hiko.toml"]),
+        "Fixture.Signal\tfixture\n"
+    );
+    assert_eq!(invoke(&["check", "main.hml"]), "OK\n");
+    assert_eq!(invoke(&["run", "main.hml"]), "fixture:42\n");
 }
 
 #[cfg(target_os = "linux")]

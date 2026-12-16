@@ -77,19 +77,17 @@ pub fn generate(
     config: &RunConfig,
     host: &Host,
 ) -> Result<PathBuf, String> {
-    let prepared = host.configured(config)?;
+    let selected = host.configured(config)?.extensions();
     let extensions: Vec<_> = host
         .providers
         .iter()
-        .filter(|p| config.extensions.contains_key(p.export.extension.name))
+        .filter(|p| {
+            selected
+                .iter()
+                .any(|&ext| std::ptr::eq(ext, p.export.extension))
+        })
         .collect();
-
-    let sealed = if options.lock.is_some() || options.script.is_some() {
-        Some(collect_sealed(options, &prepared.extensions(), host)?)
-    } else {
-        None
-    };
-
+    let sealing = options.lock.is_some() || options.script.is_some();
     let out_dir = match &options.out_dir {
         Some(dir) => dir.clone(),
         None => {
@@ -102,25 +100,23 @@ pub fn generate(
         }
     };
     let name = package_name(&out_dir);
-    if sealed.is_none() && SEALED_FILES.iter().any(|f| out_dir.join(f).exists()) {
+    if !sealing && SEALED_FILES.iter().any(|f| out_dir.join(f).exists()) {
         return Err(format!(
             "'{}' holds a sealed build (build.rs, src/embedded.rs, sealed/); generate an unsealed one into a new directory",
             out_dir.display()
         ));
     }
 
+    let manifest = cargo_toml(&name, options.hiko_path.as_deref(), sealing, &extensions)?;
+    let sealed = sealing
+        .then(|| collect_sealed(options, &selected, host))
+        .transpose()?;
     let program = match &sealed {
         None => GeneratedProgram::ScriptArgument,
         Some(sealed) => GeneratedProgram::Sealed {
             script: sealed.script.is_some(),
         },
     };
-    let manifest = cargo_toml(
-        &name,
-        options.hiko_path.as_deref(),
-        sealed.as_ref(),
-        &extensions,
-    )?;
     let exports: Vec<_> = extensions.iter().map(|p| p.export).collect();
     write(
         &out_dir.join("src/main.rs"),
@@ -427,6 +423,31 @@ fn dependency_path(dir: &Path) -> Result<toml::Value, String> {
     Ok(toml::Value::String(path.into()))
 }
 
+/// Custom Cargo entry points must be covered by provider_source_hash.
+fn check_provider_entries(manifest: &toml::Table) -> Result<(), String> {
+    for (section, key) in [("lib", "path"), ("package", "build")] {
+        let Some(entry) = manifest
+            .get(section)
+            .and_then(|v| v.get(key))
+            .and_then(toml::Value::as_str)
+        else {
+            continue;
+        };
+        let path = Path::new(entry);
+        if key == "build" && path == Path::new("build.rs") {
+            continue;
+        }
+        if !path.starts_with("src")
+            || path
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+        {
+            return Err(format!("{section}.{key} outside pinned provider source"));
+        }
+    }
+    Ok(())
+}
+
 /// Cargo adds an implicit feature for each optional dependency unless the
 /// manifest uses `dep:name` to keep that dependency private.
 fn provider_features(
@@ -477,7 +498,7 @@ fn provider_features(
 fn cargo_toml(
     name: &str,
     hiko_path: Option<&Path>,
-    sealed: Option<&Sealed>,
+    sealed: bool,
     extensions: &[&Provider],
 ) -> Result<String, String> {
     let version = env!("CARGO_PKG_VERSION");
@@ -497,7 +518,7 @@ fn cargo_toml(
         "[workspace]\n\n[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nhiko-syntax = {{ {} }}\n",
         source("hiko-syntax")?
     );
-    if sealed.is_some() {
+    if sealed {
         // No HTTP loader: a sealed artifact cannot fetch modules.
         writeln!(
             toml,
@@ -550,6 +571,7 @@ fn cargo_toml(
             ));
         }
         let path = dependency_path(&dir)?;
+        check_provider_entries(&package).map_err(|e| format!("{krate}: {e}"))?;
         verify_provider_source(provider, &dir)?;
         let features = provider_features(&package, provider.export.features)
             .map_err(|e| format!("{krate}: {e}"))?;
@@ -559,7 +581,7 @@ fn cargo_toml(
         )
         .unwrap();
     }
-    if sealed.is_some() {
+    if sealed {
         toml.push_str("\n[build-dependencies]\nblake3 = \"1\"\n");
     }
     Ok(toml)
@@ -577,6 +599,22 @@ fn write(path: &Path, contents: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn custom_provider_entries_must_be_pinned() {
+        for path in ["build/main.rs", "src/../other.rs", "/other.rs"] {
+            for key in ["package.build", "lib.path"] {
+                let manifest = format!("{key} = '{path}'").parse().unwrap();
+                assert!(check_provider_entries(&manifest).is_err());
+            }
+        }
+        for build in ["'build.rs'", "'src/build.rs'", "false"] {
+            let manifest = format!("package.build = {build}\nlib.path = 'src/custom.rs'")
+                .parse()
+                .unwrap();
+            check_provider_entries(&manifest).unwrap();
+        }
+    }
 
     #[test]
     fn generated_features_include_defaults_and_implicit_optional_dependencies() {

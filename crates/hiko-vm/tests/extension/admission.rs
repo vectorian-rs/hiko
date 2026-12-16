@@ -122,6 +122,13 @@ fn default_host_refuses_before_configure_and_raw_registration() {
         GeneratedProgram::ScriptArgument,
         GeneratedProgram::Sealed { script: true },
     ] {
+        let duplicate = [&DENIED_EXPORT, &DENIED_EXPORT];
+        assert!(
+            config
+                .to_rust_source_for(mode, &duplicate, TRUSTED)
+                .unwrap_err()
+                .contains("duplicate extension")
+        );
         assert!(
             config
                 .to_rust_source_for(mode, &[&DENIED_EXPORT], denied)
@@ -282,6 +289,26 @@ fn request(parent: &VM) -> IoRequest {
         panic!("expected extension job")
     };
     request // Drop the waiting process, not its job.
+}
+
+#[test]
+fn fuel_failure_abandons_a_vm_owned_job() {
+    let (vm, probe) = machine(ASYNC, 1, 2);
+    let mut pending = vm.create_child();
+    pending.set_async_io(true);
+    assert!(pending.run().unwrap_err().is_runtime_request());
+    pending.set_fuel(0);
+    assert!(matches!(pending.run_slice(1000), RunResult::Failed(_)));
+    vm.create_child().run().unwrap();
+    assert!(pending.take_runtime_request().is_none());
+    assert!(
+        vm.create_child()
+            .run()
+            .unwrap_err()
+            .message
+            .contains("call budget")
+    );
+    assert_eq!(probe.jobs.load(Ordering::SeqCst), 1);
 }
 
 #[test]

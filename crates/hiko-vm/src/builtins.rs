@@ -81,8 +81,6 @@ mod process;
 mod random;
 #[cfg(feature = "builtin-regex")]
 mod regex;
-#[cfg(feature = "builtin-regex")]
-pub(crate) use hiko_std_native::regex::RegexCache;
 #[cfg(feature = "builtin-stdio")]
 pub(crate) mod stdio;
 #[cfg(feature = "builtin-string")]
