@@ -18,8 +18,8 @@ for specialists. Roles can run in-session; use only available tools and permissi
 
 ## Issue cycle
 
-Run or resume [one issue/PR](docs/prompts/issue-cycle.md) per implementation
-session. Keep evidence in the issue. Fix and reverify within scope; return
+For tracked implementation, [run or resume](docs/prompts/issue-cycle.md) one
+issue/PR per session. Keep evidence there. Fix and reverify within scope; return
 material changes to planning. The maintainer approves revisions and merges PRs.
 
 ## Working rules

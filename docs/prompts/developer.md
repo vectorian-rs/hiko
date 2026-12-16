@@ -7,4 +7,5 @@ For tracked work, resume the [issue cycle](issue-cycle.md) as the assigned worke
 2. Test changed behavior. Preserve unrelated work, diagnostics, spans, builtin
    metadata, constructor tags and bytecode unless explicitly changing them.
 3. Sync docs and generated files. Verify and fix in scope; return material changes
-   to planning. Report checks, findings and limits at the actual head.
+   to planning. Report acceptance, checks, reviews, CI and blockers
+   at the actual head, with the next action.

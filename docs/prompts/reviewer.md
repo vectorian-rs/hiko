@@ -10,7 +10,8 @@ validators report only their pass. Do not edit, post or delegate again.
 Apply the skill to the complete change:
 
 - **Instruction A and B, separately:** quote the applicable rule. Check the
-  approved revision and acceptance evidence for [tracked work](issue-cycle.md).
+  head, CI, required reviews and acceptance evidence against the approved
+  revision for [tracked work](issue-cycle.md).
   Missing or stale [six-area results](../project/delivery.md#required-pr-audits)
   are a readiness gap, not proof of a bug.
 - **Diff:** show the triggering input. Can a terminal policy refusal become
@@ -29,7 +30,8 @@ request was dispatched. Missing tests alone do not prove a bypass. Flag unsuppor
 ## Return the review
 
 Use the [skill report](../../.agents/skills/code-review/SKILL.md#report-optionally-fix-or-publish)
-in conversation: severity, file and lines, trigger, consequence, evidence and
+in conversation: severity, file and lines, trigger, expected vs actual,
+impact, evidence and
 smallest fix, or **no actionable findings**. State base/head, local changes,
 passes, reviewer and validation modes, checks and limits. Editing and posting
 need separate authorization; neither permits merging. Use the [lens format](delivery-roles.md#lens-reviewer)

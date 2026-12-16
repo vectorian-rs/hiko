@@ -3,14 +3,15 @@
 Read [delivery](../project/delivery.md) and [run or resume the issue](issue-cycle.md).
 Use [AGENTS.md](../../AGENTS.md) for the active host. Roles are responsibilities,
 not separate tools or sessions. Record role changes; self-review is never independent.
-Agents never approve, merge or release.
+Agents never approve, merge, release or publish artifacts.
 
 ## Lead
 
 Own the issue body and checkpoint. Select an eligible issue, check dependencies
 and file ownership, and reuse its PR. Ground the plan in source: name what to
 reuse or remove, specify observable checks and select plan and implementation
-[lenses](../project/delivery.md#lenses). Recommend answers to maintainer decisions;
+[lenses](../project/delivery.md#lenses). Explain omissions. Recommend answers to
+maintainer decisions;
 settle routine details from the [standard](../project/dev-standard.md).
 
 Resolve findings and update the stage. Stop work for [material revisions](../project/delivery.md#invariants).
@@ -27,7 +28,7 @@ in the first commit. Open or reuse one PR against main. Never change the plan.
 
 Coordinate [all six audits](../project/delivery.md#required-pr-audits) during
 verification. Apply in-scope fixes and refresh the [checkpoint](../project/delivery.md#verification-checkpoint)
-at the final head. Return material changes to the lead. Post signed results and
+at the final head. Return material changes to the lead. Post results signed `— <your name> (agent)` and
 send [done or blocked](../project/delivery.md#messages) with the link or reason.
 
 ## Lens reviewer
@@ -44,4 +45,5 @@ Block wrong, unsafe or unexplained changes. Otherwise advise. If none, report
 ## External reviewer
 
 Review the PR against acceptance and design, then check for bugs. Use the lens
-format above with `external`, plan revision and head. Comments only; never push.
+format above with `external`, plan revision and head. Recheck fixes.
+Comments only; never push.

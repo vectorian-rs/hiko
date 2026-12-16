@@ -45,14 +45,15 @@ in order. Prompts guide these passes, not extra review rounds.
 
 | Step | Workflow |
 | --- | --- |
-| `simplify` | [Apply cleanup](../../.agents/skills/simplify/SKILL.md) |
+| `simplify` | [Simplifier](code-simplifier.md): [apply cleanup](../../.agents/skills/simplify/SKILL.md) |
 | Verify | [Check all six areas](../project/delivery.md#required-pr-audits) and run applicable tests |
-| `code-review` | [Report validated findings](../../.agents/skills/code-review/SKILL.md) |
+| `code-review` | [Reviewer](reviewer.md): [report validated findings](../../.agents/skills/code-review/SKILL.md) |
 
 ## Audit reports
 
-Use the PR scope above or the requested standalone target. State scope and
-exclusions. Report confirmed findings by severity: location, expected vs actual,
+Use the PR scope above or the requested standalone target. If none, state your
+chosen scope and exclusions. Report confirmed findings by severity: file and
+symbol or section, expected vs actual,
 evidence, impact and smallest fix. Separate untested cases. Give the revision,
 commands, results and limits. [Measure](../architecture/call-paths.md) call paths,
 allocations and costs or mark them **unmeasured**. Audits are read-only; return

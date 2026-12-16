@@ -15,10 +15,10 @@ repository audit map all five axes and identify the interactions sampled.
 
 | Axis | Boundary to test |
 | --- | --- |
-| [Language](../language/definition.md) | Can a scheduler, policy or provider change the meaning of the same well-typed core program? |
+| [Language](../language/definition.md) | Can a scheduler, policy or provider change the meaning of a typed program? Can type checking confer authority? |
 | [Bytecode and ABI](../verification/verification.md#bytecode-verifier) | Who defines opcodes, constructor tags and builtin signatures? Can producer and consumer disagree? |
 | [Execution](../architecture/runtime.md) | Which values, failures and lifecycle guarantees survive backend or scheduler changes? |
-| [Authority and resources](../architecture/execution-bounds.md) | Where are grants enforced? Who owns a reservation after spawn, partial transfer or cancellation? |
+| [Authority and resources](../architecture/execution-bounds.md) | Does every route enforce the same grants and applicable limits? Who owns a reservation after spawn, partial transfer or cancellation? |
 | [Libraries and host](../architecture/extensions.md) | Separate linkage, visibility and permission. Can a provider be omitted without changing core semantics? |
 
 ## Trace and challenge the boundaries
@@ -41,12 +41,14 @@ Choose relevant probes, not the whole matrix. Record files and symbols.
 ## Report and decision
 
 Use the [audit format](index.md#audit-reports). Separate current ownership and
-contracts from proposals. For each combination distinguish implemented, built,
-tested and qualified against a named contract. Include commands and test counts;
-mark unsupported, failed and unknown cases. VM quotas do not prove CPU or RSS isolation.
+contracts from proposals. Give a matrix with one row per relevant combination:
+implemented, built, tested, qualified. Qualify only with passing evidence for a
+named contract. Include commands and test counts. Mark unsupported, failed and
+unknown cases. VM quotas do not prove CPU or RSS isolation.
 
-Report what holds, leaks or remains unproven. Give a reproducer, regression test
-and repair order for leaks. Only fix when authorized; rerun affected combinations.
+Report what holds, leaks or remains unproven. A substitution must pass without
+unrelated edits. Give a reproducer, regression test and repair order for leaks.
+Only fix confirmed issues when authorized; rerun affected combinations.
 If asked to save, use the requested path or `YYYY-MM-DD-axis-audit.md` in the
 nearest [topic folder](../index.md#maintenance-rule) and update its index.
 

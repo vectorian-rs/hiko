@@ -14,20 +14,21 @@ unfinished step; reuse only [current evidence](../project/delivery.md#ready).
 
 Choose one eligible leaf issue, respecting priority, merged dependencies and
 file ownership. Review its scope, decisions and observable acceptance checks
-against source. Require [maintainer approval](../project/delivery.md#who-approved)
+against source. Run selected plan reviews. Require [maintainer approval](../project/delivery.md#who-approved)
 for this issue and revision, including in a batch.
 
 ## Implement
 
-[Claim](../project/delivery.md#messages) one section at a time. Reuse its PR
-against main. Reproduce bugs first where applicable. Keep docs and generated
+After Gate 1, obtain a [claim](../project/delivery.md#messages) for one section.
+Reuse the issue’s branch and PR against main. Reproduce bugs first where applicable. Keep docs and generated
 files in sync. Only the lead revises the plan; material changes require reapproval.
 
 ## Verify and retry
 
 [Run the skills in order](../project/delivery.md#lenses). Between them check
 [all six areas](../project/delivery.md#required-pr-audits), focused tests, then
-required workspace, plan and CI checks. Record all outcomes. Fix in-scope
+required workspace, plan and CI checks. Complete the other selected reviews.
+Record all outcomes; pending or skipped checks are unmet. Fix in-scope
 failures and repeat affected checks and reviews without weakening acceptance.
 Recheck approval, stage and claim before pushing. Refresh evidence at each head.
 
