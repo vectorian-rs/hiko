@@ -975,8 +975,7 @@ fn run_file(host: &Host, options: &ScriptOptions) {
         enforce_strict_or_exit(&compiled, Some(&config), &surface);
     }
 
-    let builder = hiko_vm::builder::VMBuilder::from_prepared(compiled.program, prepared);
-    let mut vm = config.apply_to_builder(builder).build();
+    let mut vm = config.build_vm_from_prepared(compiled.program, prepared);
     report_exec_notes(&vm);
     vm.set_output_sink(Arc::new(StdoutOutputSink::default()));
     vm.set_error_sink(Arc::new(StderrOutputSink));

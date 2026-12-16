@@ -96,6 +96,14 @@ fn host_controls_the_entire_surface() {
 #[test]
 fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
     let p = Project::new("denied");
+    let inventory = p
+        .host()
+        .env("FIXTURE_TRACE", "1")
+        .args(["modules", "--config", "hiko.toml"])
+        .output()
+        .unwrap();
+    assert!(inventory.stderr.is_empty(), "{inventory:?}");
+    assert_eq!(success(inventory), "Fixture.Signal\tfixture\n");
     for command in ["check", "run"] {
         let out = p
             .host()
@@ -178,6 +186,44 @@ fn build(dir: &Path) {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn generation_refuses_lossy_dependency_paths() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    let p = Project::new("paths");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let invalid = p.0.join(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));
+    fs::create_dir(&invalid).unwrap();
+    fs::write(invalid.join("Cargo.toml"), "[package]\nname='fixture'").unwrap();
+    fs::create_dir(p.0.join("extensions")).unwrap();
+    symlink(&invalid, p.0.join("extensions/fixture")).unwrap();
+    symlink(repo.join("crates"), p.0.join("crates")).unwrap();
+    let reject = || {
+        let out = p
+            .host()
+            .args([
+                "build-vm",
+                "policy.toml",
+                "--hiko-path",
+                ".",
+                "--out",
+                "bad",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("UTF-8"),
+            "{out:?}"
+        );
+        assert!(!p.0.join("bad").exists());
+    };
+    reject();
+    fs::remove_file(p.0.join("crates")).unwrap();
+    fs::create_dir(p.0.join("crates")).unwrap();
+    symlink(&invalid, p.0.join("crates/hiko-syntax")).unwrap();
+    reject();
+}
+
 #[test]
 #[ignore = "builds and executes two generated crates"]
 fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
@@ -232,6 +278,21 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
                 "{out:?}"
             );
             assert!(String::from_utf8_lossy(&out.stderr).contains("native call budget"));
+        }
+        for (limit, expected) in [
+            ("max_live_calls", "native live call"),
+            ("max_calls", "native call budget"),
+        ] {
+            let zero = trusted.replace(&format!("{limit}: 1"), &format!("{limit}: 0"));
+            fs::write(&path, src.replace(trusted, &zero)).unwrap();
+            build(&dir);
+            let out = run.output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+            assert!(
+                err.contains(expected) && err.contains("fixture:configure"),
+                "{err}"
+            );
         }
         // Rebuild with the default Rust host. Neither the baked table nor the
         // script may reach configure, let alone the builtin.

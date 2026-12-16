@@ -29,9 +29,14 @@ pub static FIXTURE: Extension = Extension {
         if std::env::var_os("FIXTURE_TRACE").is_some() {
             eprintln!("fixture:configure");
         }
-        if !table.as_table().is_some_and(|t| t.is_empty()) {
-            return Err("expected empty table".into());
-        }
+        validate_config(table)?;
         Ok(std::sync::Arc::new(()))
     },
 };
+
+pub fn validate_config(table: &toml::Value) -> Result<(), String> {
+    if !table.as_table().is_some_and(|t| t.is_empty()) {
+        return Err("expected empty table".into());
+    }
+    Ok(())
+}

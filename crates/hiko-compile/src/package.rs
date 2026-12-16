@@ -63,7 +63,8 @@ impl PackageOwner {
         Self(Arc::new(OwnerIdentity::Locked {
             name: name.into(),
             version: version.into(),
-            base_url: base_url.into(),
+            // The manifest comparison and module cache keys ignore trailing slashes.
+            base_url: base_url.trim_end_matches('/').into(),
         }))
     }
 

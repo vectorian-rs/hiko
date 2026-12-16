@@ -1000,9 +1000,17 @@ impl RunConfig {
         host: NativeHost,
     ) -> Result<VM, String> {
         let prepared = self.prepare_extensions(linked, host)?;
-        Ok(self
-            .apply_to_builder(VMBuilder::from_prepared(program, prepared))
-            .build())
+        Ok(self.build_vm_from_prepared(program, prepared))
+    }
+
+    /// Apply this policy to a program compiled with its prepared providers.
+    pub fn build_vm_from_prepared(
+        &self,
+        program: CompiledProgram,
+        prepared: PreparedExtensions,
+    ) -> VM {
+        self.apply_to_builder(VMBuilder::from_prepared(program, prepared))
+            .build()
     }
 
     /// Validate the registry and configure selected providers once, before

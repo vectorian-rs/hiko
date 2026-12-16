@@ -108,8 +108,6 @@ pub struct CapAllowedDir {
 
 #[cfg(feature = "builtin-filesystem")]
 pub use hiko_std_native::filesystem::CapFsCandidate;
-#[cfg(all(test, feature = "builtin-filesystem", target_os = "macos"))]
-pub(crate) use hiko_std_native::filesystem::beneath;
 #[cfg(feature = "builtin-filesystem")]
 pub(crate) use hiko_std_native::filesystem::open_for_read;
 

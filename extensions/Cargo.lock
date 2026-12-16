@@ -982,6 +982,7 @@ dependencies = [
  "hiko-builtin-meta",
  "hiko-cli",
  "hiko-vm",
+ "toml",
 ]
 
 [[package]]

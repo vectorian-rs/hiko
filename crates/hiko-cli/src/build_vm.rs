@@ -140,61 +140,15 @@ pub fn generate(
 /// would leave them behind, and `build.rs` would then fail.
 const SEALED_FILES: &[&str] = &["build.rs", "src/embedded.rs", "sealed"];
 
-/// Names Cargo refuses for a package: Rust keywords and its own reserved
-/// names.
-pub(crate) const RESERVED_NAMES: &[&str] = &[
-    "as",
-    "async",
-    "await",
-    "break",
-    "const",
-    "continue",
-    "crate",
-    "dyn",
-    "else",
-    "enum",
-    "extern",
-    "false",
-    "fn",
-    "for",
-    "if",
-    "impl",
-    "in",
-    "let",
-    "loop",
-    "match",
-    "mod",
-    "move",
-    "mut",
-    "pub",
-    "ref",
-    "return",
-    "self",
-    "Self",
-    "static",
-    "struct",
-    "super",
-    "trait",
-    "true",
-    "type",
-    "unsafe",
-    "use",
-    "where",
-    "while",
-    "abstract",
-    "become",
-    "box",
-    "do",
-    "final",
-    "macro",
-    "override",
-    "priv",
-    "typeof",
-    "unsized",
-    "virtual",
-    "yield",
-    "try",
-    "gen",
+pub(crate) const RUST_KEYWORDS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+    "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
+    "unsafe", "use", "where", "while", "abstract", "become", "box", "do", "final", "macro",
+    "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
+];
+
+const CARGO_RESERVED: &[&str] = &[
     "build",
     "deps",
     "examples",
@@ -207,6 +161,10 @@ pub(crate) const RESERVED_NAMES: &[&str] = &[
     "proc_macro",
     "proc-macro",
 ];
+
+pub(crate) fn reserved_package(name: &str) -> bool {
+    RUST_KEYWORDS.contains(&name) || CARGO_RESERVED.contains(&name)
+}
 
 /// A Cargo package name from the output directory: ASCII letters, digits,
 /// `-` and `_`, starting with a letter.
@@ -231,9 +189,7 @@ pub fn package_name(out_dir: &Path) -> String {
         })
         .collect();
     let name = name.trim_end_matches('-').to_string();
-    if !name.starts_with(|c: char| c.is_ascii_alphabetic())
-        || RESERVED_NAMES.contains(&name.as_str())
-    {
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || reserved_package(&name) {
         return format!("hiko-vm-{name}").trim_end_matches('-').to_string();
     }
     name
@@ -445,6 +401,13 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
     write(&out_dir.join("build.rs"), &build)
 }
 
+fn dependency_path(dir: &Path) -> Result<toml::Value, String> {
+    let path = dir
+        .to_str()
+        .ok_or("Cargo dependency path must be valid UTF-8")?;
+    Ok(toml::Value::String(path.into()))
+}
+
 fn cargo_toml(
     name: &str,
     hiko_path: Option<&Path>,
@@ -458,7 +421,7 @@ fn cargo_toml(
                 let dir = repo.join(dir).join(krate);
                 let dir = fs::canonicalize(&dir)
                     .map_err(|e| format!("--hiko-path: cannot find '{}': {e}", dir.display()))?;
-                Ok(format!("path = {:?}", dir.to_string_lossy()))
+                Ok(format!("path = {}", dependency_path(&dir)?))
             }
             None => Ok(format!("version = \"{version}\"")),
         }
@@ -520,7 +483,7 @@ fn cargo_toml(
                 dir.display()
             ));
         }
-        let path = toml::Value::String(dir.to_string_lossy().into_owned());
+        let path = dependency_path(&dir)?;
         writeln!(toml, "{krate} = {{ path = {path} }}").unwrap();
     }
     if sealed.is_some() {
@@ -934,6 +897,19 @@ mod tests {
         };
         let err = generate(&options, &config(), &Host::default()).expect_err("stale build.rs");
         assert!(err.contains("holds a sealed build"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dependency_paths_cannot_change_spelling() {
+        use std::os::unix::ffi::OsStrExt;
+        let invalid = Path::new(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));
+        assert!(dependency_path(invalid).unwrap_err().contains("UTF-8"));
+        let valid = Path::new(r#"with 'quotes' and a "backslash\""#);
+        let manifest: toml::Table = format!("path = {}", dependency_path(valid).unwrap())
+            .parse()
+            .unwrap();
+        assert_eq!(manifest["path"].as_str(), valid.to_str());
     }
 
     #[test]

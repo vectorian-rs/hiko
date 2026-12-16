@@ -187,6 +187,21 @@ fn raw_callbacks_and_child_table_copies_share_the_same_limits() {
 }
 
 #[test]
+fn policy_zero_host_work_refuses_before_entry() {
+    let config = config(&format!("{CONFIGURED}[limits]\nmax_host_work = 0"));
+    for source in [SYNC, ASYNC] {
+        let program = compile(source, &config).unwrap();
+        let mut vm = config
+            .build_vm_with_extensions(program, &[&METER], TRUSTED)
+            .unwrap();
+        let probe = vm.heap().extension_state::<Probe>("test").unwrap();
+        assert!(vm.run().unwrap_err().message.contains("host work"));
+        assert_eq!(vm.heap().host_work_used(), 0);
+        assert_eq!(probe.entered.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
 fn refuses_before_entry_and_charges_once_per_call() {
     for source in [SYNC, ASYNC] {
         for (live, calls, work, expected) in [
@@ -263,6 +278,33 @@ fn request(parent: &VM) -> IoRequest {
         panic!("expected extension job")
     };
     request // Drop the waiting process, not its job.
+}
+
+#[test]
+fn rejected_registration_abandons_retained_job_but_keeps_debits() {
+    let mut backend = ThreadPoolIoBackend::with_max_threads(1, 1);
+    backend.shutdown().unwrap();
+    for (calls, work, expected) in [(2, 3, "call budget"), (3, 2, "host work")] {
+        let (mut vm, probe) = machine(ASYNC, 1, calls);
+        vm.set_max_host_work(work);
+        let rejected = request(&vm);
+        let error = backend.register(IoToken(1), rejected.clone()).unwrap_err();
+        assert!(error.contains("shut down"), "{error}");
+        vm.create_child().run().unwrap();
+        assert!(
+            vm.create_child()
+                .run()
+                .unwrap_err()
+                .message
+                .contains(expected)
+        );
+        let IoRequest::Extension(job) = rejected else {
+            unreachable!()
+        };
+        assert!(job.run().is_err());
+        assert_eq!(probe.entered.load(Ordering::SeqCst), 2);
+        assert_eq!(probe.jobs.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[test]

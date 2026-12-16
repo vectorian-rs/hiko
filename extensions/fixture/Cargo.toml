@@ -13,6 +13,7 @@ required-features = ["host"]
 host = ["dep:hiko-cli"]
 
 [dependencies]
+toml = "0.8"
 hiko-cli = { path = "../../crates/hiko-cli", optional = true }
 hiko-builtin-meta = { path = "../../crates/hiko-builtin-meta", default-features = false }
 hiko-vm = { path = "../../crates/hiko-vm", default-features = false }

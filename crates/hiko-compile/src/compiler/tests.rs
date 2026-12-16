@@ -2029,6 +2029,16 @@ fn bundled_sources_require_the_exact_owner_edges_and_pins_and_never_repair_corru
             .unwrap_err()
             .contains("differ from bundled")
     );
+    // Manifest validation and cache keys ignore trailing slashes. The same
+    // populated cache must not mask a bundle mismatch under that spelling.
+    let lock = dir.join("hiko.lock.toml");
+    let original = std::fs::read_to_string(&lock).unwrap();
+    write_file(&lock, &original.replace(url, &format!("{url}/")));
+    assert!(
+        compile(url, source, &"0".repeat(64))
+            .unwrap_err()
+            .contains("differ from bundled")
+    );
     std::fs::remove_file(&cache).unwrap();
     assert!(
         compile(other, source, &pin)
@@ -2037,8 +2047,6 @@ fn bundled_sources_require_the_exact_owner_edges_and_pins_and_never_repair_corru
     );
     compile(url, source, &pin).unwrap();
     assert!(!cache.exists());
-    let lock = dir.join("hiko.lock.toml");
-    let original = std::fs::read_to_string(&lock).unwrap();
     for changed in [
         original.replace("dependencies = []", "dependencies = [\"Other\"]"),
         format!("{original}Unused = \"blake3:{pin}\"\n"),

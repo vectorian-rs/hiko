@@ -17,13 +17,16 @@ pub struct Provider {
     /// Crate directory relative to --hiko-path, or an absolute host path.
     pub directory: &'static str,
     pub export: &'static str,
+    /// Check the same table as configure, without initialization, output or I/O.
+    pub validate_config: fn(&toml::Value) -> Result<(), String>,
 }
 
 #[macro_export]
 macro_rules! provider {
-    ($package:literal, $directory:expr, $krate:ident :: $export:ident) => {
+    ($package:literal, $directory:expr, $krate:ident :: $export:ident, $validate:path $(,)?) => {
         $crate::Provider {
             extension: &$krate::$export,
+            validate_config: $validate,
             package: $package,
             directory: $directory,
             export: concat!(stringify!($krate), "::", stringify!($export)),
@@ -57,7 +60,7 @@ impl Host {
             let ext = p.extension;
             let krate = p.package.replace('-', "_");
             if !identifier(&krate)
-                || crate::build_vm::RESERVED_NAMES.contains(&krate.as_str())
+                || crate::build_vm::reserved_package(&krate)
                 || matches!(
                     krate.as_str(),
                     "toml" | "hiko_compile" | "hiko_syntax" | "hiko_vm"
@@ -69,7 +72,7 @@ impl Host {
                 || !p.export.split_once("::").is_some_and(|(k, symbol)| {
                     k == krate
                         && identifier(symbol)
-                        && !crate::build_vm::RESERVED_NAMES.contains(&symbol)
+                        && !crate::build_vm::RUST_KEYWORDS.contains(&symbol)
                 })
             {
                 return Err(format!(
@@ -89,6 +92,21 @@ impl Host {
             linked,
             bundled,
         })
+    }
+
+    /// Inventory validates policy without creating provider state.
+    pub fn inventory(&self, config: &RunConfig) -> Result<Vec<&'static Extension>, String> {
+        let selected = config.configured_extensions(&self.linked)?;
+        for extension in &selected {
+            self.native.require_trusted()?;
+            let provider = self
+                .providers
+                .iter()
+                .find(|p| p.extension.name == extension.name)
+                .expect("linked extensions come from the provider catalog");
+            (provider.validate_config)(&config.extensions[extension.name])?;
+        }
+        Ok(selected)
     }
 
     pub fn configured(&self, config: &RunConfig) -> Result<PreparedExtensions, String> {

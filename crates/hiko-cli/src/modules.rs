@@ -41,10 +41,10 @@ pub fn list(host: &Host, args: &[String]) -> Result<(), String> {
             .map_err(|_| "cannot read the selected policy; check the manifest path")?;
         let config = hiko_vm::config::RunConfig::from_toml(&text)
             .map_err(|_| "invalid policy; check the selected policy's TOML")?;
-        let selected = host.configured(&config).map_err(
+        let selected = host.inventory(&config).map_err(
             |_| "unavailable extension or invalid extension table; check the build and policy",
         )?;
-        ("enabled", selected.extensions())
+        ("enabled", selected)
     } else if policy.is_some() {
         return Err(format!("--policy needs --config; {USAGE}"));
     } else {

@@ -80,12 +80,6 @@ impl PreparedExtensions {
         config: &toml::Value,
     ) -> Result<Self, String> {
         self.native.require_trusted()?;
-        if self.states.iter().any(|(e, _)| e.name == extension.name) {
-            return Err(format!(
-                "extension '{}' is configured twice",
-                extension.name
-            ));
-        }
         let state = (extension.configure)(config)
             .map_err(|e| format!("extensions.{}: {e}", extension.name))?;
         self.states.push((extension, state));

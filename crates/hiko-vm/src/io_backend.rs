@@ -951,6 +951,10 @@ impl IoBackend for ThreadPoolIoBackend {
         }
         let deadline = request_deadline(&request, Instant::now());
         let upload = request.upload().cloned();
+        let extension = match &request {
+            IoRequest::Extension(job) => Some(job.clone()),
+            _ => None,
+        };
         let job = Job {
             token,
             request,
@@ -968,6 +972,10 @@ impl IoBackend for ThreadPoolIoBackend {
             // dispatch. A custom backend may have already sent the body.
             if let Some(upload) = upload {
                 upload.undispatched();
+            }
+            // Publication locks are released before dropping native captures.
+            if let Some(job) = extension {
+                job.cancel_before_dispatch();
             }
         })?;
         if grow {
@@ -1176,7 +1184,7 @@ fn aio_http(
         max_response
     };
     let result = match response {
-        Ok(response) => finish_response(builtin, format, max_response, response),
+        Ok(response) => Ok(finish_response(builtin, format, max_response, response)),
         Err(error) => http::transport(builtin, error).map(|cause| IoResult::Ok {
             value: encode(Err(cause)),
             io_bytes: 0,
@@ -1199,13 +1207,13 @@ fn finish_response(
     format: HttpResponseFormat,
     max_response: ReadLimit,
     response: hiko_common::ClientResponse,
-) -> Result<IoResult, String> {
+) -> IoResult {
     use crate::outcome::encode;
     use SendableValue as S;
     let (outcome, io_bytes) = match http::finish(builtin, format, max_response.into(), response) {
         Ok(result) => result,
         Err(ReadFailure { message, io_bytes }) => {
-            return Ok(IoResult::CountedErr { message, io_bytes });
+            return IoResult::CountedErr { message, io_bytes };
         }
     };
     let value = match outcome {
@@ -1216,7 +1224,7 @@ fn finish_response(
                 http::Body::Text(text) => S::String(text.into()),
                 http::Body::Json(value) => match json_value_to_sendable(&value) {
                     Ok(value) => value,
-                    Err(message) => return Ok(IoResult::CountedErr { message, io_bytes }),
+                    Err(message) => return IoResult::CountedErr { message, io_bytes },
                 },
             };
             let status = S::Int(i64::from(parts.status.as_u16()));
@@ -1235,7 +1243,7 @@ fn finish_response(
             encode::<hiko_builtin_meta::ClientError>(Ok(S::Tuple(vec![status, headers, body])))
         }
     };
-    Ok(IoResult::Ok { value, io_bytes })
+    IoResult::Ok { value, io_bytes }
 }
 
 #[cfg(not(feature = "builtin-http"))]

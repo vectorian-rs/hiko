@@ -5,12 +5,18 @@ fn main() {
     let bundled = None;
     static PROVIDERS: &[hiko_cli::Provider] = &[
         #[cfg(feature = "ext-aws")]
-        hiko_cli::provider!("hiko-ext-aws", "extensions/hiko-ext-aws", hiko_ext_aws::AWS),
+        hiko_cli::provider!(
+            "hiko-ext-aws",
+            "extensions/hiko-ext-aws",
+            hiko_ext_aws::AWS,
+            hiko_ext_aws::validate_config
+        ),
         #[cfg(feature = "ext-github")]
         hiko_cli::provider!(
             "hiko-ext-github",
             "extensions/hiko-ext-github",
-            hiko_ext_github::GITHUB
+            hiko_ext_github::GITHUB,
+            hiko_ext_github::validate_config
         ),
     ];
     hiko_cli::run(

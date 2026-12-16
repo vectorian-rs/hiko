@@ -218,8 +218,7 @@ fn measure(
 ) -> Cost {
     let (loader, prepared) = host.prepare(Some(config));
     let compiled = compile_source_or_exit(path, source, loader);
-    let builder = hiko_vm::builder::VMBuilder::from_prepared(compiled.program, prepared);
-    let mut vm = config.apply_to_builder(builder).build();
+    let mut vm = config.build_vm_from_prepared(compiled.program, prepared);
     if vm.fuel_budget().is_none() {
         vm.set_max_work(u64::MAX);
     }

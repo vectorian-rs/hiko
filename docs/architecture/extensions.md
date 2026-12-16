@@ -74,13 +74,21 @@ cargo build --release --locked --manifest-path extensions/Cargo.toml --features 
 
 A Rust host calls `hiko_cli::run` with its static provider catalog, bundled
 packages and [host authority](#native-host-authority). Each provider pairs
-its extension with a Cargo package, source
-and Rust export for generated crates. These are host inputs, not policy keys.
+its extension with a Cargo package, source, Rust export for generated crates
+and a pure policy validator. These are host inputs, not policy keys. For example:
+
+```rust
+hiko_cli::provider!("fixture", "extensions/fixture", fixture::FIXTURE, fixture::validate_config)
+```
+
 Use `hiko modules` for the sorted compiled list, or
 `hiko modules --config hiko.toml --policy sre-cloudwatch --json` for the
 policy selection. Without `--policy`, the manifest default applies. JSON has
 `scope` (`compiled` or `enabled`) and `modules` (`name`, `provider`). Visibility
-neither verifies imports nor grants a service operation.
+neither verifies imports nor grants a service operation. Filtered inventory
+checks host trust, then validates tables without calling `configure` or
+initializing clients. A trusted provider must share the same policy parser
+with `configure` and keep validation free of output and service calls.
 
 A run config turns a linked extension on with its table, which `configure`
 turns into the extension's state:
@@ -102,7 +110,8 @@ The extension is fail-closed:
 generated crate: it depends on their crates, embeds the `[extensions]` tables
 in `src/main.rs`, and configures each once before compilation. Pass
 `--hiko-path <checkout>` for a relative provider directory, including the
-reference distribution. An absolute host path needs no base directory. Both sealed
+reference distribution. An absolute host path needs no base directory. Canonical dependency paths
+must be UTF-8 for Cargo.toml. Both sealed
 and unsealed generation require every configured provider in the generating
 host. A missing provider or invalid table stops generation; rebuild the host
 with that provider or correct the policy. Generated hosts check tables again.
