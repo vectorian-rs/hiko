@@ -20,17 +20,17 @@ CI and required reviews. For PR readiness, flag missing or stale
 [six-area evidence](../project/delivery.md#required-pr-audits) as a verification
 gap, not a demonstrated bug.
 
-1. **Instruction audit A.** Check changed files against explicit rules. Quote the
-   exact rule and show why it applies at the cited location.
-2. **Instruction audit B.** Repeat the same audit from scratch, not as a review of
-   A's conclusions. Check rule scope and permitted exceptions.
-3. **Diff bug audit.** Identify failures demonstrable from the change itself. Give a
-   triggering input or state and the wrong result. Flag missing context for
-   validation rather than guessing.
-4. **Context bug audit.** Trace changed behavior through callers, tests and relevant
-   feature gates. Check the boundaries the change crosses: inferred types vs.
-   emitted bytecode, verifier vs. VM, diagnostic spans, authority vs. visibility,
-   shared budgets, cancellation and late delivery. Use history to resolve intent.
+Use these Hiko examples for the workflow’s four passes:
+
+- **Instruction audits A and B** (separate passes): check the applicable rule
+  before reporting a violation. For example, a missing benchmark matters when
+  the plan requires it, not just because the patch touches the VM.
+- **Diff bug audit:** if a changed branch converts a terminal policy refusal
+  into an ordinary result, show which input takes that branch.
+- **Context bug audit:** trace the affected boundaries through callers, tests
+  and feature gates. Compare inferred types with emitted bytecode, verifier
+  with VM, module visibility with authority, and cancellation with late
+  delivery and shared budget accounting.
 
 ## Validate before reporting
 

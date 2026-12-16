@@ -18,7 +18,7 @@ an extra code dependency.
 | --- | --- | --- |
 | Plan | Confirm scope, acceptance checks, dependencies, and selected review concerns against current code. | No blocking plan finding; maintainer approves this issue and revision. |
 | Implement | Claim the work, reproduce the bug where relevant, make a focused change, and update affected docs. | The approved acceptance checks can be run against the implementation. |
-| Verify | Run focused and required workspace checks, [six PR audits](#required-pr-audits) and selected reviews at the PR head. | Every acceptance item has evidence; CI is green; no blocking finding remains. |
+| Verify | Run focused and required workspace checks, [six PR audits](#required-pr-audits) and selected reviews at the PR head. | Acceptance and all six audits have evidence; required probes and CI pass; no blocking finding remains. |
 | Present | Record the [verification checkpoint](#verification-checkpoint) and send the ready PR head. | Maintainer has a concrete result for Gate 2. |
 | Advance | Confirm the maintainer merged the PR, update the issue/roadmap, and refresh main. | The next eligible issue can begin its own cycle. |
 
