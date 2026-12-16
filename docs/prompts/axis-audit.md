@@ -25,9 +25,9 @@ For each axis, name its owner, the contract it exports and what can vary behind 
 
 ## Trace and challenge the boundaries
 
-Choose probes that cross the boundary under review. For a repository-wide audit,
-map all five axes and state which interactions you sampled. Do not imply that
-a sample covers the full matrix.
+These are example probes, not a checklist. Skip probes unrelated to the target.
+For a repository-wide audit, map all five axes and state which interactions you
+sampled. Do not imply that a sample covers the full matrix.
 
 1. **Trace real programs.** Follow a small typed program from `hiko check` and
    `hiko run` through inference, compilation, verification and execution. Record
@@ -44,8 +44,9 @@ a sample covers the full matrix.
 3. **Check dependencies mechanically.** Compare `cargo tree --locked -p hiko-cli -e normal`
    with its `--all-features` output. Search core sources for provider names,
    feature gates, platform branches and direct host access. Classify each hit by
-   owner and purpose. A search miss is not proof: build without the provider,
-   then try an enabled but unauthorized operation and verify no host effect.
+   owner and purpose. A search miss is not proof: build without the provider.
+   Use the [authority audit](authority-audit.md) to test a linked provider
+   without granting access to the protected resource.
 4. **Test one change at a time.** Hold source, inputs, grants and limits fixed
    except for the axis under test. Compare supported stack/register VM builds,
    single-threaded/threaded schedulers, default/all features, CLI/embedding and
@@ -55,9 +56,9 @@ a sample covers the full matrix.
 
 ## Report and decision
 
-Use the [audit report format](index.md#audit-reports). For an authorized
-repository report, use `docs/audits/YYYY-MM-DD-axis-audit.md` and follow the
-[documentation guidance](../project/how-to-document-hiko.md).
+Use the [audit report format](index.md#audit-reports). If asked to save a report,
+use the requested path or place `YYYY-MM-DD-axis-audit.md` in the nearest
+[topic folder](../index.md#maintenance-rule) and update its index.
 
 - State the contract as implemented, separately from proposals and intended
   improvements. Include an ownership map and the necessary integration points.
