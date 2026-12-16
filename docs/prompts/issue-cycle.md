@@ -26,9 +26,10 @@ material changes require reapproval.
 
 ## Verify and retry
 
-[Run the skills in order](../project/delivery.md#lenses). Between them check
-[all six areas](../project/delivery.md#required-pr-audits), focused tests, then
-required workspace, plan and CI checks. Complete the other selected reviews.
+[Run the skills in order](../project/delivery.md#lenses). Between them run
+focused checks first, then required workspace, plan and CI checks. Verify
+[all six areas](../project/delivery.md#required-pr-audits) and complete the
+other selected reviews.
 Record every outcome in the [checkpoint](../project/delivery.md#verification-checkpoint).
 Fix in-scope failures and repeat affected checks and reviews without weakening
 acceptance. Recheck approval, stage and claim before pushing. [Refresh evidence](../project/delivery.md#ready)

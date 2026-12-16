@@ -56,8 +56,8 @@ mentioned or installed. See [agent workflow](docs/project/agent-workflow.md).
 
 ### When running in Codex
 
-Follow the supplied instruction chain, nested files and overrides. Open linked
-roles and topics explicitly; don't depend on Claude imports. Use `$simplify` and
+Follow the supplied instruction chain, nested files and overrides. Open the selected
+role and relevant topics explicitly, without Claude imports. Use `$simplify` and
 `$code-review` or read the shared skills directly. Record native review help.
 
 ### When running in Pi

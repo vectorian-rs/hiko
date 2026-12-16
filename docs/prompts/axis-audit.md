@@ -1,6 +1,7 @@
 # Hiko architecture axis audit
 
-Which contracts must hold when one component changes? Distinguish a required
+Start with source and a concrete program, not a proposed refactor. Which contracts
+must hold when one component changes? Distinguish a required
 interface (compiler and VM agree on bytecode) from a leak (the compiler must
 know which provider implements a host function).
 

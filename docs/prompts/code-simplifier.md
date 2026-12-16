@@ -1,8 +1,9 @@
 # Simplify Hiko changes
 
-Follow [AGENTS.md](../../AGENTS.md). Only coordinators invoke the
+Follow [AGENTS.md](../../AGENTS.md). For full reviews invoke the
 [simplify skill](../../.agents/skills/simplify/SKILL.md) via the [active host](../project/agent-workflow.md#pr-skills).
-Assigned reviewers run and report **only their pass**; do not edit or delegate.
+If assigned one pass, run and report **only that pass**. Do not start the full
+workflow, edit or delegate.
 
 ## Run four passes
 

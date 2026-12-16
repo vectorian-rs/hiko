@@ -1,9 +1,10 @@
 # Code review for Hiko
 
 Follow [AGENTS.md](../../AGENTS.md) and the [standard](../project/dev-standard.md).
-Only coordinators invoke the [code-review skill](../../.agents/skills/code-review/SKILL.md)
-via the [active host](../project/agent-workflow.md#pr-skills). Assigned auditors
-and validators run and report **only their pass**. Do not edit, post or delegate.
+For full reviews invoke the [code-review skill](../../.agents/skills/code-review/SKILL.md)
+via the [active host](../project/agent-workflow.md#pr-skills). If assigned an audit or
+validation, run and report **only that pass**. Do not start the full workflow,
+edit, post or delegate.
 
 ## Run four audits
 

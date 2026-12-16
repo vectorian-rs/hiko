@@ -33,16 +33,15 @@ at the final head. Return material changes to the lead. Sign results
 ## Lens reviewer
 
 Read the named plan revision and relevant code; for implementation, inspect the
-complete diff at the named head. Review only your assigned [lens](../project/delivery.md#lenses).
-Post one signed comment naming the target, one demonstrated finding per line:
-
-`<lens>-<n> | blocking/advisory | D-id | input → wrong result | smallest fix`
+complete diff at the named head. Review only your assigned concern. Name the
+target in one comment using the [lens format](../project/delivery.md#lenses).
+Report only findings demonstrated by an input.
 
 Block wrong, unsafe or unexplained changes. Otherwise advise. If none, report
 `<lens>: none`. Sign `— <your name> (agent)`. Recheck affected paths after fixes.
 
 ## External reviewer
 
-Review the PR against acceptance and design, then check for bugs. Use the lens
-format above with `external`, plan revision and head. Recheck fixes.
+Review the PR against acceptance and design, then check for bugs. Use the
+[lens format](../project/delivery.md#lenses) with `external`, plan revision and head. Recheck fixes.
 Comments only; never push.

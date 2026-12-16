@@ -47,7 +47,8 @@ a delegation-capable extension for separate contexts.
 ## Maintenance and verification
 
 - Edit shared rules, prompts and [skills](../../.agents/skills/) at their source.
-  Keep `CLAUDE.md` as an import. Keep credentials, permissions and model settings local.
+  Keep `CLAUDE.md` as an import. Isolate host guidance in conditional
+  sections. Keep credentials, permissions, model and machine settings local.
 - Check links and the import. After skill changes use Pi's `/reload` or restart
   Codex if needed.
 - Ask a fresh Codex or Claude session which shared rules, host guidance and role
