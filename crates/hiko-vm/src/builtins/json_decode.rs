@@ -98,16 +98,12 @@ pub(crate) fn decode(text: &str) -> Result<Result<Value, JsonPosition>, String> 
 }
 
 #[cfg(test)]
-#[path = "../../tests/common/decoder_child.rs"]
-pub(super) mod decoder_child;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn parser_order_and_depth() {
-        decoder_child::isolated("parser", || {
+        crate::test_support::isolated(|| {
             for (start, end) in [("[", "]"), (r#"{"x":"#, "}")] {
                 let nested = |n| format!("{}0{}", start.repeat(n), end.repeat(n));
                 assert!(decode(&nested(127)).unwrap().is_ok());

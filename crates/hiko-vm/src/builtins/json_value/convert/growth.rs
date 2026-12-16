@@ -1,6 +1,6 @@
 //! Count the walk itself, not DOM construction, map ordering, delivery or GC.
 use super::*;
-use crate::builtins::json_decode::decoder_child::isolated;
+use crate::test_support::isolated;
 use std::cell::Cell;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +96,7 @@ fn check(dom: &Json, success: Counts, refusal: (usize, Counts)) {
 
 #[test]
 fn depth_and_width_growth() {
-    isolated("growth", || {
+    isolated(|| {
         // Exact shape formulas at every endpoint check both doubling intervals.
         for d in [16, 32, 64, 127] {
             let mut deep = Json::from(7);

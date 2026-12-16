@@ -1,5 +1,5 @@
 use super::*;
-use crate::builtins::json_decode::decoder_child::isolated;
+use crate::test_support::isolated;
 
 // A fresh heap cannot collect in heap_alloc. After the operation the returned
 // root alone must retain every list cell, pair, string and constructor.
@@ -43,7 +43,7 @@ fn read_back(heap: &mut Heap, root: Value) {
 
 #[test]
 fn depth_conversion_cleanup_and_readback() {
-    isolated("conversion", || {
+    isolated(|| {
         let mut dom = Json::from(7);
         for _ in 0..127 {
             dom = Json::Object(serde_json::Map::from_iter([("x".into(), dom)]));
