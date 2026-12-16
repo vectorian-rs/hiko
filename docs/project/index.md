@@ -11,7 +11,7 @@ Project-level orientation, standards, documentation process, and historical plan
 | [`agent-workflow.md`](agent-workflow.md)                                 | Current workflow guidance      | Shared roles and issue-cycle invocation for Codex and Claude Code, with tool-specific behavior applied conditionally. |
 | [`how-to-document-hiko.md`](how-to-document-hiko.md)                     | Current documentation guidance | Explains the desired split between whitepaper narrative and definition-style specification, including formal semantics topics still missing.                                   |
 | [`bootstrap.md`](bootstrap.md)                                           | Historical/bootstrap           | Original technical bootstrap and staged roadmap. Useful for early design intent, not for current implementation facts.                                                         |
-| [`../prompts/language-evaluation-prompt.md`](../prompts/language-evaluation-prompt.md) | Reusable prompt                | Prompt for skeptical grading of Hiko correctness, performance, and safety.                                                                                                     |
+| [`../prompts/language-audit.md`](../prompts/language-audit.md) | Reusable prompt | Test language rules and check whitepaper claims against the implementation. |
 
 ## Implementation order
 

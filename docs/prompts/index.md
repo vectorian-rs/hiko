@@ -1,30 +1,40 @@
-# Agent Prompts
+# Hiko agent prompts
 
-Shared roles and reusable prompts for coding agents working on Hiko. Start with
-the repository instructions in [AGENTS.md](../../AGENTS.md). The same role names
-and prompts apply in Codex, Claude Code, and other tools.
-
-## Issue cycle
-
-Use [issue-cycle.md](issue-cycle.md) for Plan → Implement → Verify → Present →
-Advance, one issue at a time. It resumes the issue checkpoint, repeats fixes
-and verification within approved scope, and retains plan approval and PR merge
-as human checkpoints. Example: "Use docs/prompts/issue-cycle.md for issue #191."
+Start with [AGENTS.md](../../AGENTS.md). Ask for a role or give the prompt path
+and target in plain language. These Markdown prompts work without slash commands.
+Read only the selected prompt and the topic docs needed for the task.
 
 ## Required PR skills
 
-Every PR uses [simplify](../../.agents/skills/simplify/SKILL.md) for cleanup,
-then verification, then [code-review](../../.agents/skills/code-review/SKILL.md)
-for validated defects. These skill files are the shared implementation for Pi
-and Codex; Claude can use its native commands. See
-[agent-workflow.md](../project/agent-workflow.md#pr-skills) for invocation and
-differences from Claude. Record actual passes, reviewer mode and final head.
+Every PR, including documentation changes, follows **simplify → verify →
+code-review**. The prompts apply the shared workflows to Hiko. The linked
+skills define the full passes and options; using a prompt does not add another
+review round or waive any [required review](../project/delivery.md#lenses).
+
+| Task | Prompt | Shared workflow | Default action |
+| --- | --- | --- | --- |
+| `simplify` | [code-simplifier.md](code-simplifier.md) | [simplify](../../.agents/skills/simplify/SKILL.md) | The coordinating worker applies behavior-preserving cleanup and verifies it. |
+| `code-review` | [reviewer.md](reviewer.md) | [code-review](../../.agents/skills/code-review/SKILL.md) | Report validated defects without editing or posting. |
+
+Examples:
+
+- “Use `docs/prompts/code-simplifier.md` on this branch. Focus on duplicate VM checks.”
+- “Use `docs/prompts/reviewer.md` on PR #123. Check cancellation and accounting.”
+
+Record the actual passes, reviewer mode and final head. For host commands see
+[agent workflow](../project/agent-workflow.md#pr-skills).
+
+## Issue cycle
+
+Use [issue-cycle.md](issue-cycle.md) to plan, implement, verify, present and
+advance one issue at a time. Example: “Use `docs/prompts/issue-cycle.md` for
+issue #191; resume its checkpoint.” Plan approval and PR merge remain human
+checkpoints.
 
 ## Delivery roles
 
-For work covered by the [delivery lifecycle](../project/delivery.md), use the
-assigned role below. These roles define authority and handoffs; the general and
-specialist task prompts refine focus without changing the lifecycle's gates.
+For [delivery work](../project/delivery.md), use the assigned role. The task
+prompts below refine its focus without changing its authority or claims.
 
 | Role | Instructions |
 | --- | --- |
@@ -35,44 +45,36 @@ specialist task prompts refine focus without changing the lifecycle's gates.
 
 ## General roles
 
-| Role | Instructions | Use |
+| Role | Prompt | When to use |
 | --- | --- | --- |
-| `developer` | [developer.md](developer.md) | Implement changes and validate the result. |
-| `reviewer` | [reviewer.md](reviewer.md) | Review code for defects and regressions; report findings without editing. |
-| `docs-writer` | [docs-writer.md](docs-writer.md) | Write and maintain documentation against current implementation facts. |
+| `developer` | [developer.md](developer.md) | Implement and validate a change. |
+| `reviewer` | [reviewer.md](reviewer.md) | Review a change for defects and regressions. |
+| `docs-writer` | [docs-writer.md](docs-writer.md) | Write or update documentation against current implementation facts. |
 
 ## Specialist roles
 
-Use the following names when requesting a specialist role. Each name maps to an
-existing prompt; the prompt remains the single source for that role's behavior.
+| Role | Prompt | When to use |
+| --- | --- | --- |
+| `code-simplifier` | [code-simplifier.md](code-simplifier.md) | Simplify changed code without changing behavior. |
+| `axis-audit` | [axis-audit.md](axis-audit.md) | Trace architectural boundaries and identify untested combinations. |
+| `docs-simplifier` | [docs-writer.md: Simplify](docs-writer.md#simplify-existing-docs) | Shorten documentation while preserving meaning and caveats. |
+| `docs-reviewer` | [docs-audit.md](docs-audit.md) | Assess the accuracy and usability of the documentation set. |
+| `language-reviewer` | [language-audit.md](language-audit.md) | Test language rules with accepted and rejected programs. |
+| `design-reviewer` | [language-audit.md: Whitepaper](language-audit.md#whitepaper-review) | Check the whitepaper's design claims against the implementation. |
+| `resource-audit` | [resource-audit.md](resource-audit.md) | Reconcile limits, charges, refunds and resource lifetimes. |
+| `authority-audit` | [authority-audit.md](authority-audit.md) | Test that operations require the intended grants on every route. |
+| `performance-audit` | [performance-audit.md](performance-audit.md) | Compare measured costs and growth across revisions. |
 
-| Role | Prompt |
-| --- | --- |
-| `code-simplifier` | [code-simplifier.md](code-simplifier.md) |
-| `docs-simplifier` | [docs-simplifier.md](docs-simplifier.md) |
-| `docs-reviewer` | [docs-quality-score.md](docs-quality-score.md) |
-| `language-reviewer` | [language-evaluation-prompt.md](language-evaluation-prompt.md) |
-| `design-reviewer` | [review-whitepaper.md](review-whitepaper.md) |
+## Audit reports
 
-## Prompt reference
+Audits are optional, read-only investigations, not additional PR gates. Use
+the requested target and revision. If given no target, state the scope you
+choose and any exclusions. Follow the assigned role for delivery work.
 
-| File                                           | Status                     | Summary                                                                                                                   |
-| ---------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| [`code-simplifier.md`](code-simplifier.md)                       | Current operational prompt | Project-specific code simplification skill for Hiko/Rust changes, focused on preserving behavior while improving clarity. |
-| [`delivery-roles.md`](delivery-roles.md) | Current operational prompt | Lead, worker, lens reviewer and external reviewer prompts for the delivery lifecycle. |
-| [`issue-cycle.md`](issue-cycle.md) | Current workflow prompt | Run or resume one issue through planning, implementation, verification, presentation, and advancement after merge. |
-| [`docs-quality-score.md`](docs-quality-score.md)                 | Review prompt              | Prompt for scoring the `docs/` folder on concision, correctness, completeness, understandability, terseness, and agent usefulness. |
-| [`docs-simplifier.md`](docs-simplifier.md)                       | Operational prompt         | Prompt for compressing and clarifying docs while preserving technical meaning and source-of-truth boundaries. |
-| [`language-evaluation-prompt.md`](language-evaluation-prompt.md) | Review prompt              | Prompt for skeptical grading of Hiko correctness, performance, and safety. |
-| [`review-whitepaper.md`](review-whitepaper.md)                   | Review prompt              | Prompt material for whitepaper/design review. |
-
-## Recommended use
-
-Ask the active agent to use a role, for example: "Use the reviewer role to review
-the current diff." Read only the selected role and the topic docs needed for the
-task. Review roles report findings; editing roles make the requested changes.
-
-These are task instructions, not source-of-truth language or runtime
-documentation. Model selection, tool names, permissions, and provider settings
-belong to the active tool's configuration. See
-[agent-workflow.md](../project/agent-workflow.md) for Codex and Claude usage.
+Report findings in severity order. For each, cite the file and symbol or
+section, expected and observed behavior, evidence, impact and smallest fix.
+Separate confirmed defects from untested cases. Give the exact revision,
+commands, results and limitations. Back call-path, allocation and cost claims
+with [measurement commands and output](../architecture/call-paths.md) or
+label them **unmeasured**. Return the report to the requester unless authorized
+to publish. Fixes require separate authorization.

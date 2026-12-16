@@ -88,8 +88,8 @@ claude "Use the docs-writer role to document the CLI change."
 
 Specialist roles such as `code-simplifier` and `docs-simplifier` use the existing
 prompts under `docs/prompts/`. Read the selected prompt; the catalog does not
-load every prompt into every task. Prompts containing a fenced `text` block use
-that block as the task instructions.
+load every prompt into every task. The [prompt index](../prompts/index.md)
+also lists focused audits for investigations outside a single diff.
 
 ## Tool conditions
 
