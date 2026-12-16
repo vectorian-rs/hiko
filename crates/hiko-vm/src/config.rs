@@ -662,9 +662,6 @@ impl Capabilities {
     }
 
     fn emit(&self, out: &mut String) {
-        for name in unrestricted_runtime_builtin_names() {
-            out.push_str(&format!("            .register_builtin_name({name:?})\n"));
-        }
         self.stdio.emit(out);
         self.int.emit(out);
         self.float.emit(out);
@@ -795,6 +792,32 @@ pub enum GeneratedProgram {
     Sealed { script: bool },
 }
 
+/// Prepared provider state cannot be applied to another policy or survive
+/// mutation of this one.
+///
+/// ```compile_fail,E0502
+/// use hiko_vm::{config::RunConfig, extension::NativeHost};
+/// let mut config = RunConfig::default();
+/// let prepared = config.prepare_extensions(&[], NativeHost::Deny).unwrap();
+/// config.extensions.clear();
+/// let _ = prepared.extensions();
+/// ```
+pub struct PreparedRun<'a> {
+    config: &'a RunConfig,
+    extensions: PreparedExtensions,
+}
+
+impl PreparedRun<'_> {
+    pub fn extensions(&self) -> Vec<&'static Extension> {
+        self.extensions.extensions()
+    }
+
+    pub fn into_builder(self, program: CompiledProgram) -> VMBuilder {
+        self.config
+            .apply_to_builder(VMBuilder::from_prepared(program, self.extensions))
+    }
+}
+
 impl Default for RunConfig {
     #[allow(clippy::derivable_impls)]
     fn default() -> Self {
@@ -923,7 +946,8 @@ impl RunConfig {
         Ok(config)
     }
 
-    /// Configure a VM builder with this run config.
+    /// Add core grants and limits to a builder. This does not revoke prior
+    /// registrations or select extensions. Start fresh for a different policy.
     pub fn apply_to_builder(&self, builder: VMBuilder) -> VMBuilder {
         let mut builder = self.capabilities.apply(builder);
 
@@ -1000,32 +1024,25 @@ impl RunConfig {
         host: NativeHost,
     ) -> Result<VM, String> {
         let prepared = self.prepare_extensions(linked, host)?;
-        Ok(self.build_vm_from_prepared(program, prepared))
-    }
-
-    /// Apply this policy to a program compiled with its prepared providers.
-    pub fn build_vm_from_prepared(
-        &self,
-        program: CompiledProgram,
-        prepared: PreparedExtensions,
-    ) -> VM {
-        self.apply_to_builder(VMBuilder::from_prepared(program, prepared))
-            .build()
+        Ok(prepared.into_builder(program).build())
     }
 
     /// Validate the registry and configure selected providers once, before
-    /// compilation. Install this same state with [`VMBuilder::from_prepared`].
+    /// compilation. Install this same state with [`PreparedRun::into_builder`].
     pub fn prepare_extensions(
         &self,
         linked: &[&'static Extension],
         host: NativeHost,
-    ) -> Result<PreparedExtensions, String> {
+    ) -> Result<PreparedRun<'_>, String> {
         Extension::validated_surface(linked)?;
         let mut prepared = PreparedExtensions::new(host);
         for extension in self.configured_extensions(linked)? {
             prepared = prepared.with_extension(extension, &self.extensions[extension.name])?;
         }
-        Ok(prepared)
+        Ok(PreparedRun {
+            config: self,
+            extensions: prepared,
+        })
     }
 
     /// Return builtin names enabled by this run config, including internal
@@ -1093,7 +1110,9 @@ impl RunConfig {
             paths.push((name.as_str(), path));
         }
         let mut s = String::new();
-        s.push_str("use hiko_vm::builder::VMBuilder;\n");
+        if paths.is_empty() {
+            s.push_str("use hiko_vm::builder::VMBuilder;\n");
+        }
         s.push_str("use hiko_compile::compiler::{Compiler, ModuleLoaderOptions};\n");
         s.push_str("use hiko_syntax::lexer::Lexer;\n");
         s.push_str("use hiko_syntax::parser::Parser;\n\n");
@@ -1161,7 +1180,7 @@ impl RunConfig {
                 unreachable!("checked before generation")
             };
             s.push_str(&format!("    let native: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {{ max_live_calls: {max_live_calls}, max_calls: {max_calls} }};\n"));
-            s.push_str("    let prepared = hiko_vm::config::RunConfig::from_toml(EXTENSIONS).and_then(|config| config.prepare_extensions(&extensions, native)).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
+            s.push_str("    let config = hiko_vm::config::RunConfig::from_toml(EXTENSIONS).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n    let prepared = config.prepare_extensions(&extensions, native).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
             s.push_str("    let surface = hiko_vm::extension::Extension::compile_surface(&prepared.extensions());\n");
             s.push_str(
                 "    let options = ModuleLoaderOptions { extensions: surface, ..options };\n",
@@ -1179,8 +1198,12 @@ impl RunConfig {
         s.push_str("    let mut vm = {\n");
         if paths.is_empty() {
             s.push_str("        let builder = VMBuilder::new(compiled)\n");
+            // The prepared branch already installs unrestricted names.
+            for name in unrestricted_runtime_builtin_names() {
+                s.push_str(&format!("            .register_builtin_name({name:?})\n"));
+            }
         } else {
-            s.push_str("        let builder = VMBuilder::from_prepared(compiled, prepared)\n");
+            s.push_str("        let builder = prepared.into_builder(compiled)\n");
         }
         self.capabilities.emit(&mut s);
         if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {

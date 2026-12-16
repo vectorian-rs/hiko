@@ -66,7 +66,11 @@ pub(crate) fn disasm_command(host: &Host, args: &[String]) {
     });
     let config = load_surface_config(&resolve_runtime_surface(&options));
     let path = options.script_path.expect("disasm requires a script");
-    let compiled = compile_or_exit(&path, host.prepare(config.as_ref()).0);
+    let compiled = compile_or_exit(
+        &path,
+        host.prepare(config.as_ref().unwrap_or(&RunConfig::default()))
+            .0,
+    );
     let result = if calls {
         calls_report(&compiled, only.as_deref())
     } else {
@@ -216,9 +220,9 @@ fn measure(
     config: &RunConfig,
     policy: &ResolvedPolicy,
 ) -> Cost {
-    let (loader, prepared) = host.prepare(Some(config));
+    let (loader, prepared) = host.prepare(config);
     let compiled = compile_source_or_exit(path, source, loader);
-    let mut vm = config.build_vm_from_prepared(compiled.program, prepared);
+    let mut vm = prepared.into_builder(compiled.program).build();
     if vm.fuel_budget().is_none() {
         vm.set_max_work(u64::MAX);
     }

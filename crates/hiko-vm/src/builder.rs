@@ -57,7 +57,7 @@ impl ExecArgvRule {
 
 /// Host-authorized state prepared once, before compiling a script. Consumed
 /// by the VM builder so installation cannot substitute a different host.
-pub struct PreparedExtensions {
+pub(crate) struct PreparedExtensions {
     native: NativeHost,
     states: Vec<(&'static Extension, ExtensionState)>,
 }
@@ -134,7 +134,7 @@ impl VMBuilder {
         Self::from_prepared(program, PreparedExtensions::new(native))
     }
 
-    pub fn from_prepared(program: CompiledProgram, extensions: PreparedExtensions) -> Self {
+    pub(crate) fn from_prepared(program: CompiledProgram, extensions: PreparedExtensions) -> Self {
         Self {
             program,
             builtins: Vec::new(),

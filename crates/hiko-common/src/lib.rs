@@ -5,7 +5,7 @@ mod http;
 mod timeouts;
 
 #[cfg(feature = "hash")]
-pub use hash::blake3_hex;
+pub use hash::{blake3_hex, provider_source_hash};
 #[cfg(feature = "http")]
 pub type ClientResponse = ureq::http::Response<ureq::Body>;
 #[cfg(feature = "http")]

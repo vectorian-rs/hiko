@@ -2,7 +2,8 @@ const PROVIDER: hiko_cli::Provider = hiko_cli::provider!(
     "fixture",
     "extensions/fixture",
     fixture::FIXTURE,
-    fixture::validate_config
+    fixture::validate_config,
+    env!("FIXTURE_SOURCE")
 );
 static BAD_SIGNATURE: hiko_vm::extension::Extension = hiko_vm::extension::Extension {
     builtins: &[hiko_vm::extension::ExtensionBuiltin {

@@ -9,14 +9,16 @@ fn main() {
             "hiko-ext-aws",
             "extensions/hiko-ext-aws",
             hiko_ext_aws::AWS,
-            hiko_ext_aws::validate_config
+            hiko_ext_aws::validate_config,
+            env!("AWS_SOURCE")
         ),
         #[cfg(feature = "ext-github")]
         hiko_cli::provider!(
             "hiko-ext-github",
             "extensions/hiko-ext-github",
             hiko_ext_github::GITHUB,
-            hiko_ext_github::validate_config
+            hiko_ext_github::validate_config,
+            env!("GITHUB_SOURCE")
         ),
     ];
     hiko_cli::run(

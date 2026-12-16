@@ -5,10 +5,6 @@ use crate::value::{BuiltinFn, HeapObject, Value};
 pub(crate) mod json_work;
 pub(crate) mod support;
 
-#[cfg(any(feature = "builtin-json", all(test, feature = "builtin-http")))]
-pub(crate) use hiko_std_native::json as json_decode;
-#[cfg(all(test, any(feature = "builtin-json", feature = "builtin-http")))]
-mod json_decode_tests;
 #[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
 mod json_value;
 

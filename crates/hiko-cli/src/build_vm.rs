@@ -401,6 +401,24 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
     write(&out_dir.join("build.rs"), &build)
 }
 
+#[cfg(feature = "cli-hash")]
+fn verify_provider_source(provider: &Provider, dir: &Path) -> Result<(), String> {
+    let hash = hiko_common::provider_source_hash(dir)
+        .map_err(|e| format!("cannot verify provider source '{}': {e}", provider.package))?;
+    if hash != provider.source_hash {
+        return Err(format!(
+            "provider source '{}' differs from this host; use the matching checkout or rebuild the host",
+            provider.package
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "cli-hash"))]
+fn verify_provider_source(_: &Provider, _: &Path) -> Result<(), String> {
+    Err("provider source verification requires the cli-hash feature".into())
+}
+
 fn dependency_path(dir: &Path) -> Result<toml::Value, String> {
     let path = dir
         .to_str()
@@ -484,6 +502,7 @@ fn cargo_toml(
             ));
         }
         let path = dependency_path(&dir)?;
+        verify_provider_source(provider, &dir)?;
         writeln!(toml, "{krate} = {{ path = {path} }}").unwrap();
     }
     if sealed.is_some() {

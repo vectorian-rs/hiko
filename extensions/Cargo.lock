@@ -981,6 +981,7 @@ version = "0.8.0"
 dependencies = [
  "hiko-builtin-meta",
  "hiko-cli",
+ "hiko-common",
  "hiko-vm",
  "toml",
 ]
@@ -1274,11 +1275,11 @@ name = "hiko-distribution"
 version = "0.8.0"
 dependencies = [
  "hiko-cli",
+ "hiko-common",
  "hiko-compile",
  "hiko-ext-aws",
  "hiko-ext-github",
  "serde_json",
- "toml",
 ]
 
 [[package]]

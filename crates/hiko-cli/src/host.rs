@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use hiko_compile::compiler::ModuleLoaderOptions;
 use hiko_compile::package::ModuleCatalog;
-use hiko_vm::builder::PreparedExtensions;
-use hiko_vm::config::RunConfig;
+use hiko_vm::config::{PreparedRun, RunConfig};
 use hiko_vm::extension::{Extension, NativeHost};
 
 /// Static registration. Use [`provider!`](crate::provider) to bind the Rust
@@ -16,6 +15,8 @@ pub struct Provider {
     pub package: &'static str,
     /// Crate directory relative to --hiko-path, or an absolute host path.
     pub directory: &'static str,
+    /// BLAKE3 of the provider sources used to build this host.
+    pub source_hash: &'static str,
     pub export: &'static str,
     /// Check the same table as configure, without initialization, output or I/O.
     pub validate_config: fn(&toml::Value) -> Result<(), String>,
@@ -23,11 +24,12 @@ pub struct Provider {
 
 #[macro_export]
 macro_rules! provider {
-    ($package:literal, $directory:expr, $krate:ident :: $export:ident, $validate:path $(,)?) => {
+    ($package:literal, $directory:expr, $krate:ident :: $export:ident, $validate:path, $hash:expr $(,)?) => {
         $crate::Provider {
             extension: &$krate::$export,
             validate_config: $validate,
             package: $package,
+            source_hash: $hash,
             directory: $directory,
             export: concat!(stringify!($krate), "::", stringify!($export)),
         }
@@ -65,6 +67,8 @@ impl Host {
                     krate.as_str(),
                     "toml" | "hiko_compile" | "hiko_syntax" | "hiko_vm"
                 )
+                || p.source_hash.len() != 64
+                || !p.source_hash.bytes().all(|c| c.is_ascii_hexdigit())
                 || p.directory.is_empty()
                 || Path::new(p.directory)
                     .components()
@@ -109,15 +113,12 @@ impl Host {
         Ok(selected)
     }
 
-    pub fn configured(&self, config: &RunConfig) -> Result<PreparedExtensions, String> {
+    pub fn configured<'a>(&self, config: &'a RunConfig) -> Result<PreparedRun<'a>, String> {
         config.prepare_extensions(&self.linked, self.native)
     }
 
-    pub fn prepare(&self, config: Option<&RunConfig>) -> (ModuleLoaderOptions, PreparedExtensions) {
-        let prepared = match config {
-            Some(config) => self.configured(config).unwrap_or_else(super::fail),
-            None => PreparedExtensions::new(self.native),
-        };
+    pub fn prepare<'a>(&self, config: &'a RunConfig) -> (ModuleLoaderOptions, PreparedRun<'a>) {
+        let prepared = self.configured(config).unwrap_or_else(super::fail);
         let options = ModuleLoaderOptions {
             extensions: Extension::compile_surface(&prepared.extensions()),
             bundled: self.bundled.map(|load| load()),

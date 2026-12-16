@@ -254,6 +254,11 @@ impl VM {
             )));
         }
         if self.cancelled {
+            // run() can leave an unclaimed request here. A cancelled VM may
+            // outlive its siblings; do not retain its job or hand it out later.
+            if let Some(RuntimeRequest::Io(request)) = self.pending_runtime_request.take() {
+                request.cancel_before_dispatch();
+            }
             return RunResult::Cancelled;
         }
         let result = {

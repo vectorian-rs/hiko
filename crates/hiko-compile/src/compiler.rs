@@ -558,6 +558,34 @@ fn write_verified_cache_file(cache_path: &Path, bytes: &[u8]) -> Result<(), Comp
 }
 
 #[cfg(feature = "loader-integrity-blake3")]
+fn read_lockfile(lockfile_path: &Path) -> Result<ImportLockfile, CompileError> {
+    let lockfile_text = std::fs::read_to_string(lockfile_path).map_err(|e| {
+        CompileError::codegen(format!(
+            "cannot read module lockfile '{}': {e}",
+            lockfile_path.display()
+        ))
+    })?;
+    let lockfile: ImportLockfile = toml::from_str(&lockfile_text).map_err(|e| {
+        CompileError::codegen(format!(
+            "invalid module lockfile '{}': {}",
+            lockfile_path.display(),
+            toml_error_text(&e, &lockfile_text)
+        ))
+    })?;
+    validate_lockfile(&lockfile, lockfile_path)?;
+    Ok(lockfile)
+}
+
+/// Read one package's metadata for a host bundle. This validates the lock,
+/// not the bytes: resolve and read each source through the package catalog.
+#[cfg(feature = "loader-integrity-blake3")]
+pub fn locked_package(path: &Path, name: &str) -> Result<LockedPackage, CompileError> {
+    read_lockfile(path)?.packages.remove(name).ok_or_else(|| {
+        CompileError::codegen(format!("missing package '{name}' in '{}'", path.display()))
+    })
+}
+
+#[cfg(feature = "loader-integrity-blake3")]
 fn validate_lockfile(lockfile: &ImportLockfile, path: &Path) -> Result<(), CompileError> {
     if lockfile.schema_version != 1 {
         return Err(CompileError::codegen(format!(
@@ -1034,18 +1062,18 @@ struct ImportLockfile {
 #[cfg_attr(not(feature = "loader-integrity-blake3"), allow(dead_code))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LockedPackage {
+pub struct LockedPackage {
     // One lockfile and immutable host catalog per compilation. Cache only the
     // package comparison, never local override selection or byte verification.
     #[cfg(feature = "loader-integrity-blake3")]
     #[serde(skip)]
     bundled: std::sync::OnceLock<bool>,
-    version: String,
-    base_url: String,
+    pub version: String,
+    pub base_url: String,
     // Deliberately required: old metadata must fail closed.
-    dependencies: Vec<String>,
+    pub dependencies: Vec<String>,
     #[serde(default)]
-    modules: HashMap<String, String>,
+    pub modules: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1086,8 +1114,8 @@ enum ResolvedImport {
         owner: Option<PackageOwner>,
     },
     #[cfg(feature = "loader-integrity-blake3")]
-    VerifiedFile {
-        key: ImportSourceKey,
+    Verified {
+        path: Option<PathBuf>,
         display_name: String,
         source: String,
         owner: PackageOwner,
@@ -1119,7 +1147,12 @@ impl ResolvedImport {
         let source = match self {
             Self::File { canonical, .. } => ImportSourceKey::File(canonical.clone()),
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { key, .. } => key.clone(),
+            Self::Verified {
+                path, display_name, ..
+            } => match path {
+                Some(path) => ImportSourceKey::VerifiedFile(path.clone()),
+                None => ImportSourceKey::Bundled(display_name.clone()),
+            },
             Self::Synthetic { import_name, .. } => ImportSourceKey::Synthetic(import_name),
             #[cfg(feature = "loader-embedded")]
             Self::Embedded { key, .. } => key.clone(),
@@ -1134,7 +1167,7 @@ impl ResolvedImport {
         match self {
             Self::File { owner, .. } => owner.as_ref(),
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { owner, .. } => Some(owner),
+            Self::Verified { owner, .. } => Some(owner),
             Self::Synthetic { owner, .. } => Some(owner),
             #[cfg(feature = "loader-embedded")]
             Self::Embedded { owner, .. } => Some(owner),
@@ -1145,7 +1178,7 @@ impl ResolvedImport {
     fn is_remote(&self) -> bool {
         match self {
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { .. } => true,
+            Self::Verified { .. } => true,
             #[cfg(feature = "loader-embedded")]
             Self::Embedded { module, .. } => *module,
             _ => false,
@@ -1156,7 +1189,7 @@ impl ResolvedImport {
         match self {
             Self::File { display_name, .. } => display_name,
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { display_name, .. } => display_name,
+            Self::Verified { display_name, .. } => display_name,
             Self::Synthetic { display_name, .. } => display_name,
             #[cfg(feature = "loader-embedded")]
             Self::Embedded { display_name, .. } => display_name,
@@ -1173,13 +1206,11 @@ impl ResolvedImport {
                 Ok((Cow::Owned(source), base_dir))
             }
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { key, source, .. } => {
-                let base_dir = match key {
-                    ImportSourceKey::VerifiedFile(path) => {
-                        path.parent().unwrap_or(Path::new(".")).to_path_buf()
-                    }
-                    _ => PathBuf::new(),
-                };
+            Self::Verified { path, source, .. } => {
+                let base_dir = path
+                    .as_deref()
+                    .map(|p| p.parent().unwrap_or(Path::new(".")).to_path_buf())
+                    .unwrap_or_default();
                 Ok((Cow::Borrowed(source.as_str()), base_dir))
             }
             Self::Synthetic {
@@ -1374,10 +1405,10 @@ impl Compiler {
         let mut sources = Vec::new();
         for (import_name, blake3) in names {
             let (package_name, leaf_module) = split_import_name(&import_name)?;
-            let ResolvedImport::VerifiedFile { source, owner, .. } =
+            let ResolvedImport::Verified { source, owner, .. } =
                 c.resolve_external_named_import(&import_name, package_name, leaf_module)?
             else {
-                unreachable!("external named imports resolve to verified files");
+                unreachable!("external named imports resolve to verified sources");
             };
             sources.push(LockedModuleSource {
                 owner,
@@ -2656,8 +2687,8 @@ impl Compiler {
             )
             .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?;
             let canonical = std::fs::canonicalize(&local_path).unwrap_or(local_path);
-            return Ok(ResolvedImport::VerifiedFile {
-                key: ImportSourceKey::VerifiedFile(canonical),
+            return Ok(ResolvedImport::Verified {
+                path: Some(canonical),
                 display_name: module_name.to_string(),
                 source,
                 owner,
@@ -2688,8 +2719,8 @@ impl Compiler {
                     .read_source()
                     .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?
                     .into_owned();
-                return Ok(ResolvedImport::VerifiedFile {
-                    key: ImportSourceKey::Bundled(module_name.to_string()),
+                return Ok(ResolvedImport::Verified {
+                    path: None,
                     display_name: module_name.to_string(),
                     source,
                     owner,
@@ -2744,8 +2775,8 @@ impl Compiler {
             ),
         )
         .map_err(cache_failed)?;
-        Ok(ResolvedImport::VerifiedFile {
-            key: ImportSourceKey::VerifiedFile(cache_path),
+        Ok(ResolvedImport::Verified {
+            path: Some(cache_path),
             display_name: module_name.to_string(),
             source,
             owner,
@@ -2795,20 +2826,7 @@ impl Compiler {
             })?;
             let loader_config = load_import_loader_config(entry_file, needed_package)?;
             let lockfile_path = &loader_config.lockfile_path;
-            let lockfile_text = std::fs::read_to_string(lockfile_path).map_err(|e| {
-                CompileError::codegen(format!(
-                    "cannot read module lockfile '{}': {e}",
-                    lockfile_path.display()
-                ))
-            })?;
-            let lockfile: ImportLockfile = toml::from_str(&lockfile_text).map_err(|e| {
-                CompileError::codegen(format!(
-                    "invalid module lockfile '{}': {}",
-                    lockfile_path.display(),
-                    toml_error_text(&e, &lockfile_text)
-                ))
-            })?;
-            validate_lockfile(&lockfile, lockfile_path)?;
+            let lockfile = read_lockfile(lockfile_path)?;
             self.check_extension_collisions(lockfile.packages.keys().map(String::as_str))?;
             validate_lockfile_against_manifest(
                 &lockfile,

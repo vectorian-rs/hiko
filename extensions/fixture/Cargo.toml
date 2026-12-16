@@ -12,6 +12,9 @@ required-features = ["host"]
 [features]
 host = ["dep:hiko-cli"]
 
+[build-dependencies]
+hiko-common = { path = "../../crates/hiko-common", default-features = false, features = ["hash"] }
+
 [dependencies]
 toml = "0.8"
 hiko-cli = { path = "../../crates/hiko-cli", optional = true }

@@ -281,6 +281,56 @@ fn request(parent: &VM) -> IoRequest {
 }
 
 #[test]
+fn cancellation_abandons_a_vm_owned_job_but_keeps_debits() {
+    for (calls, work, expected) in [(2, 3, "call budget"), (3, 2, "host work")] {
+        let (mut vm, probe) = machine(ASYNC, 1, calls);
+        vm.set_max_host_work(work);
+        let mut cancelled = vm.create_child();
+        cancelled.set_async_io(true);
+        assert!(cancelled.run().unwrap_err().is_runtime_request());
+        cancelled.request_cancellation();
+        assert!(matches!(cancelled.run_slice(1000), RunResult::Cancelled));
+        vm.create_child().run().unwrap();
+        assert!(cancelled.take_runtime_request().is_none());
+        assert!(
+            vm.create_child()
+                .run()
+                .unwrap_err()
+                .message
+                .contains(expected)
+        );
+        assert_eq!(probe.entered.load(Ordering::SeqCst), 2);
+        assert_eq!(probe.jobs.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn prepared_run_installs_only_its_own_policy() {
+    let mut policy = config(CONFIGURED);
+    for prefix in ["hi ", "changed"] {
+        policy.extensions.get_mut("test").unwrap()["prefix"] = prefix.into();
+        let prepared = policy.prepare_extensions(LINKED, TRUSTED).unwrap();
+        let vm = prepared
+            .into_builder(compile(SYNC, &policy).unwrap())
+            .build();
+        assert_eq!(
+            vm.heap()
+                .extension_state::<Greeting>("test")
+                .unwrap()
+                .prefix,
+            prefix
+        );
+    }
+    policy.extensions.clear();
+    let prepared = policy.prepare_extensions(LINKED, TRUSTED).unwrap();
+    assert!(prepared.extensions().is_empty());
+    let vm = prepared
+        .into_builder(compile("val _ = ()", &policy).unwrap())
+        .build();
+    assert!(vm.heap().extension_state::<Greeting>("test").is_none());
+}
+
+#[test]
 fn rejected_registration_abandons_retained_job_but_keeps_debits() {
     let mut backend = ThreadPoolIoBackend::with_max_threads(1, 1);
     backend.shutdown().unwrap();

@@ -140,6 +140,8 @@ fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
     p.write("hiko.toml", &format!("{MANIFEST}[registries.local]\nurl='http://127.0.0.1:8000'\n[dependencies]\nStd={{version='0.1.0', registry='local'}}"));
     p.write("hiko.lock.toml", &pins);
     p.write("policy.toml", "[extensions.aws]");
+    p.write("std.hml", "import Std.Result\nval _ = ()");
+    p.invoke(&["inspect-work", "std.hml"], true);
     p.write("main.hml", "import Aws.S3\nval _ = ()");
     for command in ["check", "run"] {
         p.invoke(&[command, "main.hml"], true);
@@ -276,7 +278,7 @@ fn github_selection_is_shared_by_the_driver_and_generated_host() {
         "hiko_ext_github::GITHUB",
         "config.prepare_extensions",
         "NativeHost::Trusted { max_live_calls: 32, max_calls: 100000 }",
-        "VMBuilder::from_prepared",
+        "prepared.into_builder",
     ] {
         assert!(main.contains(text), "missing {text}");
     }

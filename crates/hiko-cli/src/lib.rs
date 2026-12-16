@@ -120,7 +120,7 @@ pub fn run(
         }
         "inspect-work" => {
             let path = parse_inspect_work_args(&args[2..]);
-            inspect_work_file(&path);
+            inspect_work_file(&host, &path);
         }
         "disasm" => inspect::disasm_command(&host, &args[2..]),
         "probe" => inspect::probe_command(&host, &args[2..]),
@@ -915,8 +915,8 @@ fn inspect_program_work(program: &CompiledProgram) -> Result<WorkInspection, Str
     })
 }
 
-fn inspect_work_file(path: &str) {
-    let compiled = compile_or_exit(path, ModuleLoaderOptions::default());
+fn inspect_work_file(host: &Host, path: &str) {
+    let compiled = compile_or_exit(path, host.prepare(&RunConfig::default()).0);
     let inspection = inspect_program_work(&compiled.program).unwrap_or_else(|message| {
         eprintln!("error: {message}");
         process::exit(1);
@@ -969,13 +969,13 @@ fn run_file(host: &Host, options: &ScriptOptions) {
             process::exit(1);
         }
     }
-    let (loader, prepared) = host.prepare(Some(&config));
+    let (loader, prepared) = host.prepare(&config);
     let compiled = compile_or_exit(&path, loader);
     if options.strict {
         enforce_strict_or_exit(&compiled, Some(&config), &surface);
     }
 
-    let mut vm = config.build_vm_from_prepared(compiled.program, prepared);
+    let mut vm = prepared.into_builder(compiled.program).build();
     report_exec_notes(&vm);
     vm.set_output_sink(Arc::new(StdoutOutputSink::default()));
     vm.set_error_sink(Arc::new(StderrOutputSink));
@@ -1017,7 +1017,11 @@ fn check_file(host: &Host, options: &ScriptOptions) {
         .as_deref()
         .expect("check requires a script");
     let config = load_surface_config(&surface);
-    let compiled = compile_or_exit(path, host.prepare(config.as_ref()).0);
+    let compiled = compile_or_exit(
+        path,
+        host.prepare(config.as_ref().unwrap_or(&RunConfig::default()))
+            .0,
+    );
     if options.strict {
         enforce_strict_or_exit(&compiled, config.as_ref(), &surface);
     }

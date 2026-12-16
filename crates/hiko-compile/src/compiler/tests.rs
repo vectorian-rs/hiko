@@ -2073,6 +2073,28 @@ fn bundled_sources_require_the_exact_owner_edges_and_pins_and_never_repair_corru
 
 #[cfg(feature = "loader-integrity-blake3")]
 #[test]
+fn bundle_metadata_requires_a_supported_lock() {
+    let (dir, _, _) = write_pinned_module_project("bundle-lock", "val answer = 42");
+    let lock = dir.join("hiko.lock.toml");
+    assert!(
+        locked_package(&lock, "Test")
+            .unwrap()
+            .modules
+            .contains_key("Answer")
+    );
+    write_file(&lock, "schema_version = 2");
+    let error = locked_package(&lock, "Test")
+        .map_err(codegen_message)
+        .unwrap_err();
+    assert!(
+        error.contains("unsupported module lockfile schema_version 2"),
+        "{error}"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[cfg(feature = "loader-integrity-blake3")]
+#[test]
 fn a_bundled_package_cannot_borrow_project_authority() {
     for (source, denial) in [
         ("import __Builtin.String", "cannot import"),
@@ -2644,8 +2666,8 @@ fn pinned_module_does_not_reuse_unverified_inference_or_codegen() {
 
     // A verified snapshot at the same canonical path must contribute its
     // own declarations, regardless of previously inferred/compiled bytes.
-    let verified = ResolvedImport::VerifiedFile {
-        key: ImportSourceKey::VerifiedFile(canonical),
+    let verified = ResolvedImport::Verified {
+        path: Some(canonical),
         owner: PackageOwner::locked("Test", "0.1.0", "https://example.com/Test-v0.1.0"),
         display_name: "Test.Answer".into(),
         source: "val answer = 42".into(),
@@ -2666,9 +2688,9 @@ fn verified_file_import_uses_verified_source_without_rereading_disk() {
     let project_dir = unique_temp_dir("verified-import-source");
     let cache_path = project_dir.join("module.hml");
     write_file(&cache_path, "val answer = 0\n");
-    let import = ResolvedImport::VerifiedFile {
+    let import = ResolvedImport::Verified {
         owner: PackageOwner::locked("Test", "0.1.0", "https://example.com/Test-v0.1.0"),
-        key: ImportSourceKey::VerifiedFile(cache_path.clone()),
+        path: Some(cache_path.clone()),
         display_name: "Test.Module".into(),
         source: "val answer = 42\n".into(),
     };

@@ -78,7 +78,8 @@ its extension with a Cargo package, source, Rust export for generated crates
 and a pure policy validator. These are host inputs, not policy keys. For example:
 
 ```rust
-hiko_cli::provider!("fixture", "extensions/fixture", fixture::FIXTURE, fixture::validate_config)
+hiko_cli::provider!("fixture", "extensions/fixture", fixture::FIXTURE,
+                    fixture::validate_config, env!("FIXTURE_SOURCE"))
 ```
 
 Use `hiko modules` for the sorted compiled list, or
@@ -110,9 +111,16 @@ The extension is fail-closed:
 generated crate: it depends on their crates, embeds the `[extensions]` tables
 in `src/main.rs`, and configures each once before compilation. Pass
 `--hiko-path <checkout>` for a relative provider directory, including the
-reference distribution. An absolute host path needs no base directory. Canonical dependency paths
-must be UTF-8 for Cargo.toml. Both sealed
-and unsealed generation require every configured provider in the generating
+reference distribution. An absolute host path needs no base directory. Canonical
+dependency paths must be UTF-8 for Cargo.toml. At host build time, pin each
+provider’s `Cargo.toml`, `src/` tree and optional `build.rs` with
+`hiko_common::provider_source_hash` (see `extensions/fixture/build.rs`). Keep
+provider code and included files in that tree. Generation requires `cli-hash`
+for providers and refuses different bytes before writing the crate. This checks
+the provider source, not its dependencies or toolchain. Use a trusted checkout
+and keep it unchanged through the Cargo build.
+
+Both sealed and unsealed generation require every configured provider in the generating
 host. A missing provider or invalid table stops generation; rebuild the host
 with that provider or correct the policy. Generated hosts check tables again.
 
@@ -130,7 +138,10 @@ hiko_cli::run(PROVIDERS, bundled, host);
 
 For embedding, pass `hiko_vm::extension::NativeHost` as the last argument to
 `RunConfig::build_vm_with_extensions` or `to_rust_source_for`. Generated Rust
-retains that choice. With a builder, use `VMBuilder::new_with_host(program, host)`
+retains that choice. To compile first, `RunConfig::prepare_extensions` returns
+a single-use preparation that borrows its policy. Use its `extensions()` for
+compilation, then `into_builder(program).build()` for the same policy.
+With a builder, use `VMBuilder::new_with_host(program, host)`
 instead of `new`. Handle the registration `Result` from `with_extension`, `register`,
 `VM::register_builtin`, `register_builtin_owned` and `register_async_builtin`.
 Core functions selected by name do not require this opt-in.

@@ -186,6 +186,54 @@ fn build(dir: &Path) {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn generation_refuses_a_different_source_with_the_same_package_and_export() {
+    let p = Project::new("substitution");
+    let original = Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::os::unix::fs::symlink(original.join("../../crates"), p.0.join("crates")).unwrap();
+    let copy = p.0.join("extensions/fixture");
+    fs::create_dir_all(copy.join("src")).unwrap();
+    for file in ["Cargo.toml", "build.rs", "src/lib.rs", "src/main.rs"] {
+        fs::copy(original.join(file), copy.join(file)).unwrap();
+    }
+    // The alternate checkout is accepted until only the implementation changes.
+    p.invoke(&[
+        "build-vm",
+        "policy.toml",
+        "--hiko-path",
+        ".",
+        "--out",
+        "matching",
+    ]);
+    let lib = copy.join("src/lib.rs");
+    let source = fs::read_to_string(&lib).unwrap();
+    let changed = source.replace("fixture:42", "other:42");
+    assert_ne!(source, changed);
+    fs::write(lib, changed).unwrap();
+    for sealed in [false, true] {
+        let mut cmd = p.host();
+        cmd.args([
+            "build-vm",
+            "policy.toml",
+            "--hiko-path",
+            ".",
+            "--out",
+            "bad",
+        ]);
+        if sealed {
+            cmd.args(["--script", "main.hml"]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("provider source"),
+            "{out:?}"
+        );
+        assert!(!p.0.join("bad").exists());
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn generation_refuses_lossy_dependency_paths() {

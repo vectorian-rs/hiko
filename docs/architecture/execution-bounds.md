@@ -306,8 +306,8 @@ Rules:
   smaller one wins, and the error names the limit that was hit, for example
   `read_file: result exceeds max_file_read_bytes (1024 bytes)`.
 - Reads stream and stop one byte past the limit. A response, file, or command
-  that produces more is never buffered in full, and nothing is charged to
-  `max_io_bytes` for a rejected read.
+  that produces more is never buffered in full. Measured bytes, including
+  the overflow probe, still count toward `max_io_bytes` on rejection.
 - Both runtimes apply the same limits. In the threaded runtime, the HTTP
   request runs on an I/O pool thread while the process is suspended, so other
   processes keep running until the request completes or times out. See

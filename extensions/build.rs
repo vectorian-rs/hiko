@@ -1,34 +1,27 @@
 // AWS imports Std.Result. Embed only its locked package; Std has no dependencies.
 #[cfg(feature = "ext-aws")]
-fn main() {
+fn bundle_std() {
     use hiko_compile::package::{
         ModuleCatalog, ModuleSources, PackageDefinition, PackageOwner, PinnedSource,
     };
     use std::{env, fs, path::PathBuf};
     println!("cargo:rerun-if-changed=../hiko.lock.toml");
-    let lock: toml::Table = fs::read_to_string("../hiko.lock.toml")
-        .unwrap()
-        .parse()
-        .unwrap();
-    let std = &lock["packages"]["Std"];
+    let std = hiko_compile::compiler::locked_package("../hiko.lock.toml".as_ref(), "Std").unwrap();
     assert!(
-        std["dependencies"].as_array().unwrap().is_empty(),
+        std.dependencies.is_empty(),
         "review the new Std dependency closure before bundling"
     );
-    let version = std["version"].as_str().unwrap();
-    let url = std["base_url"].as_str().unwrap();
+    let version = &std.version;
+    let url = &std.base_url;
     let owner = PackageOwner::locked("Std", version, url);
-    let pins = std["modules"].as_table().unwrap();
+    let pins: std::collections::BTreeMap<_, _> = std.modules.into_iter().collect();
     let root = PathBuf::from(format!("../libraries/Std-v{version}"));
     println!("cargo:rerun-if-changed={}", root.join("modules").display());
     let catalog = ModuleCatalog::new(vec![PackageDefinition {
         owner: owner.clone(),
         dependencies: Default::default(),
         sources: ModuleSources::Pinned {
-            hashes: pins
-                .iter()
-                .map(|(name, hash)| (name.clone(), hash.as_str().unwrap().to_owned()))
-                .collect(),
+            hashes: pins.clone(),
             source: PinnedSource::Local(root),
         },
     }])
@@ -42,7 +35,7 @@ fn main() {
             .read_source()
             .expect("verified local Std")
             .into_owned();
-        modules.push((name, pin.as_str().unwrap(), source));
+        modules.push((name, pin, source));
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(
@@ -52,5 +45,21 @@ fn main() {
     .unwrap();
 }
 
-#[cfg(not(feature = "ext-aws"))]
-fn main() {}
+fn main() {
+    for (enabled, dir, key) in [
+        (cfg!(feature = "ext-aws"), "hiko-ext-aws", "AWS_SOURCE"),
+        (
+            cfg!(feature = "ext-github"),
+            "hiko-ext-github",
+            "GITHUB_SOURCE",
+        ),
+    ] {
+        if enabled {
+            println!("cargo:rerun-if-changed={dir}");
+            let hash = hiko_common::provider_source_hash(dir.as_ref()).unwrap();
+            println!("cargo:rustc-env={key}={hash}");
+        }
+    }
+    #[cfg(feature = "ext-aws")]
+    bundle_std();
+}
