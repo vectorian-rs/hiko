@@ -102,27 +102,32 @@ impl Host {
         })
     }
 
+    pub fn selected_providers(&self, config: &RunConfig) -> Result<Vec<&'static Provider>, String> {
+        let selected = config.configured_extensions(&self.linked)?;
+        Ok(selected
+            .into_iter()
+            .map(|extension| {
+                self.providers
+                    .iter()
+                    .find(|p| p.export.extension.name == extension.name)
+                    .expect("linked extensions come from the provider catalog")
+            })
+            .collect())
+    }
+
     /// Inspection validates policy without creating provider state.
     pub fn validated_selection(
         &self,
         config: &RunConfig,
     ) -> Result<Vec<&'static Extension>, String> {
-        let selected = config.configured_extensions(&self.linked)?;
-        for extension in &selected {
-            self.native.require_trusted()?;
-            let provider = self
-                .providers
-                .iter()
-                .find(|p| p.export.extension.name == extension.name)
-                .expect("linked extensions come from the provider catalog");
-            (provider.export.validate_config)(&config.extensions[extension.name])
-                .map_err(|e| format!("extensions.{}: {e}", extension.name))?;
-        }
-        Ok(selected)
-    }
-
-    pub fn configured<'a>(&self, config: &'a RunConfig) -> Result<PreparedRun<'a>, String> {
-        config.prepare_extensions(&self.linked, self.native)
+        self.selected_providers(config)?
+            .into_iter()
+            .map(|provider| {
+                let export = provider.export;
+                export.validate_table(self.native, &config.extensions[export.extension.name])?;
+                Ok(export.extension)
+            })
+            .collect()
     }
 
     fn loader(&self, selected: &[&'static Extension]) -> ModuleLoaderOptions {
@@ -138,7 +143,9 @@ impl Host {
     }
 
     pub fn prepare<'a>(&self, config: &'a RunConfig) -> (ModuleLoaderOptions, PreparedRun<'a>) {
-        let prepared = self.configured(config).unwrap_or_else(super::fail);
+        let prepared = config
+            .prepare_extensions(&self.linked, self.native)
+            .unwrap_or_else(super::fail);
         (self.loader(&prepared.extensions()), prepared)
     }
 }

@@ -274,7 +274,11 @@ fn generation_refuses_lossy_dependency_paths() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let invalid = p.0.join(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));
     fs::create_dir(&invalid).unwrap();
-    fs::write(invalid.join("Cargo.toml"), "[package]\nname='fixture'").unwrap();
+    fs::copy(
+        repo.join("extensions/fixture/Cargo.toml"),
+        invalid.join("Cargo.toml"),
+    )
+    .unwrap();
     fs::create_dir(p.0.join("extensions")).unwrap();
     symlink(&invalid, p.0.join("extensions/fixture")).unwrap();
     symlink(repo.join("crates"), p.0.join("crates")).unwrap();
@@ -292,7 +296,9 @@ fn generation_refuses_lossy_dependency_paths() {
             .output()
             .unwrap();
         assert!(
-            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("UTF-8"),
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr)
+                    .contains("Cargo dependency path must be valid UTF-8"),
             "{out:?}"
         );
         assert!(!p.0.join("bad").exists());
@@ -323,7 +329,14 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
         if name == "sealed" {
             args.extend(["--script", "main.hml"]);
         }
-        p.invoke(&args);
+        let generated = p
+            .host()
+            .env("FIXTURE_TRACE", "1")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&generated.stderr).contains("fixture:configure"));
+        success(generated);
         let dir = p.0.join(name);
         let manifest: toml::Table = fs::read_to_string(dir.join("Cargo.toml"))
             .unwrap()

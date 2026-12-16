@@ -945,6 +945,7 @@ impl VM {
 impl Drop for VM {
     fn drop(&mut self) {
         self.settle_fuel_entry();
+        self.abandon_runtime_request();
         #[cfg(feature = "opcode-stats")]
         crate::opcode_stats::dump();
     }

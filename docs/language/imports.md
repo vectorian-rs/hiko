@@ -427,7 +427,9 @@ hiko build-vm run.toml --lock hiko.lock.toml --script main.hml  # exactly this p
   not in the artifact. Project (`Proj`) modules are not embedded yet; a sealed
   program that imports them is refused explicitly at generation time.
 - The generated `src/embedded.rs` lists every module with its hash, and the
-  generated `build.rs` refuses to build if a module no longer matches it.
+  generated `build.rs` checks these hashes and the generation-time BLAKE3
+  hash of `sealed/main.hml` (when present). Changing either kind of source
+  stops the build. The generated Rust and build environment must be trusted.
 - The generated crate uses `hiko-compile` without the HTTP loader
   (`loader-embedded` only), so the artifact has no code to fetch modules.
 

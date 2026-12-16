@@ -100,7 +100,10 @@ fn default_host_refuses_before_configure_and_raw_registration() {
         },
         ..METER
     };
-    fn validate(_: &toml::Value) -> Result<(), String> {
+    fn validate(table: &toml::Value) -> Result<(), String> {
+        if table.get("unknown").is_some() {
+            return Err("unknown key".into());
+        }
         Ok(())
     }
     hiko_vm::export_provider!(DENIED_EXPORT, DENIED, validate, []);
@@ -128,6 +131,16 @@ fn default_host_refuses_before_configure_and_raw_registration() {
         GeneratedProgram::ScriptArgument,
         GeneratedProgram::Sealed { script: true },
     ] {
+        let malformed = RunConfig::from_toml("[extensions.test]\nunknown = 1").unwrap();
+        for (host, expected) in [
+            (denied, "trusted Rust host"),
+            (TRUSTED, "extensions.test: unknown key"),
+        ] {
+            let error = malformed
+                .to_rust_source_for(mode, &[&DENIED_EXPORT], host)
+                .unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
         let generated = config
             .to_rust_source_for(mode, &[&DENIED_EXPORT], TRUSTED)
             .unwrap();

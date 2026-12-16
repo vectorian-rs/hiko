@@ -45,7 +45,7 @@ loader-all = [
 ]
 loader-named-imports = ["hiko-compile/loader-named-imports"]
 loader-http = ["loader-named-imports", "hiko-compile/loader-http"]
-loader-integrity-blake3 = ["loader-http", "hiko-compile/loader-integrity-blake3"]
+loader-integrity-blake3 = ["loader-http", "hiko-compile/loader-integrity-blake3", "hiko-common/hash"]
 loader-embedded = ["hiko-compile/loader-embedded"]
 cli-hash = ["dep:hiko-common", "hiko-common/hash"]
 # `lock verify` and `install`; install fills the loader's module cache.

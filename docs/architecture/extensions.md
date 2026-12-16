@@ -99,7 +99,7 @@ Use `hiko modules` for the sorted compiled list, or
 policy selection. Without `--policy`, the manifest default applies. JSON has
 `scope` (`compiled` or `enabled`) and `modules` (`name`, `provider`). Visibility
 neither verifies imports nor grants a service operation. Filtered inventory,
-`check` and `disasm` check host trust, then validate tables without calling
+`check`, `disasm` and `build-vm` check host trust, then validate tables without calling
 `configure` or initializing clients. `run` calls `configure` once per selected
 provider. A trusted provider must share the same policy parser with `configure`
 and keep validation free of output and service calls.
@@ -122,7 +122,8 @@ The extension is fail-closed:
 
 `hiko build-vm` links the extensions a run config turns on into the
 generated crate: it depends on their crates, embeds the `[extensions]` tables
-in `src/main.rs`, and configures each once before compilation. Pass
+in `src/main.rs`, and configures each once at generated startup before compiling
+the program. Pass
 `--hiko-path <checkout>` for a relative provider directory, including the
 reference distribution. An absolute host path needs no base directory. Canonical
 dependency paths must be UTF-8 for Cargo.toml. At host build time, pin each

@@ -225,6 +225,11 @@ impl VM {
             });
         }
         let entry = FuelEntry::new(self, None)?;
+        if entry.vm.pending_runtime_request.is_some() {
+            return Err(RuntimeError {
+                message: "runtime request".into(),
+            });
+        }
         entry.vm.frames.push(CallFrame {
             proto_idx: usize::MAX,
             ip: 0,
@@ -280,17 +285,27 @@ impl VM {
                     captures: Captures::Empty,
                 });
             }
-            entry.vm.dispatch()
+            // A previous run() may have suspended without handing off its request.
+            if entry.vm.pending_runtime_request.is_some() {
+                Ok(())
+            } else {
+                entry.vm.dispatch()
+            }
         }; // Settle the exact original lease BEFORE any boundary/mapping.
         if let Some(message) = &self.gc_failure {
             return RunResult::Failed(ProcessFailure::from_runtime_message(message.clone()));
         }
 
-        if let Some(req) = self.pending_runtime_request.take() {
+        if self.pending_runtime_request.is_some() {
+            // GC failure abandons the request and settles any unsent upload.
             if let Err(error) = self.gc_collect_at_boundary_if_needed() {
                 return RunResult::Failed(ProcessFailure::from_runtime_message(error.message));
             }
-            return match req {
+            return match self
+                .pending_runtime_request
+                .take()
+                .expect("pending request")
+            {
                 RuntimeRequest::Spawn {
                     proto_idx,
                     captures,

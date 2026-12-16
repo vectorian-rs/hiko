@@ -813,12 +813,11 @@ impl PreparedRun<'_> {
             .apply_to_builder(VMBuilder::from_prepared(program, self.extensions))
     }
 
-    /// Generated hosts emit the generator's runtime aliases explicitly. Don't
-    /// add aliases from extra features linked into the generated binary.
+    /// Generated hosts prepare only the extension tables. Their emitted builder
+    /// chain supplies all core policy, including the generator's runtime aliases.
     #[doc(hidden)]
     pub fn into_builder_for_generated(self, program: CompiledProgram) -> VMBuilder {
-        self.config
-            .apply_explicit(VMBuilder::from_prepared(program, self.extensions))
+        VMBuilder::from_prepared(program, self.extensions)
     }
 }
 
@@ -956,11 +955,7 @@ impl RunConfig {
         for name in unrestricted_runtime_builtin_names() {
             builder = builder.register_builtin_name(name);
         }
-        self.apply_explicit(builder)
-    }
-
-    fn apply_explicit(&self, builder: VMBuilder) -> VMBuilder {
-        let mut builder = self.capabilities.apply(builder);
+        builder = self.capabilities.apply(builder);
 
         if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {
             builder = builder.max_work(work);
@@ -1129,8 +1124,8 @@ impl RunConfig {
         }
         let selected =
             self.select_extensions(extensions, |p| p.extension.name, "has no crate to link")?;
-        if !selected.is_empty() {
-            host.require_trusted()?;
+        for export in &selected {
+            export.validate_table(host, &self.extensions[export.extension.name])?;
         }
         let mut s = String::new();
         if selected.is_empty() {

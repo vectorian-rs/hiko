@@ -35,6 +35,15 @@ pub struct ProviderExport {
     pub features: &'static [(&'static str, bool)],
 }
 
+impl ProviderExport {
+    /// Check a selected table without creating provider state.
+    pub fn validate_table(&self, host: NativeHost, table: &toml::Value) -> Result<(), String> {
+        host.require_trusted()?;
+        (self.validate_config)(table)
+            .map_err(|e| format!("extensions.{}: {e}", self.extension.name))
+    }
+}
+
 /// Bind the export path at the definition, not at the host call site. List
 /// every provider feature so that Cargo's actual selection is captured here.
 #[macro_export]

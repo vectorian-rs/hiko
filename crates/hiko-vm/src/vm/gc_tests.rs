@@ -368,6 +368,58 @@ fn every_checked_scan_fault_is_atomic_and_first_cause_terminal() {
         assert_eq!(vm.fuel_budget().unwrap().used(), 0);
     }
 }
+#[cfg(feature = "builtin-http")]
+fn pending_upload_vm() -> VM {
+    let mut vm = VM::new(crate::test_support::compile_source_hermetic(
+        r#"import Http.Client
+val _ = Client.request ("POST", "http://127.0.0.1/", [], "data")"#,
+    ));
+    vm.set_http_allowed_hosts(vec!["127.0.0.1".into()]);
+    vm.set_async_io(true);
+    vm.set_max_io_bytes(4);
+    vm
+}
+
+#[cfg(feature = "builtin-http")]
+#[test]
+fn dropping_vm_refunds_only_an_unclaimed_upload() {
+    for handed_off in [false, true] {
+        let mut vm = pending_upload_vm();
+        let sibling = vm.create_child();
+        assert!(vm.run().unwrap_err().is_runtime_request());
+        assert_eq!(sibling.heap.remaining_io_bytes(), Some(0));
+        assert!(vm.run().unwrap_err().is_runtime_request());
+        let request = handed_off.then(|| {
+            let RunResult::Io(request) = vm.run_slice(1000) else {
+                panic!("lost upload")
+            };
+            request
+        });
+        drop(vm);
+        assert_eq!(
+            sibling.heap.remaining_io_bytes(),
+            Some(if handed_off { 0 } else { 4 })
+        );
+        drop(request);
+    }
+}
+
+#[cfg(feature = "builtin-http")]
+#[test]
+fn boundary_gc_failure_refunds_an_unclaimed_upload() {
+    let mut vm = pending_upload_vm();
+    garbage(&mut vm, 512);
+    vm.gc_test_fault = Some(GcStage::Commit);
+    assert!(matches!(vm.run_slice(1000), RunResult::Failed(_)));
+    assert_eq!(
+        vm.gc_failure.as_deref(),
+        Some("GC scratch allocation failed")
+    );
+    assert!(vm.take_runtime_request().is_none());
+    assert_eq!(vm.heap.remaining_io_bytes(), Some(4));
+    assert_eq!(vm.heap.io_bytes_used(), 0);
+}
+
 #[test]
 fn ordinary_gc_scratch_failure_is_terminal_without_publishing_allocation() {
     let mut vm = machine("val unused = 0");
