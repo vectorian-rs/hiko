@@ -194,9 +194,8 @@ affected checks and reviews at the resulting head.
 
 During Verify on **every PR**, including docs-only changes, the coordinating
 worker runs or assigns all six audits on the complete base-to-head diff.
-Outside the issue cycle, the agent preparing the PR coordinates the audits,
-records the results and handles [evidence refresh and carryover](#ready)
-in the PR. No issue or separate lead is needed for those duties.
+Outside the issue cycle, the agent preparing the PR coordinates the audits
+and records the results in the PR.
 
 Read each linked prompt. Check the affected contracts, examples and claims,
 not just the changed filenames. Scope the probes to the change, not the whole
@@ -213,8 +212,8 @@ repository. Assigned reviewers report only their area and do not edit.
 
 Record the head SHA and **one result per area** in the PR or a linked checkpoint:
 method, outcome, evidence and limits. For an affected area run the relevant
-prompt checks. Reuse matching test or lens evidence; this does not replace
-required passes or independent review. For an unaffected area cite what you
+prompt checks. Share matching evidence across audits, tests and lenses without
+dropping required passes or independent review. For an unaffected area cite what you
 inspected in the diff and why the contract is unchanged. For example, an
 index link repair can leave grants untouched; a new policy example needs an
 authority check even if no Rust changed.
@@ -265,17 +264,19 @@ required check; run independent checks even when another has failed.
 A pull request is ready for Gate 2 at one head commit, when all of these hold
 at that commit:
 
-- it implements the approved revision, and CI is green;
-- every acceptance item is met in the final verification table;
+- CI is green;
+- for work covered by the issue cycle, it implements the approved revision
+  and every acceptance item is met in the final verification table;
 - all [six PR audits](#required-pr-audits) have evidence and all required probes pass;
 - every selected implementation lens has reviewed it;
 - simplify and code-review results name its final scope/head and reviewer mode;
 - no blocking finding is open.
 
 A push at any stage needs evidence at the new head. Re-run affected checks and
-lenses; the lead records why each unchanged result carries over, naming its
-source head and unchanged inputs. A test-only push is not an automatic exemption.
-Pending or failed required checks still block Ready.
+lenses. For each result carried over, record its source head, unchanged inputs
+and why it still applies. The lead records this in the issue checkpoint;
+outside the issue cycle, the agent preparing the PR records it in the PR.
+Test-only pushes are not exempt. Pending or failed required checks block Ready.
 
 ## Rollout
 
