@@ -134,6 +134,11 @@ Decoded response bodies have the canonical JSON type `BuiltinJson.Json`, which
 not arbitrary MessagePack values. Use string keys for maps. Duplicate keys keep
 the last value, and NaN becomes `Json.JNull`. Use `request_bytes` for the raw body.
 
+`Http.Client.request_json` and `Http.Client.request_msgpack` follow the
+[JSON nesting limit](#json), counting maps as objects. Exceeding it stops the
+script with `JSON nesting limit exceeded` or `http_msgpack: depth limit exceeded`,
+respectively. A malformed body detected first returns a recoverable error instead.
+
 In the threaded runtime, `http_get` and `read_file` suspend the process instead of blocking the worker thread.
 
 ### Typed outcomes
@@ -176,6 +181,11 @@ The JSON datatype is owned by the embedded `BuiltinJson` module. `Std.Json`
 re-exports its type and constructors, so values built with `Json.JInt`,
 `Json.JArray` and the other constructors can be matched and serialized directly.
 Parsing as an unrelated Hiko type or serializing a function is a type error.
+
+`Json.parse` accepts up to 127 nested arrays and objects, counting the outer
+container as one. Entering a 128th stops the script with `JSON nesting limit exceeded`,
+even if the caller ignores the result. A syntax error detected first returns
+`Result.Err (Json.InvalidSyntax {line, column})`.
 
 The host converters `json_parse` and `json_to_string` are available only while
 the embedded `__Builtin.Json` module is compiled. Direct calls report the
