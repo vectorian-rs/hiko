@@ -41,20 +41,18 @@ Task prompts do not change delivery authority, required passes or human gates.
 ## Required PR skills
 
 Every PR, including docs: use the [host commands](../project/agent-workflow.md#pr-skills)
-in [review order](../project/delivery.md#lenses). Prompts guide these passes,
+in [review order](../project/delivery.md#lenses). Prompts guide these skills,
 not extra review rounds.
 
-| Step | Workflow |
+| Skill | Shared instructions |
 | --- | --- |
 | `simplify` | [Apply cleanup](../../.agents/skills/simplify/SKILL.md) |
-| Verify | [Check all six areas](../project/delivery.md#required-pr-audits) and run applicable tests |
 | `code-review` | [Report validated findings](../../.agents/skills/code-review/SKILL.md) |
 
 ## Audit reports
 
-Use the [PR scope](../project/delivery.md#required-pr-audits) or requested
-standalone target. If none, state your
-chosen scope and exclusions. Report confirmed findings by severity: file and
+Verify [all six areas](../project/delivery.md#required-pr-audits) between skills.
+For standalone work use the requested target or state your scope and exclusions. Report confirmed findings by severity: file and
 symbol or section, expected vs actual, evidence, impact and smallest fix.
 Separate untested cases. Give the exact revision,
 commands, results and limits. [Measure](../architecture/call-paths.md) call paths,
