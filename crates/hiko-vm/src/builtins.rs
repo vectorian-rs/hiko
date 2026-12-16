@@ -5,8 +5,10 @@ use crate::value::{BuiltinFn, HeapObject, Value};
 pub(crate) mod json_work;
 pub(crate) mod support;
 
-#[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
-pub(crate) mod json_decode;
+#[cfg(any(feature = "builtin-json", all(test, feature = "builtin-http")))]
+pub(crate) use hiko_std_native::json as json_decode;
+#[cfg(all(test, any(feature = "builtin-json", feature = "builtin-http")))]
+mod json_decode_tests;
 #[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
 mod json_value;
 
@@ -84,7 +86,7 @@ mod random;
 #[cfg(feature = "builtin-regex")]
 mod regex;
 #[cfg(feature = "builtin-regex")]
-pub(crate) use regex::RegexCache;
+pub(crate) use hiko_std_native::regex::RegexCache;
 #[cfg(feature = "builtin-stdio")]
 pub(crate) mod stdio;
 #[cfg(feature = "builtin-string")]

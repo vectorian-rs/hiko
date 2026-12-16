@@ -631,6 +631,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hiko-std-native"
+version = "0.8.0"
+dependencies = [
+ "cap-std",
+ "glob",
+ "hiko-builtin-meta",
+ "hiko-common",
+ "jiff",
+ "regex",
+ "regex-syntax",
+ "rmp-serde",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hiko-syntax"
 version = "0.8.0"
 dependencies = [
@@ -660,14 +677,11 @@ dependencies = [
  "hiko-common",
  "hiko-compile",
  "hiko-json",
+ "hiko-std-native",
  "hiko-syntax",
  "hiko-types",
- "jiff",
  "loom",
  "proptest",
- "regex",
- "regex-syntax",
- "rmp-serde",
  "rustix",
  "serde",
  "serde_json",

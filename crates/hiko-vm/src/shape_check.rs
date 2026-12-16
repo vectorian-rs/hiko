@@ -2174,7 +2174,7 @@ mod tests {
         #[cfg(feature = "builtin-date")]
         {
             use crate::builtins::date::{clock_date, local_zone};
-            use jiff::tz::TimeZone;
+            use hiko_std_native::date::TimeZone;
             let mut heap = Heap::new();
             for (name, value) in [
                 ("date_local_tz", local_zone(&mut heap, Some(TimeZone::UTC))),

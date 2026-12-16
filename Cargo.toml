@@ -3,6 +3,7 @@ members = [
     "crates/hiko-docgen",
     "crates/hiko-common",
     "crates/hiko-builtin-meta",
+    "crates/hiko-std-native",
     "crates/hiko-syntax",
     "crates/hiko-types",
     "crates/hiko-compile",

@@ -1089,6 +1089,7 @@ enum ResolvedImport {
         builtin_module: Option<&'static InternalBuiltinModule>,
         owner: PackageOwner,
     },
+    #[cfg(feature = "loader-embedded")]
     /// A source compiled into a sealed artifact (`EmbeddedSources`).
     Embedded {
         key: ImportSourceKey,
@@ -1108,6 +1109,7 @@ impl ResolvedImport {
             #[cfg(feature = "loader-integrity-blake3")]
             Self::VerifiedFile { key, .. } => key.clone(),
             Self::Synthetic { import_name, .. } => ImportSourceKey::Synthetic(import_name),
+            #[cfg(feature = "loader-embedded")]
             Self::Embedded { key, .. } => key.clone(),
         };
         ImportKey {
@@ -1121,7 +1123,9 @@ impl ResolvedImport {
             Self::File { owner, .. } => owner.as_ref(),
             #[cfg(feature = "loader-integrity-blake3")]
             Self::VerifiedFile { owner, .. } => Some(owner),
-            Self::Synthetic { owner, .. } | Self::Embedded { owner, .. } => Some(owner),
+            Self::Synthetic { owner, .. } => Some(owner),
+            #[cfg(feature = "loader-embedded")]
+            Self::Embedded { owner, .. } => Some(owner),
         }
     }
 
@@ -1130,6 +1134,7 @@ impl ResolvedImport {
         match self {
             #[cfg(feature = "loader-integrity-blake3")]
             Self::VerifiedFile { .. } => true,
+            #[cfg(feature = "loader-embedded")]
             Self::Embedded { module, .. } => *module,
             _ => false,
         }
@@ -1141,6 +1146,7 @@ impl ResolvedImport {
             #[cfg(feature = "loader-integrity-blake3")]
             Self::VerifiedFile { display_name, .. } => display_name,
             Self::Synthetic { display_name, .. } => display_name,
+            #[cfg(feature = "loader-embedded")]
             Self::Embedded { display_name, .. } => display_name,
         }
     }
@@ -1166,8 +1172,9 @@ impl ResolvedImport {
             }
             Self::Synthetic {
                 source, base_dir, ..
-            }
-            | Self::Embedded {
+            } => Ok((Cow::Borrowed(*source), base_dir.clone())),
+            #[cfg(feature = "loader-embedded")]
+            Self::Embedded {
                 source, base_dir, ..
             } => Ok((Cow::Borrowed(*source), base_dir.clone())),
         }

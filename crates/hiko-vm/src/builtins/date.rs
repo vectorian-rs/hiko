@@ -1,7 +1,9 @@
 use super::*;
 use hiko_builtin_meta::DateError;
-use jiff::fmt::{strtime, temporal::DateTimeParser};
-use jiff::{Timestamp, Zoned, tz::Offset, tz::TimeZone};
+use hiko_std_native::date::{
+    self, TimeZone, Timestamp, Zoned, canonical_offset_string, format_offset_minutes,
+    parse_date_canonical, parse_timezone_canonical, zone_name,
+};
 
 pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
     &[
@@ -30,8 +32,6 @@ pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
         ("date_parse_rfc9557", parse_rfc9557),
     ]
 }
-
-static TEMPORAL_PARSER: DateTimeParser = DateTimeParser::new();
 
 fn alloc_string(heap: &mut Heap, text: impl Into<String>) -> Result<Value, String> {
     let text: String = text.into();
@@ -97,137 +97,9 @@ fn extract_int_string_pair(
     }
 }
 
-fn parse_offset_minutes(text: &str) -> Result<i32, String> {
-    if text.eq_ignore_ascii_case("z") {
-        return Ok(0);
-    }
-
-    let (sign, rest) = match text.as_bytes().first().copied() {
-        Some(b'+') => (1, &text[1..]),
-        Some(b'-') => (-1, &text[1..]),
-        _ => return Err(format!("invalid offset '{text}'")),
-    };
-    // Digits only, so the fixed-width slices below stay on char boundaries
-    // and `parse` cannot accept a second sign.
-    if !rest.bytes().all(|b| b.is_ascii_digit() || b == b':') {
-        return Err(format!("invalid offset '{text}'"));
-    }
-
-    let (hours, minutes) = if let Some((h, m)) = rest.split_once(':') {
-        let hours = h
-            .parse::<i32>()
-            .map_err(|_| format!("invalid offset '{text}'"))?;
-        let minutes = m
-            .parse::<i32>()
-            .map_err(|_| format!("invalid offset '{text}'"))?;
-        (hours, minutes)
-    } else if rest.len() == 2 {
-        let hours = rest
-            .parse::<i32>()
-            .map_err(|_| format!("invalid offset '{text}'"))?;
-        (hours, 0)
-    } else if rest.len() == 4 {
-        let hours = rest[0..2]
-            .parse::<i32>()
-            .map_err(|_| format!("invalid offset '{text}'"))?;
-        let minutes = rest[2..4]
-            .parse::<i32>()
-            .map_err(|_| format!("invalid offset '{text}'"))?;
-        (hours, minutes)
-    } else {
-        return Err(format!("invalid offset '{text}'"));
-    };
-
-    // jiff accepts offsets up to 25:59:59; the bound also keeps the
-    // arithmetic below from overflowing.
-    if !(0..=59).contains(&minutes) || !(0..=25).contains(&hours) {
-        return Err(format!("invalid offset '{text}'"));
-    }
-
-    Ok(sign * (hours * 60 + minutes))
-}
-
-fn format_offset_minutes(minutes: i32) -> String {
-    let sign = if minutes < 0 { '-' } else { '+' };
-    let abs = minutes.abs();
-    let hours = abs / 60;
-    let mins = abs % 60;
-    format!("{sign}{hours:02}:{mins:02}")
-}
-
-fn offset_from_minutes(minutes: i32) -> Result<Offset, String> {
-    Offset::from_seconds(minutes.saturating_mul(60))
-        .map_err(|e| format!("invalid fixed offset {minutes} minutes: {e}"))
-}
-
-fn canonical_offset_string(offset: Offset) -> String {
-    let offset_seconds = offset.seconds();
-    if offset_seconds % 60 == 0 {
-        format_offset_minutes(offset_seconds / 60)
-    } else {
-        offset.to_string()
-    }
-}
-
-fn zone_name(tz: TimeZone) -> Result<String, DateError> {
-    if tz.is_unknown() {
-        return Err(DateError::TimezoneUnavailable);
-    }
-    if let Some(name) = tz.iana_name() {
-        return Ok(name.to_owned());
-    }
-    tz.to_fixed_offset()
-        .map(canonical_offset_string)
-        .map_err(|_| DateError::TimezoneUnavailable)
-}
-
-fn parse_timezone_canonical(text: &str) -> Result<TimeZone, String> {
-    if text == "UTC" {
-        return Ok(TimeZone::UTC);
-    }
-
-    if text.starts_with('+') || text.starts_with('-') {
-        return Ok(TimeZone::fixed(offset_from_minutes(parse_offset_minutes(
-            text,
-        )?)?));
-    }
-
-    TimeZone::get(text).map_err(|e| format!("invalid timezone '{text}': {e}"))
-}
-
-fn parse_date_canonical(text: &str, name: &str) -> Result<Zoned, String> {
-    text.parse::<Zoned>().map_err(|e| format!("{name}: {e}"))
-}
-
 fn extract_date_arg(args: &[Value], heap: &Heap, name: &str) -> Result<Zoned, String> {
     let text = extract_string_arg(args, heap, name)?;
     parse_date_canonical(&text, name)
-}
-
-fn extract_rfc3339_offset(input: &str) -> Result<TimeZone, String> {
-    if input.ends_with('Z') || input.ends_with('z') {
-        return Ok(TimeZone::UTC);
-    }
-
-    let marker = input
-        .rfind(['T', 't', ' '])
-        .ok_or_else(|| "missing datetime separator in RFC3339 string".to_string())?;
-    let tail = &input[marker + 1..];
-    let plus = tail.rfind('+');
-    let minus = tail.rfind('-');
-    let offset_start = match (plus, minus) {
-        (Some(p), Some(m)) => marker + 1 + p.max(m),
-        (Some(p), None) => marker + 1 + p,
-        (None, Some(m)) => marker + 1 + m,
-        (None, None) => {
-            return Err("missing UTC offset in RFC3339 string".into());
-        }
-    };
-
-    let offset_text = &input[offset_start..];
-    Ok(TimeZone::fixed(offset_from_minutes(parse_offset_minutes(
-        offset_text,
-    )?)?))
 }
 
 pub(super) fn utc_tz(_args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -308,7 +180,7 @@ fn sealed_date(
     name: &str,
 ) -> Result<Result<Zoned, DateError>, String> {
     let text = extract_string_arg(args, heap, name)?;
-    Ok(text.parse().map_err(|_| DateError::TimezoneUnavailable))
+    Ok(date::sealed(&text))
 }
 
 pub(super) fn to_epoch_ms(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -395,12 +267,7 @@ pub(super) fn weekday(args: &[Value], heap: &mut Heap) -> Result<Value, String> 
 }
 
 fn render(heap: &mut Heap, date: Result<Zoned, DateError>, pattern: &str) -> Result<Value, String> {
-    text_result(
-        heap,
-        date.and_then(|zoned| {
-            strtime::format(pattern, &zoned).map_err(|_| DateError::InvalidFormat)
-        }),
-    )
+    text_result(heap, date::render(date, pattern))
 }
 
 pub(super) fn to_rfc3339(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -415,35 +282,17 @@ pub(super) fn to_rfc2822(args: &[Value], heap: &mut Heap) -> Result<Value, Strin
 
 pub(super) fn format(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let (pattern, text) = extract_string_pair(args, heap, "date_format")?;
-    render(
-        heap,
-        text.parse().map_err(|_| DateError::TimezoneUnavailable),
-        &pattern,
-    )
+    render(heap, date::sealed(&text), &pattern)
 }
 
 pub(super) fn parse_rfc3339(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let input = extract_string_arg(args, heap, "date_parse_rfc3339")?;
-    let result = TEMPORAL_PARSER
-        .parse_timestamp(&*input)
-        .map_err(|_| DateError::InvalidSyntax)
-        .and_then(|ts| {
-            extract_rfc3339_offset(&input)
-                .map(|tz| ts.to_zoned(tz).to_string())
-                .map_err(|_| DateError::InvalidSyntax)
-        });
-    text_result(heap, result)
+    text_result(heap, date::rfc3339(&input))
 }
 
 pub(super) fn parse_rfc9557(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let input = extract_string_arg(args, heap, "date_parse_rfc9557")?;
-    text_result(
-        heap,
-        input
-            .parse::<Zoned>()
-            .map(|date| date.to_string())
-            .map_err(|_| DateError::InvalidSyntax),
-    )
+    text_result(heap, date::rfc9557(&input))
 }
 
 #[cfg(test)]
@@ -541,20 +390,5 @@ mod tests {
         let mut heap = Heap::new();
         let text = fixed_offset(&[Value::Int(90)], &mut heap).unwrap();
         assert_eq!(heap_string(text, &heap), "+01:30");
-    }
-
-    #[test]
-    fn parse_offset_minutes_accepts_supported_forms() {
-        assert_eq!(parse_offset_minutes("Z"), Ok(0));
-        assert_eq!(parse_offset_minutes("+05:30"), Ok(330));
-        assert_eq!(parse_offset_minutes("-0130"), Ok(-90));
-        assert_eq!(parse_offset_minutes("+02"), Ok(120));
-    }
-
-    #[test]
-    fn parse_offset_minutes_rejects_malformed_input_without_panicking() {
-        for text in ["+1\u{e9}1", "+99999999:00", "+-5:00", "+25:60", "+26:00"] {
-            assert!(parse_offset_minutes(text).is_err(), "{text}");
-        }
     }
 }

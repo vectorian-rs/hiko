@@ -301,7 +301,8 @@ VM ──> Execution               (stack-based, mark-and-sweep GC)
 | `hiko-syntax` | Lexer, parser, AST, pretty-printer, desugaring pass |
 | `hiko-types` | HM type inference, exhaustiveness/redundancy checking |
 | `hiko-compile` | Bytecode compiler, opcode definitions, chunk format |
-| `hiko-vm` | Stack-based VM, mark-and-sweep GC, builtins |
+| `hiko-vm` | Stack-based VM, mark-and-sweep GC, builtin adapters |
+| `hiko-std-native` | VM-independent native Std engines |
 | `hiko-cli` | CLI entry point (`run` and `check` commands) |
 
 ### Key Implementation Details

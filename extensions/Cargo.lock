@@ -1320,6 +1320,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hiko-std-native"
+version = "0.8.0"
+dependencies = [
+ "cap-std",
+ "glob",
+ "hiko-builtin-meta",
+ "hiko-common",
+ "rmp-serde",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hiko-syntax"
 version = "0.8.0"
 
@@ -1338,14 +1352,12 @@ dependencies = [
  "cap-std",
  "dashmap",
  "getrandom 0.3.4",
- "glob",
  "hiko-builtin-meta",
  "hiko-common",
  "hiko-compile",
+ "hiko-std-native",
  "hiko-syntax",
  "loom",
- "rmp-serde",
- "rustix",
  "serde",
  "serde_json",
  "smallvec",

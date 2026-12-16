@@ -1,0 +1,30 @@
+[package]
+name = "hiko-std-native"
+version = "0.8.0"
+edition = "2024"
+license = "MIT"
+description = "VM-independent engines for Hiko native standard library operations"
+repository = "https://github.com/vectorian-rs/hiko"
+
+[features]
+exec = ["dep:rustix", "rustix/process"]
+http = ["json", "dep:rmp-serde", "dep:hiko-common"]
+filesystem = ["dep:cap-std", "dep:glob", "dep:rustix"]
+date = ["dep:jiff"]
+regex = ["dep:regex", "dep:regex-syntax"]
+json = ["dep:serde", "dep:serde_json"]
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["fs", "std"], optional = true }
+
+[dependencies]
+hiko-common = { version = "0.8.0", path = "../hiko-common", default-features = false, features = ["http"], optional = true }
+rmp-serde = { version = "1", optional = true }
+cap-std = { version = "4", optional = true }
+glob = { version = "0.3", optional = true }
+hiko-builtin-meta = { version = "0.8.0", path = "../hiko-builtin-meta", default-features = false }
+serde = { version = "1", optional = true }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"], optional = true }
+serde_json = { version = "1", features = ["unbounded_depth"], optional = true }
+regex = { version = "1", optional = true }
+regex-syntax = { version = "0.8", optional = true }

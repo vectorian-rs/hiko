@@ -260,6 +260,17 @@ that is service-aware rather than only host-aware, and with credential sources
 chosen explicitly by policy rather than taken from an SDK's default chain.
 Another provider should take the same shape.
 
+## Native engines
+
+`hiko-std-native` operates on Rust data, not VM values. Its optional features are
+`date`, `regex`, `json`, `http`, `filesystem` and `exec`. HTTP needs the DOM decoder;
+the independent `hiko-json` reader does not. Counted I/O is shared. The VM keeps
+the engine for its public `ExecJob` even without registering the Exec builtins.
+
+VM adapters authorize paths and commands, keep the executable pin, meter results
+and schedule jobs. Settle unread HTTP upload bytes before sizing the response.
+Keep iterative conversion from JSON and MessagePack DOMs to VM values in the VM.
+
 ## Rust Path Convention
 
 Rust paths should mirror public Hiko module paths where practical. This makes it
