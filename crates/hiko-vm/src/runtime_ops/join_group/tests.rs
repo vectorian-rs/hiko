@@ -373,7 +373,7 @@ fn real_runtimes_bulk_order_duplicates_failures_and_no_bookkeeping_leaks() {
           | _ => BuiltinTesting.panic "failure"
         val _ = BuiltinStdio.println "bulk ok"
     "#;
-    let program = crate::test_support::compile_source_hermetic(source);
+    let program = crate::test_support::compile_native(source);
     let mut runtime = Runtime::new();
     let pid = runtime.spawn_root(program.clone());
     runtime.run_to_completion().unwrap();

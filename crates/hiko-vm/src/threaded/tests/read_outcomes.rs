@@ -1,5 +1,9 @@
 //! Direct and threaded Filesystem.read_text outcomes.
-use super::*;
+use std::path::{Path, PathBuf};
+
+use super::temp_path;
+use crate::threaded::ThreadedRuntime;
+use crate::vm::VM;
 
 /// Where a builtin runs: inline in the VM, or as an async I/O request.
 #[derive(Clone, Copy, Debug)]
@@ -60,7 +64,7 @@ fn run_read_vm(path: ReadPath, mut vm: VM) -> ReadRun {
             runtime.run_to_completion().unwrap();
             let io_bytes = runtime
                 .table
-                .processes
+                .processes()
                 .get(&pid)
                 .expect("root process")
                 .vm

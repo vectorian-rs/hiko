@@ -7,6 +7,16 @@
 //! BLAKE3 hashes. Integration tests in `tests/` have a copy of this in
 //! `tests/common/mod.rs`.
 
+#[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
+#[path = "../tests/common/subprocess.rs"]
+mod subprocess;
+#[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
+pub(crate) use subprocess::isolated;
+
+#[path = "../tests/common/native.rs"]
+mod native;
+pub(crate) use native::compile_native;
+
 use std::path::{Path, PathBuf};
 
 use hiko_compile::chunk::CompiledProgram;

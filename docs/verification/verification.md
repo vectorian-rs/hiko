@@ -171,7 +171,8 @@ Current TLA+ files:
 - [`specs/tla/ThreadedSchedulerImpl.tla`](../../specs/tla/ThreadedSchedulerImpl.tla)
   with [`ThreadedSchedulerImpl.cfg`](../../specs/tla/ThreadedSchedulerImpl.cfg)
   - Implementation model of
-    [`threaded.rs`](../../crates/hiko-vm/src/threaded.rs). Each step is one
+    [`threaded.rs`](../../crates/hiko-vm/src/threaded.rs) and its
+    [`threaded/`](../../crates/hiko-vm/src/threaded/) modules. Each step is one
     operation on the shared process table, so the checker explores the same
     races the code has. Two workers and the I/O monitor are actors.
   - Covers the register/park/recheck wake protocol, `take_waiter`'s in-flight
@@ -260,12 +261,12 @@ These are focused traces/examples for specific interleavings.
 - Loom: `RUSTFLAGS="--cfg loom" cargo test -p hiko-vm --release loom` (a few
   seconds).
 
-There is no CI in this repository yet; run these before merging changes to
-`threaded.rs`, `scheduler.rs` or `sync.rs`.
+CI does not run these TLA+ and Loom checks. Run them before merging
+changes to `threaded.rs`, `threaded/`, `scheduler.rs` or `sync.rs`.
 
 ## Loom
 
-[`crates/hiko-vm/src/threaded_loom.rs`](../../crates/hiko-vm/src/threaded_loom.rs)
+[`crates/hiko-vm/src/threaded/loom_tests.rs`](../../crates/hiko-vm/src/threaded/loom_tests.rs)
 runs the threaded runtime's real lifecycle functions on two or three Loom
 threads, each owning the process it acts on, and checks the process table
 after every interleaving:
@@ -320,8 +321,9 @@ order:
 Reading order for runtime semantics: `ProcessLifecycle.tla` for meaning, then
 `ThreadedSchedulerImpl.tla` for worker/scheduler structure, then
 [`runtime.rs`](../../crates/hiko-vm/src/runtime.rs) and
-[`threaded.rs`](../../crates/hiko-vm/src/threaded.rs) for what the models do
-not cover yet.
+[`threaded.rs`](../../crates/hiko-vm/src/threaded.rs) with its
+[`threaded/`](../../crates/hiko-vm/src/threaded/) modules for what the models
+do not cover yet.
 
 ## Fuzzing
 

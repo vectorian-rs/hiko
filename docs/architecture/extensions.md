@@ -104,9 +104,8 @@ in `requires`. For a command that takes a script, the project is the
 only.
 
 While an extension module is compiled, each library module it imports
-directly is checked first, including one in a `let`. An internal builtin
-is checked against `requires` only: it comes from the compiler, not a
-lockfile. A library module's own imports are not checked against
+directly is checked first, including one in a `let`. Extensions cannot import `__Builtin`
+modules or list them in `requires`. Use the public library modules instead. A library module's own imports are not checked against
 `requires`. The errors are:
 
 - not in `requires`: `module Aws.S3 of extension 'aws' imports Std.List,

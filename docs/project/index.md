@@ -11,7 +11,24 @@ Project-level orientation, standards, documentation process, and historical plan
 | [`agent-workflow.md`](agent-workflow.md)                                 | Current workflow guidance      | Shared roles and issue-cycle invocation for Codex and Claude Code, with tool-specific behavior applied conditionally. |
 | [`how-to-document-hiko.md`](how-to-document-hiko.md)                     | Current documentation guidance | Explains the desired split between whitepaper narrative and definition-style specification, including formal semantics topics still missing.                                   |
 | [`bootstrap.md`](bootstrap.md)                                           | Historical/bootstrap           | Original technical bootstrap and staged roadmap. Useful for early design intent, not for current implementation facts.                                                         |
-| [`../prompts/language-evaluation-prompt.md`](../prompts/language-evaluation-prompt.md) | Reusable prompt                | Prompt for skeptical grading of Hiko correctness, performance, and safety.                                                                                                     |
+| [`../prompts/language-audit.md`](../prompts/language-audit.md) | Reusable prompt | Test language rules and check whitepaper claims against the implementation. |
+
+## Implementation order
+
+Work through milestones in order and each row from left to right. See the
+[roadmap](https://github.com/vectorian-rs/hiko/issues/213) for current status.
+Priorities do not replace [plan approval](delivery.md#invariants) or add hard dependencies.
+
+| Milestone | Work in priority order |
+|---|---|
+| 1. Runtime integrity | [#303](https://github.com/vectorian-rs/hiko/pull/303) Threaded runtime organization → [#314](https://github.com/vectorian-rs/hiko/issues/314) Stack-safe decoding |
+| 2. Explicit authority and resource contracts | [#310](https://github.com/vectorian-rs/hiko/issues/310) Restrict internal builtin imports → [Native extension resource contracts](../rnd/native-extension-contracts.md) → [#281](https://github.com/vectorian-rs/hiko/issues/281) Complete structured library outcomes |
+| 3. Language correctness | [#315](https://github.com/vectorian-rs/hiko/issues/315) Constrained integer ranges → [#312](https://github.com/vectorian-rs/hiko/issues/312) Consistent public type names → [#316](https://github.com/vectorian-rs/hiko/issues/316) Numeric API migration |
+| 4. Language usability | [#302](https://github.com/vectorian-rs/hiko/issues/302) Immutable dictionary → Fixed-size collections → More precise numeric inference |
+
+Use [PR #323](https://github.com/vectorian-rs/hiko/pull/323) for the range design and its
+phase 1 implementation. Keep API migration separate: it needs both #310 and #315 merged.
+Fixed-size collections and more precise inference are research topics, not part of #315.
 
 ## Recommended use
 

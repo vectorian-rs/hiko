@@ -1,78 +1,60 @@
-# Agent Prompts
+# Hiko agent prompts
 
-Shared roles and reusable prompts for coding agents working on Hiko. Start with
-the repository instructions in [AGENTS.md](../../AGENTS.md). The same role names
-and prompts apply in Codex, Claude Code, and other tools.
+Start with [AGENTS.md](../../AGENTS.md). Name a role or prompt and the target.
+Task prompts do not change delivery authority, required passes or human gates.
 
 ## Issue cycle
 
-Use [issue-cycle.md](issue-cycle.md) for Plan → Implement → Verify → Present →
-Advance, one issue at a time. It resumes the issue checkpoint, repeats fixes
-and verification within approved scope, and retains plan approval and PR merge
-as human checkpoints. Example: "Use docs/prompts/issue-cycle.md for issue #191."
-
-## Required PR skills
-
-Every PR uses [simplify](../../.agents/skills/simplify/SKILL.md) for cleanup,
-then verification, then [code-review](../../.agents/skills/code-review/SKILL.md)
-for validated defects. These skill files are the shared implementation for Pi
-and Codex; Claude can use its native commands. See
-[agent-workflow.md](../project/agent-workflow.md#pr-skills) for invocation and
-differences from Claude. Record actual passes, reviewer mode and final head.
+[Run or resume one issue](issue-cycle.md) from its recorded checkpoint.
 
 ## Delivery roles
 
-For work covered by the [delivery lifecycle](../project/delivery.md), use the
-assigned role below. These roles define authority and handoffs; the general and
-specialist task prompts refine focus without changing the lifecycle's gates.
-
-| Role | Instructions |
+| Assignment | Prompt |
 | --- | --- |
-| `lead` | [delivery-roles.md: Lead](delivery-roles.md#lead) |
-| `worker` | [delivery-roles.md: Worker](delivery-roles.md#worker) |
-| `lens-reviewer` | [delivery-roles.md: Lens reviewer](delivery-roles.md#lens-reviewer) |
-| `external-reviewer` | [delivery-roles.md: External reviewer](delivery-roles.md#external-reviewer) |
+| `lead` | [Plan and coordinate](delivery-roles.md#lead) |
+| `worker` | [Implement a claimed section](delivery-roles.md#worker) |
+| `lens-reviewer` | [Review one concern](delivery-roles.md#lens-reviewer) |
+| `external-reviewer` | [Review a PR independently](delivery-roles.md#external-reviewer) |
 
 ## General roles
 
-| Role | Instructions | Use |
-| --- | --- | --- |
-| `developer` | [developer.md](developer.md) | Implement changes and validate the result. |
-| `reviewer` | [reviewer.md](reviewer.md) | Review code for defects and regressions; report findings without editing. |
-| `docs-writer` | [docs-writer.md](docs-writer.md) | Write and maintain documentation against current implementation facts. |
+| Task | Prompt |
+| --- | --- |
+| `developer` | [Implement and test](developer.md) |
+| `reviewer` | [Find and validate defects](reviewer.md) |
+| `docs-writer` | [Document current behavior](docs-writer.md) |
 
 ## Specialist roles
 
-Use the following names when requesting a specialist role. Each name maps to an
-existing prompt; the prompt remains the single source for that role's behavior.
-
-| Role | Prompt |
+| Task | Prompt |
 | --- | --- |
-| `code-simplifier` | [code-simplifier.md](code-simplifier.md) |
-| `docs-simplifier` | [docs-simplifier.md](docs-simplifier.md) |
-| `docs-reviewer` | [docs-quality-score.md](docs-quality-score.md) |
-| `language-reviewer` | [language-evaluation-prompt.md](language-evaluation-prompt.md) |
-| `design-reviewer` | [review-whitepaper.md](review-whitepaper.md) |
+| `code-simplifier` | [Simplify changes](code-simplifier.md) |
+| `docs-simplifier` | [Shorten docs](docs-writer.md#simplify-existing-docs) |
+| `axis-audit` | [Trace architectural boundaries](axis-audit.md) |
+| `language-reviewer` | [Test language rules](language-audit.md) |
+| `design-reviewer` | [Check whitepaper claims](language-audit.md#whitepaper-review) |
+| `resource-audit` | [Reconcile charges and lifetimes](resource-audit.md) |
+| `authority-audit` | [Test grants and refusals](authority-audit.md) |
+| `performance-audit` | [Measure costs and growth](performance-audit.md) |
+| `docs-reviewer` | [Verify documentation](docs-audit.md) |
 
-## Prompt reference
+## Required PR skills
 
-| File                                           | Status                     | Summary                                                                                                                   |
-| ---------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| [`code-simplifier.md`](code-simplifier.md)                       | Current operational prompt | Project-specific code simplification skill for Hiko/Rust changes, focused on preserving behavior while improving clarity. |
-| [`delivery-roles.md`](delivery-roles.md) | Current operational prompt | Lead, worker, lens reviewer and external reviewer prompts for the delivery lifecycle. |
-| [`issue-cycle.md`](issue-cycle.md) | Current workflow prompt | Run or resume one issue through planning, implementation, verification, presentation, and advancement after merge. |
-| [`docs-quality-score.md`](docs-quality-score.md)                 | Review prompt              | Prompt for scoring the `docs/` folder on concision, correctness, completeness, understandability, terseness, and agent usefulness. |
-| [`docs-simplifier.md`](docs-simplifier.md)                       | Operational prompt         | Prompt for compressing and clarifying docs while preserving technical meaning and source-of-truth boundaries. |
-| [`language-evaluation-prompt.md`](language-evaluation-prompt.md) | Review prompt              | Prompt for skeptical grading of Hiko correctness, performance, and safety. |
-| [`review-whitepaper.md`](review-whitepaper.md)                   | Review prompt              | Prompt material for whitepaper/design review. |
+Every PR, including docs: use the [host commands](../project/agent-workflow.md#pr-skills)
+in [review order](../project/delivery.md#lenses). Prompts guide these skills,
+not extra review rounds.
 
-## Recommended use
+| Skill | Shared instructions |
+| --- | --- |
+| `simplify` | [Apply cleanup](../../.agents/skills/simplify/SKILL.md) |
+| `code-review` | [Report validated findings](../../.agents/skills/code-review/SKILL.md) |
 
-Ask the active agent to use a role, for example: "Use the reviewer role to review
-the current diff." Read only the selected role and the topic docs needed for the
-task. Review roles report findings; editing roles make the requested changes.
+## Audit reports
 
-These are task instructions, not source-of-truth language or runtime
-documentation. Model selection, tool names, permissions, and provider settings
-belong to the active tool's configuration. See
-[agent-workflow.md](../project/agent-workflow.md) for Codex and Claude usage.
+For PRs follow the [six audit rules](../project/delivery.md#required-pr-audits).
+For standalone work use the requested target or state your scope and exclusions.
+Report confirmed findings by severity: file and symbol or section, expected vs
+actual, evidence, impact and smallest fix. Separate untested cases. Give the revision,
+commands, results and limits. [Measure](../architecture/call-paths.md) call paths,
+allocations and costs or mark them **unmeasured**. Audits are read-only; return
+results to the requester. Fixes and publication need separate authorization.

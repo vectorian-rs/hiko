@@ -23,7 +23,13 @@ fn compile(
                 "https://example.com/{}-v0.1.0",
                 name.split('.').next().unwrap()
             )),
-            dependencies: &[],
+            dependencies: if name.starts_with("Acme.")
+                && modules.iter().any(|(m, _)| *m == "Std.Stdio")
+            {
+                &["Std"]
+            } else {
+                &[]
+            },
             blake3: leak(hiko_common::blake3_hex(source.as_bytes())),
             source,
         })
@@ -377,16 +383,28 @@ fn a_later_private_effect_cannot_replace_a_public_effects_export_identity() {
 fn diamond_initialization_runs_once_in_source_order_and_aliases_share_identity() {
     let modules = [
         (
+            "Std.Stdio",
+            include_str!("../../../libraries/Std-v0.1.0/modules/Stdio.hml"),
+        ),
+        (
+            "Std.Option",
+            include_str!("../../../libraries/Std-v0.1.0/modules/Option.hml"),
+        ),
+        (
+            "Std.Result",
+            include_str!("../../../libraries/Std-v0.1.0/modules/Result.hml"),
+        ),
+        (
             "Acme.C",
-            "import __Builtin.Stdio\nstructure C = struct datatype T = Box of Int val value = Box 42 fun get (Box n) = n end\nval _ = BuiltinStdio.println \"C\"",
+            "import Std.Stdio\nstructure C = struct datatype T = Box of Int val value = Box 42 fun get (Box n) = n end\nval _ = Stdio.println \"C\"",
         ),
         (
             "Acme.A",
-            "import Proj.C\nimport Acme.C\nimport __Builtin.Stdio\nstructure A = struct val value = C.value end\nval _ = BuiltinStdio.println \"A\"",
+            "import Proj.C\nimport Acme.C\nimport Std.Stdio\nstructure A = struct val value = C.value end\nval _ = Stdio.println \"A\"",
         ),
         (
             "Acme.B",
-            "import Proj.C\nimport __Builtin.Stdio\nstructure B = struct fun get (x : C.T) = C.get x end\nval _ = BuiltinStdio.println \"B\"",
+            "import Proj.C\nimport Std.Stdio\nstructure B = struct fun get (x : C.T) = C.get x end\nval _ = Stdio.println \"B\"",
         ),
     ];
     let vm = run(

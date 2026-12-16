@@ -28,12 +28,7 @@ pub fn hermetic_loader_options() -> ModuleLoaderOptions {
 /// network or the user's module cache. Warnings are printed to stderr.
 pub fn compile_file_hermetic(path: &str) -> CompiledProgram {
     let source = std::fs::read_to_string(path).unwrap_or_else(|_| panic!("cannot read {path}"));
-    let tokens = hiko_syntax::lexer::Lexer::new(&source, 0)
-        .tokenize()
-        .expect("lex error");
-    let program = hiko_syntax::parser::Parser::new(tokens)
-        .parse_program()
-        .expect("parse error");
+    let program = parse(&source);
     let (compiled, warnings) =
         Compiler::compile_file_with_options(program, Path::new(path), hermetic_loader_options())
             .expect("compile error");
@@ -43,27 +38,28 @@ pub fn compile_file_hermetic(path: &str) -> CompiledProgram {
     compiled
 }
 
-/// Compile `source` with no imports.
-pub fn compile_source_hermetic(source: &str) -> CompiledProgram {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("inline.hml");
+pub mod native;
+
+pub fn parse(source: &str) -> hiko_syntax::ast::Program {
     let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
         .tokenize()
         .expect("lex");
-    let program = hiko_syntax::parser::Parser::new(tokens)
+    hiko_syntax::parser::Parser::new(tokens)
         .parse_program()
-        .expect("parse");
+        .expect("parse")
+}
+
+/// Compile inline source against the locked libraries.
+pub fn compile_source_hermetic(source: &str) -> CompiledProgram {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("inline.hml");
+    let program = parse(source);
     Compiler::compile_file_with_options(program, &path, hermetic_loader_options())
         .expect("compile")
         .0
 }
 
 pub fn compile_source(source: &str) -> CompiledProgram {
-    let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
-        .tokenize()
-        .expect("lex error");
-    let program = hiko_syntax::parser::Parser::new(tokens)
-        .parse_program()
-        .expect("parse error");
+    let program = parse(source);
     Compiler::compile(program).expect("compile error").0
 }
 

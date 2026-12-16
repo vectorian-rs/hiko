@@ -366,19 +366,27 @@ static PATHS: Extension = Extension {
 };
 
 #[test]
-fn a_required_internal_builtin_needs_no_project() {
+fn requires_cannot_grant_internal_builtins_without_a_project() {
     let dir = temp_dir("builtin-no-project");
-    compile_in(&dir, "import Paths.M", nested_options(&PATHS)).expect("no lockfile applies");
+    assert!(
+        compile_in(&dir, "import Paths.M", nested_options(&PATHS))
+            .unwrap_err()
+            .contains("requires cannot list internal module '__Builtin.Path'")
+    );
 }
 
 #[test]
-fn a_required_internal_builtin_needs_no_embedded_copy() {
+fn requires_cannot_grant_internal_builtins_in_embedded_programs() {
     static NOTHING: EmbeddedSources = EmbeddedSources { modules: &[] };
     let options = ModuleLoaderOptions {
         embedded: Some(&NOTHING),
         ..nested_options(&PATHS)
     };
-    compile_in(with_result(), "import Paths.M", options).expect("nothing to embed");
+    assert!(
+        compile_in(with_result(), "import Paths.M", options)
+            .unwrap_err()
+            .contains("requires cannot list internal module '__Builtin.Path'")
+    );
 }
 
 /// The end of an error that `hiko install` repairs.

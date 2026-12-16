@@ -73,9 +73,11 @@ fn plain_and_effect_examples_log_the_same_lines() {
 #[test]
 fn eprint_needs_its_capability() {
     for builtin in ["eprint", "eprintln"] {
-        let compiled = common::compile_source(&format!(
-            "import __Builtin.Stdio\nval _ = BuiltinStdio.{builtin} \"x\""
-        ));
+        let source = format!("import __Builtin.Stdio\nval _ = BuiltinStdio.{builtin} \"x\"");
+        use hiko_compile::compiler::{CompileError, Compiler};
+        let error = Compiler::compile(common::parse(&source)).unwrap_err();
+        assert!(matches!(error, CompileError::Type(e) if e.message.contains("cannot import")));
+        let compiled = common::native::compile_native(&source);
         let build = |toml: &str| {
             let config = RunConfig::from_toml(toml).unwrap();
             let mut vm = config

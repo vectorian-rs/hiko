@@ -1,9 +1,9 @@
 import Std.List
 import Sre.Health
-import __Builtin.Int
+import Std.Int
 import Std.Stdio
 import Std.Result
-import __Builtin.String
+import Std.String
 
 (* Health checks, reported the same way to people and to agents.
 
@@ -22,9 +22,7 @@ import __Builtin.String
    wherever Markdown does. Check the output Result before using Health.exit_code.
 
    Code that reports needs the stdio family, int.to_string,
-   string.length, string.join and string.replace. The module reaches those
-   builtins through `__Builtin` members and calls only these leaves.
-   Std.List wraps none. *)
+   string.length, string.join and string.replace through Std. *)
 structure Report = struct
   datatype Error = Output of Stdio.Error
 
@@ -55,32 +53,36 @@ structure Report = struct
       let val half = repeat (text, n / 2)
       in if n mod 2 = 0 then half ^ half else half ^ half ^ text end
 
-  fun pad_right width text = text ^ repeat (" ", width - BuiltinString.length text)
+  fun pad_right width text = text ^ repeat (" ", width - String.length text)
 
   (* A table cell: `\` written `\\` and `|` written `\|`, so a cell
      splits back exactly; a line break (`\r\n`, `\r` or `\n`) as a space. *)
   fun cell text =
-    BuiltinString.replace (BuiltinString.replace (BuiltinString.replace (BuiltinString.replace (BuiltinString.replace (text, "\\", "\\\\"),
-      "|", "\\|"), "\r\n", " "), "\r", " "), "\n", " ")
+    text
+      |> String.replace "\\" "\\\\"
+      |> String.replace "|" "\\|"
+      |> String.replace "\r\n" " "
+      |> String.replace "\r" " "
+      |> String.replace "\n" " "
 
   (* One word: whitespace, `=` and `|` become `-`. *)
   fun word text =
-    List.foldl (fn (text, c) => BuiltinString.replace (text, c, "-")) text [" ", "\t", "\r", "\n", "=", "|"]
+    List.foldl (fn (text, c) => String.replace c "-" text) text [" ", "\t", "\r", "\n", "=", "|"]
 
   fun wider (width, text) =
-    if BuiltinString.length text > width then BuiltinString.length text else width
+    if String.length text > width then String.length text else width
 
   (* `key=value` pairs; `source` is made one word, so every field is. *)
   fun summary (source, checks) =
-    BuiltinString.join ([
+    String.join " " [
       "status=" ^ Health.status_name (Health.overall checks),
       "source=" ^ word source,
-      "total=" ^ BuiltinInt.to_string (List.length checks),
-      "crit=" ^ BuiltinInt.to_string (Health.count Health.Critical checks),
-      "unknown=" ^ BuiltinInt.to_string (Health.count Health.Unknown checks),
-      "warn=" ^ BuiltinInt.to_string (Health.count Health.Warning checks),
-      "ok=" ^ BuiltinInt.to_string (Health.count Health.Healthy checks)
-    ], " ")
+      "total=" ^ Int.to_string (List.length checks),
+      "crit=" ^ Int.to_string (Health.count Health.Critical checks),
+      "unknown=" ^ Int.to_string (Health.count Health.Unknown checks),
+      "warn=" ^ Int.to_string (Health.count Health.Warning checks),
+      "ok=" ^ Int.to_string (Health.count Health.Healthy checks)
+    ]
 
   (* The table of `checks`, worst first, as lines: a header, a separator,
      then one row per check. *)
@@ -97,8 +99,8 @@ structure Report = struct
           (0, 0, 0, 0)
           (header :: rows)
       fun line (a, b, c, d) =
-        BuiltinString.join (["|", pad_right w1 a, "|", pad_right w2 b, "|", pad_right w3 c,
-          "|", pad_right w4 d, "|"], " ")
+        String.join " " ["|", pad_right w1 a, "|", pad_right w2 b, "|", pad_right w3 c,
+          "|", pad_right w4 d, "|"]
     in
       line header
         :: line (repeat ("-", w1), repeat ("-", w2), repeat ("-", w3), repeat ("-", w4))

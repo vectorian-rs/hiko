@@ -94,6 +94,10 @@ impl PackageOwner {
         Self(Arc::new(OwnerIdentity::Builtin))
     }
 
+    pub(crate) fn is_builtin(&self) -> bool {
+        matches!(self.0.as_ref(), OwnerIdentity::Builtin)
+    }
+
     pub fn name(&self) -> &str {
         match self.0.as_ref() {
             OwnerIdentity::Project(_) | OwnerIdentity::EmbeddedProject => "Proj",
@@ -131,7 +135,6 @@ impl PackageOwner {
     ) -> Result<(), CompileError> {
         let (package, _) = import_path(import)?;
         if package == "Proj"
-            || package == "__Builtin"
             || package == self.name()
             || dependencies.into_iter().any(|name| name == package)
         {
@@ -262,11 +265,8 @@ impl ModuleCatalog {
                     module_file(module)?;
                 }
                 for import in requires {
-                    let (package, _) = import_path(import)?;
-                    if package != "__Builtin"
-                        && package != owner.name()
-                        && !definition.dependencies.contains(package)
-                    {
+                    let package = extension_requirement(import)?;
+                    if package != owner.name() && !definition.dependencies.contains(package) {
                         return Err(denied(owner, import, package));
                     }
                 }
@@ -304,16 +304,14 @@ impl ModuleCatalog {
         import: &str,
     ) -> Result<ResolvedModule<'_>, CompileError> {
         let (package, module) = import_path(import)?;
-        let owner = owner.ok_or_else(|| missing_project(import))?;
-        let importer = self.owners.get(owner).ok_or_else(|| {
-            CompileError::codegen(format!(
-                "importing package {:?} is not in this catalog",
-                owner
-            ))
-        })?;
         if package == "__Builtin" {
-            check_requires(importer, import)?;
-            let builtin = checked_builtin_module(import, module)?;
+            let builtin = checked_builtin_module(
+                import,
+                module,
+                owner,
+                owner.map_or("entry module", PackageOwner::name),
+                false,
+            )?;
             return Ok(ResolvedModule {
                 identity: ModuleIdentity {
                     owner: PackageOwner::builtin(),
@@ -325,6 +323,13 @@ impl ModuleCatalog {
                 },
             });
         }
+        let owner = owner.ok_or_else(|| missing_project(import))?;
+        let importer = self.owners.get(owner).ok_or_else(|| {
+            CompileError::codegen(format!(
+                "importing package {:?} is not in this catalog",
+                owner
+            ))
+        })?;
         let target = if package == "Proj" {
             owner
         } else {
@@ -501,6 +506,16 @@ fn denied(owner: &PackageOwner, import: &str, package: &str) -> CompileError {
         "package {} cannot import {import}: declare {package} as its dependency",
         owner.name()
     ))
+}
+
+pub(crate) fn extension_requirement(import: &str) -> Result<&str, CompileError> {
+    let (package, _) = import_path(import)?;
+    if package == "__Builtin" {
+        return Err(CompileError::codegen(format!(
+            "extension requires cannot list internal module '{import}'; use a public library module instead"
+        )));
+    }
+    Ok(package)
 }
 
 fn check_requires(importer: &PackageDefinition, import: &str) -> Result<(), CompileError> {

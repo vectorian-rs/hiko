@@ -52,13 +52,13 @@ fn json_constructor_aliases_round_trip_on_both_runtimes() {
         r#"
         import Std.Json
         import Std.Result
-        import __Builtin.Int
-        import __Builtin.Stdio
-        import __Builtin.Testing
+        import Std.Int
+        import Std.Stdio
+        import Std.Testing
         fun describe value = case value of
             Json.JNull => "null"
           | Json.JBool b => if b then "true" else "false"
-          | Json.JInt n => BuiltinInt.to_string n
+          | Json.JInt n => Int.to_string n
           | Json.JFloat _ => "float"
           | Json.JStr s => s
           | Json.JArray _ => "array"
@@ -70,8 +70,8 @@ fn json_constructor_aliases_round_trip_on_both_runtimes() {
             let
                 val encoded = Json.to_string value
                 val decoded : Json.Json = Result.unwrap_or Json.JNull (Result.bind Json.parse encoded)
-                val _ = BuiltinTesting.assert_eq (Json.to_string decoded, encoded, "JSON round trip")
-                val _ = BuiltinStdio.println (describe decoded)
+                val _ = Testing.equal (Json.to_string decoded) encoded "JSON round trip"
+                val _ = Stdio.println (describe decoded)
             in check rest end
         val _ = check values
     "#,
@@ -97,14 +97,14 @@ fn trusted_json_converters_ignore_and_restore_user_bindings() {
         r#"
         import Std.Json
         import Std.Result
-        import __Builtin.Stdio
-        import __Builtin.Testing
+        import Std.Stdio
+        import Std.Testing
         fun json_parse (_ : String) = 99
         fun json_to_string (_ : Int) = "user serializer"
-        val _ = BuiltinTesting.assert_eq (Result.bind Json.to_string (Json.parse "[7]"), Result.Ok "[7]", "trusted converters")
-        val _ = BuiltinTesting.assert_eq (json_parse "ignored", 99, "user parser survives import")
-        val _ = BuiltinTesting.assert_eq (json_to_string 1, "user serializer", "user serializer survives import")
-        val _ = BuiltinStdio.println "bindings preserved"
+        val _ = Testing.equal (Result.bind Json.to_string (Json.parse "[7]")) (Result.Ok "[7]") "trusted converters"
+        val _ = Testing.equal (json_parse "ignored") 99 "user parser survives import"
+        val _ = Testing.equal (json_to_string 1) "user serializer" "user serializer survives import"
+        val _ = Stdio.println "bindings preserved"
     "#,
     )
     .unwrap();
@@ -126,8 +126,8 @@ fn trusted_json_converters_ignore_and_restore_user_bindings() {
 fn malformed_json_reports_position() {
     let program=compile(r#"import Std.Json
         import Std.Result
-        import __Builtin.Testing
-        val _ = BuiltinTesting.assert_eq (Json.parse "{bad", Result.Err (Json.InvalidSyntax {line=1,column=2}), "position")"#).unwrap();
+        import Std.Testing
+        val _ = Testing.equal (Json.parse "{bad") (Result.Err (Json.InvalidSyntax {line=1,column=2})) "position""#).unwrap();
     VM::new(program).run().unwrap();
 }
 

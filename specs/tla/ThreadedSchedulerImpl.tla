@@ -4,12 +4,12 @@
 \* ## Why this spec exists
 \*
 \* ProcessLifecycle.tla defines the user-visible process semantics. The threaded
-\* runtime (crates/hiko-vm/src/threaded.rs) implements them with workers that
-\* take processes out of a shared table, run them, and race with each other and
-\* with the I/O monitor when they register waiters, park processes, publish
-\* tombstones, cancel children and wake waiters. This spec models that protocol
-\* one table operation at a time, so the checker explores the same races the
-\* code has.
+\* runtime (crates/hiko-vm/src/threaded.rs and threaded/) implements them with
+\* workers that take processes out of a shared table, run them, and race with
+\* each other and with the I/O monitor when they register waiters, park
+\* processes, publish tombstones, cancel children and wake waiters. This spec
+\* models that protocol one table operation at a time, so the checker explores
+\* the same races the code has.
 \*
 \* ## What we model
 \*

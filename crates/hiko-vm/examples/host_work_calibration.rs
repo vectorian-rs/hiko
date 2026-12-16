@@ -13,10 +13,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 use hiko_compile::chunk::CompiledProgram;
-use hiko_compile::compiler::Compiler;
-use hiko_syntax::lexer::Lexer;
-use hiko_syntax::parser::Parser;
 use hiko_vm::builder::VMBuilder;
 use hiko_vm::vm::RunResult;
 
@@ -99,7 +99,7 @@ const INPUTS: &[(&str, &[&str], &str)] = &[
         // One-character tokens: the densest JSON, and the most expensive per
         // KiB, since parsing cost follows the number of tokens. 8 * N items
         // of 2 bytes make the text about the nominal size.
-        "val json_array = \"[\" ^ BuiltinString.join (copies (\"1\", 8 * N, []), \",\") ^ \"]\"",
+        "val json_array = \"[\" ^ String.join \",\" (copies (\"1\", 8 * N, [])) ^ \"]\"",
     ),
     (
         "json_object",
@@ -109,12 +109,12 @@ const INPUTS: &[(&str, &[&str], &str)] = &[
     (
         "parsed",
         &["json_array"],
-        "val parsed = Result.unwrap_or Json.JNull (BuiltinJson.parse json_array)",
+        "val parsed = Result.unwrap_or Json.JNull (Json.parse json_array)",
     ),
     (
         "parsed_object",
         &["json_object"],
-        "val parsed_object = Result.unwrap_or Json.JNull (BuiltinJson.parse json_object)",
+        "val parsed_object = Result.unwrap_or Json.JNull (Json.parse json_object)",
     ),
     (
         "rng",
@@ -173,18 +173,18 @@ const CALLS: &[(&str, &str)] = &[
         "regex_replace/grow",
         "BuiltinRegex.replace (text, \"a\", \"0123456789abcdef\")",
     ),
-    ("json_length", "BuiltinJson.length parsed"),
+    ("json_length", "Json.length parsed"),
     (
         "json_get",
-        "BuiltinJson.get (parsed_object, [Json.Key \"k\", Json.Index 0])",
+        "Json.get [Json.Key \"k\", Json.Index 0] parsed_object",
     ),
-    ("json_parse", "BuiltinJson.parse json_array"),
-    ("json_to_string", "BuiltinJson.to_string parsed"),
+    ("json_parse", "Json.parse json_array"),
+    ("json_to_string", "Json.to_string parsed"),
     ("random_bytes", "BuiltinRandom.random_bytes SIZE"),
     ("rng_bytes", "BuiltinRandom.bytes (rng, SIZE)"),
     ("rng_seed", "BuiltinRandom.seed bytes"),
     ("rng_int", "BuiltinRandom.int (rng, 1000)"),
-    ("json_keys", "BuiltinJson.keys parsed_object"),
+    ("json_keys", "Json.keys parsed_object"),
 ];
 
 struct Run {
@@ -192,23 +192,6 @@ struct Run {
     opcodes: u64,
     host_work: u64,
     allocs: usize,
-}
-
-fn compile(source: &str) -> CompiledProgram {
-    let tokens = Lexer::new(source, 0).tokenize().expect("lex");
-    let program = Parser::new(tokens).parse_program().expect("parse");
-    let (compiled, _warnings) = Compiler::compile_file_with_options(
-        program,
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("inline.hml"),
-        hiko_compile::compiler::ModuleLoaderOptions {
-            local_package_root: Some(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../libraries"),
-            ),
-            ..Default::default()
-        },
-    )
-    .expect("compile");
-    compiled
 }
 
 /// Run `program` and return the best of five runs, or the error it fails
@@ -274,11 +257,14 @@ fn program_for(call: &str, size: usize, k: usize) -> CompiledProgram {
             .replace("CALL", &call.replace("SIZE", &size.to_string()))
             .replace("(K, 0)", &format!("({k}, 0)")),
     );
+    // JSON inputs use Std.Json's path constructors and Std.Result. Keep
+    // those rows entirely public, including the calls under measurement.
+    if call.starts_with("Json.") {
+        return common::compile_source_hermetic(&format!(
+            "import Std.Json\nimport Std.Result\nimport Std.String\n{source}"
+        ));
+    }
     for (needle, import) in [
-        (
-            "BuiltinJson.",
-            "import __Builtin.Json\nimport Std.Json\nimport Std.Result\n",
-        ),
         ("BuiltinString.", "import __Builtin.String\n"),
         ("BuiltinBytes.", "import __Builtin.Bytes\n"),
         ("BuiltinHash.", "import __Builtin.Hash\n"),
@@ -289,7 +275,7 @@ fn program_for(call: &str, size: usize, k: usize) -> CompiledProgram {
             source.insert_str(0, import);
         }
     }
-    compile(&source)
+    common::native::compile_native(&source)
 }
 
 #[cfg(all(test, feature = "builtin-json"))]
@@ -307,7 +293,7 @@ mod tests {
 
 /// Time of one opcode, from a loop that does nothing else.
 fn nanos_per_opcode() -> f64 {
-    let program = compile(
+    let program = common::compile_source(
         "fun spin (n, acc) = if n = 0 then acc else spin (n - 1, acc + 1)\n\
          val _ = spin (5000000, 0)",
     );

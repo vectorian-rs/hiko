@@ -45,10 +45,10 @@ change its representation or grant raw-builtin privilege.
 ## What The Current Model Is For
 
 A constructor can be re-exported with an explicit alias, for example
-`val JInt = BuiltinJson.JInt` inside a structure. The right side must name an
+`val JInt = Json.JInt` inside a structure after `import Std.Json`. The right side must name an
 existing constructor and the alias must be new. The alias keeps the original
 nominal type, constructor tag and pattern behavior; it does not introduce a
-second datatype. A separate `type Json = BuiltinJson.Json` re-exports the type.
+second datatype. A separate `type Json = Json.Json` re-exports the type.
 
 The module system is there to solve two practical problems:
 

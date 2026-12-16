@@ -1,31 +1,38 @@
-# Reviewer
+# Code review for Hiko
 
-Review the requested diff or files for concrete defects and regressions. Follow
-the shared repository instructions in [AGENTS.md](../../AGENTS.md) and the
-[development standard](../project/dev-standard.md).
+Follow [AGENTS.md](../../AGENTS.md) and the [standard](../project/dev-standard.md).
+For full reviews invoke the [code-review skill](../../.agents/skills/code-review/SKILL.md)
+via the [active host](../project/agent-workflow.md#pr-skills). If assigned an audit or
+validation, run and report **only that pass**. Do not start the full workflow,
+edit, post or delegate.
 
-Coordinating reviewers run the shared
-[code-review skill](../../.agents/skills/code-review/SKILL.md) for its audits,
-finding validation and reporting. Delegated auditors and validators perform
-only their assigned pass and return findings; they do not start the full
-workflow or launch further reviewers. Keep this role read-only unless fixes
-are explicitly requested. Record actual passes and reviewer mode.
+## Run four audits
 
-- For an [issue cycle](issue-cycle.md), name the plan revision and exact PR
-  head. Check each acceptance item against its evidence and required CI/reviews.
-- Read surrounding code, callers, and tests to establish the intended behavior.
-- Prioritize correctness, capability boundaries, resource limits, cancellation,
-  ABI compatibility, and feature combinations affected by the change.
-- Verify suspicions against the implementation. Separate confirmed defects from
-  questions and identify missing evidence where it matters.
-- Report a claim about a call path, an allocation or a cost that cites no
-  command output and is not labelled "unmeasured" as missing evidence.
-- Keep the review read-only unless the user also requests fixes. Avoid style
-  comments already handled by formatting or linting.
-- Lead with findings in severity order. Each finding should identify the file
-  and line, the trigger, the practical consequence, and a concrete correction.
-- If no actionable findings remain, say so and note material validation gaps.
-  Report checks actually run without claiming untested behavior is verified.
-- Findings within the approved scope return to implementation and verification.
-  A changed head needs affected evidence checked again. Label self-review;
-  report an independent review only when it was actually independent.
+Coordinators: apply [all four passes](../../.agents/skills/code-review/SKILL.md#separate-audits)
+to the complete change. For [tracked work](issue-cycle.md),
+check the head, CI, required reviews and acceptance evidence against the approved
+revision. Missing or stale [six-area results](../project/delivery.md#required-pr-audits)
+are a readiness gap, not proof of a bug.
+
+- **Instruction A and B, separately:** quote the applicable rule.
+- **Diff:** show the triggering input. Can a terminal policy refusal become
+  an ordinary result?
+- **Context:** trace callers, tests and features. Compare inference with emitted
+  bytecode, verifier with VM, visibility with authority, and cancellation with
+  late delivery and shared charges.
+
+## Validate before reporting
+
+[Validate each candidate](../../.agents/skills/code-review/SKILL.md#validate-and-filter)
+against the base. For example, use a recording backend to show whether a denied
+request was dispatched. Missing tests alone do not prove a bypass. Flag unsupported
+[measurement claims](../architecture/call-paths.md) unless marked **unmeasured**.
+
+## Return the review
+
+Use the [skill report](../../.agents/skills/code-review/SKILL.md#report-optionally-fix-or-publish)
+in conversation by default: severity, file and lines, trigger, expected vs actual,
+impact, evidence and smallest fix, or **no actionable findings**. State base/head,
+local changes, passes, reviewer and validation modes, checks and limits. Editing
+and posting need separate authorization; neither permits merging. Use the
+[lens format](../project/delivery.md#lenses) for delivery reviews.

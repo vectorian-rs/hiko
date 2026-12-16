@@ -1,9 +1,9 @@
 #![cfg(feature = "builtin-http")]
 
 mod common;
+#[path = "http_decode/depth.rs"]
+mod depth;
 
-use hiko_compile::compiler::Compiler;
-use hiko_syntax::{lexer::Lexer, parser::Parser};
 use hiko_vm::sendable::{
     SENDABLE_BOUNDARY_BASE_HOST_WORK, SendableValue as S, host_work_for_sendable,
 };
@@ -11,7 +11,6 @@ use hiko_vm::threaded::ThreadedRuntime;
 use hiko_vm::vm::VM;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -51,16 +50,7 @@ fn response(
         _ => format!("Client.request_{format} (\"GET\", \"http://{addr}/\", [], \"\")"),
     };
     let source = format!("import Http.Client\nimport Std.Result\n{check}\nval _ = check ({call})");
-    let parsed = Parser::new(Lexer::new(&source, 0).tokenize().unwrap())
-        .parse_program()
-        .unwrap();
-    let (program, _) = Compiler::compile_file_with_options(
-        parsed,
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("http_decode.hml"),
-        common::hermetic_loader_options(),
-    )
-    .unwrap();
-    let mut vm = VM::new(program);
+    let mut vm = VM::new(common::compile_source_hermetic(&source));
     vm.set_http_allowed_hosts(vec!["127.0.0.1".into()]);
     vm.set_max_io_bytes(body.len() as u64);
     configure(&mut vm);
@@ -68,18 +58,7 @@ fn response(
 
     thread::scope(|scope| {
         let server = scope.spawn(move || serve(listener, body, status, headers));
-        let result = match mode {
-            Mode::Sync => vm.run().map(|_| ()).map_err(|err| err.message),
-            Mode::Threaded => {
-                let runtime = ThreadedRuntime::new(1);
-                let pid = runtime.spawn_root_vm(vm);
-                runtime.run_to_completion().and_then(|_| {
-                    runtime
-                        .failure(pid)
-                        .map_or(Ok(()), |err| Err(err.to_string()))
-                })
-            }
-        };
+        let result = run(mode, vm);
         if result.is_ok() {
             assert_eq!(budget.used(), body.len() as u64, "{mode:?} {format}");
         }
@@ -91,6 +70,21 @@ fn response(
                 .map_err(|e| format!("loopback server: {e}")),
         )
     })
+}
+
+fn run(mode: Mode, mut vm: VM) -> Result<(), String> {
+    match mode {
+        Mode::Sync => vm.run().map(|_| ()).map_err(|err| err.message),
+        Mode::Threaded => {
+            let runtime = ThreadedRuntime::new(1);
+            let pid = runtime.spawn_root_vm(vm);
+            runtime.run_to_completion().and_then(|_| {
+                runtime
+                    .failure(pid)
+                    .map_or(Ok(()), |err| Err(err.to_string()))
+            })
+        }
+    }
 }
 
 fn serve(listener: TcpListener, body: &[u8], status: u16, headers: &[u8]) -> std::io::Result<()> {
@@ -227,45 +221,6 @@ fn response_cap_charges_the_consumed_prefix_before_stopping() {
         .unwrap_err();
         assert!(err.contains("io limit exceeded"), "{mode:?}: {err}");
         assert_eq!(budget.unwrap().remaining(), 0, "{mode:?}");
-    }
-}
-
-#[test]
-fn depth_limits_stop_even_when_errors_are_ignored() {
-    for mode in [Mode::Sync, Mode::Threaded] {
-        let nested = |n| format!("{}null{}", "[".repeat(n), "]".repeat(n));
-        request(mode, "json", nested(127).as_bytes(), IGNORE, |_| {}).unwrap();
-        let deep = nested(128);
-        let packed = |n| [vec![0x91; n], vec![0xc0]].concat();
-        request(mode, "msgpack", &packed(127), IGNORE, |_| {}).unwrap();
-        for (format, bytes) in [
-            ("json", deep.as_bytes()),
-            ("msgpack", packed(128).as_slice()),
-            ("msgpack", packed(1100).as_slice()),
-        ] {
-            let mut budget = None;
-            let error = request(mode, format, bytes, IGNORE, |vm| {
-                budget = vm.heap().io_budget().cloned();
-            })
-            .unwrap_err();
-            assert_eq!(
-                budget.unwrap().used(),
-                bytes.len() as u64,
-                "{mode:?} {format}"
-            );
-            let limited = request(mode, format, bytes, IGNORE, |vm| {
-                vm.set_max_io_bytes(bytes.len() as u64 - 1)
-            })
-            .unwrap_err();
-            assert!(
-                limited.contains("max_io_bytes") || limited.contains("io limit exceeded"),
-                "{limited}"
-            );
-            assert!(
-                error.contains("depth") || error.contains("nesting limit"),
-                "{mode:?} {format}: {error}"
-            );
-        }
     }
 }
 
