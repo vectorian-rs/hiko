@@ -58,7 +58,9 @@ cargo build --release -p hiko-cli
 cargo build --release -p hiko-cli --features builtin-all
 
 # GitHub and AWS are extensions (docs/architecture/extensions.md)
-cargo build --release -p hiko-cli --features ext-github,ext-aws
+cargo build --release --locked --manifest-path extensions/Cargo.toml --features ext-github,ext-aws
+extensions/target/release/hiko modules
+extensions/target/release/hiko modules --config hiko.toml --policy sre-cloudwatch --json
 ```
 
 ## Language Overview
@@ -398,6 +400,7 @@ Each run config (policy file) defines a capability boundary.
   `check` can type-check without a policy and never executes the program.
   Named imports read the verified installed cache offline. Run `hiko install`
   to populate or repair that cache before compiling a program that needs it.
+- `hiko modules [--json]` lists compiled extension modules and their providers, without a project. With `--config hiko.toml [--policy <name>]` it lists only those enabled by that policy (default: the manifest's policy). It neither checks package pins nor grants operations.
 - `hiko build-vm <run-config.toml>` bakes one run config into a generated binary, so disallowed builtins are not compiled into that artifact. With `--lock <hiko.lock.toml>` it also seals the locked modules into the binary, and with `--script <entry.hml>` the program itself (see [imports](docs/language/imports.md#generated-artifacts)).
 
 Path rules:

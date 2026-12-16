@@ -63,12 +63,23 @@ existing extension policy and current-process limits still apply.
 
 ## Turning one on
 
-A host links the extensions it supports. The CLI links them with cargo
-features:
+The core workspace builds without `extensions/`, even with all features.
+Build the reference distribution instead of enabling provider features on
+`hiko-cli`. Copy the resulting `extensions/target/release/hiko` executable;
+there are no plugins to install or discover.
 
 ```sh
-cargo build --release -p hiko-cli --features ext-github,ext-aws
+cargo build --release --locked --manifest-path extensions/Cargo.toml --features ext-github,ext-aws
 ```
+
+A Rust host calls `hiko_cli::run` with its static provider catalog and bundled
+packages. Each provider pairs its extension with a Cargo package, source
+and Rust export for generated crates. These are host inputs, not policy keys.
+Use `hiko modules` for the sorted compiled list, or
+`hiko modules --config hiko.toml --policy sre-cloudwatch --json` for the
+policy selection. Without `--policy`, the manifest default applies. JSON has
+`scope` (`compiled` or `enabled`) and `modules` (`name`, `provider`). Visibility
+neither verifies imports nor grants a service operation.
 
 A run config turns a linked extension on with its table, which `configure`
 turns into the extension's state:
@@ -88,17 +99,18 @@ The extension is fail-closed:
 
 `hiko build-vm` links the extensions a run config turns on into the
 generated crate: it depends on their crates, embeds the `[extensions]` tables
-in `src/main.rs`, and registers each with `VMBuilder::with_extension`. When
-the `hiko` running `build-vm` links an extension too, its table is checked
-with `configure` at generation time; a `--script` program that uses
-extensions needs that, so it can be compiled with them. `build-vm` knows the
-bundled `github` and `aws` extensions.
+in `src/main.rs`, and registers each with `VMBuilder::with_extension`. Both sealed
+and unsealed generation require every configured provider in the generating
+host. A missing provider or invalid table stops generation; rebuild the host
+with that provider or correct the policy. Generated hosts check tables again.
 
 ## Library modules an extension needs
 
-Library modules come from one place: the project's lockfile, or the
-embedded sources of a `build-vm` artifact. An extension does not carry its
-own copies. When its modules import one, such as `Std.Result`, it lists it
+The project lock determines library identity. The AWS distribution embeds
+verified Std sources for matching locks, so importing `Aws.S3` needs no
+module installation, service credentials or network. This does not bundle
+other project packages. Sealed artifacts use only their own embedded sources.
+See [source selection](../language/imports.md). When an extension imports a library module, such as `Std.Result`, it lists it
 in `requires`. For a command that takes a script, the project is the
 `hiko.toml` in or above the script's directory; `--config` selects policy
 only.

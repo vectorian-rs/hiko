@@ -255,7 +255,7 @@ domain rather than placing everything directly under `Http` or under `Std.Http`.
 
 Cloud providers follow the same pattern. The AWS integration (`Aws.Config`,
 `Aws.S3`, `Aws.SQS`, `Aws.CloudWatch`) is an extension: a top-level family, not
-nested under `Std`, behind the optional `ext-aws` Cargo feature, with policy
+nested under `Std`, behind the distribution’s `ext-aws` Cargo feature, with policy
 that is service-aware rather than only host-aware, and with credential sources
 chosen explicitly by policy rather than taken from an SDK's default chain.
 Another provider should take the same shape.

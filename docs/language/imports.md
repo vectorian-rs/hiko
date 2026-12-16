@@ -437,7 +437,13 @@ readable, and there is no serialized bytecode format to trust.
 ## Extensions
 
 An extension's modules import library modules through the project's
-lockfile too. See "Library modules an extension needs" in
+lockfile too. A host may bundle verified package bytes. An explicit local
+package still takes precedence. Otherwise a matching locked name, version and
+base URL must also match the complete module hash map and dependency edges;
+a mismatch or corrupt source fails without cache or network fallback. Other
+identities keep their usual resolution. Bundling adds no dependency edges,
+project permissions or extension imports. Sealed artifacts never consult the
+host bundle. See "Library modules an extension needs" in
 [extensions](../architecture/extensions.md).
 
 ## What Is Next
