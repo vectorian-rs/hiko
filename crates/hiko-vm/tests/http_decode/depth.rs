@@ -56,15 +56,15 @@ fn nested(depth: usize, shape: &str) -> (String, Vec<u8>) {
 
 fn http(mode: Mode, format: &str, body: &[u8], check: &str, refused: bool) {
     assert!(body.len() <= 1024 * 1024);
-    let mut budget = None;
-    let result = request(mode, format, body, check, |vm| {
-        budget = vm.heap().io_budget().cloned()
-    });
     if !refused {
-        result.unwrap();
+        request(mode, format, body, check, |_| {}).unwrap();
         return;
     }
-    let error = result.unwrap_err();
+    let mut budget = None;
+    let error = request(mode, format, body, check, |vm| {
+        budget = vm.heap().io_budget().cloned()
+    })
+    .unwrap_err();
     let expected = if format == "json" {
         "JSON nesting limit exceeded"
     } else {
@@ -177,4 +177,12 @@ fn depth_limits_stop_even_when_errors_are_ignored() {
             });
         }
     }
+    // Never resume a VM after a terminal stop. This probe gets a fresh child.
+    isolated("shallow", || {
+        let check = check_body(0, "array", true);
+        for mode in [Mode::Sync, Mode::Threaded] {
+            request(mode, "json", b"7", &check, |_| {}).unwrap();
+            request(mode, "msgpack", &[7], &check, |_| {}).unwrap();
+        }
+    });
 }

@@ -8,6 +8,8 @@ use serde_json::Value as Json;
 use smallvec::smallvec;
 
 #[cfg(test)]
+mod growth;
+#[cfg(test)]
 mod tests;
 
 enum Children<'a> {
@@ -20,6 +22,8 @@ struct Frame<'a, T> {
     items: Vec<T>,
     // Allocate the key before visiting its value, the pair after it.
     key: Option<T>,
+    #[cfg(test)]
+    _buffer: growth::Buffer,
 }
 
 impl<'a, T> Frame<'a, T> {
@@ -45,11 +49,15 @@ impl<'a, T> Frame<'a, T> {
             children,
             items,
             key: None,
+            #[cfg(test)]
+            _buffer: growth::Buffer::open(len),
         });
         Ok(())
     }
 }
 
+// Only output construction differs. The walk owns ordering and depth, and
+// passes each completed child to its parent once.
 trait Target {
     type Item;
     fn check_capacity(&self, len: usize) -> Result<(), String>;
@@ -71,6 +79,8 @@ fn convert<T: Target>(root: &Json, target: &mut T) -> Result<T::Item, String> {
     let mut stack: Vec<Frame<'_, T::Item>> = Vec::new();
     let mut next = root;
     'visit: loop {
+        #[cfg(test)]
+        growth::visit();
         let mut completed = match next {
             Json::Null => Some(target.data(Node::Null)?),
             Json::Bool(b) => Some(target.data(Node::Bool(*b))?),
@@ -106,24 +116,20 @@ fn convert<T: Target>(root: &Json, target: &mut T) -> Result<T::Item, String> {
                     None => value,
                 });
             }
-            let tag = match &mut frame.children {
-                Children::Array(iter) => {
-                    if let Some(child) = iter.next() {
-                        next = child;
-                        continue 'visit;
-                    }
-                    TAG_JARRAY
-                }
-                Children::Object(iter) => {
-                    if let Some((key, child)) = iter.next() {
-                        frame.key = Some(target.string(key)?);
-                        next = child;
-                        continue 'visit;
-                    }
-                    TAG_JOBJECT
-                }
+            let (tag, child) = match &mut frame.children {
+                Children::Array(iter) => (TAG_JARRAY, iter.next().map(|v| (None, v))),
+                Children::Object(iter) => (TAG_JOBJECT, iter.next().map(|(k, v)| (Some(k), v))),
             };
-            let frame = stack.pop().unwrap();
+            if let Some((key, child)) = child {
+                #[cfg(test)]
+                growth::advance();
+                if let Some(key) = key {
+                    frame.key = Some(target.string(key)?);
+                }
+                next = child;
+                continue 'visit;
+            }
+            let frame = stack.pop().expect("exhausted frame is still on stack");
             completed = Some(target.data(Node::Container(tag, frame.items))?);
         }
         return Ok(completed.expect("completed root"));
@@ -142,6 +148,8 @@ impl Target for Heap {
         check_value_vec_capacity(self, "json_parse", len)
     }
     fn string(&mut self, text: &str) -> Result<Value, String> {
+        #[cfg(test)]
+        growth::copy(text);
         heap_alloc(self, HeapObject::String(text.into()))
     }
     fn pair(&mut self, key: Value, value: Value) -> Result<Value, String> {
@@ -175,6 +183,8 @@ impl Target for Http {
         Ok(())
     }
     fn string(&mut self, text: &str) -> Result<SendableValue, String> {
+        #[cfg(test)]
+        growth::copy(text);
         Ok(SendableValue::String(text.into()))
     }
     fn pair(&mut self, key: SendableValue, value: SendableValue) -> Result<SendableValue, String> {

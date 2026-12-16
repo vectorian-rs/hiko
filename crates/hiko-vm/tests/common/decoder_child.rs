@@ -33,7 +33,7 @@ pub fn isolated(case: &str, check: impl FnOnce()) {
     let output = child.wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        output.status.success() && stdout.contains(&format!("completed decoder case {case}")),
+        output.status.success() && stdout.contains(&format!("completed decoder case {case}\n")),
         "{name} {case}: {}\n{stdout}",
         output.status
     );
