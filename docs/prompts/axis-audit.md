@@ -16,9 +16,9 @@ repository audit map all five axes and identify the interactions sampled.
 
 | Axis | Boundary to test |
 | --- | --- |
-| [Language](../language/definition.md): `hiko-syntax`, `hiko-types` | Can a scheduler, policy or provider change the meaning of a typed program? Can type checking confer authority? |
+| [Language](../language/definition.md): `hiko-syntax`, `hiko-types` | Can a scheduler, policy or provider change the meaning of the same well-typed core program? Can type checking confer authority? |
 | [Bytecode and ABI](../verification/verification.md#bytecode-verifier): `hiko-compile`, `hiko-builtin-meta` | Who defines opcodes, constructor tags and builtin signatures? Can producer and consumer disagree? |
-| [Execution](../architecture/runtime.md): `Runtime`, `ThreadedRuntime` | Which values, failures and lifecycle guarantees survive backend or scheduler changes? |
+| [Execution](../architecture/runtime.md): `Runtime`, `ThreadedRuntime` | Which values, failures and lifecycle guarantees survive backend or scheduler changes? Which completion orders are permitted? |
 | [Authority and resources](../architecture/execution-bounds.md): `RunConfig`, `SharedBudget`, `Heap` | Does every route enforce the same grants and applicable limits? Who owns a debit or reservation after spawn, partial transfer or cancellation? |
 | [Libraries and host](../architecture/extensions.md): `libraries/`, `hiko-cli` | Where does application policy enter? Separate linkage, visibility and permission. Can a provider be omitted without changing core semantics? |
 

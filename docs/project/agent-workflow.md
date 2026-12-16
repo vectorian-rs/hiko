@@ -35,6 +35,7 @@ Ask: “Use [issue-cycle.md](../prompts/issue-cycle.md) for issue #191. Resume i
 
 ## Choosing a role
 
+Role names are prompt conventions, not host commands or subagent types.
 Name the role and target, e.g. “Use the reviewer role on this branch. Check
 cancellation.” A task does not replace an assigned [delivery role](../prompts/delivery-roles.md).
 

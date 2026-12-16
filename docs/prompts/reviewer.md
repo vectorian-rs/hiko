@@ -8,7 +8,8 @@ edit, post or delegate.
 
 ## Run four audits
 
-Coordinators: scope the complete change. For [tracked work](issue-cycle.md),
+Coordinators: apply [all four passes](../../.agents/skills/code-review/SKILL.md#separate-audits)
+to the complete change. For [tracked work](issue-cycle.md),
 check the head, CI, required reviews and acceptance evidence against the approved
 revision. Missing or stale [six-area results](../project/delivery.md#required-pr-audits)
 are a readiness gap, not proof of a bug.

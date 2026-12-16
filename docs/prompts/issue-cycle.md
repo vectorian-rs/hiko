@@ -28,8 +28,8 @@ material changes require reapproval.
 
 [Run the skills in order](../project/delivery.md#lenses). Between them run
 focused checks first, then required workspace, plan and CI checks. Verify
-[all six areas](../project/delivery.md#required-pr-audits) and complete the
-other selected reviews. Run independent checks even after a failure.
+[all six areas](../project/delivery.md#required-pr-audits). Other selected
+reviews may overlap on a frozen head. Run independent checks even after a failure.
 Record every outcome in the [checkpoint](../project/delivery.md#verification-checkpoint).
 Fix in-scope failures and repeat affected checks and reviews without weakening
 acceptance. Recheck approval, stage and claim before pushing. [Refresh evidence](../project/delivery.md#ready)
