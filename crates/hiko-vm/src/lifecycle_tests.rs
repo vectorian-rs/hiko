@@ -17,9 +17,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hiko_compile::chunk::CompiledProgram;
-use hiko_compile::compiler::Compiler;
-use hiko_syntax::lexer::Lexer;
-use hiko_syntax::parser::Parser;
 
 use crate::io_backend::{IoBackend, IoRequest, IoResult, IoToken};
 use crate::runtime::Runtime;
@@ -45,12 +42,7 @@ fn compile(source: &str) -> CompiledProgram {
     let source = source.to_string();
     std::thread::Builder::new()
         .stack_size(256 * 1024 * 1024)
-        .spawn(move || {
-            let tokens = Lexer::new(&source, 0).tokenize().unwrap();
-            let program = Parser::new(tokens).parse_program().unwrap();
-            let (compiled, _) = Compiler::compile(program).unwrap();
-            compiled
-        })
+        .spawn(move || crate::test_support::compile_native(&source))
         .unwrap()
         .join()
         .unwrap()
@@ -662,7 +654,7 @@ fn cancelling_a_process_blocked_on_io_wakes_its_parent_and_cancels_the_io() {
 /// (one `println` per line) and finished cleanly.
 fn assert_child_output(source: &str, expected: &[&str]) {
     let expected: Vec<String> = expected.iter().map(|line| format!("{line}\n")).collect();
-    let program = compile(source);
+    let program = crate::test_support::compile_source_hermetic(source);
     let single = run_single(&program);
     assert_eq!(single.output, expected, "single-threaded: {single:?}");
     assert_eq!(single.status, "Done", "single-threaded: {single:?}");
@@ -681,9 +673,9 @@ fn assert_child_output(source: &str, expected: &[&str]) {
 #[test]
 fn child_calls_top_level_functions_and_constructors() {
     let source = "\
-        import __Builtin.Fiber\n\
-        import __Builtin.Stdio\n\
-        import __Builtin.Int\n\
+        import Std.Fiber\n\
+        import Std.Stdio\n\
+        import Std.Int\n\
         datatype Shape = Sq of Int | Pt\n\
         fun fact n = if n = 0 then 1 else n * fact (n - 1)\n\
         fun even n = if n = 0 then true else odd (n - 1)\n\
@@ -694,33 +686,33 @@ fn child_calls_top_level_functions_and_constructors() {
         val names = [\"a\", \"b\", \"c\"]\n\
         fun len xs = case xs of [] => 0 | _ :: rest => 1 + len rest\n\
         val add5 = let val k = 5 in fn x => x + k end\n\
-        val show = BuiltinInt.to_string\n\
+        val show = Int.to_string\n\
         structure M = struct fun sq (x : Int) = x * x end\n\
-        fun show_pid p = show (BuiltinFiber.await p)\n\
-        val _ = BuiltinStdio.println (show_pid (BuiltinFiber.spawn (fn () => fact 5)))\n\
-        val _ = BuiltinStdio.println (show_pid (BuiltinFiber.spawn (fn () => if even 10 then 1 else 0)))\n\
-        val _ = BuiltinStdio.println (show_pid (BuiltinFiber.spawn (fn () => twice 3)))\n\
-        val _ = BuiltinStdio.println (show_pid (BuiltinFiber.spawn (fn () => area (Sq 4) + area Pt)))\n\
-        val _ = BuiltinStdio.println (show_pid (BuiltinFiber.spawn (fn () => base + len names)))\n\
-        val _ = BuiltinStdio.println (show_pid (BuiltinFiber.spawn (fn () => add5 1)))\n\
-        val _ = BuiltinStdio.println (show_pid (BuiltinFiber.spawn (fn () => M.sq 9)))\n\
-        val _ = BuiltinStdio.println (BuiltinFiber.await (BuiltinFiber.spawn (fn () => show 42)))\n";
+        fun show_pid p = show (Fiber.join_or_fail p)\n\
+        val _ = Stdio.println (show_pid (Fiber.spawn (fn () => fact 5)))\n\
+        val _ = Stdio.println (show_pid (Fiber.spawn (fn () => if even 10 then 1 else 0)))\n\
+        val _ = Stdio.println (show_pid (Fiber.spawn (fn () => twice 3)))\n\
+        val _ = Stdio.println (show_pid (Fiber.spawn (fn () => area (Sq 4) + area Pt)))\n\
+        val _ = Stdio.println (show_pid (Fiber.spawn (fn () => base + len names)))\n\
+        val _ = Stdio.println (show_pid (Fiber.spawn (fn () => add5 1)))\n\
+        val _ = Stdio.println (show_pid (Fiber.spawn (fn () => M.sq 9)))\n\
+        val _ = Stdio.println (Fiber.join_or_fail (Fiber.spawn (fn () => show 42)))\n";
     assert_child_output(source, &["120", "1", "12", "16", "103", "6", "81", "42"]);
 }
 
 #[test]
 fn child_receives_closures_in_captures_and_spawns_grandchildren() {
     let source = "\
-        import __Builtin.Fiber\n\
-        import __Builtin.Stdio\n\
-        import __Builtin.Int\n\
+        import Std.Fiber\n\
+        import Std.Stdio\n\
+        import Std.Int\n\
         fun fact n = if n = 0 then 1 else n * fact (n - 1)\n\
         fun run () =\n\
           let val k = 10\n\
               val f = fn x => fact x + k\n\
-              val p = BuiltinFiber.spawn (fn () => BuiltinFiber.await (BuiltinFiber.spawn (fn () => f 3)))\n\
-          in BuiltinFiber.await p end\n\
-        val _ = BuiltinStdio.println (BuiltinInt.to_string (run ()))\n";
+              val p = Fiber.spawn (fn () => Fiber.join_or_fail (Fiber.spawn (fn () => f 3)))\n\
+          in Fiber.join_or_fail p end\n\
+        val _ = Stdio.println (Int.to_string (run ()))\n";
     assert_child_output(source, &["16"]);
 }
 
@@ -729,54 +721,55 @@ fn child_sees_bindings_defined_before_the_spawn() {
     // The first spawn happens before `late` is defined; each spawn sees the
     // globals defined up to that point.
     let source = "\
-        import __Builtin.Fiber\n\
-        import __Builtin.Stdio\n\
-        import __Builtin.Int\n\
+        import Std.Fiber\n\
+        import Std.Stdio\n\
+        import Std.Int\n\
         fun early () = 1\n\
-        val p = BuiltinFiber.spawn (fn () => early ())\n\
+        val p = Fiber.spawn (fn () => early ())\n\
         fun late () = early () + 1\n\
-        val q = BuiltinFiber.spawn (fn () => late ())\n\
-        val _ = BuiltinStdio.println (BuiltinInt.to_string (BuiltinFiber.await p + BuiltinFiber.await q))\n";
+        val q = Fiber.spawn (fn () => late ())\n\
+        val _ = Stdio.println (Int.to_string (Fiber.join_or_fail p + Fiber.join_or_fail q))\n";
     assert_child_output(source, &["3"]);
 }
 
 #[test]
 fn child_sees_the_binding_in_scope_where_it_was_spawned() {
     let source = "\
-        import __Builtin.Fiber\n\
-        import __Builtin.Stdio\n\
-        import __Builtin.Int\n\
+        import Std.Fiber\n\
+        import Std.Stdio\n\
+        import Std.Int\n\
         val x = 1\n\
         fun f () = x\n\
         val x = \"two\"\n\
-        val p = BuiltinFiber.spawn (fn () => f () + 1)\n\
-        val _ = BuiltinStdio.println (x ^ \" \" ^ BuiltinInt.to_string (BuiltinFiber.await p))\n";
+        val p = Fiber.spawn (fn () => f () + 1)\n\
+        val _ = Stdio.println (x ^ \" \" ^ Int.to_string (Fiber.join_or_fail p))\n";
     assert_child_output(source, &["two 2"]);
 }
 
 #[test]
 fn child_uses_program_binding_that_rebinds_a_builtin_name() {
     let source = "\
-        import __Builtin.Fiber\n\
-        import __Builtin.Stdio\n\
+        import Std.Fiber\n\
+        import Std.Stdio\n\
         fun int_to_string (n : Int) = \"n\"\n\
-        val _ = BuiltinStdio.println (BuiltinFiber.await (BuiltinFiber.spawn (fn () => int_to_string 1)))\n";
+        val _ = Stdio.println (Fiber.join_or_fail (Fiber.spawn (fn () => int_to_string 1)))\n";
     assert_child_output(source, &["n"]);
 }
 
 #[test]
 fn child_reading_an_unsendable_global_fails_with_its_name() {
     let source = "\
-        import __Builtin.Fiber\n\
-        import __Builtin.Random\n\
-        import __Builtin.Bytes\n\
-        import __Builtin.Stdio\n\
-        val r = BuiltinRandom.seed (BuiltinBytes.of_string \"seed\")\n\
+        import Std.Fiber\n\
+        import Std.Result\n\
+        import Std.Random\n\
+        import Std.Bytes\n\
+        import Std.Stdio\n\
+        val r = Random.seed (Bytes.of_string \"seed\")\n\
         fun use_rng () = let val _ = r in 1 end\n\
         val _ =\n\
-          case BuiltinFiber.await_result (BuiltinFiber.spawn (fn () => use_rng ())) of\n\
-              BuiltinFiber.Err (BuiltinFiber.RuntimeError msg) => BuiltinStdio.println msg\n\
-            | _ => BuiltinStdio.println \"other\"\n";
+          case Fiber.join (Fiber.spawn (fn () => use_rng ())) of\n\
+              Result.Err (Fiber.Child (Fiber.RuntimeError msg)) => Stdio.println msg\n\
+            | _ => Stdio.println \"other\"\n";
     assert_child_output(
         source,
         &[

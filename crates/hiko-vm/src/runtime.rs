@@ -806,17 +806,9 @@ fn remove_waiter(waiters: &mut HashMap<Pid, Vec<Pid>>, child_pid: Pid, waiter_pi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hiko_compile::compiler::Compiler;
-    use hiko_syntax::lexer::Lexer;
-    use hiko_syntax::parser::Parser;
     use std::path::Path;
 
-    fn compile(source: &str) -> CompiledProgram {
-        let tokens = Lexer::new(source, 0).tokenize().unwrap();
-        let program = Parser::new(tokens).parse_program().unwrap();
-        let (compiled, _) = Compiler::compile(program).unwrap();
-        compiled
-    }
+    use crate::test_support::{compile_native, compile_source_hermetic as compile};
 
     struct MissingPidScheduler;
 
@@ -872,8 +864,7 @@ mod tests {
 
     #[test]
     fn test_single_process_output() {
-        let program =
-            compile("import __Builtin.Stdio\nval _ = BuiltinStdio.println \"hello from process\"");
+        let program = compile("import Std.Stdio\nval _ = Stdio.println \"hello from process\"");
         let mut runtime = Runtime::new();
         let pid = runtime.spawn_root(program);
         runtime.run_to_completion().unwrap();
@@ -883,7 +874,7 @@ mod tests {
 
     #[test]
     fn test_process_failure() {
-        let program = compile("import __Builtin.Testing\nval _ = BuiltinTesting.panic \"boom\"");
+        let program = compile("import Std.Testing\nval _ = Testing.fail \"boom\"");
         let mut runtime = Runtime::new();
         let pid = runtime.spawn_root(program);
         runtime.run_to_completion().unwrap();
@@ -921,10 +912,10 @@ mod tests {
     fn test_runtime_with_yielding_process() {
         // A process that needs many reductions
         let program = compile(
-            "import __Builtin.Stdio\n\
+            "import Std.Stdio\n\
              fun loop n = if n = 0 then () else loop (n - 1)\n\
              val _ = loop 5000\n\
-             val _ = BuiltinStdio.println \"done\"",
+             val _ = Stdio.println \"done\"",
         );
         let mut runtime = Runtime::new();
         let pid = runtime.spawn_root(program);
@@ -937,12 +928,12 @@ mod tests {
     #[test]
     fn test_spawn_and_await_basic() {
         let program = compile(
-            "import __Builtin.Fiber\n\
-             import __Builtin.Stdio\n\
-             import __Builtin.Int\n\
-             val child = BuiltinFiber.spawn (fn () => 42)\n\
-             val result = BuiltinFiber.await child\n\
-             val _ = BuiltinStdio.println (BuiltinInt.to_string result)",
+            "import Std.Fiber\n\
+             import Std.Stdio\n\
+             import Std.Int\n\
+             val child = Fiber.spawn (fn () => 42)\n\
+             val result = Fiber.join_or_fail child\n\
+             val _ = Stdio.println (Int.to_string result)",
         );
         let mut runtime = Runtime::new();
         let pid = runtime.spawn_root(program);
@@ -957,13 +948,13 @@ mod tests {
         // Use let-binding to force closure capture (top-level vals are globals,
         // not captured by closures in the child VM)
         let program = compile(
-            "import __Builtin.Fiber\n\
-             import __Builtin.Stdio\n\
-             import __Builtin.Int\n\
-             fun make_spawner x = BuiltinFiber.spawn (fn () => x + 32)\n\
+            "import Std.Fiber\n\
+             import Std.Stdio\n\
+             import Std.Int\n\
+             fun make_spawner x = Fiber.spawn (fn () => x + 32)\n\
              val child = make_spawner 10\n\
-             val result = BuiltinFiber.await child\n\
-             val _ = BuiltinStdio.println (BuiltinInt.to_string result)",
+             val result = Fiber.join_or_fail child\n\
+             val _ = Stdio.println (Int.to_string result)",
         );
         let mut runtime = Runtime::new();
         let pid = runtime.spawn_root(program);
@@ -975,14 +966,14 @@ mod tests {
     #[test]
     fn test_spawn_two_children() {
         let program = compile(
-            "import __Builtin.Fiber\n\
-             import __Builtin.Stdio\n\
-             import __Builtin.Int\n\
-             val c1 = BuiltinFiber.spawn (fn () => 10)\n\
-             val c2 = BuiltinFiber.spawn (fn () => 20)\n\
-             val r1 = BuiltinFiber.await c1\n\
-             val r2 = BuiltinFiber.await c2\n\
-             val _ = BuiltinStdio.println (BuiltinInt.to_string (r1 + r2))",
+            "import Std.Fiber\n\
+             import Std.Stdio\n\
+             import Std.Int\n\
+             val c1 = Fiber.spawn (fn () => 10)\n\
+             val c2 = Fiber.spawn (fn () => 20)\n\
+             val r1 = Fiber.join_or_fail c1\n\
+             val r2 = Fiber.join_or_fail c2\n\
+             val _ = Stdio.println (Int.to_string (r1 + r2))",
         );
         let mut runtime = Runtime::new();
         let pid = runtime.spawn_root(program);
@@ -993,7 +984,7 @@ mod tests {
 
     #[test]
     fn test_wait_any_returns_leftmost_completed_child() {
-        let program = compile(
+        let program = compile_native(
             "import __Builtin.Fiber\n\
              import __Builtin.Stdio\n\
              import __Builtin.Int\n\
@@ -1044,7 +1035,7 @@ mod tests {
 
     #[test]
     fn test_reaps_finished_child_after_await() {
-        let program = compile(
+        let program = compile_native(
             "import __Builtin.Fiber\n\
              import __Builtin.Stdio\n\
              import __Builtin.Int\n\
@@ -1062,7 +1053,7 @@ mod tests {
 
     #[test]
     fn test_reaps_failed_child_after_await() {
-        let program = compile(
+        let program = compile_native(
             "import __Builtin.Fiber\n\
              import __Builtin.Testing\n\
              val child = BuiltinFiber.spawn (fn () => BuiltinTesting.panic \"boom\")\n\

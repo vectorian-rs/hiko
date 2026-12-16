@@ -68,7 +68,7 @@ fn config(argv: &[&str], rest: Option<&str>) -> RunConfig {
 /// Run `exec (command, args)` under `config`: the stdout, or the error.
 fn run(config: &RunConfig, command: &str, args: &[&str]) -> Result<String, String> {
     let program = compile(&format!(
-        "import Std.Exec\nimport Std.Result\nimport __Builtin.Exec\nimport __Builtin.Stdio\nval out = case BuiltinExec.exec ({command:?}, {}) of Result.Ok (_, text, _) => text | Result.Err Exec.InvalidArguments => \"invalid arguments\" | _ => \"unexpected failure\"\nval _ = BuiltinStdio.print out",
+        "import Std.Exec\nimport Std.Result\nimport Std.Stdio\nval out = case Exec.run {command:?} {} of Result.Ok (_, text, _) => text | Result.Err Exec.InvalidArguments => \"invalid arguments\" | _ => \"unexpected failure\"\nval _ = Stdio.print out",
         quoted_list(args)
     ));
     let mut vm = config.apply_to_builder(VMBuilder::new(program)).build();
@@ -104,7 +104,7 @@ fn a_changed_file_is_reported_only_when_a_rule_allows_the_arguments() {
     let tool = tool(&dir, "tool");
     let config = config(&[&tool, "ok"], None);
     let program = compile(&format!(
-        "import Std.Exec\nimport Std.Result\nimport __Builtin.Exec\nimport __Builtin.Stdio\nval out = case BuiltinExec.exec ({tool:?}, {}) of Result.Ok (_, text, _) => text | Result.Err Exec.InvalidArguments => \"invalid arguments\" | _ => \"unexpected failure\"\nval _ = BuiltinStdio.print out",
+        "import Std.Exec\nimport Std.Result\nimport Std.Stdio\nval out = case Exec.run {tool:?} {} of Result.Ok (_, text, _) => text | Result.Err Exec.InvalidArguments => \"invalid arguments\" | _ => \"unexpected failure\"\nval _ = Stdio.print out",
         quoted_list(&["no"])
     ));
     let mut vm = config.apply_to_builder(VMBuilder::new(program)).build();
@@ -265,15 +265,16 @@ fn a_spawned_child_has_the_same_rules() {
          [[capabilities.exec.run.allow]]\nargv = [{tool:?}, \"ok\"]\n\
          [capabilities.fiber.spawn]\nenabled = true\n\
          [capabilities.fiber.join_or_fail]\nenabled = true\n[capabilities.fiber.join]\nenabled = true\n\
-         [capabilities.stdio.println]\nenabled = true\n"
+         [capabilities.stdio.println]\nenabled = true\n\
+         [capabilities.system.panic]\nenabled = true\n"
     ))
     .unwrap();
     let program = compile(&format!(
-        "import Std.Exec\nimport Std.Result\nimport __Builtin.Exec\nimport __Builtin.Fiber\nimport __Builtin.Stdio\n\
-         val allowed = BuiltinFiber.spawn (fn () => case BuiltinExec.exec ({tool:?}, [\"ok\"]) of Result.Ok (_, out, _) => out | _ => \"unexpected failure\")\n\
-         val _ = BuiltinStdio.println (BuiltinFiber.await allowed)\n\
-         val refused = BuiltinFiber.spawn (fn () => case BuiltinExec.exec ({tool:?}, [\"no\"]) of Result.Ok (_, out, _) => out | _ => \"unexpected failure\")\n\
-         val _ = BuiltinStdio.println (BuiltinFiber.await refused)"
+        "import Std.Exec\nimport Std.Result\nimport Std.Fiber\nimport Std.Stdio\n\
+         val allowed = Fiber.spawn (fn () => case Exec.run {tool:?} [\"ok\"] of Result.Ok (_, out, _) => out | _ => \"unexpected failure\")\n\
+         val _ = Stdio.println (Fiber.join_or_fail allowed)\n\
+         val refused = Fiber.spawn (fn () => case Exec.run {tool:?} [\"no\"] of Result.Ok (_, out, _) => out | _ => \"unexpected failure\")\n\
+         val _ = Stdio.println (Fiber.join_or_fail refused)"
     ));
     let mut vm = config.apply_to_builder(VMBuilder::new(program)).build();
     let sink = Arc::new(Captured::default());

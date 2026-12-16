@@ -11,14 +11,16 @@ const WORK: u64 = 1_000_000_000;
 fn report_ordered_frozen_stack_work() {
     let mut rows = Vec::new();
     for n in [32usize, 64, 128] {
-        // Exact report_ordered template from the rev2 frozen probe. Include
+        // Rev2 report_ordered template migrated to Std.Int. Include
         // setup, construction and validation; do not include an old-sort oracle.
-        let source = format!("import Sre.Report\nimport Sre.Health\nimport __Builtin.Int
+        let source = format!(
+            "import Sre.Report\nimport Sre.Health\nimport Std.Int
             fun build (k, xs) = if k = 0 then xs else
-              build (k - 1, (BuiltinInt.to_string k, Health.Healthy, \"\", \"\") :: xs)
+              build (k - 1, (Int.to_string k, Health.Healthy, \"\", \"\") :: xs)
             fun valid (xs, k) = case xs of [] => k = {n} + 1
-              | (name,_,_,_) :: rest => if name = BuiltinInt.to_string k then valid (rest,k+1) else false
-            val result = valid (Report.ordered (build ({n}, [])), 1)");
+              | (name,_,_,_) :: rest => if name = Int.to_string k then valid (rest,k+1) else false
+            val result = valid (Report.ordered (build ({n}, [])), 1)"
+        );
         println!("REPORT_ORDER_SOURCE n={n} source={source:?}");
         let mut vm = VM::new(compile_source_hermetic(&source));
         run_checked(&mut vm);
@@ -66,7 +68,7 @@ fn report_ordered_matches_public_insert_reference() {
 import Sre.Report
 import Sre.Health
 import Std.List
-import __Builtin.Int
+import Std.Int
 fun same_records ((left, right) : List(Health.Check) * List(Health.Check)) =
   case (left, right) of
       ([], []) => true
@@ -80,7 +82,7 @@ fun visit (checks, depth) =
   if same checks then
     if depth = 0 then true else
       let
-        val name = BuiltinInt.to_string depth
+        val name = Int.to_string depth
         val since = "since\n" ^ name
         val detail = "é\"λ" ^ name
         fun next status = visit ((name, status, since, detail) :: checks, depth - 1)
@@ -114,7 +116,7 @@ fun group (xs, k, urgency) =
     case xs of
         [] => (false, [])
       | (name, status, since, detail) :: rest =>
-          if name = BuiltinInt.to_string k andalso Health.urgency status = urgency
+          if name = Int.to_string k andalso Health.urgency status = urgency
              andalso since = "since" andalso detail = "detail"
           then group (rest, k + 4, urgency) else (false, [])
 val (a, r1) = group (sorted, 4, 3)
@@ -128,7 +130,7 @@ val result = a andalso b andalso c andalso d andalso List.length r4 = 0
 fun valid (xs, k) = case xs of
     [] => k = size + 1
   | (name, status, since, detail) :: rest =>
-      if name = BuiltinInt.to_string k andalso Health.urgency status = 0
+      if name = Int.to_string k andalso Health.urgency status = 0
          andalso since = "since" andalso detail = "detail"
       then valid (rest, k + 1) else false
 val result = valid (sorted, 1)
@@ -139,10 +141,10 @@ val result = valid (sorted, 1)
 import Sre.Report
 import Sre.Health
 import Std.List
-import __Builtin.Int
+import Std.Int
 val size = 2048
 fun build (k, xs) = if k = 0 then xs else
-  build (k - 1, (BuiltinInt.to_string k, ({status}), "since", "detail") :: xs)
+  build (k - 1, (Int.to_string k, ({status}), "since", "detail") :: xs)
 val sorted = Report.ordered (build (size, []))
 {validation}
 "#

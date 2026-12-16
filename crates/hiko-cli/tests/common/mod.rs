@@ -10,20 +10,20 @@ pub fn write_project(root: &Path, modules: &[&str], source: &str, policy: &str) 
         "schema_version = 1\n[packages.Std]\ndependencies = []\nversion = \"0.1.0\"\nbase_url = {base:?}\n[packages.Std.modules]\n"
     );
     for module in modules {
-        let module_source = fs::read(format!(
+        let module_source = fs::read_to_string(format!(
             "{}/../../libraries/Std-v0.1.0/modules/{module}.hml",
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap();
-        let hash = hiko_common::blake3_hex(&module_source);
+        let hash = hiko_common::blake3_hex(module_source.as_bytes());
         lock.push_str(&format!("{module} = \"blake3:{hash}\"\n"));
-        let cache = hiko_compile::compiler::module_cache_path(
+        hiko_compile::compiler::store_cached_module(
             &root.join("cache"),
             &format!("{base}/modules/{module}.hml"),
             &hash,
-        );
-        fs::create_dir_all(cache.parent().unwrap()).unwrap();
-        fs::write(cache, module_source).unwrap();
+            &module_source,
+        )
+        .unwrap();
     }
     fs::write(root.join("hiko.lock.toml"), lock).unwrap();
 }

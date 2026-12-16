@@ -68,7 +68,7 @@ fn spawn_children_program(count: usize, child: &str) -> CompiledProgram {
              val ok = join_all (spawn_all {count} []) 0\n\
              val _ = BuiltinStdio.println (BuiltinInt.to_string ok)\n"
         ));
-    crate::test_support::compile_source_hermetic(&source)
+    crate::test_support::compile_native(&source)
 }
 
 fn tree_budget_vm(program: CompiledProgram) -> crate::builder::VMBuilder {

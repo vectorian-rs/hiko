@@ -1088,7 +1088,6 @@ mod tests {
             lock: Some(repo().join("hiko.lock.toml")),
             local_package_root: Some(repo().join("libraries")),
             cache_dir: Some(temp_dir("cache")),
-            ..BuildVmOptions::default()
         };
         let out = generate(&options, &github_config(), &[&hiko_ext_github::GITHUB])
             .unwrap_or_else(|e| panic!("{e}"));

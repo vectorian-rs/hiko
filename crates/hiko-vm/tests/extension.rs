@@ -128,9 +128,10 @@ fn compile(source: &str, config: &RunConfig) -> Result<CompiledProgram, CompileE
     let configured = config.configured_extensions(LINKED).expect("linked");
     let options = ModuleLoaderOptions {
         extensions: Extension::compile_surface(&configured),
-        ..Default::default()
+        ..common::hermetic_loader_options()
     };
-    Compiler::compile_with_options(parse(source), options).map(|(program, _)| program)
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("inline.hml");
+    Compiler::compile_file_with_options(parse(source), &path, options).map(|(program, _)| program)
 }
 
 fn config(extra: &str) -> RunConfig {
@@ -147,13 +148,13 @@ fn sync_builtin_module_and_host_resource() {
     let config = config(CONFIGURED);
     let program = compile(
         r#"import Test.Greet
-import __Builtin.Int
-import __Builtin.Stdio
-val _ = BuiltinStdio.println (Greet.hello "ada")
+import Std.Int
+import Std.Stdio
+val _ = Stdio.println (Greet.hello "ada")
 val c = test_counter_new 41
 val _ = test_counter_next c
-val _ = BuiltinStdio.println (BuiltinInt.to_string (test_counter_next c))
-val _ = BuiltinStdio.println (test_shout "quiet")"#,
+val _ = Stdio.println (Int.to_string (test_counter_next c))
+val _ = Stdio.println (test_shout "quiet")"#,
         &config,
     )
     .expect("compile");
@@ -225,10 +226,10 @@ fn async_builtin_and_state_in_a_child_under_the_runtime() {
          [capabilities.fiber.join_or_fail]\nenabled = true\n[capabilities.fiber.join]\nenabled = true\n"
     ));
     let program = compile(
-        r#"import __Builtin.Fiber
-import __Builtin.Stdio
-val child = BuiltinFiber.spawn (fn () => test_shout (test_greet "bob"))
-val _ = BuiltinStdio.println (BuiltinFiber.await child)"#,
+        r#"import Std.Fiber
+import Std.Stdio
+val child = Fiber.spawn (fn () => test_shout (test_greet "bob"))
+val _ = Stdio.println (Fiber.join_or_fail child)"#,
         &config,
     )
     .expect("compile");
