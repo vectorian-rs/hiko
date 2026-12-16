@@ -1,7 +1,7 @@
 # Hiko agent prompts
 
 Start with [AGENTS.md](../../AGENTS.md). Ask for a role or give the prompt path
-and target in plain language. These Markdown prompts work without slash commands.
+and target in plain language. Selecting a prompt does not replace required PR commands.
 Read only the selected prompt and the topic docs needed for the task.
 
 ## Required PR skills

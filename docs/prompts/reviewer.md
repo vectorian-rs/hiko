@@ -6,7 +6,7 @@ PR comments each require separate authorization. Neither authorizes a merge.
 
 Follow [AGENTS.md](../../AGENTS.md), the [development standard](../project/dev-standard.md)
 and the [code-review workflow](../../.agents/skills/code-review/SKILL.md).
-Read the workflow as Markdown for the full procedure; no slash command is needed.
+Coordinators follow the active host’s [PR invocation rules](../project/agent-workflow.md#pr-skills).
 If assigned one audit or validation, **only report that pass**. Do not edit,
 post, start the full workflow or delegate again.
 
@@ -50,7 +50,6 @@ remain, say **no actionable findings**. State base/head, dirty scope, passes,
 reviewer and validation modes, checks actually run and material gaps. Self-review
 cannot replace a required independent review.
 
-For authorized fixes, use the matching checkout, preserve unrelated work and
-repeat affected checks and reviews at the new head. For authorized PR comments,
-recheck the head, link to the exact commit, post each finding once and sign it.
-Use the [delivery format](delivery-roles.md#lens-reviewer) for lens evidence.
+For authorized [fixes or publication](../../.agents/skills/code-review/SKILL.md#report-optionally-fix-or-publish),
+refresh evidence after changes and sign published agent comments. Use the
+[delivery format](delivery-roles.md#lens-reviewer) for lens evidence.

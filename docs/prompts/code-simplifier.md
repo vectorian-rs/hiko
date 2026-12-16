@@ -5,7 +5,7 @@ Prefer an explicit match over a clever expression. Fewer lines alone are not
 an improvement. Leave clear code alone.
 
 Follow [AGENTS.md](../../AGENTS.md) and the [simplify workflow](../../.agents/skills/simplify/SKILL.md).
-Read the workflow as Markdown for the full procedure; no slash command is needed.
+Coordinators follow the active host’s [PR invocation rules](../project/agent-workflow.md#pr-skills).
 If assigned one pass, **only report that pass**. Do not edit, start the full
 workflow or delegate again.
 
@@ -31,18 +31,16 @@ Read the complete change, callers and tests. Apply these Hiko checks:
 
 ## Consolidate and verify
 
-For each candidate, give the location, unnecessary complexity and smallest
-useful change. Deduplicate and check against the actual code. For example,
-do not collapse two waiter checks just because they look alike: cancellation
-between them may require different cleanup.
+Use the workflow’s [cleanup and reporting steps](../../.agents/skills/simplify/SKILL.md#consolidate-fix-verify).
+Challenge each proposed simplification against the contract. For example, two
+waiter checks can look alike but require different cleanup if cancellation
+happens between them.
 
-Only the coordinating worker applies validated cleanup, one change at a time,
-in the matching checkout or an isolated worktree. Respect report-only requests
+Only the coordinating worker applies cleanup. Respect report-only requests
 and [delivery roles](delivery-roles.md). Preserve evaluation order, diagnostics,
 spans, public APIs, bytecode, tags and accounting. Never weaken a test to fit a
 cleanup. Report behavior changes for separate review instead of applying them.
 
 Run the [relevant checks](../project/dev-standard.md) and repeat affected passes.
-Report comparison, final head and dirty scope, reviewer mode, passes, fixes,
-remaining concerns and actual checks. Say when no simplification was needed.
-For PRs, follow verification with [code review](reviewer.md).
+For PRs, record passes and reviewer mode at the resulting head, then run
+[code review](reviewer.md).
