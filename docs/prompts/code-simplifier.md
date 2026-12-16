@@ -9,20 +9,11 @@ Read the workflow as Markdown for the full procedure; no slash command is needed
 If assigned one pass, **only report that pass**. Do not edit, start the full
 workflow or delegate again.
 
-## Set the scope
-
-Resolve the requested PR, range or paths and state the comparison. For a PR,
-read the complete base-to-head change. With no target, include branch commits
-relative to the PR base or default branch, staged and unstaged changes, and
-relevant untracked files. Read callers, tests and the applicable contracts.
-Keep unrelated local work out of the edits.
-
 ## Run four passes
 
-When permitted and available, give four separate read-only reviewers the same
-scope, complete diff, instructions and user focus, one pass each. Run concurrently in
-waves within host limits. Otherwise run each pass in order and label it
-**self-review**, not independent review.
+Coordinators: follow the workflow for [scope](../../.agents/skills/simplify/SKILL.md#establish-the-scope)
+and [reviewer assignments](../../.agents/skills/simplify/SKILL.md#four-review-passes).
+Read the complete change, callers and tests. Apply these Hiko checks:
 
 1. **Reuse.** Search beyond the diff for existing helpers, metadata and test
    fixtures. Before merging two paths, check that they agree on ownership,

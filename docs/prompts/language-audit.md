@@ -1,9 +1,14 @@
 # Hiko language audit
 
-Use the [audit report format](index.md#audit-reports). Pick a feature or a
-specific claim. Start at the [draft definition](../language/definition.md)
-and follow the relevant topic docs. Say when a rule is unspecified rather
-than inventing a requirement or inferring one from Standard ML.
+Use the [audit report format](index.md#audit-reports). For a language feature, use the
+rule review below. For a design claim, start at [Whitepaper review](#whitepaper-review)
+and run only the probes relevant to that claim.
+
+## Language rule review
+
+Start at the [draft definition](../language/definition.md) and follow the
+relevant topic docs. Say when a rule is unspecified rather than inventing a
+requirement or inferring one from Standard ML.
 
 1. Write down what should parse, what type should be inferred and what an
    accepted program should do. For a syntax change, check the compiler parser,

@@ -10,23 +10,13 @@ Read the workflow as Markdown for the full procedure; no slash command is needed
 If assigned one audit or validation, **only report that pass**. Do not edit,
 post, start the full workflow or delegate again.
 
-## Establish intent and scope
-
-- Resolve the PR, range or paths and read the complete diff. For a PR, also
-  read its state, description and discussion. With no target, include branch
-  commits against the PR base or default branch, staged and unstaged changes,
-  and relevant untracked files.
-  A clean checkout is not an empty diff. Earlier reviews cover only their head.
-- State the intended change. Collect the instructions that apply to each file.
-  For [tracked work](issue-cycle.md), identify the approved revision and exact
-  head. Check acceptance items against their evidence, CI and required reviews.
-
 ## Run four audits
 
-When permitted and available, give four separate read-only reviewers the same
-scope, complete diff, PR context and applicable instructions. Run concurrently
-in waves within host limits. Do not share preliminary findings between them.
-Otherwise run all four sequentially and label the result **self-review**.
+Coordinators: follow the workflow for [target selection](../../.agents/skills/code-review/SKILL.md#target-and-options)
+and [reviewer assignments](../../.agents/skills/code-review/SKILL.md#separate-audits).
+Read the complete change. For [tracked work](issue-cycle.md), identify the
+approved revision and exact head. Check acceptance items against their evidence,
+CI and required reviews.
 
 1. **Instruction audit A.** Check changed files against explicit rules. Quote the
    exact rule and show why it applies at the cited location.
@@ -42,9 +32,7 @@ Otherwise run all four sequentially and label the result **self-review**.
 
 ## Validate before reporting
 
-Deduplicate candidates. When delegation is available and permitted, give each
-candidate to a fresh read-only validator with the target, rule or contract and
-claimed failure. Otherwise validate it yourself and disclose that mode.
+Use the workflow's [validation procedure](../../.agents/skills/code-review/SKILL.md#validate-and-filter).
 Compare against the base; use a focused reproducer when it resolves doubt.
 For example, use a recording backend to check whether a denied request is
 actually dispatched. A missing test alone does not establish a policy bypass.
