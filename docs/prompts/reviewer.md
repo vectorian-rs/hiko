@@ -16,7 +16,9 @@ Coordinators: follow the workflow for [target selection](../../.agents/skills/co
 and [reviewer assignments](../../.agents/skills/code-review/SKILL.md#separate-audits).
 Read the complete change. For [tracked work](issue-cycle.md), identify the
 approved revision and exact head. Check acceptance items against their evidence,
-CI and required reviews.
+CI and required reviews. For PR readiness, flag missing or stale
+[six-area evidence](../project/delivery.md#required-pr-audits) as a verification
+gap, not a demonstrated bug.
 
 1. **Instruction audit A.** Check changed files against explicit rules. Quote the
    exact rule and show why it applies at the cited location.

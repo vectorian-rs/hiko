@@ -42,5 +42,6 @@ spans, public APIs, bytecode, tags and accounting. Never weaken a test to fit a
 cleanup. Report behavior changes for separate review instead of applying them.
 
 Run the [relevant checks](../project/dev-standard.md) and repeat affected passes.
-For PRs, record passes and reviewer mode at the resulting head, then run
-[code review](reviewer.md).
+When preparing a PR, record passes and reviewer mode at the resulting head.
+Complete verification, including the [six PR audits](../project/delivery.md#required-pr-audits),
+before [code review](reviewer.md).

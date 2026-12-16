@@ -38,7 +38,8 @@ its stated concern and return the same finding format.
 > - Follow the [communication policy](../project/delivery.md#messages): surface
 >   actionable changes, not acknowledgments of acknowledgments.
 > - Coordinate the [candidate checkpoint](../project/delivery.md#verification-checkpoint)
->   and evidence carryover; send `ready #<pr> <head sha>` only at
+>   and check all six audit results and evidence carryover before sending
+>   `ready #<pr> <head sha>` at
 >   [Ready](../project/delivery.md#ready).
 > - While acting as lead, do not build. If also assigned implementation, record
 >   the worker claim and switch roles after Gate 1. Never approve, merge or release.
@@ -58,7 +59,8 @@ its stated concern and return the same finding format.
 > - Build exactly the section, in order, within its paths. Copy the pattern its
 >   Context names. Docs change in the first commit when the decision is new.
 > - Run the section's checks and the lifecycle's required
->   [skills/reviews](../project/delivery.md#lenses); apply fixes as the worker.
+>   [skills/reviews](../project/delivery.md#lenses); coordinate the
+>   [six PR audits](../project/delivery.md#required-pr-audits) and apply fixes.
 >   Record every check result and reviewer mode in the
 >   [verification checkpoint](../project/delivery.md#verification-checkpoint).
 > - Fix in-scope test, CI and review failures through the

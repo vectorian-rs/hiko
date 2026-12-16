@@ -24,8 +24,10 @@ Other tools can be instructed to read the root `AGENTS.md` explicitly.
 ## PR skills
 
 Use the [lifecycle's review policy](delivery.md#lenses) for required ordering,
-passes, independence and evidence. Codex and Pi discover `.agents/skills/`
-directly; Claude uses its native commands when available.
+passes, independence and evidence. Between cleanup and correctness review,
+run the [six required PR audits](delivery.md#required-pr-audits) as part of
+verification. These are Markdown prompts, not extra commands. Codex and Pi
+discover `.agents/skills/` directly; Claude uses native commands when available.
 
 | Host | Cleanup | Correctness review |
 | --- | --- | --- |

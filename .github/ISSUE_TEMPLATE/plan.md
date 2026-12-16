@@ -51,6 +51,7 @@ labels: stage:draft
 
 - A1/D1: <method, exact command, input size/duration, and limits>
 - Required final checks: <workspace/CI commands; docs-only validation if applicable>
+- Six PR audits: <scoped checks per docs/project/delivery.md#required-pr-audits>
 
 ## Resolution
 
@@ -63,7 +64,7 @@ Approved: not yet.
 
 ## Ready
 
-Not ready. PR #<n> at `<head sha>`; acceptance table: <link>; skill passes/mode, reviews/CI: <links>.
+Not ready. PR #<n> at `<head sha>`; acceptance table: <link>; six audit results, skill passes/mode, reviews/CI: <links>.
 <!-- One row per A item: head, check, result, evidence/limits. Missing checks are unmet. -->
 
 ## Rollout

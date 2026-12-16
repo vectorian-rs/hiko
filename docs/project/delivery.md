@@ -3,7 +3,8 @@
 How humans and AI agents take a change to Hiko from idea to release. It applies
 to every change that alters behavior, the language, the runtime or the
 standard library. Typo fixes and doc-only corrections that change no stated
-rule skip it.
+rule skip the issue cycle, but the [PR skills](#lenses) and
+[required PR audits](#required-pr-audits) still apply.
 
 ## Default issue cycle
 
@@ -17,7 +18,7 @@ an extra code dependency.
 | --- | --- | --- |
 | Plan | Confirm scope, acceptance checks, dependencies, and selected review concerns against current code. | No blocking plan finding; maintainer approves this issue and revision. |
 | Implement | Claim the work, reproduce the bug where relevant, make a focused change, and update affected docs. | The approved acceptance checks can be run against the implementation. |
-| Verify | Run focused checks, required workspace checks, and the selected implementation reviews at the PR head. | Every acceptance item has evidence; CI is green; no blocking finding remains. |
+| Verify | Run focused and required workspace checks, [six PR audits](#required-pr-audits) and selected reviews at the PR head. | Every acceptance item has evidence; CI is green; no blocking finding remains. |
 | Present | Record the [verification checkpoint](#verification-checkpoint) and send the ready PR head. | Maintainer has a concrete result for Gate 2. |
 | Advance | Confirm the maintainer merged the PR, update the issue/roadmap, and refresh main. | The next eligible issue can begin its own cycle. |
 
@@ -179,14 +180,44 @@ which lenses re-run and why the others do not. Gate 1 only when no blocking
 finding is open on the plan. `simplicity` and `correctness` are always
 implementation lenses.
 
-Every PR runs [simplify](../../.agents/skills/simplify/SKILL.md), then appropriate
-verification, then [code-review](../../.agents/skills/code-review/SKILL.md) before
-Present. These supply the `simplicity` and `correctness` reviews, including for
+Before Present, run [simplify](../../.agents/skills/simplify/SKILL.md), verify
+the change including [all six audits](#required-pr-audits), then run
+[code-review](../../.agents/skills/code-review/SKILL.md).
+The two skills supply the `simplicity` and `correctness` reviews, including for
 docs-only PRs; other selected lenses still apply. Simplify reviewers report
 read-only findings and the coordinating worker applies cleanup. Code-review
 is read-only unless fixes are requested. Record actual passes and reviewer mode;
 sequential self-review is not an independent review. In-scope fixes repeat
 affected checks and reviews at the resulting head.
+
+## Required PR audits
+
+During Verify on **every PR**, including docs-only changes, the coordinating
+worker runs or assigns all six audits on the complete base-to-head diff.
+Read each linked prompt. Check the affected contracts, examples and claims,
+not just the changed filenames. Scope the probes to the change, not the whole
+repository. Assigned reviewers report only their area and do not edit.
+
+| Audit | What to check in the change |
+| --- | --- |
+| [Architecture](../prompts/axis-audit.md) | Trace affected boundaries, ownership and supported combinations. |
+| [Language](../prompts/language-audit.md) | Check syntax, types, outcomes and diagnostics against the rule or design claim. |
+| [Resource accounting](../prompts/resource-audit.md) | Reconcile limits, charges, refunds and lifetimes, including cancellation. |
+| [Authority](../prompts/authority-audit.md) | Test grants and refusals on affected routes, including absence of denied effects. |
+| [Performance](../prompts/performance-audit.md) | Measure relevant costs and growth with matched inputs. |
+| [Documentation](../prompts/docs-audit.md) | Check contracts, examples, links and instructions against actual behavior. |
+
+Record the head SHA and **one result per area** in the PR or a linked checkpoint:
+method, outcome, evidence and limits. For an affected area run the relevant
+prompt checks. Reuse matching test or lens evidence; this does not replace
+required passes or independent review. For an unaffected area cite what you
+inspected in the diff and why the contract is unchanged. For example, an
+index link repair can leave grants untouched; a new policy example needs an
+authority check even if no Rust changed.
+
+A bare “N/A”, a missing result or a required probe that has not passed blocks
+Ready even with green CI. Keep the PR in draft until resolved. After a push,
+reassess all six areas and [refresh evidence](#ready) before presenting the new head.
 
 ## Methods
 
@@ -232,6 +263,7 @@ at that commit:
 
 - it implements the approved revision, and CI is green;
 - every acceptance item is met in the final verification table;
+- all [six PR audits](#required-pr-audits) have evidence and all required probes pass;
 - every selected implementation lens has reviewed it;
 - simplify and code-review results name its final scope/head and reviewer mode;
 - no blocking finding is open.

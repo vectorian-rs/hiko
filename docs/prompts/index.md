@@ -2,13 +2,13 @@
 
 Start with [AGENTS.md](../../AGENTS.md). Ask for a role or give the prompt path
 and target in plain language. Selecting a prompt does not replace required PR commands.
-Read only the selected prompt and the topic docs needed for the task.
+Read the prompts and topic docs required for your assignment.
 
 ## Required PR skills
 
 Every PR, including documentation changes, follows **simplify → verify →
-code-review**. The prompts apply the shared workflows to Hiko. The linked
-skills define the full passes and options; using a prompt does not add another
+code-review**. Verify includes [six required PR audits](../project/delivery.md#required-pr-audits).
+The skills define the full passes and options; using a prompt does not add another
 review round or waive any [required review](../project/delivery.md#lenses).
 
 | Task | Prompt | Shared workflow | Default action |
@@ -67,9 +67,10 @@ prompts below refine its focus without changing its authority or claims.
 
 ## Audit reports
 
-Audits are optional, read-only investigations, not additional PR gates. Use
-the requested target and revision. If given no target, state the scope you
-choose and any exclusions. Follow the assigned role for delivery work.
+For PR verification, follow the [scope and evidence rules](../project/delivery.md#required-pr-audits).
+For a standalone audit, use the requested target and revision. If given no
+target, state the scope you choose and any exclusions. Audits are read-only;
+follow the assigned role for delivery work.
 
 Report findings in severity order. For each, cite the file and symbol or
 section, expected and observed behavior, evidence, impact and smallest fix.
