@@ -371,7 +371,9 @@ fn check_sealed_program(sealed: &Sealed, extensions: &[&'static Extension]) -> R
     let embedded: &'static EmbeddedSources = Box::leak(Box::new(EmbeddedSources {
         modules: Box::leak(modules.into_boxed_slice()),
     }));
-    let tokens = Lexer::new(source, 0)
+    // Imported sources share file id 0. Only locate errors in this script.
+    const ENTRY_FILE: u32 = 1;
+    let tokens = Lexer::new(source, ENTRY_FILE)
         .tokenize()
         .map_err(|e| format!("the script does not lex: {}", e.message))?;
     let program = Parser::new(tokens)
@@ -389,7 +391,7 @@ fn check_sealed_program(sealed: &Sealed, extensions: &[&'static Extension]) -> R
                 CompileError::Codegen(message) => message,
                 CompileError::Type(error) => {
                     let start = error.span.start as usize;
-                    if error.span != hiko_syntax::span::Span::dummy()
+                    if error.span.file_id == ENTRY_FILE
                         && let Some(prefix) = source.get(..start)
                     {
                         let line = prefix.matches('\n').count() + 1;
@@ -809,26 +811,38 @@ mod tests {
             error.contains(": 2:3: `entry module` cannot import"),
             "{error}"
         );
-        let source = "\n  import __Builtin.String";
-        let digest = "57ce04857180fa6344dbfca67083a119783b6ff3e8c34fda7835322457deff51".to_string();
-        sealed.modules.push(LockedModuleSource {
-            owner: hiko_compile::package::PackageOwner::locked(
-                "Other",
-                "1.0.0",
-                "https://example.test/Other-v1.0.0",
-            ),
-            dependencies: Default::default(),
-            import_name: "Other.Bad".into(),
-            blake3: format!("blake3:{digest}"),
-            digest,
-            source: source.into(),
-        });
         sealed.script = Some("import Other.Bad".into());
-        let error = check_sealed_program(&sealed, &[]).unwrap_err();
-        assert!(
-            error.contains("embedded sources: `Other.Bad` cannot import"),
-            "{error}"
-        );
+        // Include a nested type error whose offset would fit in the entry.
+        for (source, digest, expected) in [
+            (
+                "\n  import __Builtin.String",
+                "57ce04857180fa6344dbfca67083a119783b6ff3e8c34fda7835322457deff51",
+                "`Other.Bad` cannot import",
+            ),
+            (
+                "val x = 1 + true",
+                "69714c850801c37e696cc8fcd0b0540dd01e6c58a99ef91f29849fa0f1014755",
+                "type mismatch",
+            ),
+        ] {
+            sealed.modules = vec![LockedModuleSource {
+                owner: hiko_compile::package::PackageOwner::locked(
+                    "Other",
+                    "1.0.0",
+                    "https://example.test/Other-v1.0.0",
+                ),
+                dependencies: Default::default(),
+                import_name: "Other.Bad".into(),
+                blake3: format!("blake3:{digest}"),
+                digest: digest.into(),
+                source: source.into(),
+            }];
+            let error = check_sealed_program(&sealed, &[]).unwrap_err();
+            assert!(
+                error.contains(&format!("embedded sources: {expected}")),
+                "{error}"
+            );
+        }
     }
 
     #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
