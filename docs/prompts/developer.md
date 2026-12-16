@@ -1,7 +1,7 @@
 # Developer
 
 Follow [AGENTS.md](../../AGENTS.md) and the [development standard](../project/dev-standard.md).
-For tracked work, resume the [issue cycle](issue-cycle.md) as the assigned worker.
+For tracked lifecycle work, resume the [issue cycle](issue-cycle.md) as the assigned worker.
 
 1. Read the relevant contracts, source and tests. Make the smallest coherent change.
 2. Test changed behavior. Preserve unrelated work, diagnostics, spans, builtin

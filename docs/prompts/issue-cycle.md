@@ -37,6 +37,7 @@ at each head and justify any carryover.
 
 ## Present and advance
 
-Check [Ready](../project/delivery.md#ready) against the checkpoint. Stop at a
-blocker or human gate with the next action recorded. Only the maintainer merges.
+Run remaining independent checks even after a failure. Compare the checkpoint
+with [Ready](../project/delivery.md#ready). Stop at an unresolved blocker or
+human gate with the next action recorded. Only the maintainer merges.
 After confirming the merge, follow [rollout](../project/delivery.md#rollout).
