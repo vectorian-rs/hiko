@@ -1,18 +1,22 @@
 (* The first byte gives the payload size in bytes, excluding the header. *)
 import Std.Bytes
 import Std.Option (Some, None)
+import Std.Result
 import Std.Testing
 
 fun payload packet =
   let
     val size = Bytes.length packet - 1
   in
-    if size < 0 orelse Bytes.get 0 packet <> size then None
-    else Some (Bytes.slice 1 size packet)
+    case Bytes.get 0 packet of
+        Some declared =>
+          if declared = size then Result.fold Some (fn _ => None) (Bytes.slice 1 size packet)
+          else None
+      | None => None
   end
 
 (* A tab is byte 9. *)
 val frame = Bytes.of_string "\t123456789"
-val _ = Testing.equal (Option.map Bytes.to_string (payload frame)) (Some "123456789") "frame"
+val _ = Testing.equal (Option.map Bytes.to_string (payload frame)) (Some (Result.Ok "123456789")) "frame"
 val _ = Testing.equal (payload (Bytes.of_string "\tshort")) None "truncated"
 val _ = Testing.equal (payload (Bytes.of_string "")) None "missing header"

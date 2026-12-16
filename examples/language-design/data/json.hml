@@ -2,11 +2,12 @@
 import Std.Json
 import Std.List
 import Std.Option (Some, None)
+import Std.Result
 import Std.Testing
 
-fun count value =
-  case value of
-      Json.JObject fields =>
+fun count parsed =
+  case parsed of
+      Result.Ok (Json.JObject fields) =>
         (case List.find (fn (key, _) => key = "count") fields of
              Some (_, Json.JInt n) => if n >= 0 then Some n else None
            | _ => None)

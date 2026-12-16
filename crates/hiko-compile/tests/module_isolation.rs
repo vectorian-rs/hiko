@@ -693,6 +693,24 @@ fn extension_bridges_require_explicit_member_ownership_and_do_not_flow_to_librar
     assert!(compile_with_surface("import Alpha.Api", &[], peer).is_err());
 }
 
+#[cfg(feature = "builtin-json-reader")]
+const READER: (&str, &str, &[&str]) = (
+    "Std.JsonReader",
+    include_str!("../../../libraries/Std-v0.1.0/modules/JsonReader.hml"),
+    &[],
+);
+#[cfg(feature = "builtin-json-reader")]
+const RESULT: (&str, &str, &[&str]) = (
+    "Std.Result",
+    include_str!("../../../libraries/Std-v0.1.0/modules/Result.hml"),
+    &[],
+);
+#[cfg(feature = "builtin-json-reader")]
+const OPTION: (&str, &str, &[&str]) = (
+    "Std.Option",
+    include_str!("../../../libraries/Std-v0.1.0/modules/Option.hml"),
+    &[],
+);
 #[test]
 #[cfg(feature = "builtin-json-reader")]
 fn a_foreign_option_spelling_cannot_impersonate_the_native_return_type() {
@@ -702,18 +720,16 @@ fn a_foreign_option_spelling_cannot_impersonate_the_native_return_type() {
         r#"
 import Other.Option (type Option, None)
 import Std.Result
-import __Builtin.JsonReader
-val r = BuiltinJsonReader.of_string "{}"
-val _ = BuiltinJsonReader.begin_object r
-val native = BuiltinJsonReader.next_field r
+import Std.JsonReader
+val r = JsonReader.of_string "{}"
+val _ = JsonReader.begin_object r
+val native = JsonReader.next_field r
 val forged : Option(String) = case native of Result.Ok field => field | Result.Err _ => None
 "#,
         &[
-            (
-                "Std.Result",
-                "structure Result = struct datatype Result(a,e) = Ok of a | Err of e end",
-                &[],
-            ),
+            READER,
+            OPTION,
+            RESULT,
             (
                 "Other.Option",
                 "structure Option = struct datatype Option(a) = Some of a | None end",
@@ -729,31 +745,20 @@ val forged : Option(String) = case native of Result.Ok field => field | Result.E
 
 #[test]
 #[cfg(feature = "builtin-json-reader")]
-fn canonical_std_option_and_private_reader_import_orders_remain_valid() {
-    let modules = [
-        (
-            "Std.Result",
-            "structure Result = struct datatype Result(a,e) = Ok of a | Err of e end",
-            &[][..],
-        ),
-        (
-            "Std.Option",
-            "structure Option = struct datatype Option(a) = None | Some of a end",
-            &[][..],
-        ),
-    ];
+fn canonical_std_option_and_public_reader_import_orders_remain_valid() {
+    let modules = [READER, OPTION, RESULT];
     for imports in [
-        "import Std.Option (type Option, None)\nimport __Builtin.JsonReader",
-        "import __Builtin.JsonReader\nimport Std.Option (type Option, None)",
+        "import Std.Option (type Option, None)\nimport Std.JsonReader",
+        "import Std.JsonReader\nimport Std.Option (type Option, None)",
     ] {
         compile(
             &format!(
                 r#"{imports}
 import Std.Result
-val r = BuiltinJsonReader.of_string "{{}}"
-val _ = BuiltinJsonReader.begin_object r
-val field : Option(String) = case BuiltinJsonReader.next_field r of Result.Ok v => v | Result.Err _ => None
-val _ = BuiltinJsonReader.finish r
+val r = JsonReader.of_string "{{}}"
+val _ = JsonReader.begin_object r
+val field : Option(String) = case JsonReader.next_field r of Result.Ok v => v | Result.Err _ => None
+val _ = JsonReader.finish r
 "#
             ),
             &modules,

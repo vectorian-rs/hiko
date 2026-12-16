@@ -912,7 +912,9 @@ fn deep_and_long_sources_do_not_overflow_the_stack() {
 #[test]
 fn list_literal_compiles_like_the_cons_chain_it_stands_for() {
     let code = |src: &str| {
-        let (compiled, _) = Compiler::compile(parse_program(src)).expect("compile");
+        let (compiled, _) =
+            Compiler::compile_with_internal_builtins(parse_program(src), Default::default())
+                .expect("compile");
         compiled.main.code.clone()
     };
     assert_eq!(
@@ -1216,14 +1218,116 @@ fn compile_records_max_locals_after_scope_cleanup() {
 
 #[cfg(feature = "builtin-path")]
 #[test]
-fn compile_accepts_internal_builtin_import_without_file_context() {
-    let result = Compiler::compile(parse_program(
-        "import __Builtin.Path\nval joined = BuiltinPath.join (\"alpha\", \"beta\")\n",
-    ));
+fn ownerless_builtin_access_is_per_compile_only() {
+    let source = "import __Builtin.Path\nval joined = BuiltinPath.join (\"alpha\", \"beta\")";
+    Compiler::compile_with_internal_builtins(parse_program(source), Default::default()).unwrap();
+    assert!(compile_error(source).contains("cannot import"));
+}
+
+#[test]
+fn cli_and_generated_main_never_opt_in_to_internal_imports() {
+    fn scan(dir: &Path) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                scan(&path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    !source.contains("compile_with_internal_builtins"),
+                    "{path:?}"
+                );
+            }
+        }
+    }
+    scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../hiko-cli/src"));
     assert!(
-        result.is_ok(),
-        "expected in-memory compile to accept internal builtin import"
+        !include_str!("../../../hiko-vm/src/config.rs")
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap()
+            .contains("compile_with_internal_builtins")
     );
+}
+
+#[test]
+fn builtin_imports_suggest_public_modules_before_checking_features() {
+    for (leaf, replacement) in [
+        ("String", "`Std.String`"),
+        ("SystemExit", "`Std.System`"),
+        ("Numeric", "`Std.Int32`, `Std.Word32`, `Std.Float32`"),
+        (
+            "Hash",
+            "`Hash.Blake3` and declare the `Hash` dependency in hiko.toml",
+        ),
+        (
+            "Http",
+            "`Http.Client` and declare the `Http` dependency in hiko.toml",
+        ),
+    ] {
+        for suffix in ["", " (x)"] {
+            let message = compile_error(&format!("import __Builtin.{leaf}{suffix}"));
+            assert_eq!(
+                message,
+                format!(
+                    "`entry module` cannot import `__Builtin.{leaf}`: only Std, or Hash and Http for their own module, may; import {replacement}"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn extensions_cannot_borrow_a_locked_name_or_the_entry_opt_in() {
+    for source in [
+        "import __Builtin.String",
+        "import __Builtin.String (length)",
+    ] {
+        let options = ModuleLoaderOptions {
+            extensions: ExtensionSurface {
+                modules: vec![("Std.Fake", source)],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let error =
+            Compiler::compile_with_internal_builtins(parse_program("import Std.Fake"), options)
+                .unwrap_err();
+        assert!(
+            matches!(error, CompileError::Codegen(ref m) if m.contains("`Std.Fake` cannot import")),
+            "{error:?}"
+        );
+    }
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn embedded_owners_never_inherit_the_entry_opt_in() {
+    for source in [
+        "import __Builtin.String",
+        "import __Builtin.String (length)",
+    ] {
+        let err = Compiler::compile_with_internal_builtins(
+            parse_program("import Pkg.Greet"),
+            embedded(source, None),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, CompileError::Codegen(ref m) if m.contains("`Pkg.Greet` cannot import")),
+            "{err:?}"
+        );
+        assert!(matches!(
+            Compiler::compile_embedded(parse_program(source), embedded(GREET, None)),
+            Err(CompileError::Type(_))
+        ));
+    }
+}
+
+fn raw_type_error(source: &str) -> String {
+    match Compiler::compile_with_internal_builtins(parse_program(source), Default::default()) {
+        Err(CompileError::Type(error)) => error.message,
+        other => panic!("expected a type error, got {other:?}"),
+    }
 }
 
 #[cfg(feature = "builtin-process")]
@@ -1242,7 +1346,7 @@ fn compile_rejects_forged_process_results_before_or_without_import() {
                    | BuiltinFiber.Other _ => 0\n"
         );
         for (before, after) in [("", ""), ("import __Builtin.Fiber\n", "")] {
-            let msg = compile_error(&format!("{before}{source}{after}"));
+            let msg = raw_type_error(&format!("{before}{source}{after}"));
             assert!(
                 msg.contains("runtime-owned type 'BuiltinFiber.AwaitResult'"),
                 "{msg}"
@@ -1272,7 +1376,7 @@ fn compile_rejects_global_runtime_only_builtins() {
     ];
     for &(name, owner, replacement) in cases {
         for import in [String::new(), format!("import {owner}\n")] {
-            let message = compile_error(&format!("{import}val stolen = {name}"));
+            let message = raw_type_error(&format!("{import}val stolen = {name}"));
             let (module, _) = replacement.rsplit_once('.').unwrap();
             assert!(message.contains(&format!("import {module}")), "{message}");
             assert!(
@@ -1291,7 +1395,7 @@ fn compile_rejects_global_json_converters() {
         ("json_to_string (fn (x : Int) => x)", "Json.to_string"),
     ] {
         for import in ["", "import __Builtin.Json\n"] {
-            let message = compile_error(&format!("{import}val x = {call}"));
+            let message = raw_type_error(&format!("{import}val x = {call}"));
             assert!(message.contains("import Std.Json"), "{message}");
             assert!(message.contains(replacement), "{message}");
         }
@@ -1305,7 +1409,7 @@ fn compile_json_alias_members_are_monomorphic() {
         "val x : Int = BuiltinJson.parse \"[]\"",
         "val s = BuiltinJson.to_string (fn (x : Int) => x)",
     ] {
-        let message = compile_error(&format!("import __Builtin.Json\n{source}"));
+        let message = raw_type_error(&format!("import __Builtin.Json\n{source}"));
         assert!(message.contains("type mismatch"), "{message}");
     }
 }
@@ -1403,14 +1507,14 @@ fn bulk_join_signature_preserves_pid_payloads_and_protected_result_type() {
             val ints : BuiltinFiber.AwaitResult(List(Int)) = bulk [BuiltinFiber.spawn (fn () => 1)]\n\
             val strings : BuiltinFiber.AwaitResult(List(String)) = bulk [BuiltinFiber.spawn (fn () => \"text\")]\n\
             val empty : BuiltinFiber.AwaitResult(List(Int)) = bulk []\n";
-    Compiler::compile(parse_program(source)).unwrap();
+    Compiler::compile_with_internal_builtins(parse_program(source), Default::default()).unwrap();
     for source in [
         "import __Builtin.Fiber\nval bad = BuiltinFiber.await_all [BuiltinFiber.spawn (fn () => 1), BuiltinFiber.spawn (fn () => \"text\")]",
         "import __Builtin.Fiber\nval bad : BuiltinFiber.AwaitResult(List(String)) = BuiltinFiber.await_all [BuiltinFiber.spawn (fn () => 1)]",
     ] {
         assert!(
             matches!(
-                Compiler::compile(parse_program(source)),
+                Compiler::compile_with_internal_builtins(parse_program(source), Default::default()),
                 Err(CompileError::Type(_))
             ),
             "mixed/coerced pid payload accepted: {source}"
@@ -2551,24 +2655,29 @@ Prelude = "blake3:deadbeef"
     std::fs::remove_dir_all(&project_dir).ok();
 }
 
-#[cfg(feature = "builtin-path")]
 #[test]
-fn named_import_accepts_internal_builtin_package_without_lockfile() {
-    let project_dir = unique_temp_dir("internal-builtin-import");
-    let entry_path = project_dir.join("main.hml");
-
-    write_file(
-        &entry_path,
-        "import __Builtin.Path\nval joined = BuiltinPath.join (\"alpha\", \"beta\")\n",
-    );
-
-    let result = compile_path(&entry_path);
-    assert!(
-        result.is_ok(),
-        "expected internal builtin import to compile"
-    );
-
-    std::fs::remove_dir_all(&project_dir).ok();
+fn builtin_import_denials_distinguish_entry_and_nested_sources() {
+    let project = unique_temp_dir("internal-builtin-import");
+    let entry = project.join("main.hml");
+    write_file(&project.join("hiko.toml"), "[project]\nname = 'p'\n");
+    for source in [
+        "import __Builtin.String",
+        "import __Builtin.String (length)",
+    ] {
+        write_file(&entry, &format!("\n  {source}"));
+        let CompileError::Type(error) = compile_path(&entry).unwrap_err() else {
+            panic!("expected entry type error")
+        };
+        assert_eq!(error.span.start, 3);
+        assert!(error.message.contains("`entry module` cannot import"));
+        write_file(&entry, "import Proj.Helper");
+        write_file(&project.join("src/Helper.hml"), source);
+        let CompileError::Codegen(error) = compile_path(&entry).unwrap_err() else {
+            panic!("nested errors must not carry an entry span")
+        };
+        assert!(error.contains("`Proj.Helper` cannot import"), "{error}");
+    }
+    std::fs::remove_dir_all(project).unwrap();
 }
 
 #[cfg(feature = "builtin-path")]
@@ -2619,50 +2728,46 @@ fn named_import_rejects_unknown_internal_builtin_module() {
     std::fs::remove_dir_all(&project_dir).ok();
 }
 
-// `import Std.Json` reaches `__Builtin.Json`, so a default build, which
-// leaves out JSON, fails at compile time with this message.
-#[cfg(not(feature = "builtin-json"))]
+#[cfg(feature = "loader-integrity-blake3")]
 #[test]
-fn named_import_reports_missing_json_feature() {
-    let project_dir = unique_temp_dir("disabled-json-builtin");
-    let entry_path = project_dir.join("main.hml");
-
-    write_file(&entry_path, "import __Builtin.Json\nval answer = 1\n");
-
-    match compile_path(&entry_path) {
-        Err(CompileError::Codegen(message)) => {
-            assert!(message.contains("__Builtin.Json"), "{message}");
-            assert!(message.contains("not available in this build"), "{message}");
-            assert!(message.contains("builtin-json"), "{message}");
+fn locked_facades_keep_access_but_never_authorize_later_entry_imports() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let options = ModuleLoaderOptions {
+        cache_dir: Some(unique_temp_dir("builtin-facades")),
+        local_package_root: Some(repo.join("libraries")),
+        ..Default::default()
+    };
+    let compile = |source: &str| {
+        Compiler::compile_file_with_options(
+            parse_program(source),
+            &repo.join("hiko.toml"),
+            options.clone(),
+        )
+    };
+    for (facade, native) in [
+        ("Std.String", "String"),
+        ("Std.Int", "Int"),
+        ("Hash.Blake3", "Hash"),
+        ("Http.Client", "Http"),
+        ("Std.Json", "Json"),
+    ] {
+        let public = format!("import {facade}");
+        let module = internal_builtin_module(native).unwrap();
+        let result = compile(&public);
+        if !module.enabled {
+            assert!(
+                format!("{:?}", result.unwrap_err()).contains(module.feature_name),
+                "{facade}"
+            );
+        } else {
+            result.unwrap();
+            let error = compile(&format!("{public}\nimport __Builtin.{native}")).unwrap_err();
+            assert!(
+                matches!(error, CompileError::Type(ref e) if e.message.contains("cannot import")),
+                "{error:?}"
+            );
         }
-        other => panic!("expected disabled JSON builtin failure, got {other:?}"),
     }
-
-    std::fs::remove_dir_all(&project_dir).ok();
-}
-
-#[cfg(not(feature = "builtin-hash"))]
-#[test]
-fn named_import_reports_missing_feature_for_disabled_internal_builtin() {
-    let project_dir = unique_temp_dir("disabled-internal-builtin");
-    let entry_path = project_dir.join("main.hml");
-
-    write_file(
-        &entry_path,
-        "import __Builtin.Hash\nval digest = BuiltinHash.blake3 \"abc\"\n",
-    );
-
-    let result = compile_path(&entry_path);
-    match result {
-        Err(CompileError::Codegen(message)) => {
-            assert!(message.contains("__Builtin.Hash"));
-            assert!(message.contains("not available in this build"));
-            assert!(message.contains("builtin-hash"));
-        }
-        other => panic!("expected disabled internal builtin failure, got {other:?}"),
-    }
-
-    std::fs::remove_dir_all(&project_dir).ok();
 }
 
 #[cfg(feature = "loader-integrity-blake3")]
@@ -2809,7 +2914,7 @@ fn handler_clause_is_a_provider_when_every_path_resumes() {
 fn compile_error(source: &str) -> String {
     match Compiler::compile(parse_program(source)) {
         Err(CompileError::Type(TypeError { message, .. })) => message,
-        other => panic!("expected a continuation error, got {other:?}"),
+        other => panic!("expected a type error, got {other:?}"),
     }
 }
 

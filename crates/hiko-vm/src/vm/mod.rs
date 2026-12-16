@@ -970,27 +970,16 @@ mod tests {
         }
     }
 
+    use crate::test_support::compile_native as compile_program;
+
     fn run(input: &str) -> VM {
-        let tokens = Lexer::new(input, 0).tokenize().expect("lex error");
-        let program = Parser::new(tokens).parse_program().expect("parse error");
-        let (compiled, _warnings) = Compiler::compile(program).expect("compile error");
-        let mut vm = VM::new(compiled);
+        let mut vm = compile_vm(input);
         vm.run().expect("runtime error");
         vm
     }
 
     pub(super) fn compile_vm(input: &str) -> VM {
-        let tokens = Lexer::new(input, 0).tokenize().expect("lex error");
-        let program = Parser::new(tokens).parse_program().expect("parse error");
-        let (compiled, _warnings) = Compiler::compile(program).expect("compile error");
-        VM::new(compiled)
-    }
-
-    fn compile_program(input: &str) -> hiko_compile::chunk::CompiledProgram {
-        let tokens = Lexer::new(input, 0).tokenize().expect("lex error");
-        let program = Parser::new(tokens).parse_program().expect("parse error");
-        let (compiled, _warnings) = Compiler::compile(program).expect("compile error");
-        compiled
+        VM::new(compile_program(input))
     }
 
     fn build_int_list(heap: &mut Heap, len: usize) -> Value {

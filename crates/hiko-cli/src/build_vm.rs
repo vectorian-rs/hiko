@@ -371,7 +371,9 @@ fn check_sealed_program(sealed: &Sealed, extensions: &[&'static Extension]) -> R
     let embedded: &'static EmbeddedSources = Box::leak(Box::new(EmbeddedSources {
         modules: Box::leak(modules.into_boxed_slice()),
     }));
-    let tokens = Lexer::new(source, 0)
+    // Imported sources share file id 0. Only locate errors in this script.
+    const ENTRY_FILE: u32 = 1;
+    let tokens = Lexer::new(source, ENTRY_FILE)
         .tokenize()
         .map_err(|e| format!("the script does not lex: {}", e.message))?;
     let program = Parser::new(tokens)
@@ -387,7 +389,18 @@ fn check_sealed_program(sealed: &Sealed, extensions: &[&'static Extension]) -> R
         .map_err(|e| {
             let message = match e {
                 CompileError::Codegen(message) => message,
-                CompileError::Type(error) => error.message,
+                CompileError::Type(error) => {
+                    let start = error.span.start as usize;
+                    if error.span.file_id == ENTRY_FILE
+                        && let Some(prefix) = source.get(..start)
+                    {
+                        let line = prefix.matches('\n').count() + 1;
+                        let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+                        format!("{line}:{column}: {}", error.message)
+                    } else {
+                        error.message
+                    }
+                }
             };
             format!("the script does not compile with only the embedded sources: {message}")
         })
@@ -552,7 +565,7 @@ mod tests {
     fn script_project(dir: &Path) -> PathBuf {
         write(
             &dir.join("main.hml"),
-            "import Std.Option (type Option)\nimport __Builtin.Stdio\nval value : Option(Int) = Option.Some 1\nval _ = BuiltinStdio.println (if Option.is_some value then \"sealed: some\" else \"sealed: none\")\n",
+            "import Std.Option (type Option)\nimport Std.Stdio\nval value : Option(Int) = Option.Some 1\nval _ = Stdio.println (if Option.is_some value then \"sealed: some\" else \"sealed: none\")\n",
         )
         .unwrap();
         dir.join("main.hml")
@@ -788,6 +801,81 @@ mod tests {
 
     #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
     #[test]
+    fn builtin_denials_only_locate_the_entry_import() {
+        let mut sealed = Sealed {
+            modules: vec![],
+            script: Some("\n  import __Builtin.String".into()),
+        };
+        let error = check_sealed_program(&sealed, &[]).unwrap_err();
+        assert!(
+            error.contains(": 2:3: `entry module` cannot import"),
+            "{error}"
+        );
+        sealed.script = Some("import Other.Bad".into());
+        // Include a nested type error whose offset would fit in the entry.
+        for (source, digest, expected) in [
+            (
+                "\n  import __Builtin.String",
+                "57ce04857180fa6344dbfca67083a119783b6ff3e8c34fda7835322457deff51",
+                "`Other.Bad` cannot import",
+            ),
+            (
+                "val x = 1 + true",
+                "69714c850801c37e696cc8fcd0b0540dd01e6c58a99ef91f29849fa0f1014755",
+                "type mismatch",
+            ),
+        ] {
+            sealed.modules = vec![LockedModuleSource {
+                owner: hiko_compile::package::PackageOwner::locked(
+                    "Other",
+                    "1.0.0",
+                    "https://example.test/Other-v1.0.0",
+                ),
+                dependencies: Default::default(),
+                import_name: "Other.Bad".into(),
+                blake3: format!("blake3:{digest}"),
+                digest: digest.into(),
+                source: source.into(),
+            }];
+            let error = check_sealed_program(&sealed, &[]).unwrap_err();
+            assert!(
+                error.contains(&format!("embedded sources: {expected}")),
+                "{error}"
+            );
+        }
+    }
+
+    #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
+    #[test]
+    #[ignore = "builds the generated script-argument binary"]
+    fn generated_script_argument_binary_rejects_internal_imports() {
+        let dir = temp_dir("script-arg");
+        let options = sealing(repo().join("hiko.lock.toml"), dir.join("script-arg"));
+        let out = generate(&options, &config(), &[]).unwrap();
+        assert!(
+            std::process::Command::new(env!("CARGO"))
+                .args(["build", "--quiet"])
+                .current_dir(&out)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let script = dir.join("entry.hml");
+        write(&script, "import __Builtin.String").unwrap();
+        let run = std::process::Command::new(out.join("target/debug/script-arg"))
+            .arg(script)
+            .output()
+            .unwrap();
+        assert!(!run.status.success());
+        let message = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            message.contains("cannot import `__Builtin.String`"),
+            "{message}"
+        );
+    }
+
+    #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
+    #[test]
     fn lock_only_artifact_reads_scripts_but_embeds_modules() {
         let dir = temp_dir("lock-only");
         let options = BuildVmOptions {
@@ -989,11 +1077,7 @@ mod tests {
             err,
             "the script does not compile with only the embedded sources: module Aws.S3 of extension 'aws' needs Std.Result, which this artifact does not embed; build it with --lock and a lockfile that pins Std.Result"
         );
-        build(
-            "ext-none",
-            "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"hi\"\n",
-        )
-        .expect("needs nothing");
+        build("ext-none", "val _ = ()\n").expect("needs nothing");
     }
 
     #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
@@ -1007,7 +1091,7 @@ mod tests {
         let dir = temp_dir("e2e-ext");
         write(
             &dir.join("main.hml"),
-            "import Github.Issue\nimport __Builtin.Stdio\nval _ = BuiltinStdio.println \"extension linked\"\n",
+            "import Github.Issue\nimport Std.Stdio\nval _ = Stdio.println \"extension linked\"\n",
         )
         .unwrap();
         let options = BuildVmOptions {
@@ -1015,9 +1099,9 @@ mod tests {
             script: Some(dir.join("main.hml")),
             hiko_path: Some(repo()),
             out_dir: Some(dir.join("hiko-vm-e2e-ext")),
+            lock: Some(repo().join("hiko.lock.toml")),
             local_package_root: Some(repo().join("libraries")),
             cache_dir: Some(temp_dir("cache")),
-            ..BuildVmOptions::default()
         };
         let out = generate(&options, &github_config(), &[&hiko_ext_github::GITHUB])
             .unwrap_or_else(|e| panic!("{e}"));

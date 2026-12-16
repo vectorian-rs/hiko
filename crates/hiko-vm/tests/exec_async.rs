@@ -7,7 +7,7 @@ use hiko_vm::threaded::ThreadedRuntime;
 use std::time::{Duration, Instant};
 
 fn exec_vm(source: &str) -> VMBuilder {
-    VMBuilder::new(common::compile_source(source))
+    VMBuilder::new(common::native::compile_native(source))
         .with_core()
         .register_builtin_name("spawn")
         .register_builtin_name("await_process")
@@ -94,7 +94,7 @@ fn late_exec_completion_cannot_resume_a_cancelled_child() {
 #[test]
 fn exec_does_not_block_a_vm_worker_or_unrelated_timer() {
     for workers in [1, 4] {
-        let program = common::compile_source(
+        let program = common::native::compile_native(
             "import __Builtin.Exec
              import __Builtin.Fiber
              import __Builtin.Int
