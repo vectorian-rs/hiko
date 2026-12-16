@@ -1,24 +1,20 @@
 fn main() {
     #[cfg(feature = "ext-aws")]
-    let bundled = Some(std_catalog as fn() -> _);
+    let bundled = Some(load_std as fn() -> _);
     #[cfg(not(feature = "ext-aws"))]
     let bundled = None;
     static PROVIDERS: &[hiko_cli::Provider] = &[
         #[cfg(feature = "ext-aws")]
-        hiko_cli::provider!(
-            "hiko-ext-aws",
+        hiko_cli::Provider::new(
+            &hiko_ext_aws::AWS_EXPORT,
             "extensions/hiko-ext-aws",
-            hiko_ext_aws::AWS,
-            hiko_ext_aws::validate_config,
-            env!("AWS_SOURCE")
+            env!("AWS_SOURCE"),
         ),
         #[cfg(feature = "ext-github")]
-        hiko_cli::provider!(
-            "hiko-ext-github",
+        hiko_cli::Provider::new(
+            &hiko_ext_github::GITHUB_EXPORT,
             "extensions/hiko-ext-github",
-            hiko_ext_github::GITHUB,
-            hiko_ext_github::validate_config,
-            env!("GITHUB_SOURCE")
+            env!("GITHUB_SOURCE"),
         ),
     ];
     hiko_cli::run(
@@ -29,14 +25,6 @@ fn main() {
             max_calls: 100_000,
         },
     );
-}
-
-#[cfg(feature = "ext-aws")]
-fn std_catalog() -> std::sync::Arc<hiko_compile::package::ModuleCatalog> {
-    use std::sync::{Arc, LazyLock};
-    static STD: LazyLock<Arc<hiko_compile::package::ModuleCatalog>> =
-        LazyLock::new(|| Arc::new(load_std()));
-    STD.clone()
 }
 
 #[cfg(feature = "ext-aws")]

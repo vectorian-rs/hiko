@@ -1,5 +1,5 @@
 //! Filesystem operations on authorized directories or ambient paths.
-use crate::io::{ReadLimit, TextRead, classify_ambient, read_text_from};
+use crate::io::classify_ambient;
 use hiko_builtin_meta::FilesystemError;
 use hiko_builtin_meta::FilesystemError as Error;
 use std::{
@@ -82,22 +82,6 @@ mod beneath {
             };
             open_parent(OFlags::empty()).is_ok() && open_parent(RESOLVE_BENEATH).is_err()
         })
-    }
-}
-
-/// Read a UTF-8 file beneath the policy's allowed folders.
-pub fn read_text_in(
-    candidates: &[CapFsCandidate],
-    preopen_error: Option<std::io::ErrorKind>,
-    max_bytes: ReadLimit,
-) -> TextRead {
-    let opened = open_beneath("read_file", candidates, open_for_read)?;
-    match (opened, preopen_error) {
-        (Ok(file), _) => read_text_from(file, max_bytes),
-        (Err(FilesystemError::Io(hiko_builtin_meta::FilesystemIoKind::NotFound)), Some(err)) => {
-            Err(format!("read_file: cannot preopen allowed folder: {err}").into())
-        }
-        (Err(error), _) => Ok((Err(error), 0)),
     }
 }
 

@@ -22,6 +22,35 @@ use crate::heap::Heap;
 use crate::sendable::SendableValue;
 use crate::value::{BuiltinFn, Value};
 
+/// One provider-owned export shared by the driver and generated hosts.
+/// Declare this with [`export_provider!`](crate::export_provider) in the library root.
+pub struct ProviderExport {
+    /// Original static: reject copies with a substituted path or extension.
+    #[doc(hidden)]
+    pub declaration: &'static ProviderExport,
+    pub package: &'static str,
+    pub path: &'static str,
+    pub extension: &'static Extension,
+    pub validate_config: fn(&toml::Value) -> Result<(), String>,
+    pub features: &'static [(&'static str, bool)],
+}
+
+/// Bind the export path at the definition, not at the host call site. List
+/// every provider feature so that Cargo's actual selection is captured here.
+#[macro_export]
+macro_rules! export_provider {
+    ($name:ident, $extension:path, $validate:path, [$($feature:literal),* $(,)?]) => {
+        pub static $name: $crate::extension::ProviderExport = $crate::extension::ProviderExport {
+            declaration: &$name,
+            package: env!("CARGO_PKG_NAME"),
+            path: concat!("::", module_path!(), "::", stringify!($name)),
+            extension: &$extension,
+            validate_config: $validate,
+            features: &[$(($feature, cfg!(feature = $feature))),*],
+        };
+    };
+}
+
 /// Rust host authority, never deserialized from a script or policy. These
 /// limits apply to native builtin invocations, not arbitrary Rust activity.
 #[derive(Clone, Copy, Debug, Default)]

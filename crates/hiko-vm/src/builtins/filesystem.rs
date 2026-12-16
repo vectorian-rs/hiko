@@ -75,14 +75,14 @@ fn lookup<T>(
 /// exhausted budget stops the script even when the text is invalid.
 pub(super) fn read_file(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     let path = string_arg(args, heap, "read_file")?;
-    let max_bytes = heap.file_read_limit().into();
+    let max_bytes = heap.file_read_limit();
     let (text, io_bytes) = if heap.has_cap_fs_policy() {
         let candidates = heap
             .cap_candidates_for("read_file", &path)
             .map_err(|e| format!("read_file: {e}"))?;
-        filesystem::read_text_in(&candidates, heap.preopen_error("read_file"), max_bytes)
+        crate::io_backend::read_text_in(&candidates, heap.preopen_error("read_file"), max_bytes)
     } else {
-        read_text_file(&path, max_bytes)
+        read_text_file(&path, max_bytes.into())
     }
     .map_err(|failure| debit(heap, failure))?;
     heap.charge_transferred_bytes(io_bytes)

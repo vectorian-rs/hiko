@@ -1,5 +1,5 @@
 [workspace]
-members = ["hiko-ext-aws", "hiko-ext-github", "fixture"]
+members = ["hiko-ext-aws", "hiko-ext-github", "fixture", "fixture-host"]
 resolver = "2"
 
 [package]

@@ -26,6 +26,8 @@ use hiko_vm::value::{HeapObject, Value};
 use serde::Deserialize;
 use smallvec::smallvec;
 
+hiko_vm::export_provider!(GITHUB_EXPORT, GITHUB, validate_config, []);
+
 /// The extension, to link into a host and pass to
 /// `RunConfig::build_vm_with_extensions`.
 pub static GITHUB: Extension = Extension {

@@ -147,7 +147,7 @@ pub fn execute(
     })
 }
 
-pub fn exec_failure(
+fn exec_failure(
     error: std::io::Error,
     case: fn(ExecIoKind) -> ExecError,
     bytes: u64,
@@ -156,11 +156,7 @@ pub fn exec_failure(
     Ok((Err(case(kind)), bytes))
 }
 
-pub fn exec_output(
-    status: ExecStatus,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-) -> Result<Output, ExecError> {
+fn exec_output(status: ExecStatus, stdout: Vec<u8>, stderr: Vec<u8>) -> Result<Output, ExecError> {
     let text = |bytes, stream| {
         String::from_utf8(bytes).map_err(|e| {
             ExecError::InvalidUtf8(ExecOffset {
@@ -216,6 +212,30 @@ mod tests {
         max_bytes: 3,
         limit_name: "max_exec_output_bytes",
     };
+
+    #[test]
+    fn operational_failures_retain_stream_offset_and_transfer_count() {
+        for (out, err, stream) in [
+            (vec![1, 255], vec![], ExecStream::Stdout),
+            (vec![], vec![1, 255], ExecStream::Stderr),
+        ] {
+            let error = exec_output(ExecStatus::Exited(7), out, err).unwrap_err();
+            assert_eq!(
+                error,
+                ExecError::InvalidUtf8(ExecOffset { stream, offset: 1 })
+            );
+        }
+        for (case, bytes) in [
+            (ExecError::Spawn as fn(ExecIoKind) -> ExecError, 0),
+            (ExecError::Io, 7),
+        ] {
+            let (value, count) =
+                exec_failure(io::ErrorKind::PermissionDenied.into(), case, bytes).unwrap();
+            assert_eq!(count, bytes);
+            assert_eq!(value.unwrap_err(), case(ExecIoKind::PermissionDenied));
+            assert!(exec_failure(io::Error::other("unknown"), case, bytes).is_err());
+        }
+    }
 
     #[test]
     fn read_exec_pipe_rejects_output_over_limit() {

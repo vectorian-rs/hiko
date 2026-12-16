@@ -52,7 +52,7 @@ fn fail<T>(message: String) -> T {
 /// Run the command-line driver with the distribution's static registrations.
 pub fn run(
     providers: &'static [Provider],
-    bundled: Option<fn() -> Arc<ModuleCatalog>>,
+    bundled: Option<fn() -> ModuleCatalog>,
     native: NativeHost,
 ) {
     let host = Host::new(providers, bundled, native).unwrap_or_else(fail);

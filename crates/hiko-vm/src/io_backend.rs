@@ -4,12 +4,10 @@
 //! request with the backend, and resumes the process when the backend
 //! reports completion. No worker thread is blocked during I/O.
 
-#[cfg(all(test, feature = "builtin-filesystem"))]
-use hiko_std_native::filesystem::open_beneath;
 #[cfg(feature = "builtin-filesystem")]
-use hiko_std_native::filesystem::read_text_in;
+use hiko_std_native::filesystem::{open_beneath, open_for_read};
 use hiko_std_native::io::ReadFailure;
-#[cfg(test)]
+#[cfg(any(test, feature = "builtin-filesystem"))]
 use hiko_std_native::io::read_text_from;
 pub(crate) use hiko_std_native::io::stream_output;
 use hiko_std_native::io::{TextRead, read_text_file};
@@ -89,6 +87,13 @@ impl UploadReceipt {
 }
 
 impl IoRequest {
+    pub(crate) fn extension_job(&self) -> Option<crate::extension::ExtensionJob> {
+        match self {
+            Self::Extension(job) => Some(job.clone()),
+            _ => None,
+        }
+    }
+
     fn upload(&self) -> Option<&Arc<UploadReservation>> {
         match self {
             Self::Http { reservation, .. } => reservation.as_ref(),
@@ -951,10 +956,7 @@ impl IoBackend for ThreadPoolIoBackend {
         }
         let deadline = request_deadline(&request, Instant::now());
         let upload = request.upload().cloned();
-        let extension = match &request {
-            IoRequest::Extension(job) => Some(job.clone()),
-            _ => None,
-        };
+        let extension = request.extension_job();
         let job = Job {
             token,
             request,
@@ -1107,7 +1109,26 @@ pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
             preopen_error,
             max_bytes,
             ..
-        } => read_text_in(&candidates, preopen_error, max_bytes.into()).into(),
+        } => read_text_in(&candidates, preopen_error, max_bytes).into(),
+    }
+}
+
+/// Only an all-roots open miss can expose a saved preopen failure.
+#[cfg(feature = "builtin-filesystem")]
+pub(crate) fn read_text_in(
+    candidates: &[CapFsCandidate],
+    preopen_error: Option<std::io::ErrorKind>,
+    max_bytes: ReadLimit,
+) -> TextRead {
+    match (
+        open_beneath("read_file", candidates, open_for_read)?,
+        preopen_error,
+    ) {
+        (Ok(file), _) => read_text_from(file, max_bytes.into()),
+        (Err(FilesystemError::Io(hiko_builtin_meta::FilesystemIoKind::NotFound)), Some(err)) => {
+            Err(format!("read_file: cannot preopen allowed folder: {err}").into())
+        }
+        (Err(error), _) => Ok((Err(error), 0)),
     }
 }
 

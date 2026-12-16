@@ -678,7 +678,6 @@ impl VM {
 mod tests {
     use super::*;
     use hiko_builtin_meta::{ExecIoKind, ExecOffset, ExecStatus, ExecStream};
-    use hiko_std_native::exec::{exec_failure, exec_output};
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -702,7 +701,6 @@ mod tests {
     #[test]
     fn exec_status_stream_and_operational_failures_match_the_abi() {
         use crate::shape_check::{check_shape, parse_return_type};
-        use std::io;
         let shape = parse_return_type(
             hiko_builtin_meta::builtin_type_signature("exec")
                 .unwrap()
@@ -716,33 +714,30 @@ mod tests {
             ExecStatus::Signalled(Some(9)),
             ExecStatus::Signalled(None),
         ] {
-            let out = exec_output(status, b"abc\n".to_vec(), b"error".to_vec()).unwrap();
+            let out = Output {
+                status,
+                stdout: "abc\n".into(),
+                stderr: "error".into(),
+            };
             check_shape(
                 &crate::outcome::encode::<ExecError>(Ok(encode_output(out))),
                 &shape,
             )
             .unwrap();
         }
-        for (out, err, stream) in [
-            (vec![1, 255], vec![], ExecStream::Stdout),
-            (vec![], vec![1, 255], ExecStream::Stderr),
+        for error in [
+            ExecError::InvalidUtf8(ExecOffset {
+                stream: ExecStream::Stdout,
+                offset: 1,
+            }),
+            ExecError::InvalidUtf8(ExecOffset {
+                stream: ExecStream::Stderr,
+                offset: 1,
+            }),
+            ExecError::Spawn(ExecIoKind::PermissionDenied),
+            ExecError::Io(ExecIoKind::PermissionDenied),
         ] {
-            let error = exec_output(ExecStatus::Exited(7), out, err).unwrap_err();
-            assert_eq!(
-                error,
-                ExecError::InvalidUtf8(ExecOffset { stream, offset: 1 })
-            );
             check_shape(&crate::outcome::encode(Err(error)), &shape).unwrap();
-        }
-        for (case, bytes) in [
-            (ExecError::Spawn as fn(ExecIoKind) -> ExecError, 0),
-            (ExecError::Io, 7),
-        ] {
-            let (value, count) =
-                exec_failure(io::ErrorKind::PermissionDenied.into(), case, bytes).unwrap();
-            assert_eq!(count, bytes);
-            check_shape(&crate::outcome::encode(value.map(encode_output)), &shape).unwrap();
-            assert!(exec_failure(io::Error::other("unknown"), case, bytes).is_err());
         }
     }
 

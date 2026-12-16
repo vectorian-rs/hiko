@@ -4,19 +4,11 @@ version = "0.8.0"
 edition = "2024"
 publish = false
 
-[[bin]]
-name = "fixture-host"
-path = "src/main.rs"
-required-features = ["host"]
-
 [features]
-host = ["dep:hiko-cli"]
-
-[build-dependencies]
-hiko-common = { path = "../../crates/hiko-common", default-features = false, features = ["hash"] }
+default = []
+signal = []
 
 [dependencies]
 toml = "0.8"
-hiko-cli = { path = "../../crates/hiko-cli", optional = true }
 hiko-builtin-meta = { path = "../../crates/hiko-builtin-meta", default-features = false }
 hiko-vm = { path = "../../crates/hiko-vm", default-features = false }

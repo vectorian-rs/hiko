@@ -1975,7 +1975,11 @@ fn write_pinned_module_project(name: &str, module_source: &str) -> (PathBuf, Pat
 }
 
 #[cfg(feature = "loader-integrity-blake3")]
-fn answer_bundle(url: &str, source: &str, pin: &str) -> Arc<crate::package::ModuleCatalog> {
+fn answer_bundle(
+    url: &str,
+    source: &str,
+    pin: &str,
+) -> Arc<std::sync::LazyLock<crate::package::ModuleCatalog>> {
     use crate::package::{ModuleCatalog, ModuleSources, PackageDefinition, PinnedSource};
     Arc::new(
         ModuleCatalog::new(vec![PackageDefinition {
@@ -1986,7 +1990,8 @@ fn answer_bundle(url: &str, source: &str, pin: &str) -> Arc<crate::package::Modu
                 source: PinnedSource::Embedded([("Answer".into(), source.into())].into()),
             },
         }])
-        .unwrap(),
+        .unwrap()
+        .into(),
     )
 }
 

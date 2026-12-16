@@ -1,0 +1,15 @@
+[package]
+name = "fixture-host"
+version = "0.8.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+hiko-common = { path = "../../crates/hiko-common", default-features = false, features = ["hash"] }
+
+[dependencies]
+hiko-cli = { path = "../../crates/hiko-cli" }
+fixture = { path = "../fixture", default-features = false, features = ["signal"] }
+
+[dev-dependencies]
+toml = "0.8"

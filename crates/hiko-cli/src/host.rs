@@ -1,39 +1,37 @@
 //! One host-owned registration for the compiler, VM and generated crates.
 use std::collections::HashSet;
 use std::path::{Component, Path};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use hiko_compile::compiler::ModuleLoaderOptions;
 use hiko_compile::package::ModuleCatalog;
 use hiko_vm::config::{PreparedRun, RunConfig};
 use hiko_vm::extension::{Extension, NativeHost};
 
-/// Static registration. Use [`provider!`](crate::provider) to bind the Rust
-/// export used in generated crates to the same static as the driver.
+/// Host source pin for one static export. The library, not the host, binds
+/// its Rust path, extension, validator and Cargo feature selection.
+///
+/// ```compile_fail,E0616
+/// fn substitute(p: &mut hiko_cli::Provider) { p.export.path = "::other::OTHER"; }
+/// ```
 pub struct Provider {
-    pub extension: &'static Extension,
-    pub package: &'static str,
-    /// Crate directory relative to --hiko-path, or an absolute host path.
-    pub directory: &'static str,
-    /// BLAKE3 of the provider sources used to build this host.
-    pub source_hash: &'static str,
-    pub export: &'static str,
-    /// Check the same table as configure, without initialization, output or I/O.
-    pub validate_config: fn(&toml::Value) -> Result<(), String>,
+    pub(crate) export: &'static hiko_vm::extension::ProviderExport,
+    pub(crate) directory: &'static str,
+    pub(crate) source_hash: &'static str,
 }
 
-#[macro_export]
-macro_rules! provider {
-    ($package:literal, $directory:expr, $krate:ident :: $export:ident, $validate:path, $hash:expr $(,)?) => {
-        $crate::Provider {
-            extension: &$krate::$export,
-            validate_config: $validate,
-            package: $package,
-            source_hash: $hash,
-            directory: $directory,
-            export: concat!(stringify!($krate), "::", stringify!($export)),
+impl Provider {
+    pub const fn new(
+        export: &'static hiko_vm::extension::ProviderExport,
+        directory: &'static str,
+        source_hash: &'static str,
+    ) -> Self {
+        Self {
+            export,
+            directory,
+            source_hash,
         }
-    };
+    }
 }
 
 #[derive(Default)]
@@ -41,7 +39,7 @@ pub(crate) struct Host {
     pub native: NativeHost,
     pub providers: &'static [Provider],
     pub linked: Vec<&'static Extension>,
-    pub bundled: Option<fn() -> Arc<ModuleCatalog>>,
+    pub bundled: Option<Arc<LazyLock<ModuleCatalog>>>,
 }
 
 fn identifier(name: &str) -> bool {
@@ -53,15 +51,16 @@ fn identifier(name: &str) -> bool {
 impl Host {
     pub fn new(
         providers: &'static [Provider],
-        bundled: Option<fn() -> Arc<ModuleCatalog>>,
+        bundled: Option<fn() -> ModuleCatalog>,
         native: NativeHost,
     ) -> Result<Self, String> {
         let mut crates = HashSet::new();
         let mut linked = Vec::new();
         for p in providers {
-            let ext = p.extension;
-            let krate = p.package.replace('-', "_");
-            if !identifier(&krate)
+            let ext = p.export.extension;
+            let krate = p.export.package.replace('-', "_");
+            if !std::ptr::eq(p.export, p.export.declaration)
+                || !identifier(&krate)
                 || crate::build_vm::reserved_package(&krate)
                 || matches!(
                     krate.as_str(),
@@ -73,11 +72,16 @@ impl Host {
                 || Path::new(p.directory)
                     .components()
                     .any(|c| c == Component::ParentDir)
-                || !p.export.split_once("::").is_some_and(|(k, symbol)| {
-                    k == krate
-                        && identifier(symbol)
-                        && !crate::build_vm::RUST_KEYWORDS.contains(&symbol)
-                })
+                || !p
+                    .export
+                    .path
+                    .strip_prefix("::")
+                    .and_then(|path| path.split_once("::"))
+                    .is_some_and(|(k, symbol)| {
+                        k == krate
+                            && identifier(symbol)
+                            && !crate::build_vm::RUST_KEYWORDS.contains(&symbol)
+                    })
             {
                 return Err(format!(
                     "invalid host registration for extension '{}'",
@@ -94,7 +98,7 @@ impl Host {
             native,
             providers,
             linked,
-            bundled,
+            bundled: bundled.map(|load| Arc::new(LazyLock::new(load))),
         })
     }
 
@@ -106,9 +110,9 @@ impl Host {
             let provider = self
                 .providers
                 .iter()
-                .find(|p| p.extension.name == extension.name)
+                .find(|p| p.export.extension.name == extension.name)
                 .expect("linked extensions come from the provider catalog");
-            (provider.validate_config)(&config.extensions[extension.name])?;
+            (provider.export.validate_config)(&config.extensions[extension.name])?;
         }
         Ok(selected)
     }
@@ -121,7 +125,7 @@ impl Host {
         let prepared = self.configured(config).unwrap_or_else(super::fail);
         let options = ModuleLoaderOptions {
             extensions: Extension::compile_surface(&prepared.extensions()),
-            bundled: self.bundled.map(|load| load()),
+            bundled: self.bundled.clone(),
             ..Default::default()
         };
         (options, prepared)

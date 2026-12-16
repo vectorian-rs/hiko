@@ -1,7 +1,21 @@
 //! Test-only provider; the compiler and driver know nothing about it.
 use hiko_builtin_meta::BuiltinTypeSignature;
+pub use hiko_vm::extension::ProviderExport as Export;
 use hiko_vm::extension::{Extension, ExtensionBuiltin, ExtensionFn};
 use hiko_vm::value::Value;
+
+hiko_vm::export_provider!(
+    FIXTURE_EXPORT,
+    FIXTURE,
+    validate_config,
+    ["default", "signal"]
+);
+hiko_vm::export_provider!(
+    BAD_EXPORT,
+    BAD_SIGNATURE,
+    validate_config,
+    ["default", "signal"]
+);
 
 pub static FIXTURE: Extension = Extension {
     name: "fixture",
@@ -34,7 +48,21 @@ pub static FIXTURE: Extension = Extension {
     },
 };
 
+static BAD_SIGNATURE: Extension = Extension {
+    builtins: &[ExtensionBuiltin {
+        signature: BuiltinTypeSignature {
+            vars: &[],
+            ty: "int ->",
+        },
+        ..FIXTURE.builtins[0]
+    }],
+    ..FIXTURE
+};
+
 pub fn validate_config(table: &toml::Value) -> Result<(), String> {
+    if !cfg!(feature = "signal") {
+        return Err("provider built without signal".into());
+    }
     if !table.as_table().is_some_and(|t| t.is_empty()) {
         return Err("expected empty table".into());
     }

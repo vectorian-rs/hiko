@@ -1,7 +1,7 @@
 #[cfg(feature = "builtin-exec")]
 use crate::builder::ExecPolicy as VmExecPolicy;
 use crate::builder::{PreparedExtensions, VMBuilder};
-use crate::extension::{Extension, NativeHost};
+use crate::extension::{Extension, NativeHost, ProviderExport};
 use crate::vm::VM;
 use hiko_builtin_meta::{
     capability_path_for_builtin as meta_capability_path_for_builtin,
@@ -1089,28 +1089,28 @@ impl RunConfig {
     /// Like [`RunConfig::to_rust_source`], choosing where the generated
     /// binary gets its program and modules.
     ///
-    /// `extensions` names the Rust path of each extension this config turns
-    /// on, such as `("example", "example_provider::EXAMPLE")`; the generated
-    /// crate must depend on those provider crates. A configured
-    /// extension missing from `extensions` is an error.
+    /// Pass the trusted library exports declared with [`export_provider!`](crate::export_provider).
+    /// The generated crate must link the same provider crates and features.
     pub fn to_rust_source_for(
         &self,
         program: GeneratedProgram,
-        extensions: &[(&str, &str)],
+        extensions: &[&ProviderExport],
         host: NativeHost,
     ) -> Result<String, String> {
-        let mut paths = Vec::new();
+        let mut selected = Vec::new();
         for name in self.extensions.keys() {
-            let path = extensions
+            let export = extensions
                 .iter()
-                .find(|(known, _)| known == name)
-                .map(|(_, path)| *path)
+                .find(|p| p.extension.name == name)
                 .ok_or_else(|| format!("extension '{name}' has no crate to link"))?;
             host.require_trusted()?;
-            paths.push((name.as_str(), path));
+            if !std::ptr::eq(*export, export.declaration) {
+                return Err(format!("invalid provider export for '{name}'"));
+            }
+            selected.push(*export);
         }
         let mut s = String::new();
-        if paths.is_empty() {
+        if selected.is_empty() {
             s.push_str("use hiko_vm::builder::VMBuilder;\n");
         }
         s.push_str("use hiko_compile::compiler::{Compiler, ModuleLoaderOptions};\n");
@@ -1119,7 +1119,7 @@ impl RunConfig {
         if program != GeneratedProgram::ScriptArgument {
             s.push_str("mod embedded;\n\n");
         }
-        if !paths.is_empty() {
+        if !selected.is_empty() {
             let tables = toml::to_string(&BTreeMap::from([("extensions", &self.extensions)]))
                 .map_err(|e| format!("cannot write the [extensions] tables: {e}"))?;
             s.push_str("/// The run config's `[extensions]` tables.\n");
@@ -1159,18 +1159,19 @@ impl RunConfig {
                 "    let options = ModuleLoaderOptions { embedded: Some(&embedded::SOURCES), ..ModuleLoaderOptions::default() };\n",
             ),
         }
-        if !paths.is_empty() {
-            let list = paths
+        if !selected.is_empty() {
+            let list = selected
                 .iter()
-                .map(|(_, path)| format!("&{path}"))
+                .map(|p| format!("{}.extension", p.path))
                 .collect::<Vec<_>>()
                 .join(", ");
             s.push_str(&format!(
                 "    let extensions: [&'static hiko_vm::extension::Extension; {}] = [{list}];\n",
-                paths.len()
+                selected.len()
             ));
-            for (i, (name, _)) in paths.iter().enumerate() {
-                s.push_str(&format!("    if extensions[{i}].name != {name:?} {{ eprintln!(\"error: linked provider differs from generated registration\"); std::process::exit(1); }}\n"));
+            for (i, export) in selected.iter().enumerate() {
+                // The generated dependency graph can unify additional provider features.
+                s.push_str(&format!("    if extensions[{i}].name != {:?} || {}.features != &{:?} {{ eprintln!(\"error: linked provider differs from generated registration\"); std::process::exit(1); }}\n", export.extension.name, export.path, export.features));
             }
             let NativeHost::Trusted {
                 max_live_calls,
@@ -1196,7 +1197,7 @@ impl RunConfig {
             );
         }
         s.push_str("    let mut vm = {\n");
-        if paths.is_empty() {
+        if selected.is_empty() {
             s.push_str("        let builder = VMBuilder::new(compiled)\n");
             // The prepared branch already installs unrestricted names.
             for name in unrestricted_runtime_builtin_names() {

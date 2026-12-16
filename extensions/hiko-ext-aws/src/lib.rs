@@ -38,6 +38,8 @@ const S3_CLIENT: &str = "aws_s3_client";
 const SQS_CLIENT: &str = "aws_sqs_client";
 const CLOUDWATCH_CLIENT: &str = "aws_cloudwatch_client";
 
+hiko_vm::export_provider!(AWS_EXPORT, AWS, validate_config, []);
+
 /// The extension, to link into a host and pass to
 /// `RunConfig::build_vm_with_extensions`.
 pub static AWS: Extension = Extension {

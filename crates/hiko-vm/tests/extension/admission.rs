@@ -100,6 +100,10 @@ fn default_host_refuses_before_configure_and_raw_registration() {
         },
         ..METER
     };
+    fn validate(_: &toml::Value) -> Result<(), String> {
+        Ok(())
+    }
+    hiko_vm::export_provider!(DENIED_EXPORT, DENIED, validate, []);
     let config = config(CONFIGURED);
     let program = compile(SYNC, &config).unwrap();
     let denied = NativeHost::default();
@@ -120,7 +124,7 @@ fn default_host_refuses_before_configure_and_raw_registration() {
     ] {
         assert!(
             config
-                .to_rust_source_for(mode, &[("test", "fixture::TEST")], denied)
+                .to_rust_source_for(mode, &[&DENIED_EXPORT], denied)
                 .unwrap_err()
                 .contains("trusted Rust host")
         );

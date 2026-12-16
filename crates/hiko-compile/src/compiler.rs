@@ -40,7 +40,7 @@ pub struct ModuleLoaderOptions {
     /// repository's `libraries/` directory). A hash mismatch is an error.
     pub local_package_root: Option<PathBuf>,
     /// Optional host package bytes, selected only for matching project pins.
-    pub bundled: Option<Arc<crate::package::ModuleCatalog>>,
+    pub bundled: Option<Arc<std::sync::LazyLock<crate::package::ModuleCatalog>>>,
     /// Types, builtins and modules contributed by extensions.
     pub extensions: ExtensionSurface,
     /// Sources compiled into a sealed `build-vm` artifact. When set, named
@@ -89,7 +89,10 @@ impl ExtensionSurface {
     /// Check the provider namespace and native basis without a script.
     pub fn validate(&self) -> Result<(), String> {
         self.package_providers().map_err(codegen_message)?;
-        let mut basis = InferCtx::new();
+        self.bind_basis(&mut InferCtx::new())
+    }
+
+    fn bind_basis(&self, basis: &mut InferCtx) -> Result<(), String> {
         for ty in &self.types {
             basis.add_opaque_type(ty)?;
         }
@@ -1394,7 +1397,7 @@ impl Compiler {
             loader_options,
             StringInterner::default(),
         );
-        let (lockfile, _, _) = c.ensure_import_loader("the lockfile", None)?;
+        let (lockfile, _) = c.ensure_import_loader("the lockfile", None)?;
         let mut names = Vec::new();
         for (package_name, package) in &lockfile.packages {
             for (module, hash) in &package.modules {
@@ -1533,17 +1536,10 @@ impl Compiler {
             });
         }
         c.validate_package_metadata()?;
-        let surface = &c.loader_options.extensions;
-        for ty in &surface.types {
-            c.infer_ctx
-                .add_opaque_type(ty)
-                .map_err(CompileError::Codegen)?;
-        }
-        for (name, sig) in &surface.builtins {
-            c.infer_ctx
-                .bind_extension_builtin(name, *sig)
-                .map_err(CompileError::Codegen)?;
-        }
+        c.loader_options
+            .extensions
+            .bind_basis(&mut c.infer_ctx)
+            .map_err(CompileError::Codegen)?;
 
         // Pass 1: type inference (all type errors reported before any codegen)
         for decl in &desugared {
@@ -2426,7 +2422,7 @@ impl Compiler {
         }
         #[cfg(feature = "loader-integrity-blake3")]
         {
-            let (lockfile, _, _) = self.ensure_import_loader(import, None)?;
+            let (lockfile, _) = self.ensure_import_loader(import, None)?;
             let metadata = lockfile.packages.get(package).ok_or_else(|| {
                 CompileError::codegen(format!(
                     "package {package} has no locked dependency metadata"
@@ -2588,11 +2584,11 @@ impl Compiler {
                 "{who} needs {import}, which comes from a project's lockfile, but {script} has no hiko.toml in or above its directory; create one that declares {package} {PACKAGE_ENTRY_AND_INSTALL}"
             )));
         }
-        let (lockfile, lockfile_path, _) = self
-            .ensure_import_loader(import, Some(package))
-            .map_err(|e| {
-                CompileError::codegen(format!("{who} needs {import}: {}", codegen_message(e)))
-            })?;
+        let (lockfile, lockfile_path) =
+            self.ensure_import_loader(import, Some(package))
+                .map_err(|e| {
+                    CompileError::codegen(format!("{who} needs {import}: {}", codegen_message(e)))
+                })?;
         if lockfile
             .packages
             .get(package)
@@ -2641,7 +2637,7 @@ impl Compiler {
         let extension = self.importing_extension;
         let load_failed =
             |fix: &'static str| move |e| in_extension_module(extension, module_name, fix, e);
-        let (lockfile, lockfile_path, cache_dir) = self.ensure_import_loader(module_name, None)?;
+        let (lockfile, lockfile_path) = self.ensure_import_loader(module_name, None)?;
         let package = lockfile.packages.get(package_name).ok_or_else(|| {
             CompileError::codegen(format!(
                 "package '{package_name}' for named import '{module_name}' not found in {}; {}",
@@ -2736,13 +2732,9 @@ impl Compiler {
                 .to_string_lossy()
                 .replace('\\', "/")
         );
-        let default_cache;
-        let cache_dir = match cache_dir {
+        let cache_dir = match &self.module_cache_dir {
             Some(dir) => dir,
-            None => {
-                default_cache = default_module_cache_dir()?;
-                &default_cache
-            }
+            None => self.module_cache_dir.insert(default_module_cache_dir()?),
         };
         let cache_path = module_cache_path(cache_dir, &module_url, &expected_hash);
 
@@ -2817,7 +2809,7 @@ impl Compiler {
         &mut self,
         module_name: &str,
         needed_package: Option<&str>,
-    ) -> Result<(&ImportLockfile, &PathBuf, Option<&Path>), CompileError> {
+    ) -> Result<(&ImportLockfile, &PathBuf), CompileError> {
         if self.import_lockfile.is_none() {
             let entry_file = self.entry_file.as_ref().ok_or_else(|| {
                 CompileError::codegen(format!(
@@ -2849,8 +2841,7 @@ impl Compiler {
         }
         let lockfile = self.import_lockfile.as_ref().unwrap();
         let lockfile_path = self.import_lockfile_path.as_ref().unwrap();
-        let cache_dir = self.module_cache_dir.as_deref();
-        Ok((lockfile, lockfile_path, cache_dir))
+        Ok((lockfile, lockfile_path))
     }
 
     /// Pass 1: type-check a single declaration (handles `use` recursively)

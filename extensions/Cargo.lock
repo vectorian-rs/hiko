@@ -980,9 +980,17 @@ name = "fixture"
 version = "0.8.0"
 dependencies = [
  "hiko-builtin-meta",
+ "hiko-vm",
+ "toml",
+]
+
+[[package]]
+name = "fixture-host"
+version = "0.8.0"
+dependencies = [
+ "fixture",
  "hiko-cli",
  "hiko-common",
- "hiko-vm",
  "toml",
 ]
 

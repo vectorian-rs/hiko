@@ -78,9 +78,20 @@ its extension with a Cargo package, source, Rust export for generated crates
 and a pure policy validator. These are host inputs, not policy keys. For example:
 
 ```rust
-hiko_cli::provider!("fixture", "extensions/fixture", fixture::FIXTURE,
-                    fixture::validate_config, env!("FIXTURE_SOURCE"))
+// In the provider library root:
+hiko_vm::export_provider!(FIXTURE_EXPORT, FIXTURE, validate_config, ["default", "signal"]);
+// In the host catalog:
+hiko_cli::Provider::new(&fixture::FIXTURE_EXPORT, "extensions/fixture", env!("FIXTURE_SOURCE"))
 ```
+
+The library declares its export once. List every provider Cargo feature,
+including `"default"` if declared, implicit optional-dependency features and
+features that are not enabled. Use `[]` for none.
+Generation disables implicit defaults and enables the features compiled into
+the provider. Generated startup checks the selection again before configuration
+in case Cargo unified more features. Register the original static, not a copy.
+The host and provider are trusted Rust: hand-forged declarations, dependencies
+and build flags are not authenticated.
 
 Use `hiko modules` for the sorted compiled list, or
 `hiko modules --config hiko.toml --policy sre-cloudwatch --json` for the
@@ -114,7 +125,7 @@ in `src/main.rs`, and configures each once before compilation. Pass
 reference distribution. An absolute host path needs no base directory. Canonical
 dependency paths must be UTF-8 for Cargo.toml. At host build time, pin each
 provider’s `Cargo.toml`, `src/` tree and optional `build.rs` with
-`hiko_common::provider_source_hash` (see `extensions/fixture/build.rs`). Keep
+`hiko_common::provider_source_hash` (see `extensions/fixture-host/build.rs`). Keep
 provider code and included files in that tree. Generation requires `cli-hash`
 for providers and refuses different bytes before writing the crate. This checks
 the provider source, not its dependencies or toolchain. Use a trusted checkout

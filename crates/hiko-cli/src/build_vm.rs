@@ -77,15 +77,15 @@ pub fn generate(
     config: &RunConfig,
     host: &Host,
 ) -> Result<PathBuf, String> {
-    let configured = host.configured(config)?.extensions();
+    let prepared = host.configured(config)?;
     let extensions: Vec<_> = host
         .providers
         .iter()
-        .filter(|p| configured.iter().any(|ext| ext.name == p.extension.name))
+        .filter(|p| config.extensions.contains_key(p.export.extension.name))
         .collect();
 
     let sealed = if options.lock.is_some() || options.script.is_some() {
-        Some(collect_sealed(options, &configured, host)?)
+        Some(collect_sealed(options, &prepared.extensions(), host)?)
     } else {
         None
     };
@@ -121,13 +121,10 @@ pub fn generate(
         sealed.as_ref(),
         &extensions,
     )?;
-    let paths: Vec<(&str, &str)> = extensions
-        .iter()
-        .map(|p| (p.extension.name, p.export))
-        .collect();
+    let exports: Vec<_> = extensions.iter().map(|p| p.export).collect();
     write(
         &out_dir.join("src/main.rs"),
-        &config.to_rust_source_for(program, &paths, host.native)?,
+        &config.to_rust_source_for(program, &exports, host.native)?,
     )?;
     if let Some(sealed) = &sealed {
         write_sealed(&out_dir, sealed)?;
@@ -239,7 +236,7 @@ fn collect_sealed(
             ModuleLoaderOptions {
                 local_package_root: options.local_package_root.clone(),
                 cache_dir: options.cache_dir.clone(),
-                bundled: host.bundled.map(|load| load()),
+                bundled: host.bundled.clone(),
                 ..ModuleLoaderOptions::default()
             },
         )
@@ -403,12 +400,16 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
 
 #[cfg(feature = "cli-hash")]
 fn verify_provider_source(provider: &Provider, dir: &Path) -> Result<(), String> {
-    let hash = hiko_common::provider_source_hash(dir)
-        .map_err(|e| format!("cannot verify provider source '{}': {e}", provider.package))?;
+    let hash = hiko_common::provider_source_hash(dir).map_err(|e| {
+        format!(
+            "cannot verify provider source '{}': {e}",
+            provider.export.package
+        )
+    })?;
     if hash != provider.source_hash {
         return Err(format!(
             "provider source '{}' differs from this host; use the matching checkout or rebuild the host",
-            provider.package
+            provider.export.package
         ));
     }
     Ok(())
@@ -424,6 +425,53 @@ fn dependency_path(dir: &Path) -> Result<toml::Value, String> {
         .to_str()
         .ok_or("Cargo dependency path must be valid UTF-8")?;
     Ok(toml::Value::String(path.into()))
+}
+
+/// Cargo adds an implicit feature for each optional dependency unless the
+/// manifest uses `dep:name` to keep that dependency private.
+fn provider_features(
+    manifest: &toml::Table,
+    flags: &[(&str, bool)],
+) -> Result<toml::Value, String> {
+    let features = manifest.get("features").and_then(toml::Value::as_table);
+    let mut declared = std::collections::BTreeSet::new();
+    let mut private = std::collections::BTreeSet::new();
+    for (name, entries) in features.into_iter().flatten() {
+        declared.insert(name.as_str());
+        for entry in entries.as_array().into_iter().flatten() {
+            if let Some(dep) = entry.as_str().and_then(|s| s.strip_prefix("dep:")) {
+                private.insert(dep);
+            }
+        }
+    }
+    let targets = manifest.get("target").and_then(toml::Value::as_table);
+    for scope in std::iter::once(manifest).chain(
+        targets
+            .into_iter()
+            .flat_map(|t| t.values())
+            .filter_map(toml::Value::as_table),
+    ) {
+        for key in ["dependencies", "build-dependencies", "build_dependencies"] {
+            let deps = scope.get(key).and_then(toml::Value::as_table);
+            for (name, dep) in deps.into_iter().flatten() {
+                if dep.get("optional").and_then(toml::Value::as_bool) == Some(true)
+                    && !private.contains(name.as_str())
+                {
+                    declared.insert(name);
+                }
+            }
+        }
+    }
+    if flags.len() != declared.len() || flags.iter().any(|(name, _)| !declared.remove(name)) {
+        return Err("provider must export its complete Cargo feature list".into());
+    }
+    Ok(toml::Value::Array(
+        flags
+            .iter()
+            .filter(|(_, enabled)| *enabled)
+            .map(|(name, _)| toml::Value::String((*name).into()))
+            .collect(),
+    ))
 }
 
 fn cargo_toml(
@@ -472,7 +520,7 @@ fn cargo_toml(
     )
     .unwrap();
     for provider in extensions {
-        let krate = provider.package;
+        let krate = provider.export.package;
         let path = Path::new(provider.directory);
         let dir = if path.is_absolute() {
             path.to_owned()
@@ -503,7 +551,13 @@ fn cargo_toml(
         }
         let path = dependency_path(&dir)?;
         verify_provider_source(provider, &dir)?;
-        writeln!(toml, "{krate} = {{ path = {path} }}").unwrap();
+        let features = provider_features(&package, provider.export.features)
+            .map_err(|e| format!("{krate}: {e}"))?;
+        writeln!(
+            toml,
+            "{krate} = {{ path = {path}, default-features = false, features = {features} }}"
+        )
+        .unwrap();
     }
     if sealed.is_some() {
         toml.push_str("\n[build-dependencies]\nblake3 = \"1\"\n");
@@ -523,6 +577,28 @@ fn write(path: &Path, contents: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn generated_features_include_defaults_and_implicit_optional_dependencies() {
+        let manifest = r#"
+            [features]
+            default = ["dep:hidden"]
+            [dependencies]
+            hidden = { version = "1", optional = true }
+            [target.'cfg(unix)'.dependencies]
+            extra = { version = "1", optional = true }
+        "#
+        .parse()
+        .unwrap();
+        let flags = [("default", false), ("extra", true)];
+        assert_eq!(
+            provider_features(&manifest, &flags).unwrap().to_string(),
+            r#"["extra"]"#
+        );
+        assert!(provider_features(&manifest, &flags[..1]).is_err());
+        assert!(provider_features(&manifest, &[flags[0], flags[0]]).is_err());
+        assert!(provider_features(&manifest, &[flags[0], ("hidden", true)]).is_err());
+    }
 
     fn repo() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

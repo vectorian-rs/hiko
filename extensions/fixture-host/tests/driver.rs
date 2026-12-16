@@ -1,4 +1,3 @@
-#![cfg(feature = "host")]
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -54,6 +53,7 @@ fn host_controls_the_entire_surface() {
     assert_eq!(p.invoke(&["run", "main.hml"]), "fixture:42\n");
     for (mode, cause) in [
         ("invalid", "invalid"),
+        ("mixed", "invalid host registration"),
         ("duplicate", "duplicate"),
         ("signature", "invalid type"),
     ] {
@@ -190,11 +190,11 @@ fn build(dir: &Path) {
 #[test]
 fn generation_refuses_a_different_source_with_the_same_package_and_export() {
     let p = Project::new("substitution");
-    let original = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixture");
     std::os::unix::fs::symlink(original.join("../../crates"), p.0.join("crates")).unwrap();
     let copy = p.0.join("extensions/fixture");
     fs::create_dir_all(copy.join("src")).unwrap();
-    for file in ["Cargo.toml", "build.rs", "src/lib.rs", "src/main.rs"] {
+    for file in ["Cargo.toml", "src/lib.rs"] {
         fs::copy(original.join(file), copy.join(file)).unwrap();
     }
     // The alternate checkout is accepted until only the implementation changes.
@@ -293,6 +293,30 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
         }
         p.invoke(&args);
         let dir = p.0.join(name);
+        let manifest: toml::Table = fs::read_to_string(dir.join("Cargo.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let dependency = &manifest["dependencies"]["fixture"];
+        assert_eq!(
+            dependency
+                .get("default-features")
+                .and_then(toml::Value::as_bool),
+            Some(false)
+        );
+        let features = &dependency["features"];
+        let enabled = fixture::FIXTURE_EXPORT
+            .features
+            .iter()
+            .filter_map(|(name, enabled)| enabled.then_some(*name))
+            .collect::<Vec<_>>();
+        assert!(enabled.contains(&"signal"));
+        assert_eq!(features, &toml::Value::try_from(enabled).unwrap());
+        assert!(
+            fs::read_to_string(dir.join("src/main.rs"))
+                .unwrap()
+                .contains("::fixture::FIXTURE_EXPORT.extension")
+        );
         build(&dir);
         let mut run = Command::new(dir.join("target/debug").join(name));
         run.current_dir(&p.0).env_clear();
@@ -342,6 +366,20 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
                 "{err}"
             );
         }
+        // Simulate a different feature selection in the generated dependency graph.
+        let manifest = dir.join("Cargo.toml");
+        let original = fs::read_to_string(&manifest).unwrap();
+        fs::write(&manifest, original.replace(&features.to_string(), "[]")).unwrap();
+        fs::write(&path, &src).unwrap();
+        build(&dir);
+        let out = run.output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(
+            err.contains("linked provider differs") && !err.contains("fixture:configure"),
+            "{err}"
+        );
+        fs::write(manifest, original).unwrap();
         // Rebuild with the default Rust host. Neither the baked table nor the
         // script may reach configure, let alone the builtin.
         fs::write(path, src.replace(trusted, "Default::default()")).unwrap();

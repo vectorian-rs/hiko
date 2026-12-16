@@ -24,8 +24,8 @@ fn test_io_completion_removes_missing_waiter_registrations() {
     let pid = Pid(10);
     let token1 = IoToken(1);
     let token2 = IoToken(2);
-    table.io_waiters().insert(token1, pid);
-    table.io_waiters().insert(token2, pid);
+    table.add_io_waiter(token1, pid, None);
+    table.add_io_waiter(token2, pid, None);
 
     with_ctx(&table, |cx, _| {
         handle_io_completion(cx, token1, ok_unit_io_result())
@@ -42,8 +42,8 @@ fn test_io_completion_removes_non_blocked_waiter_registrations() {
     let token1 = IoToken(1);
     let token2 = IoToken(2);
     table.insert(Process::new(pid, VM::new(compile("val _ = ()")), None));
-    table.io_waiters().insert(token1, pid);
-    table.io_waiters().insert(token2, pid);
+    table.add_io_waiter(token1, pid, None);
+    table.add_io_waiter(token2, pid, None);
 
     with_ctx(&table, |cx, _| {
         handle_io_completion(cx, token1, ok_unit_io_result())
@@ -75,6 +75,53 @@ fn test_async_sleep() {
     runtime.run_to_completion().unwrap();
     let output = runtime.table.get_output(pid);
     assert_eq!(output, vec!["after sleep\n"]);
+}
+
+#[test]
+fn cancellation_during_registration_prevents_native_dispatch() {
+    use crate::budget::{BudgetSlot, SharedBudget};
+    use crate::extension::ExtensionJob;
+    use crate::io_backend::IoRequest;
+    use crate::sync::atomic::AtomicU64;
+    use crate::threaded::{io::block_on_io, lifecycle::cancel_pid};
+
+    // Cancel after the waiter check but before the backend knows the token.
+    // Its cancel(unknown) is a no-op, and it can dispatch before register returns.
+    struct DuringRegistration<'a>(&'a ProcessTable, Pid);
+    impl IoBackend for DuringRegistration<'_> {
+        fn register(&self, _: IoToken, request: IoRequest) -> Result<(), String> {
+            with_ctx(self.0, |cx, pending| cancel_pid(cx, self.1, pending));
+            let IoRequest::Extension(job) = request else {
+                unreachable!()
+            };
+            assert!(job.run().is_err());
+            Ok(())
+        }
+        fn poll(&self) -> Vec<(IoToken, IoResult)> {
+            vec![]
+        }
+    }
+    let live = SharedBudget::new(1);
+    let job = ExtensionJob::new(
+        "test".into(),
+        Box::new(|| panic!("started after cancellation")),
+        BudgetSlot::acquire(&live).unwrap(),
+    );
+    let table = ProcessTable::new();
+    let pid = Pid(1);
+    let process = Process::new(pid, VM::new(compile("val _ = ()")), None);
+    with_ctx(&table, |cx, _| {
+        let backend = DuringRegistration(&table, pid);
+        let cx = crate::threaded::Ctx { io: &backend, ..cx };
+        block_on_io(
+            cx,
+            process,
+            IoRequest::Extension(job.clone()),
+            &AtomicU64::new(1),
+        );
+    });
+    assert_eq!(live.used(), 0);
+    assert!(job.run().is_err());
 }
 
 struct FailingIoBackend;
