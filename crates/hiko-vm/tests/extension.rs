@@ -313,8 +313,8 @@ fn malformed_module_is_rejected_before_selection() {
     };
     let error = RunConfig::default()
         .configured_extensions(&[&BROKEN])
-        .err()
-        .expect("invalid linked module");
+        .map(|_| ())
+        .expect_err("invalid linked module");
     assert!(error.contains("parse error in 'Test.Broken'"), "{error}");
 }
 

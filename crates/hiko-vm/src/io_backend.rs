@@ -1122,15 +1122,9 @@ pub(crate) fn read_text_in(
     preopen_error: Option<std::io::ErrorKind>,
     max_bytes: ReadLimit,
 ) -> TextRead {
-    match (
-        open_beneath("read_file", candidates, open_for_read)?,
-        preopen_error,
-    ) {
-        (Ok(file), _) => read_text_from(file, max_bytes),
-        (Err(FilesystemError::Io(hiko_builtin_meta::FilesystemIoKind::NotFound)), Some(err)) => {
-            Err(format!("read_file: cannot preopen allowed folder: {err}").into())
-        }
-        (Err(error), _) => Ok((Err(error), 0)),
+    match open_beneath("read_file", candidates, preopen_error, open_for_read)? {
+        Ok(file) => read_text_from(file, max_bytes),
+        Err(error) => Ok((Err(error), 0)),
     }
 }
 
@@ -1328,7 +1322,7 @@ mod tests {
             .collect();
         let run = |first: ErrorKind, second: ErrorKind| {
             let tried = std::cell::RefCell::new(Vec::new());
-            let result = open_beneath("read_file", &candidates, |_, path| {
+            let result = open_beneath("read_file", &candidates, None, |_, path| {
                 tried.borrow_mut().push(path.to_owned());
                 match path.to_str() {
                     Some("first") => Err(Error::from(first)),
@@ -1351,7 +1345,7 @@ mod tests {
             assert!(result.is_err(), "{first:?} {second:?}: {result:?}");
             assert_eq!(tried, at, "{first:?} {second:?}");
         }
-        assert!(open_beneath("read_file", &[], |_, _| Ok(())).is_err());
+        assert!(open_beneath("read_file", &[], None, |_, _| Ok(())).is_err());
     }
 
     #[test]

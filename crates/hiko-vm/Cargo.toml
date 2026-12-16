@@ -110,7 +110,7 @@ hiko-json = { version = "0.8.0", path = "../hiko-json", optional = true }
 dashmap = "6"
 getrandom = { version = "0.3", optional = true }
 smallvec = "1"
-serde_json = { version = "1", features = ["unbounded_depth"], optional = true }
+serde_json = { version = "1", optional = true }
 toml = "0.8"
 serde = { version = "1", features = ["derive"] }
 cap-std = { version = "4", optional = true }

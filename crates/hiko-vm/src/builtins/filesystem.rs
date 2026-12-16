@@ -57,15 +57,7 @@ fn lookup<T>(
     open: impl Fn(&cap_std::fs::Dir, &Path) -> io::Result<T>,
 ) -> Operation<T> {
     let dirs = candidates(heap, name, path)?;
-    match open_beneath(name, &dirs, open)? {
-        Ok(value) => Ok(value),
-        Err(error) => {
-            if error == Error::Io(Kind::NotFound) {
-                check_preopens(heap, name)?;
-            }
-            Err(Failure::Ordinary(error))
-        }
-    }
+    open_beneath(name, &dirs, heap.preopen_error(name), open)?.map_err(Failure::Ordinary)
 }
 
 /// `string -> (string, Filesystem.error) Result.result`. The same read as

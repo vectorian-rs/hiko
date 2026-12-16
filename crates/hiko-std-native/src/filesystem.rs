@@ -96,12 +96,14 @@ pub fn classify_rooted(builtin: &str, err: std::io::Error) -> Result<FilesystemE
 }
 
 /// Run `open` beneath each allowed folder in order. Only a miss moves on to
-/// the next folder; the path is `NotFound` if every folder missed. Under a
+/// the next folder. An all-roots miss exposes a saved preopen failure,
+/// otherwise the path is `NotFound`. Under a
 /// policy any other refusal may come from the sandbox, so it stops the
 /// script, even when a later folder would open the path.
 pub fn open_beneath<T>(
     builtin: &str,
     candidates: &[CapFsCandidate],
+    preopen_error: Option<std::io::ErrorKind>,
     open: impl Fn(&cap_std::fs::Dir, &std::path::Path) -> std::io::Result<T>,
 ) -> Result<Result<T, FilesystemError>, String> {
     if candidates.is_empty() {
@@ -113,6 +115,9 @@ pub fn open_beneath<T>(
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Ok(Err(classify_rooted(builtin, err)?)),
         }
+    }
+    if let Some(err) = preopen_error {
+        return Err(format!("{builtin}: cannot preopen allowed folder: {err}"));
     }
     Ok(Err(FilesystemError::Io(
         hiko_builtin_meta::FilesystemIoKind::NotFound,
