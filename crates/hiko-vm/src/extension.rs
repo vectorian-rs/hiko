@@ -241,9 +241,21 @@ impl Extension {
                     return Err(format!("invalid extension identifier '{name}'"));
                 }
             }
+            // Generated hosts enable builtin-all. A disabled family still owns its names.
+            for builtin in extension.builtins {
+                if hiko_builtin_meta::missing_builtin_feature(builtin.name).is_some() {
+                    return Err(format!(
+                        "extension builtin '{}' is already defined",
+                        builtin.name
+                    ));
+                }
+            }
             // Inventory and unsealed generation may never import the module.
             // Check syntax here without resolving any project dependencies.
             for (name, source) in extension.modules {
+                if !name.split('.').all(is_identifier) {
+                    return Err(format!("invalid extension module name '{name}'"));
+                }
                 let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
                     .tokenize()
                     .map_err(|e| format!("lex error in '{name}': {}", e.message))?;

@@ -61,7 +61,10 @@ impl UploadReservation {
         if let Some(budget) = &self.budget {
             budget.refund(unread);
         }
-        UploadReceipt(unread)
+        UploadReceipt(UploadAdjustment {
+            unread,
+            settled: self.budget.clone(),
+        })
     }
 
     fn undispatched(&self) -> UploadReceipt {
@@ -70,16 +73,38 @@ impl UploadReservation {
 }
 
 /// The VM-local adjustment for an already settled shared reservation.
-pub struct UploadReceipt(u64);
+pub struct UploadReceipt(UploadAdjustment);
+
+#[derive(Debug, Clone)]
+struct UploadAdjustment {
+    unread: u64,
+    settled: Option<Arc<crate::budget::SharedBudget>>,
+}
+
+impl UploadAdjustment {
+    fn apply(self, heap: &mut crate::heap::Heap) {
+        // set_max_io_bytes seeds a replacement counter from local usage,
+        // including this upload. Only the original counter was settled above.
+        if let Some(current) = heap.io_budget()
+            && self
+                .settled
+                .as_ref()
+                .is_none_or(|old| !Arc::ptr_eq(old, current))
+        {
+            current.refund(self.unread);
+        }
+        heap.release_local_unwritten(self.unread);
+    }
+}
 
 impl UploadReceipt {
     /// Wrap the completion returned by the backend to reconcile local usage.
     pub fn complete(self, result: IoResult) -> IoResult {
-        if self.0 == 0 {
+        if self.0.unread == 0 {
             return result;
         }
         IoResult::Upload(UploadCompletion {
-            unread: self.0,
+            adjustment: self.0,
             result: Box::new(result),
         })
     }
@@ -103,15 +128,20 @@ impl IoRequest {
     /// Abandon a queued extension job or upload. A worker that already
     /// took a job keeps its permit; running uploads must settle normally.
     pub fn cancel_before_dispatch(&self) {
-        self.abandon();
+        self.abandon(None);
     }
 
-    /// Return the local adjustment when the originating VM still owns the request.
-    pub(crate) fn abandon(&self) -> u64 {
+    /// Reconcile local usage only when the originating VM still owns the request.
+    pub(crate) fn abandon(&self, heap: Option<&mut crate::heap::Heap>) {
         if let Self::Extension(job) = self {
             job.cancel_before_dispatch();
         }
-        self.upload().map_or(0, |upload| upload.undispatched().0)
+        if let Some(upload) = self.upload() {
+            let receipt = upload.undispatched();
+            if let Some(heap) = heap {
+                receipt.0.apply(heap);
+            }
+        }
     }
 }
 
@@ -174,7 +204,7 @@ pub enum IoResult {
 
 #[derive(Debug, Clone)]
 pub struct UploadCompletion {
-    unread: u64,
+    adjustment: UploadAdjustment,
     result: Box<IoResult>,
 }
 
@@ -186,7 +216,7 @@ impl IoResult {
     ) -> Result<SendableValue, String> {
         let (debit, result) = match self {
             Self::Upload(upload) => {
-                heap.release_local_unwritten(upload.unread);
+                upload.adjustment.apply(heap);
                 return upload.result.deliver(heap, builtin);
             }
             Self::Ok { value, io_bytes } => (heap.charge_transferred_bytes(io_bytes), Ok(value)),
@@ -1965,6 +1995,9 @@ mod tests {
             let receipt = reservation.settle(unread);
             drop(reservation);
             assert_eq!(heap.remaining_io_bytes(), Some(unread));
+            if unread == 2 {
+                heap.set_max_io_bytes(4);
+            }
             receipt
                 .complete(IoResult::Ok {
                     value: SendableValue::Unit,

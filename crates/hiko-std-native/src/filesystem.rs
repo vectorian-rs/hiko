@@ -423,7 +423,8 @@ fn visit_ambient_glob(
     Ok(())
 }
 
-/// Emit once per exact spelling. A metering refusal stops traversal immediately.
+/// Emit once per exact spelling. Refusal stops emission and skips later roots.
+/// Rooted traversal collects the current root before offering any paths.
 pub fn visit_glob(
     pattern: &str,
     roots: Option<&[CapFsCandidate]>,

@@ -205,7 +205,7 @@ impl Runtime {
                 let Some(process) = self.processes.get_mut(&pid) else {
                     return Err(Self::missing_process_message("I/O", pid));
                 };
-                process.vm.heap.release_local_unwritten(request.abandon());
+                request.abandon(Some(&mut process.vm.heap));
                 self.terminate(
                     pid,
                     ChildOutcome::Err(ProcessFailure::runtime(

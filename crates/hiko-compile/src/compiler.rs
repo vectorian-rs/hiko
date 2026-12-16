@@ -2713,7 +2713,14 @@ impl Compiler {
                     .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?;
                 let source = module
                     .read_source()
-                    .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?
+                    .map_err(|error| {
+                        const FIX: &str = "replace or rebuild the distribution";
+                        if extension.is_some() {
+                            load_failed(FIX)(error)
+                        } else {
+                            CompileError::codegen(format!("{}; {FIX}", codegen_message(error)))
+                        }
+                    })?
                     .into_owned();
                 return Ok(ResolvedImport::Verified {
                     path: None,

@@ -20,6 +20,9 @@ pub static GITHUB: Extension = Extension {
 };
 ```
 
+Use importable dotted module names. Core builtin names are reserved even when
+the driver disables their Cargo feature: generated hosts use `builtin-all`.
+
 Each `ExtensionBuiltin` has a name, a host type signature in the same dialect
 as the core Rust builtin signatures, and a function:
 
@@ -123,10 +126,12 @@ The extension is fail-closed:
 `hiko build-vm` links the extensions a run config turns on into the
 generated crate: it depends on their crates, embeds the `[extensions]` tables
 in `src/main.rs`, and configures each once at generated startup before compiling
-the program. Pass
-`--hiko-path <checkout>` for a relative provider directory, including the
-reference distribution. An absolute host path needs no base directory. Canonical
-dependency paths must be UTF-8 for Cargo.toml. At host build time, pin each
+the program. When the config selects a provider, pass
+`--hiko-path <checkout>` even if its directory is absolute. The generated host
+and every selected provider must use the same local `hiko-vm` crate: Cargo treats
+path and registry copies as distinct types even at the same version. Relative
+provider paths resolve against that checkout. Canonical dependency paths must
+be UTF-8 for Cargo.toml. At host build time, pin each
 provider’s `Cargo.toml`, `src/` tree and optional `build.rs` with
 `hiko_common::provider_source_hash` (see `extensions/fixture-host/build.rs`). Keep
 provider code and included files in that tree. The library entry must be under

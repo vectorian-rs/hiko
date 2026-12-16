@@ -344,7 +344,7 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
     rs.push_str("\nuse hiko_compile::compiler::EmbeddedSources;\n\n");
     if let Some(source) = &sealed.script {
         write(&out_dir.join("sealed/main.hml"), source)?;
-        rs.push_str("pub static SCRIPT: &str = include_str!(\"../sealed/main.hml\");\n\n");
+        rs.push_str("pub static SCRIPT: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/main.hml\"));\n\n");
     }
     rs.push_str("pub static SOURCES: EmbeddedSources = EmbeddedSources {\n    modules: &[\n");
     // Modules are stored by index: import names that differ only in case
@@ -388,7 +388,16 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
     build.push_str("        let actual = blake3::hash(&bytes).to_hex();\n");
     build.push_str("        if actual.as_str() != *expected {\n");
     build.push_str("            panic!(\"{path} does not match its sealed hash: expected {expected}, got {actual}\");\n");
-    build.push_str("        }\n    }\n}\n");
+    // Embed the bytes we checked, not a second read of a mutable entry file.
+    build.push_str("        }\n");
+    if sealed.script.is_some() {
+        build.push_str("        if *path == \"sealed/main.hml\" {\n");
+        build.push_str("            let out = std::path::PathBuf::from(std::env::var_os(\"OUT_DIR\").unwrap());\n");
+        build.push_str(
+            "            std::fs::write(out.join(\"main.hml\"), bytes).unwrap();\n        }\n",
+        );
+    }
+    build.push_str("    }\n}\n");
     write(&out_dir.join("build.rs"), &build)
 }
 
@@ -539,18 +548,17 @@ fn cargo_toml(
     .unwrap();
     for provider in extensions {
         let krate = provider.export.package;
-        let path = Path::new(provider.directory);
-        let dir = if path.is_absolute() {
-            path.to_owned()
-        } else {
-            hiko_path
-                .ok_or_else(|| {
-                    format!("relative provider path for '{krate}' requires --hiko-path <checkout>")
-                })?
-                .join(path)
-        };
+        // Even an absolute provider must share the generated host's hiko-vm.
+        let repo = hiko_path.ok_or_else(|| {
+            format!(
+                "provider '{krate}' requires --hiko-path <checkout> pointing to its Hiko checkout"
+            )
+        })?;
+        let dir = repo.join(provider.directory);
         let dir = fs::canonicalize(&dir)
             .map_err(|e| format!("cannot find provider '{krate}' in {}: {e}", dir.display()))?;
+        let path = dependency_path(&dir)?;
+        verify_provider_source(provider, &dir)?;
         let manifest = fs::read_to_string(dir.join("Cargo.toml"))
             .map_err(|e| format!("cannot read Cargo.toml for provider '{krate}': {e}"))?;
         let package: toml::Table = manifest
@@ -578,9 +586,7 @@ fn cargo_toml(
                 "provider library '{library}' differs from the host export for '{krate}'"
             ));
         }
-        let path = dependency_path(&dir)?;
         check_provider_entries(&package).map_err(|e| format!("{krate}: {e}"))?;
-        verify_provider_source(provider, &dir)?;
         let features = provider_features(&package, provider.export.features)
             .map_err(|e| format!("{krate}: {e}"))?;
         writeln!(
@@ -1106,8 +1112,19 @@ mod tests {
                 .output()
                 .unwrap()
         };
+        // Simulate a change between the build script's verification and rustc.
+        let entry = out.join("sealed/main.hml");
+        let original = read(entry.clone());
+        let build = out.join("build.rs");
+        let verifier = read(build.clone());
+        let race = verifier.trim_end().strip_suffix('}').unwrap().to_owned()
+            + r#"std::fs::write("sealed/main.hml", "val _ = ()").unwrap(); }"#;
+        fs::write(&build, race).unwrap();
         let built = cargo();
         assert!(built.status.success(), "{built:?}");
+        assert_eq!(read(entry.clone()), "val _ = ()");
+        fs::write(entry, original).unwrap();
+        fs::write(build, verifier).unwrap();
         let binary = out.join("target/release/hiko-vm-e2e");
         // An empty HOME: no module cache to fall back on.
         let run = std::process::Command::new(&binary)

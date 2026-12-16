@@ -226,7 +226,9 @@ val _ = Client.request ("POST", "http://127.0.0.1/", [], "data")"#;
         assert!(vm.run().unwrap_err().is_runtime_request());
         assert_eq!(vm.heap().io_bytes_used(), 4);
         assert_eq!(vm.heap().remaining_io_bytes(), Some(0));
+        let original = vm.heap().io_budget().unwrap().clone();
         if cancel {
+            vm.set_max_io_bytes(4);
             vm.request_cancellation();
             assert!(matches!(vm.run_slice(1000), RunResult::Cancelled));
         } else {
@@ -234,6 +236,7 @@ val _ = Client.request ("POST", "http://127.0.0.1/", [], "data")"#;
             assert!(matches!(vm.run_slice(1000), RunResult::Failed(_)));
         }
         assert!(vm.take_runtime_request().is_none());
+        assert_eq!(original.remaining(), 4);
         assert_eq!(vm.heap().remaining_io_bytes(), Some(4));
         assert_eq!(vm.heap().io_bytes_used(), 0);
     }

@@ -2025,6 +2025,7 @@ fn bundled_sources_require_the_exact_owner_edges_and_pins_and_never_repair_corru
     let other = "http://127.0.0.1:10/Test-v0.1.0";
     compile(other, "corrupt", &pin).unwrap();
     let error = compile(url, "corrupt", &pin).unwrap_err();
+    assert!(error.contains("rebuild the distribution"), "{error}");
     assert!(
         error.contains("hash") || error.contains("BLAKE3"),
         "{error}"

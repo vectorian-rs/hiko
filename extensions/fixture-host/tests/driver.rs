@@ -122,16 +122,19 @@ fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
             "{stderr}"
         );
     }
-    let out = p
-        .host()
-        .args(["build-vm", "policy.toml", "--out", "bad"])
-        .output()
-        .unwrap();
-    assert!(
-        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("--hiko-path"),
-        "{out:?}"
-    );
-    assert!(!p.0.join("bad").exists());
+    for registration in ["relative", "absolute"] {
+        let out = p
+            .host()
+            .env("FIXTURE_REGISTRATION", registration)
+            .args(["build-vm", "policy.toml", "--out", "bad"])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("--hiko-path"),
+            "{registration}: {out:?}"
+        );
+        assert!(!p.0.join("bad").exists());
+    }
     for args in [
         &["check", "main.hml"][..],
         &["disasm", "main.hml"],
@@ -331,6 +334,14 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
         }
         let generated = p
             .host()
+            .env(
+                "FIXTURE_REGISTRATION",
+                if name == "sealed" {
+                    "absolute"
+                } else {
+                    "relative"
+                },
+            )
             .env("FIXTURE_TRACE", "1")
             .args(&args)
             .output()

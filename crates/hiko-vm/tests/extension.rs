@@ -306,6 +306,33 @@ fn undeclared_imports_finds_an_import_inside_a_let() {
 }
 
 #[test]
+fn linked_builtin_cannot_shadow_a_core_name_even_when_disabled() {
+    static COLLISION: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "regex_match",
+            signature: sig("string -> string"),
+            func: ExtensionFn::Sync(greet),
+        }],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&COLLISION]).unwrap_err();
+    assert!(
+        error.contains("'regex_match' is already defined"),
+        "{error}"
+    );
+}
+
+#[test]
+fn linked_module_name_must_be_importable() {
+    static BAD_NAME: Extension = Extension {
+        modules: &[("Test.Gre'et", "structure Greet = struct end")],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&BAD_NAME]).unwrap_err();
+    assert!(error.contains("Test.Gre'et"), "{error}");
+}
+
+#[test]
 fn malformed_module_is_rejected_before_selection() {
     static BROKEN: Extension = Extension {
         modules: &[("Test.Broken", "structure Broken = struct val x = end")],
