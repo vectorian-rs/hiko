@@ -24,8 +24,10 @@ Other tools can be instructed to read the root `AGENTS.md` explicitly.
 ## PR skills
 
 Use the [lifecycle's review policy](delivery.md#lenses) for required ordering,
-passes, independence and evidence. Codex and Pi discover `.agents/skills/`
-directly; Claude uses its native commands when available.
+passes, independence and evidence. Between cleanup and correctness review,
+run the [six required PR audits](delivery.md#required-pr-audits) as part of
+verification. These are Markdown prompts, not extra commands. Codex and Pi
+discover `.agents/skills/` directly; Claude uses native commands when available.
 
 | Host | Cleanup | Correctness review |
 | --- | --- | --- |
@@ -88,8 +90,8 @@ claude "Use the docs-writer role to document the CLI change."
 
 Specialist roles such as `code-simplifier` and `docs-simplifier` use the existing
 prompts under `docs/prompts/`. Read the selected prompt; the catalog does not
-load every prompt into every task. Prompts containing a fenced `text` block use
-that block as the task instructions.
+load every prompt into every task. The [prompt index](../prompts/index.md)
+also lists focused audits for investigations outside a single diff.
 
 ## Tool conditions
 

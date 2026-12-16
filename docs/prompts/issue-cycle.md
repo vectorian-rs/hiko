@@ -41,7 +41,8 @@ provider, model, tool API, or a required number of sessions.
   change. The coordinating worker applies cleanup; reviewers stay read-only.
 - Run focused checks first, then the plan's required workspace and CI checks.
   Add differential, growth, mutation, or concurrency evidence when selected.
-  Documentation-only work checks links and instruction consistency.
+  Run [all six PR audits](../project/delivery.md#required-pr-audits), including
+  for docs-only work. Record each result at the candidate head.
 - Run [code-review](../../.agents/skills/code-review/SKILL.md) after verification,
   plus other selected concerns, against acceptance and the resulting head.
   Record actual skill passes and reviewer mode. Label self-review honestly;
