@@ -25,7 +25,8 @@ material changes to planning. The maintainer approves revisions and merges PRs.
 ## Working rules
 
 - Stay in scope. Preserve unrelated work, public behavior, diagnostics, spans
-  and runtime encodings unless explicitly changing them. Sync docs and generated files.
+  and ABI-sensitive runtime encodings unless explicitly changing them. Sync docs
+  and generated files.
 - Write tooling and ad hoc automation in TypeScript with Bun. Pass argument
   arrays to `Bun.spawn`.
 - Start Rust checks with the affected crate; check the workspace for cross-crate
@@ -67,5 +68,5 @@ Use shared `AGENTS.md` and `.agents/skills/` discovery. Invoke `/skill:simplify`
 ### When running in Claude Code
 
 `CLAUDE.md` imports this file via `@AGENTS.md`. Respect loaded Claude rules;
-inspect them with `/memory`. Use native `/simplify` and `/code-review` when available,
+use `/memory` when troubleshooting. Use native `/simplify` and `/code-review` when available,
 otherwise the shared ports. The same order and evidence rules apply.

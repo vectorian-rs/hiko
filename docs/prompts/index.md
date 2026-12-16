@@ -53,8 +53,8 @@ in order. Prompts guide these passes, not extra review rounds.
 
 Use the PR scope above or the requested standalone target. If none, state your
 chosen scope and exclusions. Report confirmed findings by severity: file and
-symbol or section, expected vs actual,
-evidence, impact and smallest fix. Separate untested cases. Give the revision,
+symbol or section, expected vs actual, evidence, impact and smallest fix.
+Separate untested cases. Give the exact revision,
 commands, results and limits. [Measure](../architecture/call-paths.md) call paths,
 allocations and costs or mark them **unmeasured**. Audits are read-only; return
 results to the requester. Fixes and publication need separate authorization.

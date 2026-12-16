@@ -20,17 +20,19 @@ for this issue and revision, including in a batch.
 ## Implement
 
 After Gate 1, obtain a [claim](../project/delivery.md#messages) for one section.
-Reuse the issue’s branch and PR against main. Reproduce bugs first where applicable. Keep docs and generated
-files in sync. Only the lead revises the plan; material changes require reapproval.
+Reuse the issue’s branch and PR against main. Reproduce bugs first where
+applicable. Sync docs and generated files. Only the lead revises the plan;
+material changes require reapproval.
 
 ## Verify and retry
 
 [Run the skills in order](../project/delivery.md#lenses). Between them check
 [all six areas](../project/delivery.md#required-pr-audits), focused tests, then
 required workspace, plan and CI checks. Complete the other selected reviews.
-Record all outcomes; pending or skipped checks are unmet. Fix in-scope
-failures and repeat affected checks and reviews without weakening acceptance.
-Recheck approval, stage and claim before pushing. Refresh evidence at each head.
+Record every outcome in the [checkpoint](../project/delivery.md#verification-checkpoint).
+Fix in-scope failures and repeat affected checks and reviews without weakening
+acceptance. Recheck approval, stage and claim before pushing. [Refresh evidence](../project/delivery.md#ready)
+at each head and justify any carryover.
 
 ## Present and advance
 
