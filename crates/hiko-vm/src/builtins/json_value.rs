@@ -1,8 +1,9 @@
 use super::*;
-#[cfg(feature = "builtin-http")]
-use crate::sendable::SendableValue;
+mod convert;
 #[cfg(feature = "builtin-json")]
-use smallvec::smallvec;
+pub(crate) use convert::json_to_hiko;
+#[cfg(feature = "builtin-http")]
+pub(crate) use convert::json_value_to_sendable;
 use std::mem::size_of;
 
 const TAG_JNULL: u16 = 0;
@@ -76,130 +77,6 @@ fn check_json_output(heap: &Heap, context: &str, output: String) -> Result<Strin
         size_of::<HeapObject>().saturating_add(output.len()),
     )?;
     Ok(output)
-}
-
-fn json_float(n: &serde_json::Number) -> Result<f64, String> {
-    n.as_f64()
-        .ok_or_else(|| format!("json number not representable as f64: {n}"))
-}
-
-/// HTTP workers have no VM heap. Mirror json_to_hiko's constructors, including
-/// the list inside JArray and the list of key/value pairs inside JObject.
-#[cfg(feature = "builtin-http")]
-pub(crate) fn json_value_to_sendable(val: &serde_json::Value) -> Result<SendableValue, String> {
-    use SendableValue as S;
-    use serde_json::Value as Json;
-
-    let (tag, field) = match val {
-        Json::Null => {
-            return Ok(S::Data {
-                tag: TAG_JNULL,
-                fields: vec![],
-            });
-        }
-        Json::Bool(b) => (TAG_JBOOL, S::Bool(*b)),
-        Json::Number(n) => match n.as_i64() {
-            Some(i) => (TAG_JINT, S::Int(i)),
-            None => (TAG_JFLOAT, S::Float(json_float(n)?)),
-        },
-        Json::String(s) => (TAG_JSTR, S::String(s.as_str().into())),
-        Json::Array(values) => {
-            let items = values
-                .iter()
-                .map(json_value_to_sendable)
-                .collect::<Result<_, _>>()?;
-            (TAG_JARRAY, S::List(items))
-        }
-        Json::Object(map) => {
-            let mut pairs = Vec::with_capacity(map.len());
-            for (key, value) in map {
-                pairs.push(S::Tuple(vec![
-                    S::String(key.as_str().into()),
-                    json_value_to_sendable(value)?,
-                ]));
-            }
-            (TAG_JOBJECT, S::List(pairs))
-        }
-    };
-    Ok(S::Data {
-        tag,
-        fields: vec![field],
-    })
-}
-
-#[cfg(feature = "builtin-json")]
-pub(crate) fn json_to_hiko(val: &serde_json::Value, heap: &mut Heap) -> Result<Value, String> {
-    match val {
-        serde_json::Value::Null => heap_alloc(
-            heap,
-            HeapObject::Data {
-                tag: TAG_JNULL,
-                fields: smallvec![],
-            },
-        ),
-        serde_json::Value::Bool(b) => heap_alloc(
-            heap,
-            HeapObject::Data {
-                tag: TAG_JBOOL,
-                fields: smallvec![Value::Bool(*b)],
-            },
-        ),
-        serde_json::Value::Number(n) => {
-            let (tag, field) = match n.as_i64() {
-                Some(i) => (TAG_JINT, Value::Int(i)),
-                None => (TAG_JFLOAT, Value::Float(json_float(n)?)),
-            };
-            heap_alloc(
-                heap,
-                HeapObject::Data {
-                    tag,
-                    fields: smallvec![field],
-                },
-            )
-        }
-        serde_json::Value::String(s) => {
-            let sv = heap_alloc(heap, HeapObject::String(s.as_str().into()))?;
-            heap_alloc(
-                heap,
-                HeapObject::Data {
-                    tag: TAG_JSTR,
-                    fields: smallvec![sv],
-                },
-            )
-        }
-        serde_json::Value::Array(arr) => {
-            check_value_vec_capacity(heap, "json_parse", arr.len())?;
-            let mut elems = Vec::with_capacity(arr.len());
-            for v in arr {
-                elems.push(json_to_hiko(v, heap)?);
-            }
-            let list = alloc_list(heap, elems)?;
-            heap_alloc(
-                heap,
-                HeapObject::Data {
-                    tag: TAG_JARRAY,
-                    fields: smallvec![list],
-                },
-            )
-        }
-        serde_json::Value::Object(map) => {
-            check_value_vec_capacity(heap, "json_parse", map.len())?;
-            let mut pairs = Vec::with_capacity(map.len());
-            for (k, v) in map {
-                let key = heap_alloc(heap, HeapObject::String(k.as_str().into()))?;
-                let val = json_to_hiko(v, heap)?;
-                pairs.push(heap_alloc(heap, HeapObject::Tuple(smallvec![key, val]))?);
-            }
-            let list = alloc_list(heap, pairs)?;
-            heap_alloc(
-                heap,
-                HeapObject::Data {
-                    tag: TAG_JOBJECT,
-                    fields: smallvec![list],
-                },
-            )
-        }
-    }
 }
 
 #[cfg(feature = "builtin-json")]

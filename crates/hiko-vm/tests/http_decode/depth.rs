@@ -127,6 +127,28 @@ fn depth_cleanup_and_error_order() {
     });
 }
 
+#[cfg(feature = "builtin-json")]
+#[test]
+fn depth_recoverable_failures_do_not_poison_the_vm() {
+    isolated("retry", || {
+        let (nested, _) = nested(126, "map");
+        let partial = format!("[{nested},");
+        let source = format!(
+            r#"import Std.Result
+            import Std.Json
+            fun retry n = if n = 0 then
+                (case Json.parse "7" of Result.Ok (Json.JInt 7) => 1 | _ => 1 / 0)
+              else case Json.parse {partial:?} of
+                Result.Err (Json.InvalidSyntax _) => retry (n - 1)
+              | _ => 1 / 0
+            val _ = retry 8"#
+        );
+        for mode in [Mode::Sync, Mode::Threaded] {
+            run(mode, VM::new(common::compile_source_hermetic(&source))).unwrap();
+        }
+    });
+}
+
 #[test]
 fn depth_limits_stop_even_when_errors_are_ignored() {
     for shape in ["array", "map", "mixed"] {
