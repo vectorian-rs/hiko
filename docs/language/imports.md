@@ -487,8 +487,21 @@ Each published `package.toml` declares its dependency package names, including
 extensions it needs. Installation records each owner's allowlist in the
 reviewed lockfile. The root project's `hiko.toml` explicitly pins all installed
 versions and registries; this adds no transitive version solver. A library may
-import itself, its declared dependencies and compiler-owned modules. Extension
-library imports still have to satisfy the extension's exact `requires` list.
+import itself and its declared dependencies. Extension library imports must
+also satisfy the extension's exact `requires` list.
+
+Only locked `Std` may import any `__Builtin` module. Locked `Hash` and `Http` may
+import only `__Builtin.Hash` and `__Builtin.Http` respectively. This applies to
+plain and selective imports, including inside `Proj` modules. Projects and
+extensions cannot import these modules or list them in extension `requires`.
+Use the public modules instead, e.g. `Std.String` or `Hash.Blake3`.
+
+This protects library signatures, not package authenticity. The host trusts
+the exact package name in the reviewed lock, embedded metadata or catalog
+identity. Locking a custom `Std` gives that code the same access. Compiler-owned
+source retains access. Rust tools testing raw interfaces can explicitly use
+`Compiler::compile_with_internal_builtins` for an ownerless entry only. This
+does not change capability checks and is unavailable to scripts and CLI builds.
 
 Ownership comes from the canonical project root or validated package identity,
 not from a source file's cache location, contents or claimed name. Both compiler

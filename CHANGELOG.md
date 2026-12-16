@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Breaking source change (#310)
+
+Projects and extensions can no longer import `__Builtin` modules. Use `Std.*`
+(e.g. `Std.Int32` for checked integers), `Hash.Blake3` or `Http.Client` and
+declare the package dependency. Runtime capability grants are unchanged.
+
 ### Typed library outcomes (#280)
 
 - **Breaking:** use `import Std.Result (Ok, Err)` and match the result of
@@ -126,8 +132,8 @@
   first declaration.
 - **Module-only builtins**: ordinary source can no longer name bare builtin
   aliases (`println`, `spawn`, `int_to_string`, …). Each names its
-  replacement: `builtin `X` is internal; import Std.Y and use Y.z`. Raw
-  shapes stay reachable through compiler-owned `__Builtin` modules, whose
+  replacement: `builtin `X` is internal; import Std.Y and use Y.z`. Compiler-owned
+  `__Builtin` modules remain internal; their
   members dropped their `_raw` suffixes; `BuiltinProcess` is `BuiltinFiber`.
   Structure `val` members now follow the language's non-recursive `val`
   rule, so a member may alias the outer name it replaces.
