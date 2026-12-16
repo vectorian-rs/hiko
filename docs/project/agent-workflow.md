@@ -21,10 +21,11 @@ These are Markdown prompts, not six commands.
 | Claude Code | `/simplify` | `/code-review 223` |
 
 Replace `223` with the PR number. Codex and Pi discover the shared ports;
-Claude uses native commands when available. [Simplify](../../.agents/skills/simplify/SKILL.md)
-applies cleanup. [Code review](../../.agents/skills/code-review/SKILL.md) reports
-only unless asked to fix (`--fix`) or publish (`--comment`). The ports default to
-the branch diff plus local work; pass a path or range for a focused request.
+Claude uses native commands when available. In the shared ports,
+[simplify](../../.agents/skills/simplify/SKILL.md) applies cleanup and
+[code review](../../.agents/skills/code-review/SKILL.md) reports only unless
+asked to fix (`--fix`) or publish (`--comment`). Both default to the branch diff
+plus local work; pass a path or range for a focused request.
 Depth doesn't change model settings. These commands neither install CI nor grant
 approval or merge authority.
 

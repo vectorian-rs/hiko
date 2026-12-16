@@ -34,7 +34,8 @@ Choose relevant probes, not the whole matrix. Record files and symbols.
   root failure and [charges](resource-audit.md), including late completion.
 - Compare `cargo tree --locked -p hiko-cli -e normal` with `--all-features`.
   Trace provider references, feature gates, platform branches and direct host
-  access. Build without the provider; [test refusal](authority-audit.md) with it linked.
+  access. Classify each hit by owner and purpose. Build without the provider;
+  [test refusal](authority-audit.md) with it linked.
 - Vary one axis at a time: stack/register VM, scheduler, features, CLI/embedding
   or platform. Hold other inputs fixed. Test interactions such as shared budget
   exhaustion during pending child I/O. Assert permitted outcomes, not thread order.
@@ -47,8 +48,8 @@ implemented, built, tested, qualified. Qualify only with passing evidence for a
 named contract. Include commands and test counts. Mark unsupported, failed and
 unknown cases. VM quotas do not prove CPU or RSS isolation.
 
-Report what holds, leaks or remains unproven. A substitution must pass without
-unrelated edits. Give a reproducer, regression test and repair order for leaks.
+Report what holds, leaks or remains unproven. Tests must show that a supported
+substitution preserves the contract without unrelated edits. Give a reproducer, regression test and repair order for leaks.
 Only fix confirmed issues when authorized; rerun affected combinations.
 If asked to save, use the requested path or `YYYY-MM-DD-axis-audit.md` in the
 nearest [topic folder](../index.md#maintenance-rule) and update its index.

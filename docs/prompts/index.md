@@ -51,10 +51,10 @@ not extra review rounds.
 
 ## Audit reports
 
-Verify [all six areas](../project/delivery.md#required-pr-audits) between skills.
-For standalone work use the requested target or state your scope and exclusions. Report confirmed findings by severity: file and
-symbol or section, expected vs actual, evidence, impact and smallest fix.
-Separate untested cases. Give the exact revision,
+For PRs follow the [six audit rules](../project/delivery.md#required-pr-audits).
+For standalone work use the requested target or state your scope and exclusions.
+Report confirmed findings by severity: file and symbol or section, expected vs
+actual, evidence, impact and smallest fix. Separate untested cases. Give the revision,
 commands, results and limits. [Measure](../architecture/call-paths.md) call paths,
 allocations and costs or mark them **unmeasured**. Audits are read-only; return
 results to the requester. Fixes and publication need separate authorization.
