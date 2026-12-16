@@ -107,6 +107,12 @@ fn default_host_refuses_before_configure_and_raw_registration() {
     let config = config(CONFIGURED);
     let program = compile(SYNC, &config).unwrap();
     let denied = NativeHost::default();
+    let core_only = compile("val _ = ()", &config).unwrap();
+    let missing = config.build_vm(core_only).err().unwrap();
+    assert!(
+        missing.contains("extension 'test' is not in this build"),
+        "{missing}"
+    );
     let err = config
         .build_vm_with_extensions(program.clone(), &[&DENIED], denied)
         .err()
@@ -122,6 +128,20 @@ fn default_host_refuses_before_configure_and_raw_registration() {
         GeneratedProgram::ScriptArgument,
         GeneratedProgram::Sealed { script: true },
     ] {
+        let generated = config
+            .to_rust_source_for(mode, &[&DENIED_EXPORT], TRUSTED)
+            .unwrap();
+        let mut core = config.clone();
+        core.extensions.clear();
+        let plain = core.to_rust_source_for(mode, &[], denied).unwrap();
+        let registrations = |source: &str| {
+            source
+                .lines()
+                .filter(|line| line.contains(".register_builtin_name("))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(registrations(&generated), registrations(&plain));
         let duplicate = [&DENIED_EXPORT, &DENIED_EXPORT];
         assert!(
             config

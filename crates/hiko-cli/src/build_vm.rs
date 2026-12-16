@@ -81,11 +81,7 @@ pub fn generate(
     let extensions: Vec<_> = host
         .providers
         .iter()
-        .filter(|p| {
-            selected
-                .iter()
-                .any(|&ext| std::ptr::eq(ext, p.export.extension))
-        })
+        .filter(|p| config.extensions.contains_key(p.export.extension.name))
         .collect();
     let sealing = options.lock.is_some() || options.script.is_some();
     let out_dir = match &options.out_dir {
@@ -568,6 +564,17 @@ fn cargo_toml(
             return Err(format!(
                 "expected provider package '{krate}' in {}",
                 dir.display()
+            ));
+        }
+        let default_lib = krate.replace('-', "_");
+        let library = package
+            .get("lib")
+            .and_then(|lib| lib.get("name"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or(&default_lib);
+        if !provider.export.path.starts_with(&format!("::{library}::")) {
+            return Err(format!(
+                "provider library '{library}' differs from the host export for '{krate}'"
             ));
         }
         let path = dependency_path(&dir)?;

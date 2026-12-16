@@ -920,7 +920,7 @@ fn inspect_program_work(program: &CompiledProgram) -> Result<WorkInspection, Str
 }
 
 fn inspect_work_file(host: &Host, path: &str) {
-    let compiled = compile_or_exit(path, host.prepare(&RunConfig::default()).0);
+    let compiled = compile_or_exit(path, host.inspect(&RunConfig::default()));
     let inspection = inspect_program_work(&compiled.program).unwrap_or_else(|message| {
         eprintln!("error: {message}");
         process::exit(1);
@@ -1023,8 +1023,7 @@ fn check_file(host: &Host, options: &ScriptOptions) {
     let config = load_surface_config(&surface);
     let compiled = compile_or_exit(
         path,
-        host.prepare(config.as_ref().unwrap_or(&RunConfig::default()))
-            .0,
+        host.inspect(config.as_ref().unwrap_or(&RunConfig::default())),
     );
     if options.strict {
         enforce_strict_or_exit(&compiled, config.as_ref(), &surface);

@@ -153,26 +153,23 @@ fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
             .unwrap();
         assert!(out.status.success(), "{out:?}");
     }
-    let err = p.invoke(&["build-vm", "policy.toml", "--script", "main.hml"], false);
+    let mut seal = vec![
+        "build-vm",
+        "policy.toml",
+        "--script",
+        "main.hml",
+        "--hiko-path",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
+        "--out",
+        "sealed",
+    ];
+    let err = p.invoke(&seal, false);
     assert!(
         err.contains("needs Std.Result, which this artifact does not embed"),
         "{err}"
     );
-    p.invoke(
-        &[
-            "build-vm",
-            "policy.toml",
-            "--script",
-            "main.hml",
-            "--lock",
-            "hiko.lock.toml",
-            "--hiko-path",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
-            "--out",
-            "sealed",
-        ],
-        true,
-    );
+    seal.extend(["--lock", "hiko.lock.toml"]);
+    p.invoke(&seal, true);
     p.write("policy.toml", "");
     for command in ["check", "run"] {
         p.invoke(&[command, "main.hml"], false);
@@ -278,7 +275,7 @@ fn github_selection_is_shared_by_the_driver_and_generated_host() {
         "hiko_ext_github::GITHUB",
         "config.prepare_extensions",
         "NativeHost::Trusted { max_live_calls: 32, max_calls: 100000 }",
-        "prepared.into_builder",
+        "prepared.into_builder_for_generated",
     ] {
         assert!(main.contains(text), "missing {text}");
     }

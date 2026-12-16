@@ -632,10 +632,6 @@ impl Capabilities {
             .map(|meta| meta.name)
     }
     fn apply(&self, builder: VMBuilder) -> VMBuilder {
-        let mut builder = builder;
-        for name in unrestricted_runtime_builtin_names() {
-            builder = builder.register_builtin_name(name);
-        }
         let builder = self.stdio.apply(builder);
         let builder = self.int.apply(builder);
         let builder = self.float.apply(builder);
@@ -816,6 +812,14 @@ impl PreparedRun<'_> {
         self.config
             .apply_to_builder(VMBuilder::from_prepared(program, self.extensions))
     }
+
+    /// Generated hosts emit the generator's runtime aliases explicitly. Don't
+    /// add aliases from extra features linked into the generated binary.
+    #[doc(hidden)]
+    pub fn into_builder_for_generated(self, program: CompiledProgram) -> VMBuilder {
+        self.config
+            .apply_explicit(VMBuilder::from_prepared(program, self.extensions))
+    }
 }
 
 impl Default for RunConfig {
@@ -948,7 +952,14 @@ impl RunConfig {
 
     /// Add core grants and limits to a builder. This does not revoke prior
     /// registrations or select extensions. Start fresh for a different policy.
-    pub fn apply_to_builder(&self, builder: VMBuilder) -> VMBuilder {
+    pub fn apply_to_builder(&self, mut builder: VMBuilder) -> VMBuilder {
+        for name in unrestricted_runtime_builtin_names() {
+            builder = builder.register_builtin_name(name);
+        }
+        self.apply_explicit(builder)
+    }
+
+    fn apply_explicit(&self, builder: VMBuilder) -> VMBuilder {
         let mut builder = self.capabilities.apply(builder);
 
         if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {
@@ -991,9 +1002,9 @@ impl RunConfig {
         builder
     }
 
-    /// Build a VM for this run config and compiled program.
-    pub fn build_vm(&self, program: CompiledProgram) -> VM {
-        self.apply_to_builder(VMBuilder::new(program)).build()
+    /// Build under default host authority. Any requested extension is unavailable.
+    pub fn build_vm(&self, program: CompiledProgram) -> Result<VM, String> {
+        self.build_vm_with_extensions(program, &[], NativeHost::Deny)
     }
 
     /// The extensions this config turns on, from the ones linked into the
@@ -1211,12 +1222,11 @@ impl RunConfig {
         s.push_str("    let mut vm = {\n");
         if selected.is_empty() {
             s.push_str("        let builder = VMBuilder::new(compiled)\n");
-            // The prepared branch already installs unrestricted names.
-            for name in unrestricted_runtime_builtin_names() {
-                s.push_str(&format!("            .register_builtin_name({name:?})\n"));
-            }
         } else {
-            s.push_str("        let builder = prepared.into_builder(compiled)\n");
+            s.push_str("        let builder = prepared.into_builder_for_generated(compiled)\n");
+        }
+        for name in unrestricted_runtime_builtin_names() {
+            s.push_str(&format!("            .register_builtin_name({name:?})\n"));
         }
         self.capabilities.emit(&mut s);
         if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {
@@ -1346,7 +1356,7 @@ mod tests {
         let source = config.to_rust_source().unwrap();
         assert!(source.contains(".max_join_group_bytes(12345)"));
         assert!(source.contains(".register_builtin_name(\"fiber_await_all\")"));
-        let vm = config.build_vm(compile_program("val x = 0"));
+        let vm = config.build_vm(compile_program("val x = 0")).unwrap();
         assert_eq!(vm.join_group_budget().limit(), 12345);
         assert_eq!(vm.join_group_budget().used(), 0);
     }
@@ -1537,7 +1547,7 @@ enabled = true
             "import __Builtin.Filesystem\nval _ = BuiltinFilesystem.write_text ({:?}, \"ok\")",
             allowed.to_string_lossy()
         ));
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         vm.run().expect("write under docs should succeed");
         assert_eq!(fs::read_to_string(&allowed).unwrap(), "ok");
 
@@ -1546,7 +1556,7 @@ enabled = true
             "import __Builtin.Filesystem\nval _ = BuiltinFilesystem.write_text ({:?}, \"nope\")",
             blocked.to_string_lossy()
         ));
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         let err = vm.run().expect_err("write outside docs should fail");
         assert!(err.message.contains("outside allowed root"));
 
@@ -1559,7 +1569,7 @@ enabled = true
             .expect("policy should parse");
         let program =
             compile_program("import __Builtin.Exec\nval _ = BuiltinExec.exec (\"echo\", [])");
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         let err = vm.run().expect_err("docs policy should not expose exec");
         assert!(err.message.contains("undefined global: exec"));
     }
@@ -1583,14 +1593,14 @@ enabled = true
         let program = compile_program(&format!(
             "import __Builtin.Http\nval response = BuiltinHttp.get \"http://127.0.0.1:{port}/\""
         ));
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         vm.run().expect("localhost http should be allowed");
         server.join().unwrap();
 
         let program = compile_program(
             "import __Builtin.Http\nval response = BuiltinHttp.get \"http://example.com/\"",
         );
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         let err = vm.run().expect_err("remote host should be rejected");
         assert!(err.message.contains("not in allowed hosts"));
     }

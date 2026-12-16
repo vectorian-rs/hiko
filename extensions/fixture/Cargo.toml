@@ -4,6 +4,9 @@ version = "0.8.0"
 edition = "2024"
 publish = false
 
+[lib]
+name = "fixture_signal"
+
 [features]
 default = []
 signal = []

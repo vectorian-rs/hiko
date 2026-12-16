@@ -62,7 +62,7 @@ impl VM {
     }
     fn latch_gc_error(&mut self, error: GcError) -> RuntimeError {
         // A terminal cause also invalidates any not-yet-delivered request.
-        self.pending_runtime_request = None;
+        self.abandon_runtime_request();
         let message = self
             .gc_failure
             .get_or_insert_with(|| error.message().into());

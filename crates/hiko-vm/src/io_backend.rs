@@ -103,12 +103,15 @@ impl IoRequest {
     /// Abandon a queued extension job or upload. A worker that already
     /// took a job keeps its permit; running uploads must settle normally.
     pub fn cancel_before_dispatch(&self) {
+        self.abandon();
+    }
+
+    /// Return the local adjustment when the originating VM still owns the request.
+    pub(crate) fn abandon(&self) -> u64 {
         if let Self::Extension(job) = self {
             job.cancel_before_dispatch();
         }
-        if let Some(upload) = self.upload() {
-            upload.undispatched();
-        }
+        self.upload().map_or(0, |upload| upload.undispatched().0)
     }
 }
 

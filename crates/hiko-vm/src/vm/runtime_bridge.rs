@@ -98,7 +98,7 @@ impl VM {
     // Never let a terminal transition retain it or hand it out later.
     pub(super) fn abandon_runtime_request(&mut self) {
         if let Some(RuntimeRequest::Io(request)) = self.pending_runtime_request.take() {
-            request.cancel_before_dispatch();
+            self.heap.release_local_unwritten(request.abandon());
         }
     }
 

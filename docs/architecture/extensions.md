@@ -81,10 +81,11 @@ and a pure policy validator. These are host inputs, not policy keys. For example
 // In the provider library root:
 hiko_vm::export_provider!(FIXTURE_EXPORT, FIXTURE, validate_config, ["default", "signal"]);
 // In the host catalog:
-hiko_cli::Provider::new(&fixture::FIXTURE_EXPORT, "extensions/fixture", env!("FIXTURE_SOURCE"))
+hiko_cli::Provider::new(&fixture_signal::FIXTURE_EXPORT, "extensions/fixture", env!("FIXTURE_SOURCE"))
 ```
 
-The library declares its export once. List every provider Cargo feature,
+The library declares its export once. Its Rust crate name (here `fixture_signal`)
+can differ from its package name (`fixture`) via `[lib] name`. List every provider Cargo feature,
 including `"default"` if declared, implicit optional-dependency features and
 features that are not enabled. Use `[]` for none.
 Generation disables implicit defaults and enables the features compiled into
@@ -97,10 +98,11 @@ Use `hiko modules` for the sorted compiled list, or
 `hiko modules --config hiko.toml --policy sre-cloudwatch --json` for the
 policy selection. Without `--policy`, the manifest default applies. JSON has
 `scope` (`compiled` or `enabled`) and `modules` (`name`, `provider`). Visibility
-neither verifies imports nor grants a service operation. Filtered inventory
-checks host trust, then validates tables without calling `configure` or
-initializing clients. A trusted provider must share the same policy parser
-with `configure` and keep validation free of output and service calls.
+neither verifies imports nor grants a service operation. Filtered inventory,
+`check` and `disasm` check host trust, then validate tables without calling
+`configure` or initializing clients. `run` calls `configure` once per selected
+provider. A trusted provider must share the same policy parser with `configure`
+and keep validation free of output and service calls.
 
 A run config turns a linked extension on with its table, which `configure`
 turns into the extension's state:
@@ -148,7 +150,9 @@ let host = hiko_cli::NativeHost::Trusted { max_live_calls: 32, max_calls: 100_00
 hiko_cli::run(PROVIDERS, bundled, host);
 ```
 
-For embedding, pass `hiko_vm::extension::NativeHost` as the last argument to
+For embedding, `RunConfig::build_vm(program)?` now returns a `Result` and rejects
+extension tables instead of ignoring them. To link providers, pass
+`hiko_vm::extension::NativeHost` as the last argument to
 `RunConfig::build_vm_with_extensions` or `to_rust_source_for`. Generated Rust
 retains that choice. To compile first, `RunConfig::prepare_extensions` returns
 a single-use preparation that borrows its policy. Use its `extensions()` for

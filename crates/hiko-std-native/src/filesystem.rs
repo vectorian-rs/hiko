@@ -304,7 +304,7 @@ fn glob_candidate(path: &Path, source: GlobSource, need_dir: bool) -> Operation<
     }
 }
 
-pub fn visit_ambient_glob(
+fn visit_ambient_glob(
     pattern: &str,
     mut emit: impl FnMut(std::path::PathBuf) -> Operation<()>,
 ) -> Operation<()> {

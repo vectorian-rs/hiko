@@ -54,41 +54,41 @@ impl Host {
         bundled: Option<fn() -> ModuleCatalog>,
         native: NativeHost,
     ) -> Result<Self, String> {
+        let mut packages = HashSet::new();
         let mut crates = HashSet::new();
         let mut linked = Vec::new();
         for p in providers {
             let ext = p.export.extension;
-            let krate = p.export.package.replace('-', "_");
+            let package = p.export.package.replace('-', "_");
+            let export = p
+                .export
+                .path
+                .strip_prefix("::")
+                .and_then(|path| path.split_once("::"));
+            let (krate, symbol) = export.unwrap_or_default();
             if !std::ptr::eq(p.export, p.export.declaration)
-                || !identifier(&krate)
-                || crate::build_vm::reserved_package(&krate)
-                || matches!(
-                    krate.as_str(),
-                    "toml" | "hiko_compile" | "hiko_syntax" | "hiko_vm"
-                )
+                || !identifier(&package)
+                || crate::build_vm::reserved_package(&package)
+                || !identifier(krate)
+                || crate::build_vm::reserved_package(krate)
+                || !identifier(symbol)
+                || crate::build_vm::RUST_KEYWORDS.contains(&symbol)
+                || [&*package, krate].iter().any(|name| {
+                    matches!(*name, "toml" | "hiko_compile" | "hiko_syntax" | "hiko_vm")
+                })
                 || p.source_hash.len() != 64
                 || !p.source_hash.bytes().all(|c| c.is_ascii_hexdigit())
                 || p.directory.is_empty()
                 || Path::new(p.directory)
                     .components()
                     .any(|c| c == Component::ParentDir)
-                || !p
-                    .export
-                    .path
-                    .strip_prefix("::")
-                    .and_then(|path| path.split_once("::"))
-                    .is_some_and(|(k, symbol)| {
-                        k == krate
-                            && identifier(symbol)
-                            && !crate::build_vm::RUST_KEYWORDS.contains(&symbol)
-                    })
             {
                 return Err(format!(
                     "invalid host registration for extension '{}'",
                     ext.name
                 ));
             }
-            if !crates.insert(krate) {
+            if !packages.insert(package) || !crates.insert(krate) {
                 return Err(format!("duplicate provider crate for '{}'", ext.name));
             }
             linked.push(ext);
@@ -102,8 +102,11 @@ impl Host {
         })
     }
 
-    /// Inventory validates policy without creating provider state.
-    pub fn inventory(&self, config: &RunConfig) -> Result<Vec<&'static Extension>, String> {
+    /// Inspection validates policy without creating provider state.
+    pub fn validated_selection(
+        &self,
+        config: &RunConfig,
+    ) -> Result<Vec<&'static Extension>, String> {
         let selected = config.configured_extensions(&self.linked)?;
         for extension in &selected {
             self.native.require_trusted()?;
@@ -112,7 +115,8 @@ impl Host {
                 .iter()
                 .find(|p| p.export.extension.name == extension.name)
                 .expect("linked extensions come from the provider catalog");
-            (provider.export.validate_config)(&config.extensions[extension.name])?;
+            (provider.export.validate_config)(&config.extensions[extension.name])
+                .map_err(|e| format!("extensions.{}: {e}", extension.name))?;
         }
         Ok(selected)
     }
@@ -121,13 +125,20 @@ impl Host {
         config.prepare_extensions(&self.linked, self.native)
     }
 
-    pub fn prepare<'a>(&self, config: &'a RunConfig) -> (ModuleLoaderOptions, PreparedRun<'a>) {
-        let prepared = self.configured(config).unwrap_or_else(super::fail);
-        let options = ModuleLoaderOptions {
-            extensions: Extension::compile_surface(&prepared.extensions()),
+    fn loader(&self, selected: &[&'static Extension]) -> ModuleLoaderOptions {
+        ModuleLoaderOptions {
+            extensions: Extension::compile_surface(selected),
             bundled: self.bundled.clone(),
             ..Default::default()
-        };
-        (options, prepared)
+        }
+    }
+
+    pub fn inspect(&self, config: &RunConfig) -> ModuleLoaderOptions {
+        self.loader(&self.validated_selection(config).unwrap_or_else(super::fail))
+    }
+
+    pub fn prepare<'a>(&self, config: &'a RunConfig) -> (ModuleLoaderOptions, PreparedRun<'a>) {
+        let prepared = self.configured(config).unwrap_or_else(super::fail);
+        (self.loader(&prepared.extensions()), prepared)
     }
 }

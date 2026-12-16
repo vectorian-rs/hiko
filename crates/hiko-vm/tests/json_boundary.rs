@@ -149,7 +149,7 @@ fn json_wrappers_cannot_enable_denied_converters() {
             .collect::<String>();
         let config = RunConfig::from_toml(&config).unwrap();
         assert!(!config.enabled_builtin_names().contains(denied));
-        let error = config.build_vm(program.clone()).run().unwrap_err();
+        let error = config.build_vm(program.clone()).unwrap().run().unwrap_err();
         let message = format!("{error:?}");
         assert!(
             message.contains(denied) && message.contains("undefined global"),

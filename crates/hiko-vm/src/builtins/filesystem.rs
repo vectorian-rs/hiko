@@ -18,8 +18,6 @@ pub(crate) fn entries() -> &'static [(&'static str, BuiltinFn)] {
 }
 
 use hiko_builtin_meta::{FilesystemError as Error, FilesystemIoKind as Kind};
-#[cfg(test)]
-use hiko_std_native::filesystem::visit_ambient_glob;
 use hiko_std_native::filesystem::{
     self, Failure, Operation, ambient, open_beneath, os_text, rooted,
 };
@@ -398,7 +396,7 @@ mod tests {
 
     fn ambient_glob(pattern: &str) -> Operation<Vec<std::path::PathBuf>> {
         let mut paths = Vec::new();
-        visit_ambient_glob(pattern, |path| {
+        filesystem::visit_glob(pattern, None, |path| {
             paths.push(path);
             Ok(())
         })?;
@@ -478,7 +476,7 @@ mod tests {
         let mut heap = Heap::new();
         heap.set_max_io_bytes(0);
         let mut visited = 0;
-        let result = visit_ambient_glob("src/*.rs", |path| {
+        let result = filesystem::visit_glob("src/*.rs", None, |path| {
             visited += 1;
             path_value(&mut heap, "glob", path).map(|_| ())
         });

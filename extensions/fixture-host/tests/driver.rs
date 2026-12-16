@@ -104,7 +104,7 @@ fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
         .unwrap();
     assert!(inventory.stderr.is_empty(), "{inventory:?}");
     assert_eq!(success(inventory), "Fixture.Signal\tfixture\n");
-    for command in ["check", "run"] {
+    for command in ["check", "disasm", "run"] {
         let out = p
             .host()
             .env("FIXTURE_TRACE", "1")
@@ -118,7 +118,7 @@ fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
                 .lines()
                 .filter(|line| *line == "fixture:configure")
                 .count(),
-            1,
+            usize::from(command == "run"),
             "{stderr}"
         );
     }
@@ -134,6 +134,7 @@ fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
     assert!(!p.0.join("bad").exists());
     for args in [
         &["check", "main.hml"][..],
+        &["disasm", "main.hml"],
         &["run", "main.hml"],
         &["modules", "--config", "hiko.toml"],
         &["build-vm", "policy.toml", "--out", "bad"],
@@ -173,6 +174,16 @@ fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
         "{out:?}"
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("native call budget"));
+    fs::write(p.0.join("policy.toml"), "[extensions.fixture]\nunknown = 1").unwrap();
+    for command in ["check", "disasm", "run"] {
+        let out = p.host().args([command, "main.hml"]).output().unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("extensions.fixture: expected empty table"),
+            "{out:?}"
+        );
+    }
 }
 
 fn build(dir: &Path) {
@@ -326,7 +337,7 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
             Some(false)
         );
         let features = &dependency["features"];
-        let enabled = fixture::FIXTURE_EXPORT
+        let enabled = fixture_signal::FIXTURE_EXPORT
             .features
             .iter()
             .filter_map(|(name, enabled)| enabled.then_some(*name))
@@ -336,7 +347,7 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
         assert!(
             fs::read_to_string(dir.join("src/main.rs"))
                 .unwrap()
-                .contains("::fixture::FIXTURE_EXPORT.extension")
+                .contains("::fixture_signal::FIXTURE_EXPORT.extension")
         );
         build(&dir);
         let mut run = Command::new(dir.join("target/debug").join(name));

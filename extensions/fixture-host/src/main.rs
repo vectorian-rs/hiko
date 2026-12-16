@@ -2,14 +2,14 @@ use hiko_cli::Provider;
 
 const DIR: &str = "extensions/fixture";
 const HASH: &str = env!("FIXTURE_SOURCE");
-const PROVIDER: Provider = Provider::new(&fixture::FIXTURE_EXPORT, DIR, HASH);
-const INVALID: Provider = Provider::new(&fixture::FIXTURE_EXPORT, "../fixture", HASH);
-const BAD: Provider = Provider::new(&fixture::BAD_EXPORT, DIR, HASH);
+const PROVIDER: Provider = Provider::new(&fixture_signal::FIXTURE_EXPORT, DIR, HASH);
+const INVALID: Provider = Provider::new(&fixture_signal::FIXTURE_EXPORT, "../fixture", HASH);
+const BAD: Provider = Provider::new(&fixture_signal::BAD_EXPORT, DIR, HASH);
 
 // Both exports name the same extension. Recombining them must not be valid.
-static MIXED: fixture::Export = fixture::Export {
-    path: fixture::BAD_EXPORT.path,
-    ..fixture::FIXTURE_EXPORT
+static MIXED: fixture_signal::Export = fixture_signal::Export {
+    path: fixture_signal::BAD_EXPORT.path,
+    ..fixture_signal::FIXTURE_EXPORT
 };
 
 const MIXED_PROVIDER: Provider = Provider::new(&MIXED, DIR, HASH);
