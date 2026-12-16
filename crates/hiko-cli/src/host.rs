@@ -3,10 +3,10 @@ use std::collections::HashSet;
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use hiko_compile::compiler::{ModuleLoaderOptions, codegen_message};
+use hiko_compile::compiler::ModuleLoaderOptions;
 use hiko_compile::package::ModuleCatalog;
 use hiko_vm::config::RunConfig;
-use hiko_vm::extension::Extension;
+use hiko_vm::extension::{Extension, NativeHost};
 
 /// Static registration. Use [`provider!`](crate::provider) to bind the Rust
 /// export used in generated crates to the same static as the driver.
@@ -32,6 +32,7 @@ macro_rules! provider {
 
 #[derive(Default)]
 pub(crate) struct Host {
+    pub native: NativeHost,
     pub providers: &'static [Provider],
     pub linked: Vec<&'static Extension>,
     pub bundled: Option<Arc<ModuleCatalog>>,
@@ -47,17 +48,14 @@ impl Host {
     pub fn new(
         providers: &'static [Provider],
         bundled: Option<ModuleCatalog>,
+        native: NativeHost,
     ) -> Result<Self, String> {
-        let mut names = HashSet::new();
         let mut crates = HashSet::new();
-        let mut builtins = HashSet::new();
-        let mut types = hiko_types::infer::InferCtx::new();
         let mut linked = Vec::new();
         for p in providers {
             let ext = p.extension;
             let krate = p.package.replace('-', "_");
-            if !identifier(ext.name)
-                || !identifier(&krate)
+            if !identifier(&krate)
                 || crate::build_vm::RESERVED_NAMES.contains(&krate.as_str())
                 || matches!(
                     krate.as_str(),
@@ -78,32 +76,14 @@ impl Host {
                     ext.name
                 ));
             }
-            if !names.insert(ext.name) || !crates.insert(krate) {
-                return Err(format!("duplicate extension or crate for '{}'", ext.name));
-            }
-            let mut types_in_scope = hiko_types::infer::InferCtx::new();
-            for &name in ext.types {
-                if !identifier(name) {
-                    return Err(format!("invalid or duplicate extension type '{name}'"));
-                }
-                types.add_opaque_type(name)?;
-                types_in_scope.add_opaque_type(name)?;
-            }
-            for builtin in ext.builtins {
-                if !identifier(builtin.name) || !builtins.insert(builtin.name) {
-                    return Err(format!(
-                        "invalid or duplicate extension builtin '{}'",
-                        builtin.name
-                    ));
-                }
-                types_in_scope.bind_extension_builtin(builtin.name, builtin.signature)?;
+            if !crates.insert(krate) {
+                return Err(format!("duplicate provider crate for '{}'", ext.name));
             }
             linked.push(ext);
         }
-        Extension::compile_surface(&linked)
-            .validate()
-            .map_err(codegen_message)?;
+        Extension::validated_surface(&linked)?;
         Ok(Self {
+            native,
             providers,
             linked,
             bundled: bundled.map(Arc::new),
@@ -113,6 +93,7 @@ impl Host {
     pub fn configured(&self, config: &RunConfig) -> Result<Vec<&'static Extension>, String> {
         let selected = config.configured_extensions(&self.linked)?;
         for ext in &selected {
+            self.native.require_trusted()?;
             (ext.configure)(&config.extensions[ext.name])
                 .map_err(|e| format!("[extensions.{}]: {e}", ext.name))?;
         }

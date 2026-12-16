@@ -1,5 +1,5 @@
 use crate::builtins;
-use crate::extension::{Extension, ExtensionFn, ExtensionState};
+use crate::extension::{Extension, ExtensionFn, ExtensionState, NativeHost};
 use crate::io_limits::IoLimits;
 use crate::value::BuiltinFn;
 use crate::vm::VM;
@@ -59,6 +59,8 @@ impl ExecArgvRule {
 pub struct VMBuilder {
     program: CompiledProgram,
     builtins: Vec<(&'static str, BuiltinFn)>,
+    native: NativeHost,
+    callbacks: Vec<(&'static str, BuiltinFn)>,
     exec_allowed: Vec<String>,
     exec_rules: Vec<ExecArgvRule>,
     fs_root: String,
@@ -89,7 +91,14 @@ fn find_builtin(name: &str) -> Option<BuiltinFn> {
 
 impl VMBuilder {
     pub fn new(program: CompiledProgram) -> Self {
+        Self::new_with_host(program, NativeHost::default())
+    }
+
+    /// Choose native authority once, independently of any run configuration.
+    pub fn new_with_host(program: CompiledProgram, native: NativeHost) -> Self {
         Self {
+            native,
+            callbacks: Vec::new(),
             program,
             builtins: Vec::new(),
             exec_allowed: Vec::new(),
@@ -236,9 +245,10 @@ impl VMBuilder {
     }
 
     /// Register a custom host function.
-    pub fn register(mut self, name: &'static str, func: BuiltinFn) -> Self {
-        self.builtins.push((name, func));
-        self
+    pub fn register(mut self, name: &'static str, func: BuiltinFn) -> Result<Self, String> {
+        self.native.require_trusted()?;
+        self.callbacks.push((name, func));
+        Ok(self)
     }
 
     /// Turn on `extension` with its `[extensions.<name>]` run-config table:
@@ -250,6 +260,7 @@ impl VMBuilder {
         extension: &'static Extension,
         config: &toml::Value,
     ) -> Result<Self, String> {
+        self.native.require_trusted()?;
         if self
             .extensions
             .iter()
@@ -397,10 +408,14 @@ impl VMBuilder {
 
     /// Build the VM.
     pub fn build(self) -> VM {
-        let mut vm = VM::from_program(self.program);
+        let mut vm = VM::from_program_with_host(self.program, self.native);
 
         for (name, func) in &self.builtins {
-            vm.register_builtin(*name, *func);
+            vm.register_core_builtin(name, *func);
+        }
+        for (name, func) in self.callbacks {
+            vm.register_builtin(name, func)
+                .expect("host checked at registration");
         }
         for (extension, state) in self.extensions {
             for builtin in extension.builtins {
@@ -408,6 +423,7 @@ impl VMBuilder {
                     ExtensionFn::Sync(func) => vm.register_builtin(builtin.name, func),
                     ExtensionFn::Async(prepare) => vm.register_async_builtin(builtin.name, prepare),
                 }
+                .expect("host checked before configure");
             }
             vm.heap.set_extension_state(extension.name, state);
         }

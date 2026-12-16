@@ -130,9 +130,11 @@ fn sibling_leases_share_one_cap_and_refund_once() {
 #[test]
 fn actual_run_and_slice_unwind_refund_with_vm_surviving() {
     for slice in [false, true] {
-        let mut vm =
-            machine("import __Builtin.Testing\nval _ = BuiltinTesting.panic \"rust panic\"");
-        vm.register_builtin("panic", |_, _| panic!("injected Rust panic"));
+        let mut vm = super::tests::trusted_vm(
+            "import __Builtin.Testing\nval _ = BuiltinTesting.panic \"rust panic\"",
+        );
+        vm.register_builtin("panic", |_, _| panic!("injected Rust panic"))
+            .unwrap();
         vm.set_fuel(100);
         let original = vm.fuel_budget().unwrap().clone();
         assert!(
@@ -780,7 +782,7 @@ fn concat_restores_only_keepable_buffer_even_when_safepoint_fails() {
 #[test]
 fn constant_cache_hit_does_not_enter_a_safepoint() {
     let (roots, _) = builtin_module_setup("Testing");
-    let mut vm = machine(
+    let mut vm = super::tests::trusted_vm(
         "import __Builtin.Testing
         val first = \"cached\" val _ = BuiltinTesting.panic first
         val result = if first = \"cached\" then 7 else 0",
@@ -791,7 +793,8 @@ fn constant_cache_hit_does_not_enter_a_safepoint() {
                 .map_err(|e| e.to_string())?;
         }
         Ok(Value::Unit)
-    });
+    })
+    .unwrap();
     vm.gc_test_fault = Some(GcStage::Commit);
     vm.run().unwrap();
     assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
@@ -838,7 +841,7 @@ fn spilled_field_roots_survive_translated_caller_to_allocating_fallback() {
     }
     for bytes in [false, true] {
         for slice in [false, true] {
-            let mut vm = machine(
+            let mut vm = super::tests::trusted_vm(
                 "import __Builtin.Int
                 import __Builtin.Testing
                 fun allocating s = let
@@ -854,7 +857,8 @@ fn spilled_field_roots_survive_translated_caller_to_allocating_fallback() {
                 } else {
                     |_, heap| inject(heap, false)
                 },
-            );
+            )
+            .unwrap();
             #[cfg(feature = "register-vm")]
             {
                 let caller = vm

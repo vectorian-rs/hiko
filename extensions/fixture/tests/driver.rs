@@ -94,6 +94,72 @@ fn host_controls_the_entire_surface() {
 }
 
 #[test]
+fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
+    let p = Project::new("denied");
+    let out = p
+        .host()
+        .env("FIXTURE_TRACE", "1")
+        .args(["check", "main.hml"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stderr).contains("fixture:configure")
+    );
+    for args in [
+        &["check", "main.hml"][..],
+        &["run", "main.hml"],
+        &["modules", "--config", "hiko.toml"],
+        &["build-vm", "policy.toml", "--out", "bad"],
+        &[
+            "build-vm",
+            "policy.toml",
+            "--out",
+            "bad",
+            "--script",
+            "main.hml",
+        ],
+    ] {
+        let out = p
+            .host()
+            .env("FIXTURE_TRACE", "1")
+            .env("FIXTURE_DENY", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!error.contains("fixture:configure"), "{error}");
+        assert!(
+            args[0] == "modules" || error.contains("trusted Rust host"),
+            "{error}"
+        );
+        assert!(!p.0.join("bad").exists());
+    }
+    fs::write(
+        p.0.join("main.hml"),
+        "import Fixture.Signal\nval _ = Signal.emit 42\nval _ = Signal.emit 42",
+    )
+    .unwrap();
+    let out = p.host().args(["run", "main.hml"]).output().unwrap();
+    assert!(
+        !out.status.success() && out.stdout == b"fixture:42\n",
+        "{out:?}"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("native call budget"));
+}
+
+fn build(dir: &Path) {
+    success(
+        Command::new(env!("CARGO"))
+            .env_remove("CARGO_TARGET_DIR")
+            .args(["build", "--quiet"])
+            .current_dir(dir)
+            .output()
+            .unwrap(),
+    );
+}
+
+#[test]
 #[ignore = "builds and executes two generated crates"]
 fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
     let p = Project::new("generated");
@@ -114,22 +180,50 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
         }
         p.invoke(&args);
         let dir = p.0.join(name);
-        success(
-            Command::new(env!("CARGO"))
-                .env_remove("CARGO_TARGET_DIR")
-                .args(["build", "--quiet"])
-                .current_dir(&dir)
-                .output()
-                .unwrap(),
-        );
+        build(&dir);
         let mut run = Command::new(dir.join("target/debug").join(name));
         run.current_dir(&p.0).env_clear();
         if name == "unsealed" {
             run.arg("main.hml");
         }
-        assert_eq!(success(run.output().unwrap()), expected);
+        run.env("FIXTURE_TRACE", "1");
+        let out = run.output().unwrap();
+        assert_eq!(out.stderr, b"fixture:configure\n");
+        assert_eq!(success(out), expected);
+        let path = dir.join("src/main.rs");
+        let src = fs::read_to_string(&path).unwrap();
+        let trusted = "hiko_vm::extension::NativeHost::Trusted { max_live_calls: 1, max_calls: 1 }";
+        assert!(src.contains(trusted));
         if name == "sealed" {
-            assert!(!run.arg("main.hml").output().unwrap().status.success());
+            let mut extra = Command::new(run.get_program());
+            assert!(!extra.arg("main.hml").output().unwrap().status.success());
+        } else {
+            fs::write(
+                p.0.join("twice.hml"),
+                "import Fixture.Signal\nval _ = Signal.emit 42\nval _ = Signal.emit 42",
+            )
+            .unwrap();
+            let out = Command::new(run.get_program())
+                .current_dir(&p.0)
+                .arg("twice.hml")
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success() && out.stdout == b"fixture:42\n",
+                "{out:?}"
+            );
+            assert!(String::from_utf8_lossy(&out.stderr).contains("native call budget"));
         }
+        // Rebuild with the default Rust host. Neither the baked table nor the
+        // script may reach configure, let alone the builtin.
+        fs::write(path, src.replace(trusted, "Default::default()")).unwrap();
+        build(&dir);
+        let out = run.output().unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("trusted Rust host") && !err.contains("fixture:configure"),
+            "{err}"
+        );
     }
 }

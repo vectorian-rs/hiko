@@ -31,7 +31,8 @@ latency and non-preemptive sections, see
 
 [Static linking](../architecture/extensions.md) determines availability, not
 operation grants. The default host rejects native callbacks; a trusted host
-admits calls against finite tree-wide live-call and host-work limits before
+requires [finite tree-wide call caps](../architecture/extensions.md#native-host-authority).
+Admission takes one live slot, one cumulative call and one host-work unit before
 sync entry or async preparation. A job retains its slot through actual exit,
 even if its waiter is cancelled. Work is not refunded; I/O settlement remains
 separate. These limits do not bound SDK internals, arbitrary CPU use or RSS.

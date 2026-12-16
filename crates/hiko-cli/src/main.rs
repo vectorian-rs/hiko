@@ -1,3 +1,3 @@
 fn main() {
-    hiko_cli::run(&[], None);
+    hiko_cli::run(&[], None, Default::default());
 }

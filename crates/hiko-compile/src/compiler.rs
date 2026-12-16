@@ -86,9 +86,17 @@ pub struct ExtensionRequires {
 }
 
 impl ExtensionSurface {
-    /// Check the provider namespace without compiling or executing a script.
-    pub fn validate(&self) -> Result<(), CompileError> {
-        self.package_providers().map(|_| ())
+    /// Check the provider namespace and native basis without a script.
+    pub fn validate(&self) -> Result<(), String> {
+        self.package_providers().map_err(codegen_message)?;
+        let mut basis = InferCtx::new();
+        for ty in &self.types {
+            basis.add_opaque_type(ty)?;
+        }
+        for (name, signature) in &self.builtins {
+            basis.bind_extension_builtin(name, *signature)?;
+        }
+        Ok(())
     }
 
     fn package_providers(&self) -> Result<HashMap<&str, &str>, CompileError> {
@@ -249,7 +257,6 @@ fn extension_module(requires: &ExtensionRequires, importer: &str) -> String {
 }
 
 /// `error` as text for a user: the message of a loader error.
-#[cfg(any(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
 pub fn codegen_message(error: CompileError) -> String {
     match error {
         CompileError::Codegen(message) => message,

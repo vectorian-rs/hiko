@@ -26,5 +26,13 @@ fn main() {
         }],
         _ => &[PROVIDER],
     };
-    hiko_cli::run(providers, None);
+    let host = if std::env::var_os("FIXTURE_DENY").is_some() {
+        hiko_cli::NativeHost::default()
+    } else {
+        hiko_cli::NativeHost::Trusted {
+            max_live_calls: 1,
+            max_calls: 1,
+        }
+    };
+    hiko_cli::run(providers, None, host);
 }

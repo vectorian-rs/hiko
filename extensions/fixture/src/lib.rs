@@ -26,6 +26,9 @@ pub static FIXTURE: Extension = Extension {
     )],
     requires: &[],
     configure: |table| {
+        if std::env::var_os("FIXTURE_TRACE").is_some() {
+            eprintln!("fixture:configure");
+        }
         if !table.as_table().is_some_and(|t| t.is_empty()) {
             return Err("expected empty table".into());
         }

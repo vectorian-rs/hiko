@@ -13,7 +13,14 @@ fn main() {
             hiko_ext_github::GITHUB
         ),
     ];
-    hiko_cli::run(PROVIDERS, bundled);
+    hiko_cli::run(
+        PROVIDERS,
+        bundled,
+        hiko_cli::NativeHost::Trusted {
+            max_live_calls: 32,
+            max_calls: 100_000,
+        },
+    );
 }
 
 #[cfg(feature = "ext-aws")]

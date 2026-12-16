@@ -127,7 +127,7 @@ pub fn generate(
         .collect();
     write(
         &out_dir.join("src/main.rs"),
-        &config.to_rust_source_for(program, &paths)?,
+        &config.to_rust_source_for(program, &paths, host.native)?,
     )?;
     if let Some(sealed) = &sealed {
         write_sealed(&out_dir, sealed)?;
@@ -399,7 +399,7 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
             "//!\n//! Program: `sealed/main.hml`, which the binary runs and nothing else.\n",
         );
     }
-    rs.push_str("\nuse hiko_compile::compiler::{EmbeddedModule, EmbeddedSources};\n\n");
+    rs.push_str("\nuse hiko_compile::compiler::EmbeddedSources;\n\n");
     if let Some(source) = &sealed.script {
         write(&out_dir.join("sealed/main.hml"), source)?;
         rs.push_str("pub static SCRIPT: &str = include_str!(\"../sealed/main.hml\");\n\n");
@@ -416,7 +416,7 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
             .ok_or_else(|| format!("sealed module {} has no locked provenance", m.import_name))?;
         writeln!(
             rs,
-            "        EmbeddedModule {{ import_name: {:?}, version: {:?}, base_url: {:?}, dependencies: &{:?}, blake3: {:?}, source: include_str!(\"../{file}\") }},",
+            "        hiko_compile::compiler::EmbeddedModule {{ import_name: {:?}, version: {:?}, base_url: {:?}, dependencies: &{:?}, blake3: {:?}, source: include_str!(\"../{file}\") }},",
             m.import_name, version, base_url, m.dependencies, m.blake3
         )
         .unwrap();

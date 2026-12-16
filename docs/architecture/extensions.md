@@ -72,8 +72,8 @@ there are no plugins to install or discover.
 cargo build --release --locked --manifest-path extensions/Cargo.toml --features ext-github,ext-aws
 ```
 
-A Rust host calls `hiko_cli::run` with its static provider catalog and bundled
-packages. Each provider pairs its extension with a Cargo package, source
+A Rust host calls `hiko_cli::run` with its static provider catalog, bundled
+packages and [host authority](#native-host-authority). Each provider pairs its extension with a Cargo package, source
 and Rust export for generated crates. These are host inputs, not policy keys.
 Use `hiko modules` for the sorted compiled list, or
 `hiko modules --config hiko.toml --policy sre-cloudwatch --json` for the
@@ -103,6 +103,37 @@ in `src/main.rs`, and registers each with `VMBuilder::with_extension`. Both seal
 and unsealed generation require every configured provider in the generating
 host. A missing provider or invalid table stops generation; rebuild the host
 with that provider or correct the policy. Generated hosts check tables again.
+
+## Native host authority
+
+Rust hosts deny native extensions and raw Rust builtins by default, before
+any provider callback including `configure`. Neither a policy nor a script can
+opt in. A trusted host explicitly chooses two caps at construction. For
+example, the reference distribution uses:
+
+```rust
+let host = hiko_cli::NativeHost::Trusted { max_live_calls: 32, max_calls: 100_000 };
+hiko_cli::run(PROVIDERS, bundled, host);
+```
+
+For embedding, pass `hiko_vm::extension::NativeHost` as the last argument to
+`RunConfig::build_vm_with_extensions` or `to_rust_source_for`. Generated Rust
+retains that choice. With a builder, use `VMBuilder::new_with_host(program, host)`
+instead of `new`. Handle the registration `Result` from `with_extension`, `register`,
+`VM::register_builtin`, `register_builtin_owned` and `register_async_builtin`.
+Core functions selected by name do not require this opt-in.
+
+Each process tree shares both caps. Zero allows no calls. Before a sync
+callback or async preparation, admission reserves one live slot and charges
+one cumulative call and one unit of host work. The policy's `max_host_work`,
+when set, also covers these debits. Refusal starts no callback. Errors and
+cancellation after admission never refund work. Queued cancellation releases
+the slot; a running job holds it until exit even if its process stops waiting.
+Returned async values still incur their separate estimated I/O charge.
+
+This is not a CPU or memory sandbox. Configuration runs outside the call
+budgets. The per-call debit does not measure arbitrary Rust CPU time, SDK
+work, internal allocations, transient memory or RSS. Trust only reviewed code.
 
 ## Library modules an extension needs
 
@@ -223,12 +254,3 @@ aws_s3_client = 4
    before any I/O.
 
 `crates/hiko-vm/tests/extension.rs` is a small complete example.
-
-## Cost
-
-- **Dispatch:** a builtin call dispatches on a kind stored at registration,
-  so extension builtins cost the same as core ones (#147).
-- **Default binary:** the extension hooks add about 104 KB to the default
-  `hiko-cli` (6,449,888 to 6,554,080 bytes after #148, macOS arm64), mostly
-  the generic run-config table parsing. The default build links no
-  extension, and its dependency tree is unchanged (97 crates).

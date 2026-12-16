@@ -1,7 +1,7 @@
 #[cfg(feature = "builtin-exec")]
 use crate::builder::ExecPolicy as VmExecPolicy;
 use crate::builder::VMBuilder;
-use crate::extension::Extension;
+use crate::extension::{Extension, NativeHost};
 use crate::vm::VM;
 use hiko_builtin_meta::{
     capability_path_for_builtin as meta_capability_path_for_builtin,
@@ -997,8 +997,10 @@ impl RunConfig {
         &self,
         program: CompiledProgram,
         linked: &[&'static Extension],
+        host: NativeHost,
     ) -> Result<VM, String> {
-        let mut builder = self.apply_to_builder(VMBuilder::new(program));
+        Extension::validated_surface(linked)?;
+        let mut builder = self.apply_to_builder(VMBuilder::new_with_host(program, host));
         for extension in self.configured_extensions(linked)? {
             builder = builder.with_extension(extension, &self.extensions[extension.name])?;
         }
@@ -1043,7 +1045,7 @@ impl RunConfig {
     /// A config that turns on extensions is an error here: the generated
     /// crate must link them ([`RunConfig::to_rust_source_for`]).
     pub fn to_rust_source(&self) -> Result<String, String> {
-        self.to_rust_source_for(GeneratedProgram::ScriptArgument, &[])
+        self.to_rust_source_for(GeneratedProgram::ScriptArgument, &[], NativeHost::default())
     }
 
     /// Like [`RunConfig::to_rust_source`], choosing where the generated
@@ -1057,6 +1059,7 @@ impl RunConfig {
         &self,
         program: GeneratedProgram,
         extensions: &[(&str, &str)],
+        host: NativeHost,
     ) -> Result<String, String> {
         let mut paths = Vec::new();
         for name in self.extensions.keys() {
@@ -1065,6 +1068,7 @@ impl RunConfig {
                 .find(|(known, _)| known == name)
                 .map(|(_, path)| *path)
                 .ok_or_else(|| format!("extension '{name}' has no crate to link"))?;
+            host.require_trusted()?;
             paths.push((name.as_str(), path));
         }
         let mut s = String::new();
@@ -1126,7 +1130,13 @@ impl RunConfig {
                 paths.len()
             ));
             s.push_str("    let extension_tables: toml::Table = toml::from_str(EXTENSIONS).expect(\"[extensions] tables\");\n");
-            s.push_str("    let options = ModuleLoaderOptions { extensions: hiko_vm::extension::Extension::compile_surface(&extensions), ..options };\n");
+            for (i, (name, _)) in paths.iter().enumerate() {
+                s.push_str(&format!("    if extensions[{i}].name != {name:?} {{ eprintln!(\"error: linked provider differs from generated registration\"); std::process::exit(1); }}\n"));
+            }
+            s.push_str("    let surface = hiko_vm::extension::Extension::validated_surface(&extensions).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
+            s.push_str(
+                "    let options = ModuleLoaderOptions { extensions: surface, ..options };\n",
+            );
         }
         if program == (GeneratedProgram::Sealed { script: true }) {
             s.push_str(
@@ -1138,7 +1148,16 @@ impl RunConfig {
             );
         }
         s.push_str("    let mut vm = {\n");
-        s.push_str("        let builder = VMBuilder::new(compiled)\n");
+        if let NativeHost::Trusted {
+            max_live_calls,
+            max_calls,
+        } = host
+            && !paths.is_empty()
+        {
+            s.push_str(&format!("        let builder = VMBuilder::new_with_host(compiled, hiko_vm::extension::NativeHost::Trusted {{ max_live_calls: {max_live_calls}, max_calls: {max_calls} }})\n"));
+        } else {
+            s.push_str("        let builder = VMBuilder::new(compiled)\n");
+        }
         self.capabilities.emit(&mut s);
         if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {
             s.push_str(&format!("            .max_work({work})\n"));

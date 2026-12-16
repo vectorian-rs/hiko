@@ -17,9 +17,74 @@ use std::sync::{Arc, Mutex};
 use hiko_builtin_meta::BuiltinTypeSignature;
 use hiko_compile::compiler::{ExtensionProvenance, ExtensionRequires, ExtensionSurface};
 
+use crate::budget::{BudgetSlot, SharedBudget};
 use crate::heap::Heap;
 use crate::sendable::SendableValue;
 use crate::value::{BuiltinFn, Value};
+
+/// Rust host authority, never deserialized from a script or policy. These
+/// limits apply to native builtin invocations, not arbitrary Rust activity.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum NativeHost {
+    #[default]
+    Deny,
+    Trusted {
+        max_live_calls: u64,
+        max_calls: u64,
+    },
+}
+
+const DENIED: &str = "native callbacks require a trusted Rust host";
+
+impl NativeHost {
+    pub fn require_trusted(self) -> Result<(), String> {
+        match self {
+            Self::Deny => Err(DENIED.into()),
+            Self::Trusted { .. } => Ok(()),
+        }
+    }
+
+    pub(crate) fn budgets(self) -> Option<NativeBudgets> {
+        match self {
+            Self::Deny => None,
+            Self::Trusted {
+                max_live_calls,
+                max_calls,
+            } => Some(NativeBudgets {
+                live: SharedBudget::new(max_live_calls),
+                calls: SharedBudget::new(max_calls),
+            }),
+        }
+    }
+}
+
+/// Shared even if a child makes its own copy of the builtin table.
+#[derive(Clone)]
+pub(crate) struct NativeBudgets {
+    live: Arc<SharedBudget>,
+    calls: Arc<SharedBudget>,
+}
+
+impl NativeBudgets {
+    pub(crate) fn require(budgets: Option<&Self>) -> Result<&Self, String> {
+        budgets.ok_or_else(|| DENIED.into())
+    }
+
+    pub(crate) fn admit(&self, heap: &mut Heap) -> Result<BudgetSlot, String> {
+        let slot =
+            BudgetSlot::acquire(&self.live).map_err(|_| "native live call limit exceeded")?;
+        self.calls
+            .try_charge(1)
+            .map_err(|_| "native call budget exceeded")?;
+        if let Err(error) = heap.charge_host_work(1) {
+            // Nothing has entered Rust yet. Once admitted, even preparation
+            // failure or cancellation consumes the call and host work.
+            self.calls.refund(1);
+            return Err(error);
+        }
+        Ok(slot)
+    }
+}
 
 /// What [`Extension::configure`] returns, and what builtins read back with
 /// [`Heap::extension_state`]. Child processes share it.
@@ -114,6 +179,37 @@ impl Extension {
         Ok(undeclared)
     }
 
+    /// Validate the linked exports both at generation and in the built host.
+    /// Check signatures against the owner's types alone as well as collisions
+    /// across the complete registry. No provider callbacks run here.
+    pub fn validated_surface(extensions: &[&Extension]) -> Result<ExtensionSurface, String> {
+        let mut names = std::collections::HashSet::new();
+        for extension in extensions {
+            if !names.insert(extension.name) {
+                return Err(format!("duplicate extension '{}'", extension.name));
+            }
+            for name in std::iter::once(extension.name)
+                .chain(extension.types.iter().copied())
+                .chain(extension.builtins.iter().map(|b| b.name))
+            {
+                if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    || name == "_"
+                    || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                {
+                    return Err(format!("invalid extension identifier '{name}'"));
+                }
+            }
+            if extensions.len() > 1 {
+                Self::compile_surface(&[extension]).validate()?;
+            }
+        }
+        let surface = Self::compile_surface(extensions);
+        if !extensions.is_empty() {
+            surface.validate()?;
+        }
+        Ok(surface)
+    }
+
     /// What `extensions` add to the compiler.
     pub fn compile_surface(extensions: &[&Extension]) -> ExtensionSurface {
         let mut surface = ExtensionSurface::default();
@@ -158,22 +254,29 @@ impl fmt::Debug for Extension {
 #[derive(Clone)]
 pub struct ExtensionJob {
     pub builtin: Arc<str>,
-    job: Arc<Mutex<Option<AsyncJob>>>,
+    job: Arc<Mutex<Option<(AsyncJob, BudgetSlot)>>>,
 }
 
 impl ExtensionJob {
-    pub fn new(builtin: Arc<str>, job: AsyncJob) -> Self {
+    pub(crate) fn new(builtin: Arc<str>, job: AsyncJob, slot: BudgetSlot) -> Self {
         Self {
             builtin,
-            job: Arc::new(Mutex::new(Some(job))),
+            job: Arc::new(Mutex::new(Some((job, slot)))),
         }
     }
 
+    fn take(&self) -> Option<(AsyncJob, BudgetSlot)> {
+        self.job.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    pub(crate) fn cancel_before_dispatch(&self) {
+        drop(self.take());
+    }
+
     pub fn run(&self) -> Result<SendableValue, String> {
-        let job = self
-            .job
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        // Move both out of the shared request. Clones cannot retain a
+        // completed slot or revoke one owned by the executing worker.
+        let (job, _slot) = self
             .take()
             .ok_or_else(|| format!("{}: job already ran", self.builtin))?;
         job()

@@ -265,7 +265,8 @@ fn github_selection_is_shared_by_the_driver_and_generated_host() {
     for text in [
         "vectorian-rs/hiko",
         "hiko_ext_github::GITHUB",
-        "Extension::compile_surface",
+        "Extension::validated_surface",
+        "NativeHost::Trusted { max_live_calls: 32, max_calls: 100000 }",
         "with_extension",
     ] {
         assert!(main.contains(text), "missing {text}");

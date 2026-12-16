@@ -96,9 +96,12 @@ impl IoRequest {
         }
     }
 
-    /// Return a queued upload's shared reservation only when cancellation
-    /// proves no dispatch occurred. Running uploads must settle normally.
+    /// Abandon a queued extension job or upload. A worker that already
+    /// took a job keeps its permit; running uploads must settle normally.
     pub fn cancel_before_dispatch(&self) {
+        if let Self::Extension(job) = self {
+            job.cancel_before_dispatch();
+        }
         if let Some(upload) = self.upload() {
             upload.undispatched();
         }
@@ -573,15 +576,12 @@ impl WorkQueue {
         self.lock().remove_queued(token)
     }
 
-    fn cancel(&self, token: IoToken) -> Option<crate::vm::ExecJob> {
+    fn cancel(&self, token: IoToken) -> (Option<crate::vm::ExecJob>, Option<Job>) {
         let mut state = self.lock();
         // Running jobs stay discoverable until the worker finishes cleanup,
         // so concurrent cancellers share the same completion barrier.
         let exec = state.execs.get(&token).cloned();
-        if let Some(job) = state.remove_queued(token) {
-            job.request.cancel_before_dispatch();
-        }
-        exec
+        (exec, state.remove_queued(token))
     }
 
     /// Drop every queued job and tell workers to exit.
@@ -589,13 +589,13 @@ impl WorkQueue {
         let mut state = self.lock();
         state.shutdown = true;
         let execs: Vec<_> = state.execs.drain().map(|(_, exec)| exec).collect();
-        for job in state.queues.values().flatten() {
-            job.request.cancel_before_dispatch();
-        }
-        state.queues.clear();
+        let queues = std::mem::take(&mut state.queues);
         state.order.clear();
         self.available.notify_all();
         drop(state);
+        for job in queues.into_values().flatten() {
+            job.request.cancel_before_dispatch();
+        }
         for exec in execs {
             exec.cancel();
         }
@@ -988,11 +988,15 @@ impl IoBackend for ThreadPoolIoBackend {
         // Queued requests are dropped. Running exec jobs are interrupted and
         // cleaned up; other blocking calls finish normally and the runtime
         // ignores their late results.
-        let mut exec = None;
+        let (mut exec, mut removed) = (None, None);
         self.timers.cancel_queued(token, || {
-            exec = self.work.cancel(token);
+            (exec, removed) = self.work.cancel(token);
         });
-        // Waiting for exec cleanup must not hold the timer or queue locks.
+        // Neither dropping native captures nor waiting for exec cleanup
+        // may hold the timer or queue locks.
+        if let Some(job) = removed {
+            job.request.cancel_before_dispatch();
+        }
         if let Some(exec) = exec {
             exec.cancel();
         }

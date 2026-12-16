@@ -1,0 +1,297 @@
+use super::*;
+use hiko_vm::builder::VMBuilder;
+use hiko_vm::config::GeneratedProgram;
+use hiko_vm::extension::NativeHost;
+use hiko_vm::io_backend::{IoBackend, IoRequest, IoResult, IoToken, ThreadPoolIoBackend};
+use hiko_vm::vm::{RunResult, VM};
+use std::sync::{Mutex, atomic::AtomicUsize, mpsc};
+use std::time::Duration;
+
+const WAIT: Duration = Duration::from_secs(10);
+const SYNC: &str = r#"val _ = test_greet "go""#;
+const ASYNC: &str = r#"val _ = test_shout "go""#;
+
+#[derive(Default)]
+struct Probe {
+    entered: AtomicUsize,
+    jobs: AtomicUsize,
+    gate: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+impl Probe {
+    fn block_next(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (started, wait) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        *self.gate.lock().unwrap() = Some((started, resume));
+        (wait, release)
+    }
+
+    fn wait_if_blocked(&self) {
+        let gate = self.gate.lock().unwrap().take();
+        if let Some((started, resume)) = gate {
+            started.send(()).unwrap();
+            resume.recv_timeout(WAIT).unwrap();
+        }
+    }
+}
+
+fn enter(heap: &Heap) -> Arc<Probe> {
+    let probe = heap.extension_state::<Probe>("test").unwrap();
+    probe.entered.fetch_add(1, Ordering::SeqCst);
+    probe
+}
+
+static METER: Extension = Extension {
+    configure: |_| Ok(Arc::new(Probe::default())),
+    builtins: &[
+        ExtensionBuiltin {
+            func: ExtensionFn::Sync(|args, heap| {
+                enter(heap).wait_if_blocked();
+                if string_arg(args, heap)? == "error" {
+                    return Err("sync failed".into());
+                }
+                Ok(args[0])
+            }),
+            ..TEST.builtins[0]
+        },
+        ExtensionBuiltin {
+            func: ExtensionFn::Async(|args, heap| {
+                let probe = enter(heap);
+                let text = string_arg(args, heap)?;
+                if text == "prepare" {
+                    return Err("prepare failed".into());
+                }
+                Ok(Box::new(move || {
+                    probe.jobs.fetch_add(1, Ordering::SeqCst);
+                    probe.wait_if_blocked();
+                    if text == "error" {
+                        return Err("job failed".into());
+                    }
+                    Ok(SendableValue::String(text.into()))
+                }))
+            }),
+            ..TEST.builtins[3]
+        },
+    ],
+    ..TEST
+};
+
+fn machine(source: &str, live: u64, calls: u64) -> (VM, Arc<Probe>) {
+    let config = config(CONFIGURED);
+    let program = compile(source, &config).unwrap();
+    let host = NativeHost::Trusted {
+        max_live_calls: live,
+        max_calls: calls,
+    };
+    let vm = config
+        .build_vm_with_extensions(program, &[&METER], host)
+        .unwrap();
+    let probe = vm.heap().extension_state("test").unwrap();
+    (vm, probe)
+}
+
+#[test]
+fn default_host_refuses_before_configure_and_raw_registration() {
+    static CONFIGURED_COUNT: AtomicUsize = AtomicUsize::new(0);
+    static DENIED: Extension = Extension {
+        configure: |_| {
+            CONFIGURED_COUNT.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::new(()))
+        },
+        ..METER
+    };
+    let config = config(CONFIGURED);
+    let program = compile(SYNC, &config).unwrap();
+    let denied = NativeHost::default();
+    let err = config
+        .build_vm_with_extensions(program.clone(), &[&DENIED], denied)
+        .err()
+        .unwrap();
+    assert!(err.contains("trusted Rust host"), "{err}");
+    assert!(
+        VMBuilder::new(program.clone())
+            .with_extension(&DENIED, &config.extensions["test"])
+            .is_err()
+    );
+    assert_eq!(CONFIGURED_COUNT.load(Ordering::SeqCst), 0);
+    for mode in [
+        GeneratedProgram::ScriptArgument,
+        GeneratedProgram::Sealed { script: true },
+    ] {
+        assert!(
+            config
+                .to_rust_source_for(mode, &[("test", "fixture::TEST")], denied)
+                .unwrap_err()
+                .contains("trusted Rust host")
+        );
+    }
+    assert!(RunConfig::from_toml("[limits]\ntrusted = true").is_err());
+    assert!(
+        VMBuilder::new(program.clone())
+            .register("test_greet", greet)
+            .is_err()
+    );
+    let mut vm = VM::new(program);
+    assert!(vm.register_builtin("test_greet", greet).is_err());
+    assert!(vm.register_builtin_owned("exec".into(), greet).is_err());
+    assert!(vm.register_async_builtin("test_shout", shout).is_err());
+}
+
+#[test]
+fn raw_callbacks_and_child_table_copies_share_the_same_limits() {
+    let config = config(CONFIGURED);
+    let program = compile(&format!("{SYNC}\n{ASYNC}"), &config).unwrap();
+    let host = NativeHost::Trusted {
+        max_live_calls: 1,
+        max_calls: 2,
+    };
+    let mut vm = VMBuilder::new_with_host(program, host)
+        .register("test_greet", |args, _| Ok(args[0]))
+        .unwrap()
+        .build();
+    vm.register_async_builtin("test_shout", shout).unwrap();
+    let mut child = vm.create_child();
+    child
+        .register_builtin_owned("test_greet".into(), |args, _| Ok(args[0]))
+        .unwrap();
+    child.run().unwrap();
+    assert!(vm.run().unwrap_err().message.contains("call budget"));
+    assert_eq!(vm.heap().host_work_used(), 0);
+
+    // The raw function must not inherit special core dispatch from its name.
+    let mut vm = VMBuilder::new_with_host(
+        common::native::compile_native(
+            "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"hi\"",
+        ),
+        host,
+    )
+    .build();
+    vm.register_builtin("println", |_, _| Err("raw println".into()))
+        .unwrap();
+    assert!(vm.run().unwrap_err().message.contains("raw println"));
+    assert_eq!(vm.heap().host_work_used(), 1);
+}
+
+#[test]
+fn refuses_before_entry_and_charges_once_per_call() {
+    for source in [SYNC, ASYNC] {
+        for (live, calls, work, expected) in [
+            (0, 1, 1, "live call"),
+            (1, 0, 1, "call budget"),
+            (1, 1, 0, "host work"),
+        ] {
+            let (mut vm, probe) = machine(source, live, calls);
+            vm.set_max_host_work(work);
+            let error = vm.run().unwrap_err().message;
+            assert!(error.contains(expected), "{error}");
+            assert_eq!(probe.entered.load(Ordering::SeqCst), 0);
+            assert_eq!(vm.heap().host_work_used(), 0);
+        }
+        let (mut vm, probe) = machine(&format!("{source}\n{source}"), 1, 1);
+        assert!(vm.run().unwrap_err().message.contains("call budget"));
+        assert_eq!(probe.entered.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            probe.jobs.load(Ordering::SeqCst),
+            usize::from(source == ASYNC)
+        );
+        if source == ASYNC {
+            assert_eq!(
+                vm.heap().io_bytes_used(),
+                SendableValue::String("go".into()).estimated_bytes() as u64
+            );
+        }
+    }
+    let (mut vm, probe) = machine(&format!("{SYNC}\n{SYNC}"), 1, 2);
+    vm.set_max_host_work(1);
+    assert!(vm.run().unwrap_err().message.contains("host work"));
+    assert_eq!(vm.heap().host_work_used(), 1);
+    assert_eq!(probe.entered.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn errors_free_the_slot_but_not_work() {
+    for (source, error) in [
+        (SYNC.replace("go", "error"), "sync failed"),
+        (ASYNC.replace("go", "prepare"), "prepare failed"),
+        (ASYNC.replace("go", "error"), "job failed"),
+    ] {
+        let (parent, probe) = machine(&source, 1, 2);
+        for expected in [error, error, "call budget"] {
+            let mut child = parent.create_child();
+            assert!(child.run().unwrap_err().message.contains(expected));
+            assert_eq!(child.heap().host_work_used(), u64::from(expected == error));
+        }
+        assert_eq!(probe.entered.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[test]
+fn concurrent_siblings_share_one_live_slot_and_cumulative_work() {
+    let (mut vm, probe) = machine(SYNC, 1, 3);
+    vm.set_max_host_work(2);
+    let (started, release) = probe.block_next();
+    let mut first = vm.create_child();
+    let running = std::thread::spawn(move || first.run());
+    started.recv_timeout(WAIT).unwrap();
+    let refused = vm.create_child().run();
+    release.send(()).unwrap();
+    running.join().unwrap().unwrap();
+    assert!(refused.unwrap_err().message.contains("live call"));
+    vm.create_child().run().unwrap();
+    assert!(vm.run().unwrap_err().message.contains("host work"));
+    assert_eq!(probe.entered.load(Ordering::SeqCst), 2);
+}
+
+fn request(parent: &VM) -> IoRequest {
+    let mut child = parent.create_child();
+    child.set_async_io(true);
+    let RunResult::Io(request) = child.run_slice(1000) else {
+        panic!("expected extension job")
+    };
+    request // Drop the waiting process, not its job.
+}
+
+#[test]
+fn queued_cancel_running_cancel_and_dropped_completion() {
+    let (vm, probe) = machine(ASYNC, 2, 4);
+    let (started, release) = probe.block_next();
+    let backend = ThreadPoolIoBackend::with_max_threads(1, 1);
+    let first = request(&vm);
+    backend.register(IoToken(1), first.clone()).unwrap();
+    started.recv_timeout(WAIT).unwrap();
+    backend.cancel(IoToken(1));
+    first.cancel_before_dispatch(); // lost the race to the worker
+    let queued = request(&vm);
+    backend.register(IoToken(2), queued.clone()).unwrap();
+    let refused = vm.create_child().run();
+    backend.cancel(IoToken(2));
+    backend.cancel(IoToken(2));
+    let replacement = request(&vm);
+    let again = vm.create_child().run();
+    release.send(()).unwrap();
+    for result in [refused, again] {
+        assert!(result.unwrap_err().message.contains("live call"));
+    }
+    let IoRequest::Extension(cancelled) = queued else {
+        unreachable!()
+    };
+    assert!(cancelled.run().is_err());
+    backend.wait_for_completions(WAIT);
+    let completions = backend.poll();
+    assert!(matches!(
+        completions.as_slice(),
+        [(IoToken(1), IoResult::Estimated { .. })]
+    ));
+    // Neither the retained request clone nor the unconsumed result holds a slot.
+    let last = request(&vm);
+    drop((last, replacement, completions, first));
+    assert!(
+        vm.create_child()
+            .run()
+            .unwrap_err()
+            .message
+            .contains("call budget")
+    );
+    assert_eq!(probe.entered.load(Ordering::SeqCst), 4);
+    assert_eq!(probe.jobs.load(Ordering::SeqCst), 1);
+}

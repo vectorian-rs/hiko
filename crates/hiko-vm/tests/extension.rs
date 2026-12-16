@@ -2,6 +2,8 @@
 //! reads configured state, a host resource, an async builtin, a module, and
 //! child processes that inherit all of it.
 
+#[path = "extension/admission.rs"]
+mod admission;
 mod common;
 
 use common::Captured;
@@ -114,6 +116,10 @@ static TEST: Extension = Extension {
 };
 
 const LINKED: &[&Extension] = &[&TEST];
+const TRUSTED: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {
+    max_live_calls: 8,
+    max_calls: 100,
+};
 
 fn parse(source: &str) -> hiko_syntax::ast::Program {
     let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
@@ -159,7 +165,7 @@ val _ = Stdio.println (test_shout "quiet")"#,
     )
     .expect("compile");
     let mut vm = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .expect("build");
     vm.enable_output_capture();
     vm.run().expect("run");
@@ -193,7 +199,7 @@ fn configure_error_stops_the_build() {
     let config = config("[extensions.test]\nprefix = 3\n");
     let program = compile("val x = 1", &config).expect("compile");
     let err = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .err()
         .expect("configure must fail");
     assert!(
@@ -213,7 +219,7 @@ fn extension_host_resources_count_against_their_kind_limit() {
     )
     .expect("compile");
     let mut vm = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .expect("build");
     let err = vm.run().unwrap_err();
     assert!(err.message.contains("test_counter"), "{}", err.message);
@@ -234,7 +240,7 @@ val _ = Stdio.println (Fiber.join_or_fail child)"#,
     )
     .expect("compile");
     let mut vm = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .expect("build");
     let sink = Arc::new(Captured::default());
     vm.set_output_sink(sink.clone());

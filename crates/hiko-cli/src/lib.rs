@@ -27,6 +27,7 @@ use hiko_syntax::lexer::Lexer;
 use hiko_syntax::parser::Parser;
 use hiko_syntax::span::Span;
 use hiko_vm::config::RunConfig;
+pub use hiko_vm::extension::NativeHost;
 use hiko_vm::threaded::ThreadedRuntime;
 use hiko_vm::vm::{StderrOutputSink, StdoutOutputSink, VM};
 use host::Host;
@@ -49,8 +50,8 @@ fn fail<T>(message: String) -> T {
 }
 
 /// Run the command-line driver with the distribution's static registrations.
-pub fn run(providers: &'static [Provider], bundled: Option<ModuleCatalog>) {
-    let host = Host::new(providers, bundled).unwrap_or_else(fail);
+pub fn run(providers: &'static [Provider], bundled: Option<ModuleCatalog>, native: NativeHost) {
+    let host = Host::new(providers, bundled, native).unwrap_or_else(fail);
     let args: Vec<String> = env::args().collect();
 
     if args.len() < 2 {
@@ -352,7 +353,7 @@ pub(crate) fn check_script_project(path: &Path) -> Result<(), String> {
 
 fn build_vm_or_exit(host: &Host, config: &RunConfig, program: CompiledProgram) -> VM {
     config
-        .build_vm_with_extensions(program, &host.linked)
+        .build_vm_with_extensions(program, &host.linked, host.native)
         .unwrap_or_else(fail)
 }
 
