@@ -25,6 +25,10 @@ For each axis, name its owner, the contract it exports and what can vary behind 
 
 ## Trace and challenge the boundaries
 
+Choose probes that cross the boundary under review. For a repository-wide audit,
+map all five axes and state which interactions you sampled. Do not imply that
+a sample covers the full matrix.
+
 1. **Trace real programs.** Follow a small typed program from `hiko check` and
    `hiko run` through inference, compilation, verification and execution. Record
    actual files and symbols, including where the paths diverge. Try an ill-typed
@@ -34,9 +38,9 @@ For each axis, name its owner, the contract it exports and what can vary behind 
    spawned child. Follow authorization, dispatch, delivery and join. Contrast a
    missing file with a denied path and an exhausted byte budget. Check the
    [error contract](../language/error-handling.md), root failure and bytes charged,
-   not just printed output. For async work, force cancellation before dispatch
-   and after registration with a controlled backend. Check refunds and late
-   completions separately. Use equivalent probes for a narrower target.
+   not just printed output. Does changing scheduler preserve the resource
+   contract? Use the [resource audit](resource-audit.md) for cancellation,
+   late completions and the accounting ledger.
 3. **Check dependencies mechanically.** Compare `cargo tree --locked -p hiko-cli -e normal`
    with its `--all-features` output. Search core sources for provider names,
    feature gates, platform branches and direct host access. Classify each hit by

@@ -9,11 +9,10 @@ for another.
    allocator, platform, worker count, policy, fixture and input sizes. Verify
    equal results and equivalent work before comparing timings. Change one
    variable at a time.
-2. Follow [call paths](../architecture/call-paths.md). Use
-   `hiko disasm --calls <file.hml>` for emitted call sites, not execution counts.
-   For a deterministic single-VM fixture defining `setup` and `probe`, run
-   `hiko probe --config hiko.toml --policy benchmark --sizes 64,128,256 <file.hml>`.
-   Report unavailable allocation metrics as `n/a`. Do not use this probe for spawn.
+2. Use the [commands and fixture signatures](../architecture/call-paths.md#tools)
+   for `hiko disasm --calls` (emitted sites, not execution counts) and `hiko probe`
+   (deterministic single-VM work). Try sizes 64, 128 and 256. Report unavailable
+   allocation metrics as `n/a`. Do not use this probe for spawn.
 3. For elapsed time or threaded work, use the [benchmark procedure](../architecture/performance.md)
    on both revisions under matching conditions. Report repeated runs, variation
    and warm-up policy. Separate startup from steady state where it matters.

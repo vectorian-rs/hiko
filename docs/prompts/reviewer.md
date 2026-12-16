@@ -6,14 +6,16 @@ PR comments each require separate authorization. Neither authorizes a merge.
 
 Follow [AGENTS.md](../../AGENTS.md), the [development standard](../project/dev-standard.md)
 and the [code-review workflow](../../.agents/skills/code-review/SKILL.md).
+Read the workflow as Markdown for the full procedure; no slash command is needed.
 If assigned one audit or validation, **only report that pass**. Do not edit,
 post, start the full workflow or delegate again.
 
 ## Establish intent and scope
 
-- Resolve the PR, range or paths. Read the PR state, description, discussion
-  and complete diff. With no target, include branch commits against the PR base
-  or default branch, staged and unstaged changes, and relevant untracked files.
+- Resolve the PR, range or paths and read the complete diff. For a PR, also
+  read its state, description and discussion. With no target, include branch
+  commits against the PR base or default branch, staged and unstaged changes,
+  and relevant untracked files.
   A clean checkout is not an empty diff. Earlier reviews cover only their head.
 - State the intended change. Collect the instructions that apply to each file.
   For [tracked work](issue-cycle.md), identify the approved revision and exact
@@ -26,14 +28,14 @@ scope, complete diff, PR context and applicable instructions. Run concurrently
 in waves within host limits. Do not share preliminary findings between them.
 Otherwise run all four sequentially and label the result **self-review**.
 
-1. **Instructions A.** Check changed files against explicit rules. Quote the
+1. **Instruction audit A.** Check changed files against explicit rules. Quote the
    exact rule and show why it applies at the cited location.
-2. **Instructions B.** Repeat the same audit from scratch, not as a review of
+2. **Instruction audit B.** Repeat the same audit from scratch, not as a review of
    A's conclusions. Check rule scope and permitted exceptions.
-3. **Diff bugs.** Identify failures demonstrable from the change itself. Give a
+3. **Diff bug audit.** Identify failures demonstrable from the change itself. Give a
    triggering input or state and the wrong result. Flag missing context for
    validation rather than guessing.
-4. **Context bugs.** Trace changed behavior through callers, tests and relevant
+4. **Context bug audit.** Trace changed behavior through callers, tests and relevant
    feature gates. Check the boundaries the change crosses: inferred types vs.
    emitted bytecode, verifier vs. VM, diagnostic spans, authority vs. visibility,
    shared budgets, cancellation and late delivery. Use history to resolve intent.
