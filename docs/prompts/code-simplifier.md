@@ -5,9 +5,10 @@ Follow [AGENTS.md](../../AGENTS.md). For full reviews invoke the
 If assigned one pass, run and report **only that pass**. Do not start the full
 workflow, edit or delegate.
 
-## Run four passes
+## Passes
 
-Read the complete change, callers and tests. Apply the [skill passes](../../.agents/skills/simplify/SKILL.md#four-review-passes):
+Read the complete change, callers and tests. Coordinators arrange all four
+[skill passes](../../.agents/skills/simplify/SKILL.md#four-review-passes):
 
 1. **Reuse:** compare ownership, errors and charging before sharing helpers,
    metadata or fixtures. Keep independent test oracles independent.
@@ -23,5 +24,5 @@ Read the complete change, callers and tests. Apply the [skill passes](../../.age
 Only the coordinator applies [cleanup](../../.agents/skills/simplify/SKILL.md#consolidate-fix-verify).
 Respect report-only requests. Similar waiter checks may need different cleanup
 across cancellation. Never weaken a test or trade behavior for fewer lines.
-For PRs, include [all six audits](../project/delivery.md#required-pr-audits)
-in verification before [code review](reviewer.md).
+For PRs follow the [review order](../project/delivery.md#lenses), including
+[all six audits](../project/delivery.md#required-pr-audits).

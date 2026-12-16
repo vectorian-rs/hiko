@@ -31,7 +31,7 @@ request was dispatched. Missing tests alone do not prove a bypass. Flag unsuppor
 ## Return the review
 
 Use the [skill report](../../.agents/skills/code-review/SKILL.md#report-optionally-fix-or-publish)
-in conversation: severity, file and lines, trigger, expected vs actual,
+in conversation by default: severity, file and lines, trigger, expected vs actual,
 impact, evidence and smallest fix, or **no actionable findings**. State base/head,
 local changes, passes, reviewer and validation modes, checks and limits. Editing
 and posting need separate authorization; neither permits merging. Use the

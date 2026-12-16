@@ -20,8 +20,8 @@ for this issue and revision, including in a batch.
 ## Implement
 
 After Gate 1, obtain a [claim](../project/delivery.md#messages) for one section.
-Reuse the issue’s branch and PR against main. Reproduce bugs first where
-applicable. Sync docs and generated files. Only the lead revises the plan;
+Use one branch and PR against main; reuse either when present. Reproduce bugs
+first where applicable. Sync docs and generated files. Only the lead revises the plan;
 material changes require reapproval.
 
 ## Verify and retry
