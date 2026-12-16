@@ -102,9 +102,10 @@ impl VM {
         }
     }
 
-    /// Take ownership of the next pending runtime request.
+    /// Take ownership of the next pending runtime request unless cancelled.
     pub fn take_runtime_request(&mut self) -> Option<RuntimeRequest> {
-        if self.gc_failure.is_some() {
+        if self.cancelled || self.gc_failure.is_some() {
+            self.abandon_runtime_request();
             return None;
         }
         self.pending_runtime_request.take()

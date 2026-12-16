@@ -336,7 +336,7 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
             .output()
             .unwrap();
         assert!(!String::from_utf8_lossy(&generated.stderr).contains("fixture:configure"));
-        success(generated);
+        assert!(!success(generated).contains("Config:"));
         let dir = p.0.join(name);
         let manifest: toml::Table = fs::read_to_string(dir.join("Cargo.toml"))
             .unwrap()

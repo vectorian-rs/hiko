@@ -191,6 +191,29 @@ fn header_helpers_and_one_http_leaf_need_no_peer_grant() {
 }
 
 #[test]
+fn single_threaded_runtime_releases_rejected_upload() {
+    let source = r#"import Http.Client
+val _ = Client.request ("POST", "http://127.0.0.1/", [], "data")"#;
+    let mut vm = VM::new(common::compile_source_hermetic(source));
+    vm.set_http_allowed_hosts(vec!["127.0.0.1".into()]);
+    vm.set_async_io(true);
+    vm.set_max_io_bytes(4);
+    let budget = vm.heap().io_budget().unwrap().clone();
+    let mut runtime = hiko_vm::runtime::Runtime::new();
+    let pid = runtime.spawn_root_vm(vm);
+    runtime.run_to_completion().unwrap();
+    let Some(hiko_vm::process::ProcessStatus::Failed(failure)) = runtime.get_status(pid) else {
+        panic!("expected async I/O rejection");
+    };
+    let error = failure.to_string();
+    assert!(
+        error.contains("async I/O requires ThreadedRuntime"),
+        "{error}"
+    );
+    assert_eq!(budget.remaining(), 4);
+}
+
+#[test]
 fn abandoning_a_vm_owned_upload_releases_both_debits() {
     use hiko_vm::vm::RunResult;
     let source = r#"import Http.Client

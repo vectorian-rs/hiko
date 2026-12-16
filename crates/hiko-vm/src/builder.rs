@@ -289,7 +289,7 @@ impl VMBuilder {
         self.extensions.native.require_trusted()?;
         let mut linked = self.extensions.extensions();
         linked.push(extension);
-        Extension::validated_surface(&linked)?;
+        Extension::validate_linked(&linked)?;
         self.extensions = self.extensions.with_extension(extension, config)?;
         Ok(self)
     }

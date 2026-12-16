@@ -1008,7 +1008,7 @@ impl RunConfig {
         &self,
         linked: &[&'static Extension],
     ) -> Result<Vec<&'static Extension>, String> {
-        Extension::validated_surface(linked)?;
+        Extension::validate_linked(linked)?;
         self.select_extensions(linked, |ext| ext.name, "is not in this build of hiko")
     }
 
@@ -1113,7 +1113,7 @@ impl RunConfig {
         host: NativeHost,
     ) -> Result<String, String> {
         let linked: Vec<_> = extensions.iter().map(|p| p.extension).collect();
-        Extension::validated_surface(&linked)?;
+        Extension::validate_linked(&linked)?;
         for &export in extensions {
             if !std::ptr::eq(export, export.declaration) {
                 return Err(format!(

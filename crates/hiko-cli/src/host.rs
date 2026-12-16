@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use hiko_compile::compiler::ModuleLoaderOptions;
 use hiko_compile::package::ModuleCatalog;
 use hiko_vm::config::{PreparedRun, RunConfig};
-use hiko_vm::extension::{Extension, NativeHost};
+use hiko_vm::extension::{Extension, NativeHost, is_identifier};
 
 /// Host source pin for one static export. The library, not the host, binds
 /// its Rust path, extension, validator and Cargo feature selection.
@@ -42,12 +42,6 @@ pub(crate) struct Host {
     pub bundled: Option<Arc<LazyLock<ModuleCatalog>>>,
 }
 
-fn identifier(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && name != "_"
-        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-}
-
 impl Host {
     pub fn new(
         providers: &'static [Provider],
@@ -67,11 +61,11 @@ impl Host {
                 .and_then(|path| path.split_once("::"));
             let (krate, symbol) = export.unwrap_or_default();
             if !std::ptr::eq(p.export, p.export.declaration)
-                || !identifier(&package)
+                || !is_identifier(&package)
                 || crate::build_vm::reserved_package(&package)
-                || !identifier(krate)
+                || !is_identifier(krate)
                 || crate::build_vm::reserved_package(krate)
-                || !identifier(symbol)
+                || !is_identifier(symbol)
                 || crate::build_vm::RUST_KEYWORDS.contains(&symbol)
                 || [&*package, krate].iter().any(|name| {
                     matches!(*name, "toml" | "hiko_compile" | "hiko_syntax" | "hiko_vm")
@@ -93,7 +87,7 @@ impl Host {
             }
             linked.push(ext);
         }
-        Extension::validated_surface(&linked)?;
+        Extension::validate_linked(&linked)?;
         Ok(Self {
             native,
             providers,
@@ -138,8 +132,12 @@ impl Host {
         }
     }
 
-    pub fn inspect(&self, config: &RunConfig) -> ModuleLoaderOptions {
-        self.loader(&self.validated_selection(config).unwrap_or_else(super::fail))
+    pub fn inspect(&self, config: Option<&RunConfig>) -> ModuleLoaderOptions {
+        let selected = match config {
+            Some(config) => self.validated_selection(config).unwrap_or_else(super::fail),
+            None => Vec::new(),
+        };
+        self.loader(&selected)
     }
 
     pub fn prepare<'a>(&self, config: &'a RunConfig) -> (ModuleLoaderOptions, PreparedRun<'a>) {

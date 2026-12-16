@@ -22,6 +22,13 @@ use crate::heap::Heap;
 use crate::sendable::SendableValue;
 use crate::value::{BuiltinFn, Value};
 
+/// An ASCII Rust/Hiko identifier: a letter or `_` first, not `_` alone.
+pub fn is_identifier(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name != "_"
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
 /// One provider-owned export shared by the driver and generated hosts.
 /// Declare this with [`export_provider!`](crate::export_provider) in the library root.
 pub struct ProviderExport {
@@ -220,7 +227,7 @@ impl Extension {
     /// Validate the linked exports both at generation and in the built host.
     /// Check signatures against the owner's types alone as well as collisions
     /// across the complete registry. No provider callbacks run here.
-    pub fn validated_surface(extensions: &[&Extension]) -> Result<ExtensionSurface, String> {
+    pub fn validate_linked(extensions: &[&Extension]) -> Result<(), String> {
         let mut names = std::collections::HashSet::new();
         for extension in extensions {
             if !names.insert(extension.name) {
@@ -230,22 +237,28 @@ impl Extension {
                 .chain(extension.types.iter().copied())
                 .chain(extension.builtins.iter().map(|b| b.name))
             {
-                if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                    || name == "_"
-                    || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                {
+                if !is_identifier(name) {
                     return Err(format!("invalid extension identifier '{name}'"));
                 }
+            }
+            // Inventory and unsealed generation may never import the module.
+            // Check syntax here without resolving any project dependencies.
+            for (name, source) in extension.modules {
+                let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
+                    .tokenize()
+                    .map_err(|e| format!("lex error in '{name}': {}", e.message))?;
+                hiko_syntax::parser::Parser::new(tokens)
+                    .parse_program()
+                    .map_err(|e| format!("parse error in '{name}': {}", e.message))?;
             }
             if extensions.len() > 1 {
                 Self::compile_surface(&[extension]).validate()?;
             }
         }
-        let surface = Self::compile_surface(extensions);
         if !extensions.is_empty() {
-            surface.validate()?;
+            Self::compile_surface(extensions).validate()?;
         }
-        Ok(surface)
+        Ok(())
     }
 
     /// What `extensions` add to the compiler.

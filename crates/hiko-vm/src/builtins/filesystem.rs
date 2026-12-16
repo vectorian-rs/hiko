@@ -80,7 +80,7 @@ pub(super) fn read_file(args: &[Value], heap: &mut Heap) -> Result<Value, String
             .map_err(|e| format!("read_file: {e}"))?;
         crate::io_backend::read_text_in(&candidates, heap.preopen_error("read_file"), max_bytes)
     } else {
-        read_text_file(&path, max_bytes.into())
+        read_text_file(&path, max_bytes)
     }
     .map_err(|failure| debit(heap, failure))?;
     heap.charge_transferred_bytes(io_bytes)
@@ -101,7 +101,7 @@ pub(super) fn read_file_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, 
         } else {
             std::fs::File::open(&*path).map_err(ambient(name))?
         };
-        let (bytes, count) = read_counted(file, heap.file_read_limit().into(), name)
+        let (bytes, count) = read_counted(file, heap.file_read_limit(), name)
             .map_err(|failure| debit(heap, failure))?;
         heap.charge_transferred_bytes(count)
             .map_err(|e| format!("{name}: {e}"))?;

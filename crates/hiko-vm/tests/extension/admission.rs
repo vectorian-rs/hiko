@@ -353,6 +353,7 @@ fn cancellation_abandons_a_vm_owned_job_but_keeps_debits() {
         cancelled.set_async_io(true);
         assert!(cancelled.run().unwrap_err().is_runtime_request());
         cancelled.request_cancellation();
+        assert!(cancelled.take_runtime_request().is_none());
         assert!(matches!(cancelled.run_slice(1000), RunResult::Cancelled));
         vm.create_child().run().unwrap();
         assert!(cancelled.take_runtime_request().is_none());

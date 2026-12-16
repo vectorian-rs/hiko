@@ -66,10 +66,7 @@ pub(crate) fn disasm_command(host: &Host, args: &[String]) {
     });
     let config = load_surface_config(&resolve_runtime_surface(&options));
     let path = options.script_path.expect("disasm requires a script");
-    let compiled = compile_or_exit(
-        &path,
-        host.inspect(config.as_ref().unwrap_or(&RunConfig::default())),
-    );
+    let compiled = compile_or_exit(&path, host.inspect(config.as_ref()));
     let result = if calls {
         calls_report(&compiled, only.as_deref())
     } else {

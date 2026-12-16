@@ -920,11 +920,8 @@ fn inspect_program_work(program: &CompiledProgram) -> Result<WorkInspection, Str
 }
 
 fn inspect_work_file(host: &Host, path: &str) {
-    let compiled = compile_or_exit(path, host.inspect(&RunConfig::default()));
-    let inspection = inspect_program_work(&compiled.program).unwrap_or_else(|message| {
-        eprintln!("error: {message}");
-        process::exit(1);
-    });
+    let compiled = compile_or_exit(path, host.inspect(None));
+    let inspection = inspect_program_work(&compiled.program).unwrap_or_else(fail);
 
     println!("file: {path}");
     println!("main_static_opcodes: {}", inspection.main_static_opcodes);
@@ -1021,10 +1018,7 @@ fn check_file(host: &Host, options: &ScriptOptions) {
         .as_deref()
         .expect("check requires a script");
     let config = load_surface_config(&surface);
-    let compiled = compile_or_exit(
-        path,
-        host.inspect(config.as_ref().unwrap_or(&RunConfig::default())),
-    );
+    let compiled = compile_or_exit(path, host.inspect(config.as_ref()));
     if options.strict {
         enforce_strict_or_exit(&compiled, config.as_ref(), &surface);
     }
@@ -1160,10 +1154,7 @@ fn push_unique_path(path: &Path, seen: &mut BTreeSet<PathBuf>, resolved: &mut Ve
 
 fn build_vm(host: &Host, options: &build_vm::BuildVmOptions) {
     let config = load_run_config(Path::new(&options.config_path), "run config");
-    let out_dir = build_vm::generate(options, &config, host).unwrap_or_else(|e| {
-        eprintln!("error: {e}");
-        process::exit(1);
-    });
+    let out_dir = build_vm::generate(options, &config, host).unwrap_or_else(fail);
     let name = build_vm::package_name(&out_dir);
     let binary = if out_dir.is_absolute() {
         format!("{}/target/release/{name}", out_dir.display())
@@ -1173,7 +1164,6 @@ fn build_vm(host: &Host, options: &build_vm::BuildVmOptions) {
     let out_dir = out_dir.display();
 
     println!("Generated custom VM project: {out_dir}/");
-    println!("Config: {config:?}");
     if options.lock.is_some() || options.script.is_some() {
         println!("Sealed: imports resolve only from the sources in {out_dir}/src/embedded.rs");
     }

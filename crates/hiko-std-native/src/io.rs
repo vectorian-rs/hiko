@@ -32,6 +32,21 @@ pub struct ReadLimit {
 }
 
 impl ReadLimit {
+    /// The smaller of a per-operation limit and the remaining cumulative
+    /// `max_io_bytes` supplied by the caller. A tie keeps the per-operation label.
+    pub fn new(per_op_bytes: u64, per_op_name: &'static str, remaining_io: Option<u64>) -> Self {
+        match remaining_io {
+            Some(remaining) if remaining < per_op_bytes => Self {
+                max_bytes: remaining,
+                limit_name: "max_io_bytes",
+            },
+            _ => Self {
+                max_bytes: per_op_bytes,
+                limit_name: per_op_name,
+            },
+        }
+    }
+
     pub fn exceeded_message(&self, context: &str) -> String {
         format!(
             "{context}: result exceeds {} ({} bytes)",

@@ -306,6 +306,19 @@ fn undeclared_imports_finds_an_import_inside_a_let() {
 }
 
 #[test]
+fn malformed_module_is_rejected_before_selection() {
+    static BROKEN: Extension = Extension {
+        modules: &[("Test.Broken", "structure Broken = struct val x = end")],
+        ..TEST
+    };
+    let error = RunConfig::default()
+        .configured_extensions(&[&BROKEN])
+        .err()
+        .expect("invalid linked module");
+    assert!(error.contains("parse error in 'Test.Broken'"), "{error}");
+}
+
+#[test]
 fn an_extension_module_cannot_use_a_file() {
     static USES_FILE: Extension = Extension {
         name: "uses_file",
