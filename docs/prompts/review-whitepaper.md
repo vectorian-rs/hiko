@@ -28,7 +28,7 @@ Read only enough context to verify claims in `docs/project/whitepaper.md`, espec
 - `crates/hiko-vm/src/process.rs`
 - `crates/hiko-vm/src/runtime.rs`
 - `crates/hiko-vm/src/runtime_ops.rs`
-- `crates/hiko-vm/src/threaded.rs`
+- `crates/hiko-vm/src/threaded.rs` and `crates/hiko-vm/src/threaded/`
 - `crates/hiko-vm/src/sendable.rs`
 - `crates/hiko-vm/src/vm/mod.rs`
 - `crates/hiko-vm/src/vm/runtime_bridge.rs`
