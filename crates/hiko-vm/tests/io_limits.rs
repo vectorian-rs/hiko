@@ -11,17 +11,7 @@ use hiko_vm::config::RunConfig;
 use hiko_vm::io_limits::IoLimits;
 use hiko_vm::vm::VM;
 
-fn compile(source: &str) -> hiko_compile::chunk::CompiledProgram {
-    let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
-        .tokenize()
-        .expect("lex");
-    let program = hiko_syntax::parser::Parser::new(tokens)
-        .parse_program()
-        .expect("parse");
-    hiko_compile::compiler::Compiler::compile(program)
-        .expect("compile")
-        .0
-}
+use common::native::compile_native as compile;
 
 fn temp_dir(name: &str) -> PathBuf {
     let nanos = SystemTime::now()

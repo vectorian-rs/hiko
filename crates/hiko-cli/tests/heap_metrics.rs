@@ -1,10 +1,12 @@
 //! Every execution is an isolated process; even exit(0) must not export.
 #![cfg(all(
+    feature = "cli-lock",
     feature = "builtin-stdio",
     feature = "builtin-system",
     feature = "builtin-testing",
     feature = "builtin-process"
 ))]
+mod common;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
@@ -12,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 static ID: AtomicU64 = AtomicU64::new(0);
 const STDIO: &str = "[capabilities.stdio.println]\nenabled = true\n";
-const STDIO_IMPORT: &str = "import __Builtin.Stdio\n";
+const STDIO_IMPORT: &str = "import Std.Stdio\n";
 struct Project(PathBuf);
 impl Project {
     fn new(source: &str, policy: &str) -> Self {
@@ -22,13 +24,12 @@ impl Project {
             ID.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&path).unwrap();
-        fs::write(
-            path.join("hiko.toml"),
-            "[defaults]\npolicy = \"test\"\n[policies.test]\npath = \"policy.toml\"\n",
-        )
-        .unwrap();
-        fs::write(path.join("policy.toml"), policy).unwrap();
-        fs::write(path.join("main.hml"), source).unwrap();
+        common::write_project(
+            &path,
+            &["Stdio", "Option", "Result", "System", "Fiber", "Either"],
+            source,
+            policy,
+        );
         Self(path)
     }
     fn artifact(&self) -> PathBuf {
@@ -99,7 +100,7 @@ fn success(output: &Output) {
 #[test]
 fn feature_off_ignores_metrics_environment_and_preserves_stdout() {
     let project = Project::new(
-        &format!("{STDIO_IMPORT}val _ = BuiltinStdio.println \"metrics-ok\"\n"),
+        &format!("{STDIO_IMPORT}val _ = Stdio.println \"metrics-ok\"\n"),
         STDIO,
     );
     let plain = project.run(false);
@@ -131,7 +132,7 @@ mod enabled {
     #[test]
     fn normal_return_exports_one_balanced_root_without_stdout_changes() {
         let project = Project::new(
-            &format!("{STDIO_IMPORT}val p = (1, 2)\nval _ = BuiltinStdio.println \"metrics-ok\"\n"),
+            &format!("{STDIO_IMPORT}val p = (1, 2)\nval _ = Stdio.println \"metrics-ok\"\n"),
             STDIO,
         );
         let plain = project.run(false);
@@ -162,7 +163,7 @@ mod enabled {
     #[test]
     fn threaded_run_reaps_abandoned_child_and_exports_balanced_evidence() {
         for workers in [1, 2] {
-            let source = "import __Builtin.Fiber\nfun loop n = loop (n + 1)\nval p = BuiltinFiber.spawn (fn () => loop 0)";
+            let source = "import Std.Fiber\nfun loop n = loop (n + 1)\nval p = Fiber.spawn (fn () => loop 0)";
             let project = Project::new(source, PROCESS);
             let mut command = project.command(true);
             command.args(["--workers", &workers.to_string()]);
@@ -177,23 +178,23 @@ mod enabled {
     fn failures_and_early_exit_never_leave_old_complete_evidence() {
         for (source, policy, expected) in [
             (
-                "import __Builtin.System\nval _ = BuiltinSystem.exit 0",
+                "import Std.System\nval _ = System.exit 0",
                 "[capabilities.system.exit]\nenabled=true\n",
                 Some(0),
             ),
             (
-                "import __Builtin.System\nval _ = BuiltinSystem.exit 3",
+                "import Std.System\nval _ = System.exit 3",
                 "[capabilities.system.exit]\nenabled=true\n",
                 Some(3),
             ),
             (
-                "import __Builtin.Testing\nval _ = BuiltinTesting.panic \"sentinel\"",
+                "import Std.System\nval _ = System.panic \"sentinel\"",
                 "[capabilities.system.panic]\nenabled=true\n",
                 Some(1),
             ),
             ("val x =", "", Some(1)),
             (
-                "import __Builtin.Fiber\nimport __Builtin.Testing\nval p = BuiltinFiber.spawn (fn () => BuiltinTesting.panic \"child\")\nval _ = BuiltinFiber.await p",
+                "import Std.Fiber\nimport Std.System\nval p = Fiber.spawn (fn () => System.panic \"child\")\nval _ = Fiber.join_or_fail p",
                 PROCESS,
                 Some(1),
             ),
@@ -257,7 +258,7 @@ mod enabled {
     fn post_run_export_errors_are_nonzero_and_actionable() {
         for rename_error in [false, true] {
             let project = Project::new(
-                "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"ready\"\nval _ = BuiltinStdio.read_line ()",
+                "import Std.Stdio\nval _ = Stdio.println \"ready\"\nval _ = Stdio.read_line ()",
                 &format!("{STDIO}[capabilities.stdio.read_line]\nenabled=true\n"),
             );
             let ready = project.0.join("ready.log");
@@ -303,7 +304,7 @@ mod enabled {
     fn signal_and_controller_timeout_kill_and_reap_without_export() {
         for timeout in [false, true] {
             let project = Project::new(
-                "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"ready\"\nfun loop n = loop (n + 1)\nval _ = loop 0",
+                "import Std.Stdio\nval _ = Stdio.println \"ready\"\nfun loop n = loop (n + 1)\nval _ = loop 0",
                 STDIO,
             );
             let ready = project.0.join("ready.log");
@@ -328,7 +329,7 @@ mod enabled {
     #[test]
     fn collection_does_not_grant_script_capabilities_or_hide_policy_failure() {
         let project = Project::new(
-            "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"not-permitted\"",
+            "import Std.Stdio\nval _ = Stdio.println \"not-permitted\"",
             "",
         );
         let plain = project.run(false);

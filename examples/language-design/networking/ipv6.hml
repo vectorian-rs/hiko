@@ -1,5 +1,6 @@
 (* Mask one hextet at a time: an IPv6 address does not fit in Int. *)
 import Std.Option (Some, None)
+import Std.Result
 import Std.Testing
 import Std.Word
 
@@ -29,7 +30,7 @@ fun contains prefix host candidate =
     | _ => None
 
 (* 2001:db8:0:123b::1/61 spans 1238..123f in the fourth group. *)
-val hex = Word.to_int
+fun hex word = Result.unwrap_or_else (fn _ => Testing.fail "invalid hextet") (Word.to_int word)
 val host = Ipv6 (hex 0wx2001, hex 0wxdb8, 0, hex 0wx123b, 0, 0, 0, 1)
 val base = Ipv6 (hex 0wx2001, hex 0wxdb8, 0, hex 0wx1238, 0, 0, 0, 0)
 val outside = Ipv6 (hex 0wx2001, hex 0wxdb8, 0, hex 0wx1240, 0, 0, 0, 0)

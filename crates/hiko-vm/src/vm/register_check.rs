@@ -214,7 +214,11 @@ fn program_from_bytes(bytes: &[u8]) -> String {
 pub(super) fn compile(src: &str) -> Option<CompiledProgram> {
     let tokens = Lexer::new(src, 0).tokenize().ok()?;
     let program = Parser::new(tokens).parse_program().ok()?;
-    Some(Compiler::compile(program).ok()?.0)
+    Some(
+        Compiler::compile_with_internal_builtins(program, Default::default())
+            .ok()?
+            .0,
+    )
 }
 
 /// A VM for a verified `program` with all builtins and captured output,

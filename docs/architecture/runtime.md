@@ -270,17 +270,7 @@ Includes:
 ### API
 
 The raw runtime builtins are `spawn`, `wait_any`, `cancel`, `await_process`
-and `await_process_result`. Since #186 ordinary source reaches them through
-`Std.Fiber` (or, for exact raw shapes, `import __Builtin.Fiber`):
-
-```sml
-import __Builtin.Fiber
-
-val pid = BuiltinFiber.spawn (fn () => compute ())
-val winner = BuiltinFiber.wait_any [pid]
-val _ = BuiltinFiber.cancel pid
-val res = BuiltinFiber.await pid
-```
+and `await_process_result`. Ordinary source reaches them through `Std.Fiber`.
 
 `wait_any` uses deterministic list-order semantics. `wait_any [p1, p2, ..., pn]` blocks until at least one listed child has completed, then returns the leftmost PID in the original input list whose child is complete. If several children complete concurrently, input list order breaks ties; the child that wakes the parent is only a notification, not automatically the winner.
 

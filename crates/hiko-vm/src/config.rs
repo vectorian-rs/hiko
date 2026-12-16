@@ -1216,10 +1216,7 @@ impl RunConfig {
 #[cfg(test)]
 mod tests {
     use super::RunConfig;
-    use hiko_compile::chunk::CompiledProgram;
-    use hiko_compile::compiler::Compiler;
-    use hiko_syntax::lexer::Lexer;
-    use hiko_syntax::parser::Parser;
+
     use std::fs;
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -1227,11 +1224,7 @@ mod tests {
     use std::thread;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn compile_program(source: &str) -> CompiledProgram {
-        let tokens = Lexer::new(source, 0).tokenize().expect("lex");
-        let program = Parser::new(tokens).parse_program().expect("parse");
-        Compiler::compile(program).expect("compile").0
-    }
+    use crate::test_support::compile_native as compile_program;
 
     fn temp_dir(name: &str) -> PathBuf {
         let unique = format!(

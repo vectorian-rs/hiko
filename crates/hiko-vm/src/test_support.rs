@@ -7,6 +7,10 @@
 //! BLAKE3 hashes. Integration tests in `tests/` have a copy of this in
 //! `tests/common/mod.rs`.
 
+#[path = "../tests/common/native.rs"]
+mod native;
+pub(crate) use native::compile_native;
+
 use std::path::{Path, PathBuf};
 
 use hiko_compile::chunk::CompiledProgram;

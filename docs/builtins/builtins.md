@@ -1,7 +1,8 @@
 # Hiko Builtins Reference
 
 Builtins are module functions since the #186 cutover: ordinary source
-imports `Std.*` wrappers (or `__Builtin` modules for the raw shapes), and a
+imports `Std.*`, `Hash.Blake3` or `Http.Client` instead of internal
+`__Builtin` modules. A
 bare alias fails naming its replacement. Policy keys use the module-noun
 names from [builtin-audit.md](builtin-audit.md).
 

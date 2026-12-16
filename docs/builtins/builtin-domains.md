@@ -166,6 +166,8 @@ builder policy does not allow it.
 Public Hiko module names should describe the semantic domain, not the historical
 Rust file where a builtin happened to live.
 
+[Import rules](../language/imports.md) restrict `__Builtin` to locked `Std`
+and, for their own domains, locked `Hash` and `Http`.
 Raw builtin names resolve only inside their owning compiler-provided `__Builtin`
 modules, not in ordinary source. This includes runtime-only numeric/date aliases
 and the typed Fiber join companions, even when the VM registers an alias without

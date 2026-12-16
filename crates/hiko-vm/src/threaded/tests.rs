@@ -17,20 +17,12 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hiko_compile::chunk::CompiledProgram;
-use hiko_compile::compiler::Compiler;
-use hiko_syntax::lexer::Lexer;
-use hiko_syntax::parser::Parser;
 
 use super::lifecycle::{Terminations, drain_terminations};
 use super::{Ctx, ProcessTable};
 use crate::scheduler::FifoScheduler;
 
-fn compile(source: &str) -> CompiledProgram {
-    let tokens = Lexer::new(source, 0).tokenize().unwrap();
-    let program = Parser::new(tokens).parse_program().unwrap();
-    let (compiled, _) = Compiler::compile(program).unwrap();
-    compiled
-}
+use crate::test_support::compile_native as compile;
 
 /// Compile with Std available: `Result.unwrap_or "err"` shows a
 /// `read_text` outcome as its text.

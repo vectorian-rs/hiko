@@ -138,12 +138,12 @@ fn test_async_read_file() {
     let path = temp_path("async-read-file");
     let path_str = path.to_string_lossy();
     let program = compile_reading(&format!(
-        "import __Builtin.Filesystem\n\
-             import __Builtin.Stdio\n\
-             val _ = BuiltinFilesystem.write_text (\"{path_str}\", \"hello async\")\n\
-             val contents = BuiltinFilesystem.read_text \"{path_str}\"\n\
-             val _ = BuiltinStdio.println (Result.unwrap_or \"err\" contents)\n\
-             val _ = BuiltinFilesystem.remove \"{path_str}\"",
+        "import Std.Filesystem\n\
+             import Std.Stdio\n\
+             val _ = Filesystem.run (fn () => Filesystem.write_text \"{path_str}\" \"hello async\")\n\
+             val contents = Filesystem.run (fn () => Filesystem.read_text \"{path_str}\")\n\
+             val _ = Stdio.println (Result.unwrap_or \"err\" contents)\n\
+             val _ = Filesystem.run (fn () => Filesystem.remove \"{path_str}\")",
     ));
     let runtime = ThreadedRuntime::new(1);
     let pid = runtime.spawn_root(program);
@@ -198,12 +198,12 @@ fn test_async_read_file_with_fs_root() {
     let data_str = data.to_string_lossy();
     let root_str = root.to_string_lossy();
     let program = compile_reading(&format!(
-        "import __Builtin.Filesystem\n\
-             import __Builtin.Stdio\n\
-             val _ = BuiltinFilesystem.write_text (\"{data_str}\", \"rooted\")\n\
-             val contents = BuiltinFilesystem.read_text \"data.txt\"\n\
-             val _ = BuiltinStdio.println (Result.unwrap_or \"err\" contents)\n\
-             val _ = BuiltinFilesystem.remove \"{data_str}\"",
+        "import Std.Filesystem\n\
+             import Std.Stdio\n\
+             val _ = Filesystem.run (fn () => Filesystem.write_text \"{data_str}\" \"rooted\")\n\
+             val contents = Filesystem.run (fn () => Filesystem.read_text \"data.txt\")\n\
+             val _ = Stdio.println (Result.unwrap_or \"err\" contents)\n\
+             val _ = Filesystem.run (fn () => Filesystem.remove \"{data_str}\")",
     ));
     // Set up the directory
     let _ = std::fs::create_dir_all(&root);
@@ -253,20 +253,20 @@ fn test_child_process_keeps_parent_fs_root() {
         (runtime.table.get_output(pid), failed)
     };
 
-    let (output, failed) = run("import __Builtin.Fiber\n\
-             import __Builtin.Filesystem\n\
-             import __Builtin.Stdio\n\
-             val child = BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"data.txt\")\n\
-             val _ = BuiltinStdio.println (Result.unwrap_or \"err\" (BuiltinFiber.await child))");
+    let (output, failed) = run("import Std.Fiber\n\
+             import Std.Filesystem\n\
+             import Std.Stdio\n\
+             val child = Fiber.spawn (fn () => Filesystem.run (fn () => Filesystem.read_text \"data.txt\"))\n\
+             val _ = Stdio.println (Result.unwrap_or \"err\" (Fiber.join_or_fail child))");
     assert!(!failed);
     assert_eq!(output, vec!["rooted\n"]);
 
     let (output, failed) = run(&format!(
-        "import __Builtin.Fiber\n\
-             import __Builtin.Filesystem\n\
-             import __Builtin.Stdio\n\
-             val child = BuiltinFiber.spawn (fn () => BuiltinFilesystem.read_text \"{}\")\n\
-             val _ = BuiltinStdio.println (Result.unwrap_or \"err\" (BuiltinFiber.await child))",
+        "import Std.Fiber\n\
+             import Std.Filesystem\n\
+             import Std.Stdio\n\
+             val child = Fiber.spawn (fn () => Filesystem.run (fn () => Filesystem.read_text \"{}\"))\n\
+             val _ = Stdio.println (Result.unwrap_or \"err\" (Fiber.join_or_fail child))",
         outside.to_string_lossy()
     ));
     assert!(failed, "reading outside the root must fail in a child");
@@ -536,18 +536,18 @@ fn test_http_timeout_does_not_block_other_processes() {
 fn test_concurrent_async_http() {
     // Multiple spawned processes doing http_get via MockIoBackend
     let program = compile_reading(
-        "import __Builtin.Fiber\n\
-             import __Builtin.Http\n\
-             import __Builtin.Stdio\n\
-             val a = BuiltinFiber.spawn (fn () => BuiltinHttp.get \"http://a.test\")\n\
-             val b = BuiltinFiber.spawn (fn () => BuiltinHttp.get \"http://b.test\")\n\
-             val c = BuiltinFiber.spawn (fn () => BuiltinHttp.get \"http://c.test\")\n\
-             val body_a = case BuiltinFiber.await a of Result.Ok (_, _, s) => s | Result.Err _ => \"error\"\n\
-             val body_b = case BuiltinFiber.await b of Result.Ok (_, _, s) => s | Result.Err _ => \"error\"\n\
-             val body_c = case BuiltinFiber.await c of Result.Ok (_, _, s) => s | Result.Err _ => \"error\"\n\
-             val _ = BuiltinStdio.println body_a\n\
-             val _ = BuiltinStdio.println body_b\n\
-             val _ = BuiltinStdio.println body_c",
+        "import Std.Fiber\n\
+             import Http.Client\n\
+             import Std.Stdio\n\
+             val a = Fiber.spawn (fn () => Client.get \"http://a.test\")\n\
+             val b = Fiber.spawn (fn () => Client.get \"http://b.test\")\n\
+             val c = Fiber.spawn (fn () => Client.get \"http://c.test\")\n\
+             val body_a = case Fiber.join_or_fail a of Result.Ok (_, _, s) => s | Result.Err _ => \"error\"\n\
+             val body_b = case Fiber.join_or_fail b of Result.Ok (_, _, s) => s | Result.Err _ => \"error\"\n\
+             val body_c = case Fiber.join_or_fail c of Result.Ok (_, _, s) => s | Result.Err _ => \"error\"\n\
+             val _ = Stdio.println body_a\n\
+             val _ = Stdio.println body_b\n\
+             val _ = Stdio.println body_c",
     );
     let runtime =
         ThreadedRuntime::new(1).with_io_backend(Arc::new(crate::io_backend::MockIoBackend::new()));

@@ -1237,7 +1237,14 @@ mod tests {
     fn compile_program(source: &str) -> hiko_compile::chunk::CompiledProgram {
         let tokens = Lexer::new(source, 0).tokenize().expect("lex");
         let program = Parser::new(tokens).parse_program().expect("parse");
-        Compiler::compile(program).expect("compile").0
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let options = hiko_compile::compiler::ModuleLoaderOptions {
+            local_package_root: Some(root.join("libraries")),
+            ..Default::default()
+        };
+        Compiler::compile_file_with_options(program, &root.join("hiko.toml"), options)
+            .expect("compile")
+            .0
     }
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -1554,8 +1561,7 @@ mod tests {
 
     #[test]
     fn strict_violations_reports_disabled_builtin() {
-        let program =
-            compile_program("import __Builtin.Exec\nval _ = BuiltinExec.exec (\"echo\", [])");
+        let program = compile_program("import Std.Exec\nval _ = Exec.run \"echo\" []");
         let allowed: BTreeSet<&'static str> = core_builtin_names().collect();
         let violations = strict_violations(&program, &allowed).expect("scan should succeed");
         assert_eq!(violations.len(), 1);
@@ -1578,8 +1584,7 @@ val _ = exec ("echo", [])
 
     #[test]
     fn strict_validation_uses_run_config_surface() {
-        let program =
-            compile_program("import __Builtin.Stdio\nval _ = BuiltinStdio.println \"ok\"");
+        let program = compile_program("import Std.Stdio\nval _ = Stdio.println \"ok\"");
         // The imported __Builtin.Stdio module body names every stdio
         // builtin, so the strict surface needs each leaf.
         let config = RunConfig::from_toml(

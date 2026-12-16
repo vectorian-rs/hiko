@@ -48,7 +48,7 @@ fn single_and_threaded_runtime_lifecycle_summaries_include_every_heap() {
         ),
     ];
     for (case, (source, heaps)) in fixtures.iter().enumerate() {
-        let program = common::compile_source(source);
+        let program = common::native::compile_native(source);
         for workers in 0..=2 {
             let path = root.join(format!("{case}-{workers}.json"));
             let collection = Collection::start(ExportConfig {

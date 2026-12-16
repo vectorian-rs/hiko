@@ -348,9 +348,33 @@ fn thin_conversion_errors_match_native_outcomes() {
         ),
     ] {
         let source = format!(
-            "import Std.{module}\nimport Std.Result\nimport __Builtin.{module}\nval x = {wrapper}\nval y = if Result.is_err x then (if Result.is_err ({raw}) then 1 else 1 / 0) else 1 / 0"
+            "import Std.{module}\nimport Std.Result\nval _ = if Result.is_err ({wrapper}) then 1 else 1 / 0"
         );
         run_thin_source(&source, &policy).unwrap_or_else(|e| panic!("{wrapper}: {e}"));
+
+        // Inspect the native outcome independently: an ownerless fixture
+        // cannot import the project's Std.Result to destructure it.
+        use hiko_vm::value::{HeapObject, Value};
+        let program = common::native::compile_native(&format!(
+            "import __Builtin.{module}\nval outcome = {raw}"
+        ));
+        let mut vm = hiko_vm::config::RunConfig::from_toml(&policy)
+            .unwrap()
+            .build_vm(program);
+        vm.run().unwrap();
+        let Some(Value::Heap(value)) = vm.get_global("outcome") else {
+            panic!("{raw}")
+        };
+        assert!(
+            matches!(
+                vm.heap().get(*value),
+                Ok(HeapObject::Data {
+                    tag: hiko_builtin_meta::RESULT_ERR_TAG,
+                    ..
+                })
+            ),
+            "{raw}"
+        );
     }
 }
 

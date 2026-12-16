@@ -988,7 +988,7 @@ mod tests {
         let root = temp_dir("exec-changed");
         let script = root.join("tool.sh");
         write_executable(&script, "#!/bin/sh\necho first\n");
-        let program = crate::test_support::compile_source_hermetic(&format!(
+        let program = crate::test_support::compile_native(&format!(
             "import __Builtin.Exec\nval _ = BuiltinExec.exec ({:?}, [])",
             script.to_string_lossy()
         ));
@@ -1027,7 +1027,7 @@ mod tests {
         let root = temp_dir("exec-replaced");
         let script = root.join("tool.sh");
         write_executable(&script, "#!/bin/sh\necho first\n");
-        let program = crate::test_support::compile_source_hermetic(&format!(
+        let program = crate::test_support::compile_native(&format!(
             "import __Builtin.Exec\nval _ = BuiltinExec.exec ({:?}, [])",
             script.to_string_lossy()
         ));
@@ -1138,7 +1138,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         fn job(timeout_ms: u64) -> ExecJob {
-            let program = crate::test_support::compile_source_hermetic(
+            let program = crate::test_support::compile_native(
                 "import __Builtin.Exec\nval result = BuiltinExec.exec (\"/bin/sleep\", [\"60\"])",
             );
             let mut vm = crate::builder::VMBuilder::new(program)

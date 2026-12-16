@@ -52,7 +52,7 @@ fn assert_report(report: crate::lifecycle_tests::Report, expected: &str) {
 }
 
 fn assert_runtimes(source: &str) {
-    let program = crate::test_support::compile_source_hermetic(source);
+    let program = crate::test_support::compile_native(source);
     for vm in VM::test_engine_vms(&program) {
         let budget = vm.join_group_budget().clone();
         let mut runtime = Runtime::new();
@@ -126,7 +126,7 @@ fn foreign_outcomes_remain_with_their_parent_and_reaped_grandchildren_are_truthf
 #[test]
 fn admission_quota_parent_failure_cancels_all_children_including_unlisted() {
     bounded!();
-    let program = crate::test_support::compile_source_hermetic(
+    let program = crate::test_support::compile_native(
         r#"
         import __Builtin.Fiber
         fun forever n = forever (n + 1)
@@ -275,7 +275,7 @@ mod exec_barrier {
     #[test]
     fn group_failure_waits_for_real_exec_backend_cleanup_before_parent_resumes() {
         bounded!();
-        let program = crate::test_support::compile_source_hermetic(
+        let program = crate::test_support::compile_native(
             r#"
             import __Builtin.Fiber
             import __Builtin.Exec
@@ -319,7 +319,7 @@ mod exec_barrier {
 #[test]
 fn parent_cancellation_drains_active_group_and_unlisted_children() {
     bounded!();
-    let program = crate::test_support::compile_source_hermetic(
+    let program = crate::test_support::compile_native(
         r#"
         import __Builtin.Fiber
         import __Builtin.Time
