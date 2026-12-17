@@ -1,10 +1,16 @@
 import __Builtin.Int
 import Std.Result
+import Std.Ordering
 
-(* Primitive integer conversions. Non-strict calls require only the invoked
-   convert leaf; --strict checks both imported function bodies. *)
+(* Comparison is pure. Non-strict calls require only the invoked builtin;
+   --strict checks all imported function bodies. *)
 structure Int = struct
-  datatype Error = InvalidSyntax | OutOfRange | Overflow
+  datatype Error =
+      InvalidSyntax
+    | OutOfRange
+    | Overflow
+
+  fun compare ((a : Int), b) = if a < b then Ordering.Smaller else if a > b then Ordering.Bigger else Ordering.Equal
 
   fun abs value = BuiltinInt.abs value
 

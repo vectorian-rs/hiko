@@ -1,5 +1,6 @@
 import Std.Result
 import Std.Int
+import Std.Ordering (Smaller, Bigger, Equal)
 import Std.Float
 import Std.Char
 import Std.Word
@@ -42,6 +43,13 @@ val _ = Testing.equal (word_of_string "-1") (Result.Err Word.InvalidSyntax) "Wor
 val _ = Testing.equal (word_of_string "18446744073709551616") (Result.Err Word.OutOfRange) "Word overflow"
 val _ = Testing.equal (Result.map word_to_text (word_of_string "18446744073709551615")) (Result.Ok "18446744073709551615") "Word maximum"
 val _ = Testing.equal (Path.join ("a", "b")) (path_join_pair ("a", "b")) "Path.join"
+val max_int = 9223372036854775807
+val min_int = ~max_int - 1
+val _ = Testing.equal (Int.compare (min_int, max_int)) Smaller "minimum before maximum"
+val _ = Testing.equal (Int.compare (max_int, min_int)) Bigger "maximum after minimum"
+val _ = Testing.equal (Int.compare (min_int, min_int)) Equal "equal minima"
+val _ = Testing.equal (Int.compare (max_int, max_int)) Equal "equal maxima"
+
 val minimum = int_of_string "-9223372036854775808"
 val _ = Testing.equal (Result.map int_to_text minimum) (Result.Ok "-9223372036854775808") "Int minimum"
 val _ = Testing.equal (Result.bind Int.abs minimum) (Result.Err Int.Overflow) "abs min"
