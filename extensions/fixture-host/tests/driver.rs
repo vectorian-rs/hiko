@@ -1,41 +1,42 @@
+#[path = "../../tests/common/mod.rs"]
+mod common;
+use common::{MANIFEST, Project};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output},
 };
+const HOST: &str = env!("CARGO_BIN_EXE_fixture-host");
+const SIGNAL: &[(&str, &str)] = &[("Fixture.Signal", "fixture")];
+const INVALID: &str = "import Fixture.Signal\nval _ = Signal.emit true";
+const TWICE: &str = "import Fixture.Signal\nval _ = Signal.emit 42\nval _ = Signal.emit 42";
 
-struct Project(PathBuf);
-impl Drop for Project {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
-    }
+fn fixture(name: &str) -> Project {
+    let p = Project::new(name);
+    p.write("hiko.toml", MANIFEST);
+    p.write("policy.toml", "[extensions.fixture]");
+    p.write("main.hml", "import Fixture.Signal\nval _ = Signal.emit 42");
+    p
 }
-impl Project {
-    fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("hiko-fixture-{name}-{}", std::process::id()));
-        fs::create_dir(&root).unwrap();
-        fs::write(
-            root.join("hiko.toml"),
-            "[defaults]\npolicy='test'\n[policies.test]\npath='policy.toml'",
-        )
-        .unwrap();
-        fs::write(root.join("policy.toml"), "[extensions.fixture]").unwrap();
-        fs::write(
-            root.join("main.hml"),
-            "import Fixture.Signal\nval _ = Signal.emit 42",
-        )
-        .unwrap();
-        Self(root)
-    }
-    fn host(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fixture-host"));
-        cmd.env_clear().current_dir(&self.0);
-        cmd
-    }
-    fn invoke(&self, args: &[&str]) -> String {
-        success(self.host().args(args).output().unwrap())
-    }
+
+fn rejected(cmd: &mut Command, cause: &str) {
+    let out = cmd.env("FIXTURE_TRACE", "1").output().unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+    assert!(
+        error.contains(cause) && !error.contains("fixture:configure"),
+        "{out:?}"
+    );
 }
+
+fn check_limit(out: Output) {
+    assert!(
+        !out.status.success() && out.stdout == b"fixture:42\n",
+        "{out:?}"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("native call budget"));
+}
+
 fn success(out: Output) -> String {
     assert!(out.status.success(), "{out:?}");
     String::from_utf8(out.stdout).unwrap()
@@ -43,27 +44,12 @@ fn success(out: Output) -> String {
 
 #[test]
 fn host_controls_the_entire_surface() {
-    let p = Project::new("direct");
-    let inventory = |args: &[&str], scope: &str, visible: bool| {
-        let (plain, modules) = if visible {
-            (
-                "Fixture.Signal\tfixture\n",
-                serde_json::json!([{"name":"Fixture.Signal","provider":"fixture"}]),
-            )
-        } else {
-            ("", serde_json::json!([]))
-        };
-        assert_eq!(p.invoke(args), plain);
-        let mut args = args.to_vec();
-        args.push("--json");
-        let output: serde_json::Value = serde_json::from_str(&p.invoke(&args)).unwrap();
-        assert_eq!(output, serde_json::json!({"scope":scope,"modules":modules}));
-    };
+    let p = fixture("direct");
     let enabled = ["modules", "--config", "hiko.toml"];
-    inventory(&["modules"], "compiled", true);
-    inventory(&enabled, "enabled", true);
-    assert_eq!(p.invoke(&["check", "main.hml"]), "OK\n");
-    assert_eq!(p.invoke(&["run", "main.hml"]), "fixture:42\n");
+    p.inventory(&["modules"], "compiled", SIGNAL);
+    p.inventory(&enabled, "enabled", SIGNAL);
+    assert_eq!(p.invoke(&["check", "main.hml"], true), "OK\n");
+    assert_eq!(p.invoke(&["run", "main.hml"], true), "fixture:42\n");
     for (mode, cause) in [
         ("invalid", "invalid"),
         ("mixed", "invalid host registration"),
@@ -85,33 +71,20 @@ fn host_controls_the_entire_surface() {
             &["check", "main.hml"],
             &["run", "main.hml"],
         ] {
-            let out = p
-                .host()
-                .env("FIXTURE_REGISTRATION", mode)
-                .env("FIXTURE_TRACE", "1")
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
-            assert!(
-                String::from_utf8_lossy(&out.stderr).contains(cause),
-                "{out:?}"
-            );
-            assert!(!String::from_utf8_lossy(&out.stderr).contains("fixture:configure"));
+            rejected(p.host().env("FIXTURE_REGISTRATION", mode).args(args), cause);
             assert!(!p.0.join("bad").exists());
         }
     }
-    fs::write(p.0.join("policy.toml"), "").unwrap();
-    inventory(&enabled, "enabled", false);
+    p.write("policy.toml", "");
+    p.inventory(&enabled, "enabled", &[]);
     for command in ["check", "run"] {
-        let out = p.host().args([command, "main.hml"]).output().unwrap();
-        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        p.invoke(&[command, "main.hml"], false);
     }
 }
 
 #[test]
 fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
-    let p = Project::new("denied");
+    let p = fixture("denied");
     let inventory = p
         .host()
         .env("FIXTURE_TRACE", "1")
@@ -139,15 +112,14 @@ fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
         );
     }
     for registration in ["relative", "absolute"] {
-        let out = p
-            .host()
-            .env("FIXTURE_REGISTRATION", registration)
-            .args(["build-vm", "policy.toml", "--out", "bad"])
-            .output()
-            .unwrap();
-        assert!(
-            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("--hiko-path"),
-            "{registration}: {out:?}"
+        rejected(
+            p.host().env("FIXTURE_REGISTRATION", registration).args([
+                "build-vm",
+                "policy.toml",
+                "--out",
+                "bad",
+            ]),
+            "--hiko-path",
         );
         assert!(!p.0.join("bad").exists());
     }
@@ -166,74 +138,32 @@ fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
             "main.hml",
         ],
     ] {
-        let out = p
-            .host()
-            .env("FIXTURE_TRACE", "1")
-            .env("FIXTURE_DENY", "1")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
-        let error = String::from_utf8_lossy(&out.stderr);
-        assert!(!error.contains("fixture:configure"), "{error}");
-        assert!(
-            args[0] == "modules" || error.contains("trusted Rust host"),
-            "{error}"
+        rejected(
+            p.host().env("FIXTURE_DENY", "1").args(args),
+            if args[0] == "modules" {
+                "unavailable extension or invalid extension table"
+            } else {
+                "trusted Rust host"
+            },
         );
         assert!(!p.0.join("bad").exists());
     }
-    fs::write(
-        p.0.join("main.hml"),
-        "import Fixture.Signal\nval _ = Signal.emit 42\nval _ = Signal.emit 42",
-    )
-    .unwrap();
-    let out = p.host().args(["run", "main.hml"]).output().unwrap();
-    assert!(
-        !out.status.success() && out.stdout == b"fixture:42\n",
-        "{out:?}"
-    );
-    assert!(String::from_utf8_lossy(&out.stderr).contains("native call budget"));
-    fs::write(
-        p.0.join("invalid.hml"),
-        "import Fixture.Signal\nval _ = Signal.emit true",
-    )
-    .unwrap();
-    let out = p
-        .host()
-        .env("FIXTURE_TRACE", "1")
-        .args(["run", "invalid.hml"])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && error.contains("type mismatch"),
-        "{out:?}"
-    );
-    assert!(!error.contains("fixture:configure"), "{error}");
-    fs::write(p.0.join("policy.toml"), "[extensions.fixture]\nunknown = 1").unwrap();
+    p.write("main.hml", TWICE);
+    check_limit(p.host().args(["run", "main.hml"]).output().unwrap());
+    p.write("invalid.hml", INVALID);
+    rejected(p.host().args(["run", "invalid.hml"]), "type mismatch");
+    p.write("policy.toml", "[extensions.fixture]\nunknown = 1");
     for command in ["check", "disasm", "run"] {
-        let out = p
-            .host()
-            .env("FIXTURE_TRACE", "1")
-            .args([command, "main.hml"])
-            .output()
-            .unwrap();
-        assert!(
-            !String::from_utf8_lossy(&out.stderr).contains("fixture:configure"),
-            "{out:?}"
-        );
-        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
-        assert!(
-            String::from_utf8_lossy(&out.stderr)
-                .contains("extensions.fixture: expected empty table"),
-            "{out:?}"
+        rejected(
+            p.host().args([command, "main.hml"]),
+            "extensions.fixture: expected empty table",
         );
     }
 }
 
 #[test]
 fn strict_denial_precedes_provider_configuration() {
-    let p = Project::new("strict");
+    let p = fixture("strict");
     fs::write(p.0.join("hiko.toml"), "[defaults]\npolicy='test'\nlib_cache='cache'\n[policies.test]\npath='policy.toml'\n[registries.local]\nurl='http://127.0.0.1:8000'\n[dependencies]\nStd={version='0.1.0', registry='local'}").unwrap();
     let mut lock: toml::Value = include_str!("../../../hiko.lock.toml").parse().unwrap();
     lock["packages"]
@@ -254,19 +184,11 @@ fn strict_denial_precedes_provider_configuration() {
     )
     .unwrap();
     fs::write(p.0.join("main.hml"), "import Std.System\nval _ = ()").unwrap();
-    success(p.host().args(["run", "main.hml"]).output().unwrap());
-    let out = p
-        .host()
-        .env("FIXTURE_TRACE", "1")
-        .args(["run", "--strict", "main.hml"])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && error.contains("not enabled by the active policy"),
-        "{out:?}"
+    p.invoke(&["run", "main.hml"], true);
+    rejected(
+        p.host().args(["run", "--strict", "main.hml"]),
+        "not enabled by the active policy",
     );
-    assert!(!error.contains("fixture:configure"), "{error}");
 }
 
 fn build(dir: &Path) {
@@ -283,7 +205,7 @@ fn build(dir: &Path) {
 #[cfg(unix)]
 #[test]
 fn generation_refuses_a_different_source_with_the_same_package_and_export() {
-    let p = Project::new("substitution");
+    let p = fixture("substitution");
     let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixture");
     std::os::unix::fs::symlink(original.join("../../crates"), p.0.join("crates")).unwrap();
     let copy = p.0.join("extensions/fixture");
@@ -292,14 +214,17 @@ fn generation_refuses_a_different_source_with_the_same_package_and_export() {
         fs::copy(original.join(file), copy.join(file)).unwrap();
     }
     // The alternate checkout is accepted until only the implementation changes.
-    p.invoke(&[
-        "build-vm",
-        "policy.toml",
-        "--hiko-path",
-        ".",
-        "--out",
-        "matching",
-    ]);
+    p.invoke(
+        &[
+            "build-vm",
+            "policy.toml",
+            "--hiko-path",
+            ".",
+            "--out",
+            "matching",
+        ],
+        true,
+    );
     let lib = copy.join("src/lib.rs");
     let source = fs::read_to_string(&lib).unwrap();
     let changed = source.replace("fixture:42", "other:42");
@@ -320,12 +245,7 @@ fn generation_refuses_a_different_source_with_the_same_package_and_export() {
         if sealed {
             cmd.args(["--script", "main.hml"]);
         }
-        let out = cmd.output().unwrap();
-        assert!(
-            !out.status.success()
-                && String::from_utf8_lossy(&out.stderr).contains("provider source"),
-            "{out:?}"
-        );
+        rejected(&mut cmd, "provider source");
         assert!(!p.0.join("bad").exists());
     }
 }
@@ -334,7 +254,7 @@ fn generation_refuses_a_different_source_with_the_same_package_and_export() {
 #[test]
 fn inventory_check_and_run_open_the_same_policy_in_a_non_utf8_directory() {
     use std::os::unix::ffi::OsStrExt;
-    let p = Project::new("policy-path");
+    let p = fixture("policy-path");
     let dir = p.0.join(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));
     fs::create_dir(&dir).unwrap();
     for file in ["main.hml", "hiko.toml", "policy.toml"] {
@@ -353,7 +273,7 @@ fn inventory_check_and_run_open_the_same_policy_in_a_non_utf8_directory() {
 #[test]
 fn generation_refuses_lossy_dependency_paths() {
     use std::os::unix::{ffi::OsStrExt, fs::symlink};
-    let p = Project::new("paths");
+    let p = fixture("paths");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let invalid = p.0.join(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));
     fs::create_dir(&invalid).unwrap();
@@ -366,23 +286,16 @@ fn generation_refuses_lossy_dependency_paths() {
     symlink(&invalid, p.0.join("extensions/fixture")).unwrap();
     symlink(repo.join("crates"), p.0.join("crates")).unwrap();
     let reject = || {
-        let out = p
-            .host()
-            .args([
+        rejected(
+            p.host().args([
                 "build-vm",
                 "policy.toml",
                 "--hiko-path",
                 ".",
                 "--out",
                 "bad",
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            !out.status.success()
-                && String::from_utf8_lossy(&out.stderr)
-                    .contains("Cargo dependency path must be valid UTF-8"),
-            "{out:?}"
+            ]),
+            "Cargo dependency path must be valid UTF-8",
         );
         assert!(!p.0.join("bad").exists());
     };
@@ -396,9 +309,9 @@ fn generation_refuses_lossy_dependency_paths() {
 #[test]
 #[ignore = "builds and executes two generated crates"]
 fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
-    let p = Project::new("generated");
+    let p = fixture("generated");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let expected = p.invoke(&["run", "main.hml"]);
+    let expected = p.invoke(&["run", "main.hml"], true);
     assert_eq!(expected, "fixture:42\n");
     for name in ["unsealed", "sealed"] {
         let mut args = vec![
@@ -478,38 +391,21 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
             let mut extra = Command::new(run.get_program());
             assert!(!extra.arg("main.hml").output().unwrap().status.success());
         } else {
-            fs::write(
-                p.0.join("invalid.hml"),
-                "import Fixture.Signal\nval _ = Signal.emit true",
-            )
-            .unwrap();
-            let out = Command::new(run.get_program())
-                .current_dir(&p.0)
-                .env("FIXTURE_TRACE", "1")
-                .arg("invalid.hml")
-                .output()
-                .unwrap();
-            let error = String::from_utf8_lossy(&out.stderr);
-            assert!(
-                !out.status.success() && error.contains("compile error"),
-                "{out:?}"
+            p.write("invalid.hml", INVALID);
+            rejected(
+                Command::new(run.get_program())
+                    .current_dir(&p.0)
+                    .arg("invalid.hml"),
+                "compile error",
             );
-            assert!(!error.contains("fixture:configure"), "{error}");
-            fs::write(
-                p.0.join("twice.hml"),
-                "import Fixture.Signal\nval _ = Signal.emit 42\nval _ = Signal.emit 42",
-            )
-            .unwrap();
-            let out = Command::new(run.get_program())
-                .current_dir(&p.0)
-                .arg("twice.hml")
-                .output()
-                .unwrap();
-            assert!(
-                !out.status.success() && out.stdout == b"fixture:42\n",
-                "{out:?}"
+            p.write("twice.hml", TWICE);
+            check_limit(
+                Command::new(run.get_program())
+                    .current_dir(&p.0)
+                    .arg("twice.hml")
+                    .output()
+                    .unwrap(),
             );
-            assert!(String::from_utf8_lossy(&out.stderr).contains("native call budget"));
         }
         for (limit, expected) in [
             ("max_live_calls", "native live call"),
@@ -538,25 +434,13 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
         ] {
             fs::write(&manifest, changed).unwrap();
             build(&dir);
-            let out = run.output().unwrap();
-            let err = String::from_utf8_lossy(&out.stderr);
-            assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
-            assert!(
-                err.contains("linked provider differs") && !err.contains("fixture:configure"),
-                "{err}"
-            );
+            rejected(&mut run, "linked provider differs");
         }
         fs::write(manifest, original).unwrap();
         // Rebuild with the default Rust host. Neither the baked table nor the
         // script may reach configure, let alone the builtin.
         fs::write(path, src.replace(trusted, "Default::default()")).unwrap();
         build(&dir);
-        let out = run.output().unwrap();
-        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            err.contains("trusted Rust host") && !err.contains("fixture:configure"),
-            "{err}"
-        );
+        rejected(&mut run, "trusted Rust host");
     }
 }

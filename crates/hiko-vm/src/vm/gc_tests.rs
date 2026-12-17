@@ -400,23 +400,15 @@ fn dropping_vm_refunds_only_an_unclaimed_upload() {
             request
         });
         drop(vm);
-        assert_eq!(
-            sibling.heap.remaining_io_bytes(),
-            Some(if handed_off { 0 } else { 4 })
-        );
-        assert_eq!(
-            intermediate.heap.remaining_io_bytes(),
-            Some(if handed_off { 1 } else { 5 })
-        );
-        assert_eq!(
-            current.heap.remaining_io_bytes(),
-            Some(if handed_off { 2 } else { 6 })
-        );
+        let check_remaining = |charged: u64| {
+            for (child, limit) in [(&sibling, 4u64), (&intermediate, 5), (&current, 6)] {
+                assert_eq!(child.heap.remaining_io_bytes(), Some(limit - charged));
+            }
+        };
+        check_remaining(if handed_off { 4 } else { 0 });
         if let Some(request) = request {
             request.cancel_before_dispatch();
-            assert_eq!(sibling.heap.remaining_io_bytes(), Some(4));
-            assert_eq!(intermediate.heap.remaining_io_bytes(), Some(5));
-            assert_eq!(current.heap.remaining_io_bytes(), Some(6));
+            check_remaining(0);
         }
     }
 }

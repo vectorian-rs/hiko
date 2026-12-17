@@ -1,68 +1,8 @@
-use serde_json::{Value, json};
-use std::{fs, path::PathBuf, process::Command};
-
-struct Project(PathBuf);
-impl Drop for Project {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
-impl Project {
-    fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("hiko-dist-{name}-{}", std::process::id()));
-        fs::create_dir(&root).unwrap();
-        fs::create_dir(root.join("home")).unwrap();
-        Self(root)
-    }
-
-    fn write(&self, name: &str, body: &str) {
-        fs::write(self.0.join(name), body).unwrap();
-    }
-
-    fn invoke(&self, args: &[&str], success: bool) -> String {
-        let binary = self.0.join("hiko");
-        let out = Command::new(if binary.exists() {
-            binary
-        } else {
-            env!("CARGO_BIN_EXE_hiko").into()
-        })
-        .current_dir(&self.0)
-        .env_clear()
-        .env("HOME", self.0.join("home"))
-        .args(args)
-        .output()
-        .unwrap();
-        assert_eq!(out.status.success(), success, "{args:?}: {out:?}");
-        if success {
-            String::from_utf8(out.stdout).unwrap()
-        } else {
-            assert!(out.stdout.is_empty(), "{out:?}");
-            String::from_utf8(out.stderr).unwrap()
-        }
-    }
-
-    fn inventory(&self, args: &[&str], scope: &str, expected: &[(&str, &str)]) {
-        let plain = self.invoke(args, true);
-        assert_eq!(
-            plain,
-            expected
-                .iter()
-                .map(|(name, provider)| format!("{name}\t{provider}\n"))
-                .collect::<String>()
-        );
-        let mut args = args.to_vec();
-        args.push("--json");
-        let output: Value = serde_json::from_str(&self.invoke(&args, true)).unwrap();
-        let modules: Vec<_> = expected
-            .iter()
-            .map(|(name, provider)| json!({"name":name,"provider":provider}))
-            .collect();
-        assert_eq!(output, json!({"scope":scope,"modules":modules}));
-    }
-}
-
-const MANIFEST: &str = "[defaults]\npolicy='test'\n[policies.test]\npath='policy.toml'\n";
+mod common;
+use common::{MANIFEST, Project};
+#[cfg(any(feature = "ext-aws", feature = "ext-github"))]
+use std::{fs, process::Command};
+const HOST: &str = env!("CARGO_BIN_EXE_hiko");
 const AWS: &[(&str, &str)] = &[
     ("Aws.CloudWatch", "aws"),
     ("Aws.Config", "aws"),
@@ -203,28 +143,7 @@ fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
 #[test]
 #[ignore = "builds and executes a sealed GitHub host"]
 fn sealed_github_host_runs_without_credentials() {
-    let p = Project::new("github-sealed");
-    p.write(
-        "policy.toml",
-        "[extensions.github]\nview=['vectorian-rs/hiko']",
-    );
-    p.write("main.hml", "import Github.Issue\nval _ = ()");
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap();
-    p.invoke(
-        &[
-            "build-vm",
-            "policy.toml",
-            "--script",
-            "main.hml",
-            "--hiko-path",
-            root.to_str().unwrap(),
-            "--out",
-            "github",
-        ],
-        true,
-    );
+    let p = github_project("github-sealed", true);
     let dir = p.0.join("github");
     assert!(
         Command::new(env!("CARGO"))
@@ -244,32 +163,37 @@ fn sealed_github_host_runs_without_credentials() {
 }
 
 #[cfg(feature = "ext-github")]
-#[test]
-fn github_selection_is_shared_by_the_driver_and_generated_host() {
-    let p = Project::new("github");
-    p.write("hiko.toml", MANIFEST);
+fn github_project(name: &str, sealed: bool) -> Project {
+    let p = Project::new(name);
     p.write(
         "policy.toml",
         "[extensions.github]\nview=['vectorian-rs/hiko']",
     );
     p.write("main.hml", "import Github.Issue\nval _ = ()");
-    for command in ["check", "run"] {
-        p.invoke(&[command, "main.hml"], true);
+    let mut args = vec![
+        "build-vm",
+        "policy.toml",
+        "--hiko-path",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
+        "--out",
+        "github",
+    ];
+    if sealed {
+        args.extend(["--script", "main.hml"]);
+    } else {
+        p.write("hiko.toml", MANIFEST);
+        for command in ["check", "run"] {
+            p.invoke(&[command, "main.hml"], true);
+        }
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap();
-    p.invoke(
-        &[
-            "build-vm",
-            "policy.toml",
-            "--hiko-path",
-            root.to_str().unwrap(),
-            "--out",
-            "github",
-        ],
-        true,
-    );
+    p.invoke(&args, true);
+    p
+}
+
+#[cfg(feature = "ext-github")]
+#[test]
+fn github_selection_is_shared_by_the_driver_and_generated_host() {
+    let p = github_project("github", false);
     let main = fs::read_to_string(p.0.join("github/src/main.rs")).unwrap();
     for text in [
         "vectorian-rs/hiko",

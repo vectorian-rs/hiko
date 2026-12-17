@@ -293,27 +293,19 @@ fn raw_callbacks_and_child_table_copies_share_the_same_limits() {
     assert_eq!(vm.heap().host_work_used(), 0);
 
     // with_all replaces earlier registrations, including native ones.
-    let mut vm = VMBuilder::new_with_host(
-        common::native::compile_native(
-            "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"hi\"",
-        ),
-        host,
-    )
-    .register("println", |_, _| Err("raw println".into()))
-    .unwrap()
-    .with_all()
-    .build();
+    let program = common::native::compile_native(
+        "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"hi\"",
+    );
+    let mut vm = VMBuilder::new_with_host(program.clone(), host)
+        .register("println", |_, _| Err("raw println".into()))
+        .unwrap()
+        .with_all()
+        .build();
     vm.enable_output_capture();
     vm.run().unwrap();
 
     // The raw function must not inherit special core dispatch from its name.
-    let mut vm = VMBuilder::new_with_host(
-        common::native::compile_native(
-            "import __Builtin.Stdio\nval _ = BuiltinStdio.println \"hi\"",
-        ),
-        host,
-    )
-    .build();
+    let mut vm = VMBuilder::new_with_host(program, host).build();
     vm.register_builtin("println", |_, _| Err("raw println".into()))
         .unwrap();
     assert!(vm.run().unwrap_err().message.contains("raw println"));
@@ -414,6 +406,11 @@ fn request(parent: &VM) -> IoRequest {
     request // Drop the waiting process, not its job.
 }
 
+fn assert_child_refused(parent: &VM, expected: &str) {
+    let error = parent.create_child().run().unwrap_err().message;
+    assert!(error.contains(expected), "{error}");
+}
+
 #[test]
 fn fuel_failure_abandons_a_vm_owned_job() {
     let (vm, probe) = machine(ASYNC, 1, 2);
@@ -424,13 +421,7 @@ fn fuel_failure_abandons_a_vm_owned_job() {
     assert!(matches!(pending.run_slice(1000), RunResult::Failed(_)));
     vm.create_child().run().unwrap();
     assert!(pending.take_runtime_request().is_none());
-    assert!(
-        vm.create_child()
-            .run()
-            .unwrap_err()
-            .message
-            .contains("call budget")
-    );
+    assert_child_refused(&vm, "call budget");
     assert_eq!(probe.jobs.load(Ordering::SeqCst), 1);
 }
 
@@ -448,13 +439,7 @@ fn cancellation_abandons_a_vm_owned_job_but_keeps_debits() {
         assert_eq!(cancelled.run().unwrap_err().message, "cancelled");
         assert!(matches!(cancelled.run_slice(1000), RunResult::Cancelled));
         assert!(cancelled.take_runtime_request().is_none());
-        assert!(
-            vm.create_child()
-                .run()
-                .unwrap_err()
-                .message
-                .contains(expected)
-        );
+        assert_child_refused(&vm, expected);
         assert_eq!(probe.entered.load(Ordering::SeqCst), 2);
         assert_eq!(probe.jobs.load(Ordering::SeqCst), 1);
     }
@@ -497,13 +482,7 @@ fn rejected_registration_abandons_retained_job_but_keeps_debits() {
         let error = backend.register(IoToken(1), rejected.clone()).unwrap_err();
         assert!(error.contains("shut down"), "{error}");
         vm.create_child().run().unwrap();
-        assert!(
-            vm.create_child()
-                .run()
-                .unwrap_err()
-                .message
-                .contains(expected)
-        );
+        assert_child_refused(&vm, expected);
         let IoRequest::Extension(job) = rejected else {
             unreachable!()
         };
@@ -547,13 +526,7 @@ fn queued_cancel_running_cancel_and_dropped_completion() {
     // Neither the retained request clone nor the unconsumed result holds a slot.
     let last = request(&vm);
     drop((last, replacement, completions, first));
-    assert!(
-        vm.create_child()
-            .run()
-            .unwrap_err()
-            .message
-            .contains("call budget")
-    );
+    assert_child_refused(&vm, "call budget");
     assert_eq!(probe.entered.load(Ordering::SeqCst), 4);
     assert_eq!(probe.jobs.load(Ordering::SeqCst), 1);
 }
