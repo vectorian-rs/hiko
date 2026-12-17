@@ -1,9 +1,8 @@
 # Rust source layout after #334
 
-**Proposal only.** This assumes [#334](https://github.com/vectorian-rs/hiko/pull/334)
-at [ceea04e](https://github.com/vectorian-rs/hiko/tree/ceea04ee2fd3c3e5360a907591d8d8627b653c1a).
-Check the eventual merge against that snapshot before moving files. The
-[system map](../architecture/system.md) describes the current implementation.
+**Proposal only.** The baseline is [ecc82e8](https://github.com/vectorian-rs/hiko/tree/ecc82e8e8a12dd81486edde1b0393bb08ac6f2bf),
+where [#334](https://github.com/vectorian-rs/hiko/pull/334) merged. See the
+[system map](../architecture/system.md) for the implemented architecture.
 
 Keep the two workspaces and two standalone fuzz packages. The most useful
 splits are inside the CLI, compiler and VM. None requires a new crate.
@@ -36,7 +35,8 @@ Today `lib.rs` parses flags, resolves policy and scans bytecode for strict
 violations. Move those helpers to `args`, `policy` and `strict` respectively.
 Move `inspect_program_work` to the existing `inspect.rs`. Keep provider
 registration in `host.rs`; checking a source pin for a generated executable
-belongs in `build_vm/providers.rs`. Do not select providers in the argument parser.
+belongs in `build_vm/providers.rs`. Keep sealed entry diagnostics in
+`build_vm/seal.rs`, using the compiler’s `source_location` for line and column.
 
 ### hiko-compile — separate loading, inference and emission
 
@@ -78,8 +78,14 @@ src/
 ```
 
 `config.rs` both applies policy and emits Rust. `shape_check.rs` parses
-signatures and checks two value representations. Start with those splits. Keep policy application and Rust
-source generation tied to the same capability definitions. Leave verification
+signatures and checks two value representations. Start with those splits.
+Keep policy application and Rust source generation tied to the same capability
+definitions. Both generated hosts and `config/emit.rs` should continue to use
+`ProviderExport::builtin_registrations` rather than rebuilding signatures.
+
+Keep `Extension::validate_additions` in `extension.rs`: the builder can reuse
+checked declarations, but capacity and namespace checks must still cover the
+whole registry. Preserve `tests/extension/admission.rs`. Leave verification
 in `verify.rs` and the choice of checked load path in `vm/load.rs`. Do not
 move scheduling into dispatch or merge the two runtimes.
 
@@ -260,7 +266,7 @@ formal model entry points. Reject a split that requires wider public visibility.
   root changes run `bun scripts/lint.ts` and `cargo test --workspace --locked`
   with and without `--all-features`. Compare diagnostics, spans and disassembly
   for frontend changes; check fuel, cancellation and parity for VM changes.
-- In `extensions/`, follow the [#334 test workflow](https://github.com/vectorian-rs/hiko/blob/ceea04ee2fd3c3e5360a907591d8d8627b653c1a/.github/workflows/test.yml),
+- In `extensions/`, follow the [provider test workflow](../../.github/workflows/test.yml),
   including offline builds and ignored driver and distribution tests. Confirm
   a stale pin is rejected. Do not contact live services.
 - Check each fuzz manifest separately and replay existing seeds before and
