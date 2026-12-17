@@ -1,9 +1,11 @@
+#[cfg(feature = "ext-aws")]
+#[path = "src/bundle.rs"]
+mod bundle;
+
 // AWS imports Std.Result. Embed only its locked package; Std has no dependencies.
 #[cfg(feature = "ext-aws")]
 fn bundle_std() {
-    use hiko_compile::package::{
-        ModuleCatalog, ModuleSources, PackageDefinition, PackageOwner, PinnedSource,
-    };
+    use hiko_compile::package::{PackageOwner, PinnedSource};
     use std::{env, fs, path::PathBuf};
     println!("cargo:rerun-if-changed=../hiko.lock.toml");
     let std = hiko_compile::compiler::locked_package("../hiko.lock.toml".as_ref(), "Std").unwrap();
@@ -17,15 +19,7 @@ fn bundle_std() {
     let pins: std::collections::BTreeMap<_, _> = std.modules.into_iter().collect();
     let root = PathBuf::from(format!("../libraries/Std-v{version}"));
     println!("cargo:rerun-if-changed={}", root.join("modules").display());
-    let catalog = ModuleCatalog::new(vec![PackageDefinition {
-        owner: owner.clone(),
-        dependencies: Default::default(),
-        sources: ModuleSources::Pinned {
-            hashes: pins.clone(),
-            source: PinnedSource::Local(root),
-        },
-    }])
-    .expect("valid local Std");
+    let catalog = bundle::catalog(owner.clone(), pins.clone(), PinnedSource::Local(root));
     let mut modules = Vec::new();
     for (name, pin) in pins {
         let module = catalog

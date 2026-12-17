@@ -62,54 +62,51 @@ pub struct Limits {
     pub max_concurrent_io: Option<u64>,
 }
 
-type BuilderLimitSetter = fn(VMBuilder, u64) -> VMBuilder;
+// The generated and in-process builders must apply exactly the same scalar
+// limits. Keep the legacy max_fuel fallback here, not in two policy paths.
+macro_rules! scalar_limits {
+    ($($name:ident),+ $(,)?) => {
+        impl Limits {
+            fn apply(&self, mut builder: VMBuilder) -> VMBuilder {
+                if let Some(work) = self.max_work.or(self.max_fuel) {
+                    builder = builder.max_work(work);
+                }
+                $(if let Some(value) = self.$name {
+                    builder = builder.$name(value);
+                })+
+                builder
+            }
 
-impl Limits {
-    /// Per-operation I/O limits that are set, as (builder method name, value,
-    /// setter). The name is also the policy key.
-    fn io_limit_settings(&self) -> Vec<(&'static str, u64, BuilderLimitSetter)> {
-        let all: [(&'static str, Option<u64>, BuilderLimitSetter); 7] = [
-            (
-                "http_timeout_ms",
-                self.http_timeout_ms,
-                VMBuilder::http_timeout_ms,
-            ),
-            (
-                "http_connect_timeout_ms",
-                self.http_connect_timeout_ms,
-                VMBuilder::http_connect_timeout_ms,
-            ),
-            (
-                "exec_timeout_ms",
-                self.exec_timeout_ms,
-                VMBuilder::exec_timeout_ms,
-            ),
-            (
-                "max_http_response_bytes",
-                self.max_http_response_bytes,
-                VMBuilder::max_http_response_bytes,
-            ),
-            (
-                "max_file_read_bytes",
-                self.max_file_read_bytes,
-                VMBuilder::max_file_read_bytes,
-            ),
-            (
-                "max_exec_output_bytes",
-                self.max_exec_output_bytes,
-                VMBuilder::max_exec_output_bytes,
-            ),
-            (
-                "max_concurrent_io",
-                self.max_concurrent_io,
-                VMBuilder::max_concurrent_io,
-            ),
-        ];
-        all.into_iter()
-            .filter_map(|(name, value, setter)| value.map(|value| (name, value, setter)))
-            .collect()
-    }
+            fn emit(&self, out: &mut String) {
+                if let Some(work) = self.max_work.or(self.max_fuel) {
+                    out.push_str(&format!("            .max_work({work})\n"));
+                }
+                $(if let Some(value) = self.$name {
+                    out.push_str(&format!("            .{}({value})\n", stringify!($name)));
+                })+
+            }
+        }
+    };
 }
+
+scalar_limits!(
+    max_heap,
+    max_memory_bytes,
+    max_io_bytes,
+    max_host_work,
+    max_host_resources,
+    max_live_processes,
+    max_spawns,
+    max_message_bytes,
+    max_join_group_bytes,
+    http_timeout_ms,
+    http_connect_timeout_ms,
+    exec_timeout_ms,
+    max_http_response_bytes,
+    max_file_read_bytes,
+    max_exec_output_bytes,
+    max_concurrent_io,
+);
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -791,7 +788,7 @@ pub enum GeneratedProgram {
 /// A validated, immutable set of library exports owned by a Rust host.
 #[derive(Default)]
 pub struct ProviderRegistry {
-    exports: Vec<&'static ProviderExport>,
+    exports: BTreeMap<&'static str, &'static ProviderExport>,
     host: NativeHost,
 }
 
@@ -800,6 +797,7 @@ impl ProviderRegistry {
         let linked: Vec<_> = exports.iter().map(|p| p.extension).collect();
         Extension::validate_linked(&linked)?;
         let mut crates = BTreeSet::new();
+        let mut by_name = BTreeMap::new();
         for &export in exports {
             if !crates.insert(export.export_crate()?) {
                 return Err(format!(
@@ -816,9 +814,11 @@ impl ProviderRegistry {
                     ));
                 }
             }
+            // validate_linked already rejected duplicate extension names.
+            by_name.insert(export.extension.name, export.declaration);
         }
         Ok(Self {
-            exports: exports.iter().map(|p| p.declaration).collect(),
+            exports: by_name,
             host,
         })
     }
@@ -833,7 +833,7 @@ impl ProviderRegistry {
         config: &'a RunConfig,
         missing: &str,
     ) -> Result<ProviderSelection<'a>, String> {
-        let exports = config.select_extensions(&self.exports, |p| p.extension.name, missing)?;
+        let exports = config.select_extensions(|name| self.exports.get(name).copied(), missing)?;
         for export in &exports {
             export.validate_table(self.host, &config.extensions[export.extension.name])?;
         }
@@ -1036,43 +1036,10 @@ impl RunConfig {
         }
         builder = self.capabilities.apply(builder);
 
-        if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {
-            builder = builder.max_work(work);
-        }
-        if let Some(heap) = self.limits.max_heap {
-            builder = builder.max_heap(heap);
-        }
-        if let Some(max_memory_bytes) = self.limits.max_memory_bytes {
-            builder = builder.max_memory_bytes(max_memory_bytes);
-        }
-        if let Some(max_io_bytes) = self.limits.max_io_bytes {
-            builder = builder.max_io_bytes(max_io_bytes);
-        }
-        if let Some(max_host_work) = self.limits.max_host_work {
-            builder = builder.max_host_work(max_host_work);
-        }
-        if let Some(max_host_resources) = self.limits.max_host_resources {
-            builder = builder.max_host_resources(max_host_resources);
-        }
-        if let Some(count) = self.limits.max_live_processes {
-            builder = builder.max_live_processes(count);
-        }
-        if let Some(count) = self.limits.max_spawns {
-            builder = builder.max_spawns(count);
-        }
-        if let Some(bytes) = self.limits.max_message_bytes {
-            builder = builder.max_message_bytes(bytes);
-        }
-        if let Some(bytes) = self.limits.max_join_group_bytes {
-            builder = builder.max_join_group_bytes(bytes);
-        }
+        builder = self.limits.apply(builder);
         if !self.limits.host_resources.is_empty() {
             builder = builder.host_resource_limits(self.limits.host_resources.clone());
         }
-        for (_, value, setter) in self.limits.io_limit_settings() {
-            builder = setter(builder, value);
-        }
-
         builder
     }
 
@@ -1088,23 +1055,21 @@ impl RunConfig {
         linked: &[&'static Extension],
     ) -> Result<Vec<&'static Extension>, String> {
         Extension::validate_linked(linked)?;
-        self.select_extensions(linked, |ext| ext.name, "is not in this build of hiko")
+        self.select_extensions(
+            |name| linked.iter().copied().find(|ext| ext.name == name),
+            "is not in this build of hiko",
+        )
     }
 
-    fn select_extensions<T: Copy>(
+    fn select_extensions<T>(
         &self,
-        linked: &[T],
-        name_of: impl Fn(T) -> &'static str,
+        lookup: impl Fn(&str) -> Option<T>,
         missing: &str,
     ) -> Result<Vec<T>, String> {
         self.extensions
             .iter()
             .map(|(name, table)| {
-                let item = linked
-                    .iter()
-                    .copied()
-                    .find(|&item| name_of(item) == name)
-                    .ok_or_else(|| format!("extension '{name}' {missing}"))?;
+                let item = lookup(name).ok_or_else(|| format!("extension '{name}' {missing}"))?;
                 crate::extension::check_table(name, table)?;
                 Ok(item)
             })
@@ -1229,39 +1194,36 @@ impl RunConfig {
             s.push_str(&format!("static EXTENSIONS: &str = {tables:?};\n\n"));
         }
         s.push_str("fn main() {\n");
-        if program == (GeneratedProgram::Sealed { script: true }) {
-            s.push_str("    if std::env::args().len() > 1 {\n");
-            s.push_str("        eprintln!(\"error: this artifact runs only its embedded script and takes no arguments\");\n");
-            s.push_str("        std::process::exit(2);\n");
-            s.push_str("    }\n");
-            s.push_str("    let source = embedded::SCRIPT;\n");
-        } else {
-            if let Some(entry) = &self.entry {
-                s.push_str(&format!(
-                    "    let path = std::env::args().nth(1).unwrap_or_else(|| \"{}\".to_string());\n",
-                    entry.replace('\\', "\\\\").replace('"', "\\\"")
-                ));
-            } else {
-                s.push_str(
-                    "    let path = std::env::args().nth(1).expect(\"usage: <script.hml>\");\n",
-                );
-            }
+        let embedded_script = program == (GeneratedProgram::Sealed { script: true });
+        if embedded_script {
             s.push_str(
-                "    let source = std::fs::read_to_string(&path).expect(\"cannot read file\");\n",
+                r#"    if std::env::args().len() > 1 {
+        eprintln!("error: this artifact runs only its embedded script and takes no arguments");
+        std::process::exit(2);
+    }
+    let source = embedded::SCRIPT;
+"#,
             );
+        } else {
+            let fallback = match &self.entry {
+                Some(entry) => format!("unwrap_or_else(|| {entry:?}.to_string())"),
+                None => "expect(\"usage: <script.hml>\")".into(),
+            };
+            s.push_str(&format!(
+                r#"    let path = std::env::args().nth(1).{fallback};
+    let source = std::fs::read_to_string(&path).expect("cannot read file");
+"#
+            ));
         }
-        s.push_str("    let tokens = Lexer::new(&source, 0).tokenize().expect(\"lex error\");\n");
         s.push_str(
-            "    let program = Parser::new(tokens).parse_program().expect(\"parse error\");\n",
+            r#"    let tokens = Lexer::new(&source, 0).tokenize().expect("lex error");
+    let program = Parser::new(tokens).parse_program().expect("parse error");
+"#,
         );
-        match program {
-            GeneratedProgram::ScriptArgument => s.push_str(
-                "    let options = ModuleLoaderOptions::default();\n",
-            ),
-            GeneratedProgram::Sealed { .. } => s.push_str(
-                "    let options = ModuleLoaderOptions { embedded: Some(&embedded::SOURCES), ..ModuleLoaderOptions::default() };\n",
-            ),
-        }
+        s.push_str(match program {
+            GeneratedProgram::ScriptArgument => "    let options = ModuleLoaderOptions::default();\n",
+            GeneratedProgram::Sealed { .. } => "    let options = ModuleLoaderOptions { embedded: Some(&embedded::SOURCES), ..ModuleLoaderOptions::default() };\n",
+        });
         if !selected.is_empty() {
             let list = selected
                 .iter()
@@ -1313,66 +1275,39 @@ impl RunConfig {
                 unreachable!("checked before generation")
             };
             s.push_str(&format!("    let native: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {{ max_live_calls: {max_live_calls}, max_calls: {max_calls} }};\n"));
-            s.push_str("    let config = hiko_vm::config::RunConfig::from_toml(EXTENSIONS).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n    let selection = hiko_vm::config::ProviderRegistry::new(&exports, native).and_then(|registry| registry.select(&config)).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
-            s.push_str("    let surface = hiko_vm::extension::Extension::compile_surface(&selection.extensions());\n");
             s.push_str(
-                "    let options = ModuleLoaderOptions { extensions: surface, ..options };\n",
+                r#"    fn fail<T>(e: String) -> T {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+    let config = hiko_vm::config::RunConfig::from_toml(EXTENSIONS).unwrap_or_else(fail);
+    let selection = hiko_vm::config::ProviderRegistry::new(&exports, native)
+        .and_then(|registry| registry.select(&config)).unwrap_or_else(fail);
+    let surface = hiko_vm::extension::Extension::compile_surface(&selection.extensions());
+    let options = ModuleLoaderOptions { extensions: surface, ..options };
+"#,
             );
         }
-        if program == (GeneratedProgram::Sealed { script: true }) {
-            s.push_str(
-                "    let (compiled, _) = Compiler::compile_embedded(program, options).expect(\"compile error\");\n",
-            );
+        let compile = if embedded_script {
+            "compile_embedded(program, options)"
         } else {
-            s.push_str(
-                "    let (compiled, _) = Compiler::compile_file_with_options(program, std::path::Path::new(&path), options).expect(\"compile error\");\n",
-            );
-        }
+            "compile_file_with_options(program, std::path::Path::new(&path), options)"
+        };
+        s.push_str(&format!(
+            "    let (compiled, _) = Compiler::{compile}.expect(\"compile error\");\n"
+        ));
         s.push_str("    let mut vm = {\n");
         if selected.is_empty() {
             s.push_str("        let builder = VMBuilder::new(compiled)\n");
         } else {
-            s.push_str("        let prepared = selection.prepare().unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
+            s.push_str("        let prepared = selection.prepare().unwrap_or_else(fail);\n");
             s.push_str("        let builder = prepared.into_builder_for_generated(compiled)\n");
         }
         for name in unrestricted_runtime_builtin_names() {
             s.push_str(&format!("            .register_builtin_name({name:?})\n"));
         }
         self.capabilities.emit(&mut s);
-        if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {
-            s.push_str(&format!("            .max_work({work})\n"));
-        }
-        if let Some(heap) = self.limits.max_heap {
-            s.push_str(&format!("            .max_heap({heap})\n"));
-        }
-        if let Some(max_memory_bytes) = self.limits.max_memory_bytes {
-            s.push_str(&format!(
-                "            .max_memory_bytes({max_memory_bytes})\n"
-            ));
-        }
-        if let Some(max_io_bytes) = self.limits.max_io_bytes {
-            s.push_str(&format!("            .max_io_bytes({max_io_bytes})\n"));
-        }
-        if let Some(max_host_work) = self.limits.max_host_work {
-            s.push_str(&format!("            .max_host_work({max_host_work})\n"));
-        }
-        if let Some(max_host_resources) = self.limits.max_host_resources {
-            s.push_str(&format!(
-                "            .max_host_resources({max_host_resources})\n"
-            ));
-        }
-        if let Some(count) = self.limits.max_live_processes {
-            s.push_str(&format!("            .max_live_processes({count})\n"));
-        }
-        if let Some(count) = self.limits.max_spawns {
-            s.push_str(&format!("            .max_spawns({count})\n"));
-        }
-        if let Some(bytes) = self.limits.max_message_bytes {
-            s.push_str(&format!("            .max_message_bytes({bytes})\n"));
-        }
-        if let Some(bytes) = self.limits.max_join_group_bytes {
-            s.push_str(&format!("            .max_join_group_bytes({bytes})\n"));
-        }
+        self.limits.emit(&mut s);
         if !self.limits.host_resources.is_empty() {
             let mut limits: Vec<_> = self.limits.host_resources.iter().collect();
             limits.sort_by_key(|(left, _)| *left);
@@ -1385,24 +1320,19 @@ impl RunConfig {
             }
             s.push_str("            ]))\n");
         }
-        for (name, value, _) in self.limits.io_limit_settings() {
-            s.push_str(&format!("            .{name}({value})\n"));
-        }
-        s.push_str("            ;\n");
-        s.push_str("        builder.build()\n");
-        s.push_str("    };\n");
         s.push_str(
-            "    vm.set_output_sink(std::sync::Arc::new(hiko_vm::vm::StdoutOutputSink::default()));\n",
+            r#"            ;
+        builder.build()
+    };
+    vm.set_output_sink(std::sync::Arc::new(hiko_vm::vm::StdoutOutputSink::default()));
+    vm.set_error_sink(std::sync::Arc::new(hiko_vm::vm::StderrOutputSink));
+    if let Err(e) = vm.run() {
+        eprintln!("error: {}", e.message);
+        std::process::exit(1);
+    }
+}
+"#,
         );
-        s.push_str("    vm.set_error_sink(std::sync::Arc::new(hiko_vm::vm::StderrOutputSink));\n");
-        s.push_str("    match vm.run() {\n");
-        s.push_str("        Ok(()) => {}\n");
-        s.push_str("        Err(e) => {\n");
-        s.push_str("            eprintln!(\"error: {}\", e.message);\n");
-        s.push_str("            std::process::exit(1);\n");
-        s.push_str("        }\n");
-        s.push_str("    }\n");
-        s.push_str("}\n");
         Ok(s)
     }
 }
@@ -1444,6 +1374,23 @@ mod tests {
             .join("../../policies")
             .join(name);
         fs::read_to_string(path).expect("policy file should exist")
+    }
+
+    #[test]
+    fn generated_limits_keep_distinct_values_and_work_precedence() {
+        let config = RunConfig::from_toml("[limits]\nmax_fuel = 1\nmax_work = 2\nmax_heap = 3\nmax_io_bytes = 4\nmax_file_read_bytes = 5\nhttp_timeout_ms = 6\nhttp_connect_timeout_ms = 7").unwrap();
+        let source = config.to_rust_source().unwrap();
+        assert_eq!(source.matches(".max_work(").count(), 1);
+        for setter in [
+            ".max_work(2)",
+            ".max_heap(3)",
+            ".max_io_bytes(4)",
+            ".max_file_read_bytes(5)",
+            ".http_timeout_ms(6)",
+            ".http_connect_timeout_ms(7)",
+        ] {
+            assert!(source.contains(setter), "missing {setter}");
+        }
     }
 
     #[test]
