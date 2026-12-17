@@ -403,7 +403,11 @@ Each run config (policy file) defines a capability boundary.
   supplies verified sources. Other packages need the verified installed cache;
   run `hiko install` to populate or repair it.
 - `hiko modules [--json]` lists compiled extension modules and their providers, without a project. With `--config hiko.toml [--policy <name>]` it lists only those enabled by that policy (default: the manifest's policy). It neither checks package pins nor grants operations.
-- `hiko build-vm <run-config.toml>` bakes one run config into a generated binary, so disallowed builtins are not registered. With `--lock <hiko.lock.toml>` it also seals the locked modules into the binary, and with `--script <entry.hml>` the program itself (see [imports](docs/language/imports.md#generated-artifacts)).
+- `hiko build-vm <run-config.toml>` bakes one run config into a generated binary.
+  The VM omits disabled core builtins but registers all builtins exported by
+  selected providers. Providers enforce operation permissions at call time.
+  Use `--lock <hiko.lock.toml>` to seal the locked modules into the binary and
+  `--script <entry.hml>` to seal the program itself (see [imports](docs/language/imports.md#generated-artifacts)).
 
 Path rules:
 - relative `entry` and filesystem `folders` are resolved from the current working directory
@@ -438,7 +442,9 @@ allowed_hosts = ["deploy.internal.example.com"]
 enabled = true
 ```
 
-`hiko build-vm` reads the run config TOML once and generates a standalone Rust crate (`hiko-vm-{config-name}/`) with the config compiled into `src/main.rs` as hardcoded VMBuilder calls. The generated binary has no runtime config files — the config is the code.
+`hiko build-vm` generates a standalone Rust crate (`hiko-vm-{config-name}/`).
+Its `src/main.rs` contains the VM builder calls and any selected providers’
+configuration. The binary does not read a run config file at startup.
 
 ```
 configs/reader.toml             ← human writes this
