@@ -16,7 +16,7 @@ use hiko_syntax::{lexer::Lexer, parser::Parser};
 use hiko_vm::config::{GeneratedProgram, RunConfig};
 use hiko_vm::extension::{Extension, reserved_package};
 
-use crate::{Host, Provider};
+use crate::{Host, Provider, fail, policy::load_run_config};
 
 pub const USAGE: &str = "Usage: hiko build-vm <config.toml> [--lock <hiko.lock.toml>] [--script <entry.hml>] [--hiko-path <repo>] [--out <dir>]";
 
@@ -220,7 +220,7 @@ fn collect_sealed(
         Some(path) => {
             let source = fs::read_to_string(path)
                 .map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
-            crate::check_script_project(path)?;
+            crate::policy::check_script_project(path)?;
             Some(source)
         }
         None => None,
@@ -580,6 +580,40 @@ fn write(path: &Path, contents: &str) -> Result<(), String> {
             .map_err(|e| format!("cannot create '{}': {e}", parent.display()))?;
     }
     fs::write(path, contents).map_err(|e| format!("cannot write '{}': {e}", path.display()))
+}
+
+pub(super) fn command(host: &Host, options: &BuildVmOptions) {
+    let config = load_run_config(Path::new(&options.config_path), "run config");
+    let out_dir = generate(options, &config, host).unwrap_or_else(fail);
+    let name = package_name(&out_dir);
+    let binary = if out_dir.is_absolute() {
+        format!("{}/target/release/{name}", out_dir.display())
+    } else {
+        format!("./{}/target/release/{name}", out_dir.display())
+    };
+    let out_dir = out_dir.display();
+
+    println!("Generated custom VM project: {out_dir}/");
+    if options.lock.is_some() || options.script.is_some() {
+        println!(
+            "Sealed: library imports resolve only from the sources in {out_dir}/src/embedded.rs"
+        );
+    }
+    println!();
+    println!("To build:");
+    println!("  cd {out_dir} && cargo build --release");
+    println!();
+    if options.script.is_some() {
+        println!("To run its program:");
+        println!("  {binary}");
+    } else if config.entry.is_some() {
+        println!("To run a script:");
+        println!("  {binary}");
+        println!("  {binary} other-script.hml");
+    } else {
+        println!("To run a script:");
+        println!("  {binary} script.hml");
+    }
 }
 
 #[cfg(test)]

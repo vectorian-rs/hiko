@@ -1,6 +1,10 @@
 use serde::Serialize;
 
-use super::{Host, ManifestSource, parse_flag_value, resolve_policy_from_manifest};
+use crate::{
+    Host,
+    args::parse_flag_value,
+    policy::{ManifestSource, read_run_config, resolve_policy_from_manifest},
+};
 
 pub const USAGE: &str = "hiko modules [--config <hiko.toml> [--policy <name>]] [--json]";
 
@@ -37,7 +41,7 @@ pub fn list(host: &Host, args: &[String]) -> Result<(), String> {
         let policy =
             resolve_policy_from_manifest(path.as_ref(), ManifestSource::ExplicitConfig, policy)
                 .map_err(|_| "cannot resolve policy; check --config and --policy")?;
-        let config = super::read_run_config(&policy.policy_path, "policy")
+        let config = read_run_config(&policy.policy_path, "policy")
             .map_err(|_| "cannot load the selected policy; check its path and TOML")?;
         let selected = host.registry.select(&config).map_err(
             |_| "unavailable extension or invalid extension table; check the build and policy",

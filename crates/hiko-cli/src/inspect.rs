@@ -1,20 +1,28 @@
-//! `hiko disasm` and `hiko probe`: what a program compiles to, and what one
-//! call costs. Both print `key=value` lines so scripts and tests can read them.
-
-use std::process;
+//! Static opcode counts (`inspect-work`), disassembly and call probes.
 
 use std::fmt::Write;
+use std::process;
 
 use codespan_reporting::files::Files;
 use hiko_compile::disasm::{
     call_sites, chunks, construct_counts, function_names, listing, selects,
 };
+use hiko_compile::{
+    chunk::{Chunk, CompiledProgram},
+    decode::decode_chunk,
+};
 use hiko_vm::config::RunConfig;
 
-use super::{
-    Compiled, Host, ResolvedPolicy, RuntimeSurface, ScriptOptions, compile_or_exit,
-    compile_source_or_exit, load_policy_config, load_surface_config, parse_flag_value,
-    parse_script_args, read_source_or_exit, resolve_runtime_surface, runtime_error_message,
+use crate::{
+    Host,
+    args::{ScriptOptions, parse_flag_value, parse_script_args},
+    compile::{Compiled, compile_or_exit, compile_source_or_exit, read_source_or_exit},
+    fail,
+    policy::{
+        ResolvedPolicy, RuntimeSurface, load_policy_config, load_surface_config,
+        resolve_runtime_surface,
+    },
+    strict::runtime_error_message,
 };
 
 const DISASM_USAGE: &str = "Usage: hiko disasm [--config <hiko.toml>] [--policy <name>] [--calls] [--function <name>] <file.hml>";
@@ -220,7 +228,7 @@ fn measure(
     let compiled = compile_source_or_exit(path, source, loader);
     let mut vm = selected
         .prepare()
-        .unwrap_or_else(super::fail)
+        .unwrap_or_else(fail)
         .into_builder(compiled.program)
         .build();
     if vm.fuel_budget().is_none() {
@@ -238,4 +246,97 @@ fn measure(
     #[cfg(not(feature = "heap-metrics"))]
     let allocs = None;
     Cost { work, allocs }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FunctionWorkStat {
+    name: Option<String>,
+    arity: u8,
+    static_opcodes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkInspection {
+    main_static_opcodes: usize,
+    functions: Vec<FunctionWorkStat>,
+}
+
+impl WorkInspection {
+    fn total_static_opcodes(&self) -> usize {
+        self.main_static_opcodes
+            + self
+                .functions
+                .iter()
+                .map(|function| function.static_opcodes)
+                .sum::<usize>()
+    }
+}
+
+fn count_chunk_opcodes(chunk: &Chunk) -> Result<usize, String> {
+    Ok(decode_chunk(chunk).map_err(|e| e.to_string())?.len())
+}
+
+fn inspect_program_work(program: &CompiledProgram) -> Result<WorkInspection, String> {
+    let main_static_opcodes = count_chunk_opcodes(&program.main)?;
+    let mut functions = Vec::with_capacity(program.functions.len());
+
+    for proto in &*program.functions {
+        functions.push(FunctionWorkStat {
+            name: proto.name.clone(),
+            arity: proto.arity,
+            static_opcodes: count_chunk_opcodes(&proto.chunk)?,
+        });
+    }
+
+    Ok(WorkInspection {
+        main_static_opcodes,
+        functions,
+    })
+}
+
+pub(super) fn inspect_work_file(host: &Host, path: &str) {
+    let compiled = compile_or_exit(path, host.inspect(None));
+    let inspection = inspect_program_work(&compiled.program).unwrap_or_else(fail);
+
+    println!("file: {path}");
+    println!("main_static_opcodes: {}", inspection.main_static_opcodes);
+    println!("function_count: {}", inspection.functions.len());
+    for (idx, function) in inspection.functions.iter().enumerate() {
+        let name = function.name.as_deref().unwrap_or("<lambda>");
+        println!(
+            "function[{idx}]: name={name} arity={} static_opcodes={}",
+            function.arity, function.static_opcodes
+        );
+    }
+    println!(
+        "total_static_opcodes: {}",
+        inspection.total_static_opcodes()
+    );
+    println!(
+        "note: max_work currently counts executed opcodes, so loops, recursion, and repeated calls can consume more work than these static totals."
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inspect_program_work;
+    use crate::test_support::compile_program;
+
+    #[test]
+    fn inspect_program_work_reports_named_function_counts() {
+        let program = compile_program(
+            r#"
+fun inc x = x + 1
+val answer = inc 41
+"#,
+        );
+        let inspection = inspect_program_work(&program).expect("inspect should succeed");
+        assert!(inspection.main_static_opcodes > 0);
+        assert_eq!(inspection.functions.len(), 1);
+        assert_eq!(inspection.functions[0].name.as_deref(), Some("inc"));
+        assert_eq!(
+            inspection.total_static_opcodes(),
+            inspection.main_static_opcodes + inspection.functions[0].static_opcodes
+        );
+    }
 }

@@ -18,13 +18,13 @@ use std::process;
 use hiko_common::{blake3_hex, http_get_text_limited};
 use serde::Deserialize;
 
+use crate::args::parse_flag_value;
 use crate::lock_verify::{
     LOCK_VERIFY_MAX_BYTES, LOCK_VERIFY_TIMEOUT, LockProjectManifest, ModuleLockPackage,
     ModuleLockfile, dependency_base_url, load_module_lockfile, load_project_manifest,
     normalize_blake3, resolve_manifest_path, validate_module_lockfile,
     validate_module_lockfile_against_manifest, validate_remote_base_url,
 };
-use crate::parse_flag_value;
 use hiko_compile::compiler::{
     CompileError, bounded_lockfile_path, module_cache_path, project_module_cache_dir,
     store_cached_module,
