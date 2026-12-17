@@ -531,8 +531,8 @@ impl ProcessTable {
         &self.group_waiters
     }
 
-    pub(super) fn io_waiters(&self) -> &DashMap<IoToken, (Pid, Option<ExtensionJob>)> {
-        &self.io_waiters
+    pub(super) fn io_waiter_count(&self) -> usize {
+        self.io_waiters.len()
     }
 
     /// The largest number of tombstones held at any point so far.

@@ -1,5 +1,5 @@
 //! Filesystem operations on authorized directories or ambient paths.
-use crate::io::classify_ambient;
+use crate::io::{ReadLimit, TextRead, classify_ambient, read_text_from};
 use hiko_builtin_meta::FilesystemError;
 use hiko_builtin_meta::FilesystemError as Error;
 use std::{
@@ -13,6 +13,18 @@ pub struct CapFsCandidate {
     pub root: PathBuf,
     pub dir: Arc<cap_std::fs::Dir>,
     pub relative_path: PathBuf,
+}
+
+/// Only an all-roots open miss can expose a saved preopen failure.
+pub fn read_text_in(
+    candidates: &[CapFsCandidate],
+    preopen_error: Option<std::io::ErrorKind>,
+    max_bytes: ReadLimit,
+) -> TextRead {
+    match open_beneath("read_file", candidates, preopen_error, open_for_read)? {
+        Ok(file) => read_text_from(file, max_bytes),
+        Err(error) => Ok((Err(error), 0)),
+    }
 }
 
 /// Open `path` beneath `dir` for reading. Every file read through a

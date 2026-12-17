@@ -314,12 +314,14 @@ ordinary compilation never upgrades missing metadata implicitly.
 
 ### Cache Model
 
-Remote modules are cached locally for reuse.
+For a locked module, a live compiler first checks any explicit local override,
+then a [matching host bundle](#extensions), then the installed cache if no
+bundle identity matches. Verification failure at any step is terminal.
 
 Compilation is offline and reads the cache without changing it. `run`, `check`,
 and `build-vm` never fetch modules, create cache directories, remove corrupt
 entries or populate the cache. A missing entry or BLAKE3 mismatch reports the
-module, cache path and `hiko install` recovery. Run that command before compiling.
+module, cache path and `hiko install` recovery. Run that command if the cache is needed.
 Script HTTP/filesystem permissions do not authorize compiler network access or
 cache writes. Sealed artifacts read only their embedded verified sources.
 
@@ -364,9 +366,9 @@ For an embedder's `ModuleLoaderOptions::local_package_root`, the live loader and
 root: the versioned package directory, `modules/`, nested directories and file.
 Spelling must match exactly; symlinks (including dangling links and links whose
 target stays inside the root) are refused before reading source or falling
-back to the cache. A wrong-case local path is also an error, even if a valid
-cached copy exists. A genuinely absent local module still falls through to the
-verified installed cache; this option is not an exclusive source selection.
+back to another source. A wrong-case local path is also an error, even if a valid
+cached copy exists. Only a genuinely absent local module falls through to the
+next source in the [resolution order](#cache-model).
 
 Pinned modules cannot contain the removed `use` keyword, including inside
 `let`, `local`, functions, or structures. Their tokens are checked before
@@ -454,7 +456,7 @@ The remaining library/import work includes public integration blockers and
 operational hardening:
 
 - make `local_package_root` (used by `build-vm` and tests) exclusive: today a
-  module missing from it falls through to the installed cache
+  module missing from it falls through to the next verified source
 - embed only the modules a `--script` program imports, not the whole lockfile
 
 ## Package Contract

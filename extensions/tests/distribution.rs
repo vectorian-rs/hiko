@@ -134,9 +134,12 @@ fn inventory_matches_the_linked_and_enabled_modules() {
 fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
     let p = Project::new("offline");
     fs::copy(env!("CARGO_BIN_EXE_hiko"), p.0.join("hiko")).unwrap();
-    let lock = include_str!("../../hiko.lock.toml");
-    let std = &lock[lock.find("[packages.Std]").unwrap()..];
-    let pins = format!("schema_version = 1\n{std}");
+    let mut lock: toml::Value = include_str!("../../hiko.lock.toml").parse().unwrap();
+    lock["packages"]
+        .as_table_mut()
+        .unwrap()
+        .retain(|name, _| name == "Std");
+    let pins = toml::to_string(&lock).unwrap();
     p.write("hiko.toml", &format!("{MANIFEST}[registries.local]\nurl='http://127.0.0.1:8000'\n[dependencies]\nStd={{version='0.1.0', registry='local'}}"));
     p.write("hiko.lock.toml", &pins);
     p.write("policy.toml", "[extensions.aws]");
@@ -175,21 +178,14 @@ fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
         p.invoke(&[command, "main.hml"], false);
     }
     p.write("policy.toml", "[extensions.aws]");
-    let result_hash = pins
-        .split_once("Result = \"blake3:")
-        .unwrap()
-        .1
-        .split('"')
-        .next()
-        .unwrap();
-    p.write(
-        "hiko.lock.toml",
-        &pins.replace(result_hash, &"0".repeat(64)),
-    );
+    // Even an unrelated pin is part of the complete matching identity.
+    lock["packages"]["Std"]["modules"]["System"] = format!("blake3:{}", "0".repeat(64)).into();
+    p.write("hiko.lock.toml", &toml::to_string(&lock).unwrap());
     for command in ["check", "run"] {
         let message = p.invoke(&[command, "main.hml"], false);
         assert!(
-            message.contains("differ from bundled package Std"),
+            message.contains("differ from bundled package Std")
+                && !message.contains("source differs from the lockfile"),
             "{message}"
         );
     }
@@ -273,7 +269,8 @@ fn github_selection_is_shared_by_the_driver_and_generated_host() {
     for text in [
         "vectorian-rs/hiko",
         "hiko_ext_github::GITHUB",
-        "config.prepare_extensions",
+        "registry.select(&config)",
+        "selection.prepare()",
         "NativeHost::Trusted { max_live_calls: 32, max_calls: 100000 }",
         "prepared.into_builder_for_generated",
     ] {

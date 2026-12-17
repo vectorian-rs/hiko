@@ -12,4 +12,5 @@ hiko-cli = { path = "../../crates/hiko-cli" }
 fixture = { path = "../fixture", default-features = false, features = ["signal"] }
 
 [dev-dependencies]
+hiko-compile = { path = "../../crates/hiko-compile", default-features = false, features = ["loader-integrity-blake3"] }
 toml = "0.8"

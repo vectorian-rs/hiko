@@ -310,6 +310,11 @@ Rules:
   completions measure the overflow probe even on rejection. The debit is
   capped at the remaining `max_io_bytes` budget. Late results discarded after
   cancellation do not reach that settlement step.
+- HTTP reserves the request body before dispatch. Cancellation before dispatch
+  returns the entire reservation; after dispatch only bytes the transport did
+  not consume are refunded. This settles shared budgets even if the completion
+  is discarded, including any replacement budget seeded with the pending debit.
+  A dropped request with unknown transfer status stays charged.
 - Both runtimes apply the same limits. In the threaded runtime, the HTTP
   request runs on an I/O pool thread while the process is suspended, so other
   processes keep running until the request completes or times out. See

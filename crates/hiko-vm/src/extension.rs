@@ -190,38 +190,51 @@ impl Extension {
     /// is empty, so those errors cannot reach a user. It reads tokens, so an
     /// import in a `let` is seen like any other.
     pub fn undeclared_imports(&self) -> Result<Vec<String>, String> {
-        use hiko_syntax::token::TokenKind;
         let mut undeclared = Vec::new();
         for (module, source) in self.modules {
             let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
                 .tokenize()
                 .map_err(|e| format!("{module}: {}", e.message))?;
-            let kinds: Vec<&TokenKind> = tokens.iter().map(|t| &t.kind).collect();
-            for (i, kind) in kinds.iter().enumerate() {
-                match (kind, &kinds[i + 1..]) {
-                    (
-                        TokenKind::Import,
-                        [
-                            TokenKind::Ident(package) | TokenKind::UpperIdent(package),
-                            TokenKind::Dot,
-                            TokenKind::UpperIdent(leaf),
-                            ..,
-                        ],
-                    ) => {
-                        let import = format!("{package}.{leaf}");
-                        let own = self.modules.iter().any(|(m, _)| *m == import);
-                        if !own && !self.requires.contains(&import.as_str()) {
-                            undeclared.push(format!("{module} imports {import}"));
-                        }
-                    }
-                    (TokenKind::Use, [TokenKind::StringLit(path), ..]) => undeclared.push(format!(
-                        "{module} uses {path}; an extension module cannot use a file"
-                    )),
-                    _ => {}
-                }
-            }
+            self.check_imports(module, &tokens, &mut undeclared);
         }
         Ok(undeclared)
+    }
+
+    fn check_imports(
+        &self,
+        module: &str,
+        tokens: &[hiko_syntax::token::Token],
+        undeclared: &mut Vec<String>,
+    ) {
+        use hiko_syntax::token::TokenKind;
+        let kinds: Vec<_> = tokens.iter().map(|t| &t.kind).collect();
+        for (i, kind) in kinds.iter().enumerate() {
+            match (kind, &kinds[i + 1..]) {
+                (
+                    TokenKind::Import,
+                    [
+                        TokenKind::Ident(package) | TokenKind::UpperIdent(package),
+                        rest @ ..,
+                    ],
+                ) => {
+                    let mut import = package.to_string();
+                    let mut path = rest;
+                    while let [TokenKind::Dot, TokenKind::UpperIdent(part), tail @ ..] = path {
+                        import.push('.');
+                        import.push_str(part);
+                        path = tail;
+                    }
+                    let own = self.modules.iter().any(|(m, _)| *m == import);
+                    if package == "Proj" || (!own && !self.requires.contains(&import.as_str())) {
+                        undeclared.push(format!("{module} imports {import}"));
+                    }
+                }
+                (TokenKind::Use, [TokenKind::StringLit(path), ..]) => undeclared.push(format!(
+                    "{module} uses {path}; an extension module cannot use a file"
+                )),
+                _ => {}
+            }
+        }
     }
 
     /// Validate the linked exports both at generation and in the built host.
@@ -256,12 +269,29 @@ impl Extension {
                 if !name.split('.').all(is_identifier) {
                     return Err(format!("invalid extension module name '{name}'"));
                 }
+                let diagnostic = |kind: &str, span: hiko_syntax::span::Span, message: String| {
+                    let (line, column) =
+                        hiko_compile::compiler::source_location(source, span.start as usize);
+                    format!(
+                        "{kind} error in '{name}' at line {line}, column {column} (bytes {}..{}): {message}",
+                        span.start, span.end
+                    )
+                };
                 let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
                     .tokenize()
-                    .map_err(|e| format!("lex error in '{name}': {}", e.message))?;
+                    .map_err(|e| diagnostic("lex", e.span, e.message))?;
+                let mut missing = Vec::new();
+                extension.check_imports(name, &tokens, &mut missing);
                 hiko_syntax::parser::Parser::new(tokens)
                     .parse_program()
-                    .map_err(|e| format!("parse error in '{name}': {}", e.message))?;
+                    .map_err(|e| diagnostic("parse", e.span, e.message))?;
+                if !missing.is_empty() {
+                    return Err(format!(
+                        "extension '{}': undeclared imports or file access: {}; check requires",
+                        extension.name,
+                        missing.join(", ")
+                    ));
+                }
             }
             if extensions.len() > 1 {
                 Self::compile_surface(&[extension]).validate()?;

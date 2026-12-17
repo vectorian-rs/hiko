@@ -177,9 +177,35 @@ fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
         "{out:?}"
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("native call budget"));
+    fs::write(
+        p.0.join("invalid.hml"),
+        "import Fixture.Signal\nval _ = Signal.emit true",
+    )
+    .unwrap();
+    let out = p
+        .host()
+        .env("FIXTURE_TRACE", "1")
+        .args(["run", "invalid.hml"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && error.contains("type mismatch"),
+        "{out:?}"
+    );
+    assert!(!error.contains("fixture:configure"), "{error}");
     fs::write(p.0.join("policy.toml"), "[extensions.fixture]\nunknown = 1").unwrap();
     for command in ["check", "disasm", "run"] {
-        let out = p.host().args([command, "main.hml"]).output().unwrap();
+        let out = p
+            .host()
+            .env("FIXTURE_TRACE", "1")
+            .args([command, "main.hml"])
+            .output()
+            .unwrap();
+        assert!(
+            !String::from_utf8_lossy(&out.stderr).contains("fixture:configure"),
+            "{out:?}"
+        );
         assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
         assert!(
             String::from_utf8_lossy(&out.stderr)
@@ -187,6 +213,44 @@ fn host_denies_before_any_callbacks_and_cannot_be_upgraded_by_policy() {
             "{out:?}"
         );
     }
+}
+
+#[test]
+fn strict_denial_precedes_provider_configuration() {
+    let p = Project::new("strict");
+    fs::write(p.0.join("hiko.toml"), "[defaults]\npolicy='test'\nlib_cache='cache'\n[policies.test]\npath='policy.toml'\n[registries.local]\nurl='http://127.0.0.1:8000'\n[dependencies]\nStd={version='0.1.0', registry='local'}").unwrap();
+    let mut lock: toml::Value = include_str!("../../../hiko.lock.toml").parse().unwrap();
+    lock["packages"]
+        .as_table_mut()
+        .unwrap()
+        .retain(|name, _| name == "Std");
+    fs::write(p.0.join("hiko.lock.toml"), toml::to_string(&lock).unwrap()).unwrap();
+    let std = &lock["packages"]["Std"];
+    hiko_compile::compiler::store_cached_module(
+        &p.0.join("cache"),
+        &format!("{}/modules/System.hml", std["base_url"].as_str().unwrap()),
+        std["modules"]["System"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("blake3:")
+            .unwrap(),
+        include_str!("../../../libraries/Std-v0.1.0/modules/System.hml"),
+    )
+    .unwrap();
+    fs::write(p.0.join("main.hml"), "import Std.System\nval _ = ()").unwrap();
+    success(p.host().args(["run", "main.hml"]).output().unwrap());
+    let out = p
+        .host()
+        .env("FIXTURE_TRACE", "1")
+        .args(["run", "--strict", "main.hml"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && error.contains("not enabled by the active policy"),
+        "{out:?}"
+    );
+    assert!(!error.contains("fixture:configure"), "{error}");
 }
 
 fn build(dir: &Path) {
@@ -371,7 +435,7 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
         assert!(
             fs::read_to_string(dir.join("src/main.rs"))
                 .unwrap()
-                .contains("::fixture_signal::FIXTURE_EXPORT.extension")
+                .contains("&::fixture_signal::FIXTURE_EXPORT")
         );
         build(&dir);
         let mut run = Command::new(dir.join("target/debug").join(name));
@@ -391,6 +455,23 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
             let mut extra = Command::new(run.get_program());
             assert!(!extra.arg("main.hml").output().unwrap().status.success());
         } else {
+            fs::write(
+                p.0.join("invalid.hml"),
+                "import Fixture.Signal\nval _ = Signal.emit true",
+            )
+            .unwrap();
+            let out = Command::new(run.get_program())
+                .current_dir(&p.0)
+                .env("FIXTURE_TRACE", "1")
+                .arg("invalid.hml")
+                .output()
+                .unwrap();
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && error.contains("compile error"),
+                "{out:?}"
+            );
+            assert!(!error.contains("fixture:configure"), "{error}");
             fs::write(
                 p.0.join("twice.hml"),
                 "import Fixture.Signal\nval _ = Signal.emit 42\nval _ = Signal.emit 42",

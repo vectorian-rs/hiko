@@ -970,13 +970,17 @@ fn run_file(host: &Host, options: &ScriptOptions) {
             process::exit(1);
         }
     }
-    let (loader, prepared) = host.prepare(&config);
+    let (loader, selected) = host.select(&config);
     let compiled = compile_or_exit(&path, loader);
     if options.strict {
         enforce_strict_or_exit(&compiled, Some(&config), &surface);
     }
 
-    let mut vm = prepared.into_builder(compiled.program).build();
+    let mut vm = selected
+        .prepare()
+        .unwrap_or_else(fail)
+        .into_builder(compiled.program)
+        .build();
     report_exec_notes(&vm);
     vm.set_output_sink(Arc::new(StdoutOutputSink::default()));
     vm.set_error_sink(Arc::new(StderrOutputSink));

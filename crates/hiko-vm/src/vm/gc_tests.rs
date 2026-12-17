@@ -389,6 +389,10 @@ fn dropping_vm_refunds_only_an_unclaimed_upload() {
         assert!(vm.run().unwrap_err().is_runtime_request());
         assert_eq!(sibling.heap.remaining_io_bytes(), Some(0));
         assert!(vm.run().unwrap_err().is_runtime_request());
+        vm.set_max_io_bytes(5);
+        let intermediate = vm.create_child();
+        vm.set_max_io_bytes(6);
+        let current = vm.create_child();
         let request = handed_off.then(|| {
             let RunResult::Io(request) = vm.run_slice(1000) else {
                 panic!("lost upload")
@@ -400,7 +404,20 @@ fn dropping_vm_refunds_only_an_unclaimed_upload() {
             sibling.heap.remaining_io_bytes(),
             Some(if handed_off { 0 } else { 4 })
         );
-        drop(request);
+        assert_eq!(
+            intermediate.heap.remaining_io_bytes(),
+            Some(if handed_off { 1 } else { 5 })
+        );
+        assert_eq!(
+            current.heap.remaining_io_bytes(),
+            Some(if handed_off { 2 } else { 6 })
+        );
+        if let Some(request) = request {
+            request.cancel_before_dispatch();
+            assert_eq!(sibling.heap.remaining_io_bytes(), Some(4));
+            assert_eq!(intermediate.heap.remaining_io_bytes(), Some(5));
+            assert_eq!(current.heap.remaining_io_bytes(), Some(6));
+        }
     }
 }
 

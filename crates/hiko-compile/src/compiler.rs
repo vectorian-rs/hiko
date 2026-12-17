@@ -105,7 +105,11 @@ impl ExtensionSurface {
     fn package_providers(&self) -> Result<HashMap<&str, &str>, CompileError> {
         let mut extensions = HashMap::new();
         let mut extension_modules = HashSet::new();
+        let mut owners = HashMap::new();
         for requires in &self.requires {
+            for &(module, _) in requires.modules {
+                owners.entry(module).or_insert(requires.extension);
+            }
             for import in requires.imports {
                 crate::package::extension_requirement(import)?;
             }
@@ -118,9 +122,7 @@ impl ExtensionSurface {
             }
             let (package, _) = split_import_name(name)?;
             crate::package::validate_package_name(package)?;
-            let provider = self
-                .requires_for(name)
-                .map_or(package, |requires| requires.extension);
+            let provider = owners.get(name).copied().unwrap_or(package);
             if let Some(previous) = extensions.insert(package, provider)
                 && previous != provider
             {
@@ -278,9 +280,10 @@ fn in_extension_module(
 ) -> CompileError {
     match extension {
         Some((requires, importer)) => CompileError::codegen(format!(
-            "{} needs {import}: {}; {fix}",
+            "{} needs {import}: {}{}{fix}",
             extension_module(&requires, importer),
-            codegen_message(error)
+            codegen_message(error),
+            if fix.is_empty() { "" } else { "; " }
         )),
         None => error,
     }
@@ -301,7 +304,13 @@ pub fn toml_error_text(error: &toml::de::Error, source: &str) -> String {
     let Some(span) = error.span() else {
         return error.message().to_string();
     };
-    let before = &source.as_bytes()[..span.start.min(source.len())];
+    let (line, column) = source_location(source, span.start);
+    format!("line {line}, column {column}: {}", error.message())
+}
+
+/// One-based line and character column for a diagnostic byte offset.
+pub fn source_location(source: &str, offset: usize) -> (usize, usize) {
+    let before = &source.as_bytes()[..offset.min(source.len())];
     let line_start = before
         .iter()
         .rposition(|b| *b == b'\n')
@@ -311,7 +320,7 @@ pub fn toml_error_text(error: &toml::de::Error, source: &str) -> String {
         .chars()
         .count()
         + 1;
-    format!("line {line}, column {column}: {}", error.message())
+    (line, column)
 }
 
 /// The lockfile of the project whose manifest is `manifest_path`: `lockfile`,
@@ -2702,7 +2711,7 @@ impl Compiler {
                             &package.dependencies,
                             &package.modules,
                         )
-                        .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?;
+                        .map_err(load_failed(""))?;
                     let _ = package.bundled.set(matches);
                     matches
                 }

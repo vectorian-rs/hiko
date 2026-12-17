@@ -31,8 +31,8 @@ fn test_io_completion_removes_missing_waiter_registrations() {
         handle_io_completion(cx, token1, ok_unit_io_result())
     });
 
-    assert!(!table.io_waiters().contains_key(&token1));
-    assert!(!table.io_waiters().contains_key(&token2));
+    assert!(!table.has_io_waiter(token1));
+    assert!(!table.has_io_waiter(token2));
 }
 
 #[test]
@@ -49,8 +49,8 @@ fn test_io_completion_removes_non_blocked_waiter_registrations() {
         handle_io_completion(cx, token1, ok_unit_io_result())
     });
 
-    assert!(!table.io_waiters().contains_key(&token1));
-    assert!(!table.io_waiters().contains_key(&token2));
+    assert!(!table.has_io_waiter(token1));
+    assert!(!table.has_io_waiter(token2));
     assert!(matches!(
         table
             .processes()
@@ -124,6 +124,75 @@ fn cancellation_during_registration_prevents_native_dispatch() {
     assert!(job.run().is_err());
 }
 
+#[test]
+fn cancelled_native_child_drops_late_completion_without_refunding_admission() {
+    use crate::extension::{ExtensionJob, NativeHost};
+    use crate::io_backend::{IoRequest, execute_io_request};
+    use crate::sync::atomic::AtomicU64;
+    use crate::threaded::{io::block_on_io, lifecycle::cancel_pid};
+    use std::sync::mpsc;
+
+    // Unlike the pool this backend returns a completion even after cancellation.
+    struct Late(mpsc::Sender<(IoToken, IoRequest)>);
+    impl IoBackend for Late {
+        fn register(&self, token: IoToken, request: IoRequest) -> Result<(), String> {
+            self.0.send((token, request)).unwrap();
+            Ok(())
+        }
+        fn poll(&self) -> Vec<(IoToken, IoResult)> {
+            vec![]
+        }
+    }
+    let (tx, rx) = mpsc::channel();
+    let runtime = ThreadedRuntime::new(1).with_io_backend(Arc::new(Late(tx)));
+    let cx = runtime.ctx();
+    let budgets = NativeHost::Trusted {
+        max_live_calls: 1,
+        max_calls: 2,
+    }
+    .budgets()
+    .unwrap();
+    let mut parent = VM::new(compile("val _ = ()"));
+    parent.set_max_host_work(3);
+    let mut sibling = parent.create_child();
+    let mut child = parent.create_child();
+    let root = runtime.spawn_root_vm(parent);
+    let pid = runtime.new_pid();
+    let (entered, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let job = ExtensionJob::new(
+        "test".into(),
+        Box::new(move || {
+            entered.send(()).unwrap();
+            wait.recv().unwrap();
+            Ok(crate::sendable::SendableValue::Unit)
+        }),
+        budgets.admit(&mut child.heap).unwrap(),
+    );
+    cx.table.insert(Process::new(pid, child, Some(root)));
+    let process = cx.table.take_runnable(pid).unwrap();
+    block_on_io(cx, process, IoRequest::Extension(job), &AtomicU64::new(1));
+    let (token, request) = rx.try_recv().unwrap();
+    let worker = std::thread::spawn(move || execute_io_request(request));
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    let mut pending = Vec::new();
+    cancel_pid(cx, pid, &mut pending);
+    super::drain_terminations(cx, &mut pending);
+    assert!(!cx.table.has_io_waiter(token));
+    assert!(!cx.table.is_live(pid));
+    assert!(matches!(budgets.admit(&mut sibling.heap), Err(e) if e.contains("live call")));
+    release.send(()).unwrap();
+    let result = worker.join().unwrap();
+    assert!(matches!(result, IoResult::Estimated { .. }));
+    drop(budgets.admit(&mut sibling.heap).unwrap());
+    handle_io_completion(cx, token, result);
+    assert!(!cx.table.processes().contains_key(&pid));
+    assert!(matches!(budgets.admit(&mut sibling.heap), Err(e) if e.contains("call budget")));
+    assert_eq!(sibling.heap.host_work_budget().unwrap().used(), 2);
+}
+
 struct FailingIoBackend;
 
 impl IoBackend for FailingIoBackend {
@@ -155,7 +224,7 @@ fn test_threaded_io_register_failure_fails_process() {
         }
         other => panic!("expected backend failure, got {other:?}"),
     }
-    assert!(runtime.table.io_waiters().is_empty());
+    assert!(!runtime.table.has_io_waiters());
 }
 
 #[test]

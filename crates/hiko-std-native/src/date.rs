@@ -56,7 +56,7 @@ fn parse_offset_minutes(text: &str) -> Result<i32, String> {
 
 pub fn format_offset_minutes(minutes: i32) -> String {
     let sign = if minutes < 0 { '-' } else { '+' };
-    let abs = minutes.abs();
+    let abs = minutes.unsigned_abs();
     let hours = abs / 60;
     let mins = abs % 60;
     format!("{sign}{hours:02}:{mins:02}")
@@ -161,6 +161,11 @@ pub fn sealed(text: &str) -> Result<Zoned, DateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn minimum_offset_does_not_overflow() {
+        assert_eq!(format_offset_minutes(i32::MIN), "-35791394:08");
+    }
+
     #[test]
     fn parse_offset_minutes_accepts_supported_forms() {
         assert_eq!(parse_offset_minutes("Z"), Ok(0));

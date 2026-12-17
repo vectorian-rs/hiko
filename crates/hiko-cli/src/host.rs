@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use hiko_compile::compiler::ModuleLoaderOptions;
 use hiko_compile::package::ModuleCatalog;
-use hiko_vm::config::{PreparedRun, RunConfig};
+use hiko_vm::config::{ProviderRegistry, ProviderSelection, RunConfig};
 use hiko_vm::extension::{Extension, NativeHost, is_identifier};
 
 /// Host source pin for one static export. The library, not the host, binds
@@ -36,9 +36,8 @@ impl Provider {
 
 #[derive(Default)]
 pub(crate) struct Host {
-    pub native: NativeHost,
+    pub registry: ProviderRegistry,
     pub providers: &'static [Provider],
-    pub linked: Vec<&'static Extension>,
     pub bundled: Option<Arc<LazyLock<ModuleCatalog>>>,
 }
 
@@ -50,7 +49,7 @@ impl Host {
     ) -> Result<Self, String> {
         let mut packages = HashSet::new();
         let mut crates = HashSet::new();
-        let mut linked = Vec::new();
+        let mut exports = Vec::new();
         for p in providers {
             let ext = p.export.extension;
             let package = p.export.package.replace('-', "_");
@@ -85,43 +84,13 @@ impl Host {
             if !packages.insert(package) || !crates.insert(krate) {
                 return Err(format!("duplicate provider crate for '{}'", ext.name));
             }
-            linked.push(ext);
+            exports.push(p.export);
         }
-        Extension::validate_linked(&linked)?;
         Ok(Self {
-            native,
+            registry: ProviderRegistry::new(&exports, native)?,
             providers,
-            linked,
             bundled: bundled.map(|load| Arc::new(LazyLock::new(load))),
         })
-    }
-
-    pub fn selected_providers(&self, config: &RunConfig) -> Result<Vec<&'static Provider>, String> {
-        let selected = config.configured_extensions(&self.linked)?;
-        Ok(selected
-            .into_iter()
-            .map(|extension| {
-                self.providers
-                    .iter()
-                    .find(|p| p.export.extension.name == extension.name)
-                    .expect("linked extensions come from the provider catalog")
-            })
-            .collect())
-    }
-
-    /// Inspection validates policy without creating provider state.
-    pub fn validated_selection(
-        &self,
-        config: &RunConfig,
-    ) -> Result<Vec<&'static Extension>, String> {
-        self.selected_providers(config)?
-            .into_iter()
-            .map(|provider| {
-                let export = provider.export;
-                export.validate_table(self.native, &config.extensions[export.extension.name])?;
-                Ok(export.extension)
-            })
-            .collect()
     }
 
     fn loader(&self, selected: &[&'static Extension]) -> ModuleLoaderOptions {
@@ -134,16 +103,21 @@ impl Host {
 
     pub fn inspect(&self, config: Option<&RunConfig>) -> ModuleLoaderOptions {
         let selected = match config {
-            Some(config) => self.validated_selection(config).unwrap_or_else(super::fail),
+            Some(config) => self
+                .registry
+                .select(config)
+                .unwrap_or_else(super::fail)
+                .extensions(),
             None => Vec::new(),
         };
         self.loader(&selected)
     }
 
-    pub fn prepare<'a>(&self, config: &'a RunConfig) -> (ModuleLoaderOptions, PreparedRun<'a>) {
-        let prepared = config
-            .prepare_extensions(&self.linked, self.native)
-            .unwrap_or_else(super::fail);
-        (self.loader(&prepared.extensions()), prepared)
+    pub fn select<'a>(
+        &self,
+        config: &'a RunConfig,
+    ) -> (ModuleLoaderOptions, ProviderSelection<'a>) {
+        let selected = self.registry.select(config).unwrap_or_else(super::fail);
+        (self.loader(&selected.extensions()), selected)
     }
 }

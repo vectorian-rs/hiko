@@ -141,6 +141,7 @@ pub struct Heap {
     io_bytes_used: u64,
     /// Cumulative I/O bytes across the process tree, when limited.
     io_budget: Option<Arc<SharedBudget>>,
+    upload: Option<Arc<crate::io_backend::UploadReservation>>,
     io_limits: IoLimits,
     /// Largest value one serialization across a process boundary may produce.
     max_message_bytes: u64,
@@ -277,6 +278,7 @@ impl Heap {
             next_host_handle_id: 1,
             io_bytes_used: 0,
             io_budget: None,
+            upload: None,
             io_limits: IoLimits::default(),
             max_message_bytes: crate::sendable::DEFAULT_MAX_MESSAGE_BYTES,
             host_work_used: 0,
@@ -361,11 +363,20 @@ impl Heap {
         if let Some(budget) = &self.io_budget {
             budget.refund(bytes);
         }
-        self.release_local_unwritten(bytes);
+        self.io_bytes_used -= bytes;
     }
 
-    /// Shared upload reservations settle independently of VM resumption.
-    pub(crate) fn release_local_unwritten(&mut self, bytes: u64) {
+    /// A VM suspends on a single I/O request. Its children inherit the budget,
+    /// not the local upload charge or its receipt.
+    #[cfg(feature = "builtin-http")]
+    pub(crate) fn track_upload(&mut self, bytes: u64) -> Arc<crate::io_backend::UploadReservation> {
+        let upload = crate::io_backend::UploadReservation::new(self.io_budget.clone(), bytes);
+        self.upload = Some(upload.clone());
+        upload
+    }
+
+    pub(crate) fn release_unwritten_upload(&mut self, bytes: u64) {
+        self.upload = None;
         self.io_bytes_used -= bytes;
     }
 
@@ -698,7 +709,11 @@ impl Heap {
     }
 
     pub fn set_max_io_bytes(&mut self, max: u64) {
-        self.io_budget = Some(SharedBudget::with_used(max, self.io_bytes_used));
+        let budget = SharedBudget::with_used(max, self.io_bytes_used);
+        if let Some(upload) = &self.upload {
+            upload.include_replacement(&budget);
+        }
+        self.io_budget = Some(budget);
     }
 
     pub fn io_bytes_used(&self) -> u64 {

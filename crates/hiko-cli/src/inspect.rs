@@ -216,9 +216,13 @@ fn measure(
     config: &RunConfig,
     policy: &ResolvedPolicy,
 ) -> Cost {
-    let (loader, prepared) = host.prepare(config);
+    let (loader, selected) = host.select(config);
     let compiled = compile_source_or_exit(path, source, loader);
-    let mut vm = prepared.into_builder(compiled.program).build();
+    let mut vm = selected
+        .prepare()
+        .unwrap_or_else(super::fail)
+        .into_builder(compiled.program)
+        .build();
     if vm.fuel_budget().is_none() {
         vm.set_max_work(u64::MAX);
     }

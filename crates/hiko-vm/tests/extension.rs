@@ -270,11 +270,11 @@ fn an_import_missing_from_requires_is_an_error_naming_the_module() {
         Ok(vec!["Undeclared.M imports Std.List".to_string()])
     );
     let config = RunConfig::from_toml("[extensions.undeclared]\n").expect("config");
-    let configured = config
-        .configured_extensions(&[&UNDECLARED])
-        .expect("linked");
+    let error = config.configured_extensions(&[&UNDECLARED]).unwrap_err();
+    assert!(error.contains("Undeclared.M imports Std.List"), "{error}");
+    // The compiler must also check surfaces supplied directly by embedders.
     let options = ModuleLoaderOptions {
-        extensions: Extension::compile_surface(&configured),
+        extensions: Extension::compile_surface(&[&UNDECLARED]),
         ..Default::default()
     };
     let err = Compiler::compile_with_options(parse("import Undeclared.M"), options)
@@ -295,14 +295,23 @@ fn undeclared_imports_finds_an_import_inside_a_let() {
         name: "in_let",
         types: &[],
         builtins: &[],
-        modules: &[("InLet.M", "val n = let import Std.List in 1 end\n")],
+        modules: &[("InLet.M", "val n = let import Std.List.Nested in 1 end\n")],
         requires: &[],
         configure,
     };
     assert_eq!(
         IN_LET.undeclared_imports(),
-        Ok(vec!["InLet.M imports Std.List".to_string()])
+        Ok(vec!["InLet.M imports Std.List.Nested".to_string()])
     );
+    let error = Extension::validate_linked(&[&IN_LET]).unwrap_err();
+    assert!(error.contains("import must come before"), "{error}");
+    static TOP: Extension = Extension {
+        modules: &[("InLet.M", "import Std.List.Nested\nval n = 1")],
+        requires: &["Std.List"],
+        ..IN_LET
+    };
+    let error = Extension::validate_linked(&[&TOP]).unwrap_err();
+    assert!(error.contains("InLet.M imports Std.List.Nested"), "{error}");
 }
 
 #[test]
@@ -320,6 +329,20 @@ fn linked_builtin_cannot_shadow_a_core_name_even_when_disabled() {
         error.contains("'regex_match' is already defined"),
         "{error}"
     );
+}
+
+#[test]
+fn linked_callback_must_have_a_function_type() {
+    static INVALID: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "ext_constant",
+            signature: sig("int"),
+            func: ExtensionFn::Sync(greet),
+        }],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&INVALID]).unwrap_err();
+    assert!(error.contains("expected a function type"), "{error}");
 }
 
 #[test]
@@ -342,7 +365,10 @@ fn malformed_module_is_rejected_before_selection() {
         .configured_extensions(&[&BROKEN])
         .map(|_| ())
         .expect_err("invalid linked module");
-    assert!(error.contains("parse error in 'Test.Broken'"), "{error}");
+    assert!(
+        error.contains("parse error in 'Test.Broken' at line 1, column "),
+        "{error}"
+    );
 }
 
 #[test]
@@ -358,6 +384,8 @@ fn an_extension_module_cannot_use_a_file() {
         requires: &[],
         configure,
     };
+    let error = Extension::validate_linked(&[&USES_FILE]).unwrap_err();
+    assert!(error.contains("use was removed"), "{error}");
     assert_eq!(
         USES_FILE.undeclared_imports(),
         Ok(vec![

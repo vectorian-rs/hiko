@@ -447,6 +447,9 @@ impl InferCtx {
         }
         let invalid = |err| format!("invalid type for extension builtin '{name}': {err}");
         let ty = NativeType::parse(sig.ty).map_err(invalid)?;
+        if !matches!(ty, NativeType::Arrow(..)) {
+            return Err(invalid("expected a function type".into()));
+        }
         let scheme = self.native_scheme(&ty, sig.vars).map_err(invalid)?;
         ty.check_result_variables(NativeHost::Extension)
             .map_err(invalid)?;

@@ -39,14 +39,17 @@ pub fn list(host: &Host, args: &[String]) -> Result<(), String> {
                 .map_err(|_| "cannot resolve policy; check --config and --policy")?;
         let config = super::read_run_config(&policy.policy_path, "policy")
             .map_err(|_| "cannot load the selected policy; check its path and TOML")?;
-        let selected = host.validated_selection(&config).map_err(
+        let selected = host.registry.select(&config).map_err(
             |_| "unavailable extension or invalid extension table; check the build and policy",
         )?;
-        ("enabled", selected)
+        ("enabled", selected.extensions())
     } else if policy.is_some() {
         return Err(format!("--policy needs --config; {USAGE}"));
     } else {
-        ("compiled", host.linked.clone())
+        (
+            "compiled",
+            host.providers.iter().map(|p| p.export.extension).collect(),
+        )
     };
     let mut modules: Vec<_> = extensions
         .into_iter()

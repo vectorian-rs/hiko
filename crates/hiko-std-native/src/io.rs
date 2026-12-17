@@ -169,22 +169,26 @@ mod tests {
     };
 
     #[test]
-    fn overflow_counts_only_the_first_excess_byte() {
-        for input in [
-            Box::new(&b"abcd"[..]) as Box<dyn Read>,
-            Box::new(std::io::repeat(0)),
-        ] {
-            let err = read_counted(input, LIMIT_3, "test").unwrap_err();
-            assert_eq!(
-                err.message,
-                "test: result exceeds max_file_read_bytes (3 bytes)"
-            );
-            assert_eq!(err.io_bytes, 4);
-        }
+    fn read_to_bytes_limited_rejects_over_limit() {
+        let err = read_counted(std::io::Cursor::new(b"abcd"), LIMIT_3, "test").unwrap_err();
+        assert_eq!(
+            err.message,
+            "test: result exceeds max_file_read_bytes (3 bytes)"
+        );
+        assert_eq!(err.io_bytes, 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_to_bytes_limited_stops_reading_unbounded_source() {
+        let zero = std::fs::File::open("/dev/zero").unwrap();
+        let err = read_counted(zero, LIMIT_3, "test").unwrap_err();
+        assert!(err.message.contains("max_file_read_bytes"), "{err:?}");
+        assert_eq!(err.io_bytes, 4);
     }
 
     #[test]
-    fn exact_limit_and_invalid_utf8_keep_the_count() {
+    fn read_to_string_limited_allows_exact_limit() {
         assert_eq!(
             read_text_from(&b"abc"[..], LIMIT_3).unwrap(),
             (Ok("abc".into()), 3)

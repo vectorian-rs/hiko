@@ -4,10 +4,12 @@
 //! request with the backend, and resumes the process when the backend
 //! reports completion. No worker thread is blocked during I/O.
 
+#[cfg(all(test, feature = "builtin-filesystem"))]
+use hiko_std_native::filesystem::open_beneath;
 #[cfg(feature = "builtin-filesystem")]
-use hiko_std_native::filesystem::{open_beneath, open_for_read};
+use hiko_std_native::filesystem::read_text_in;
 use hiko_std_native::io::ReadFailure;
-#[cfg(any(test, feature = "builtin-filesystem"))]
+#[cfg(test)]
 use hiko_std_native::io::read_text_from;
 use hiko_std_native::io::{TextRead, read_text_file};
 use std::sync::{Arc, Mutex};
@@ -40,7 +42,16 @@ pub use hiko_std_native::io::HttpResponseFormat;
 #[derive(Debug)]
 pub struct UploadReservation {
     budget: Option<Arc<crate::budget::SharedBudget>>,
-    pending: std::sync::atomic::AtomicU64,
+    state: Mutex<UploadState>,
+}
+
+#[derive(Debug)]
+struct UploadState {
+    pending: u64,
+    unread: u64,
+    // Each replacement inherits the pending debit. Without a sibling using
+    // the old counter there is nothing to refund there.
+    replacements: Vec<std::sync::Weak<crate::budget::SharedBudget>>,
 }
 
 impl UploadReservation {
@@ -48,23 +59,46 @@ impl UploadReservation {
     pub(crate) fn new(budget: Option<Arc<crate::budget::SharedBudget>>, bytes: u64) -> Arc<Self> {
         Arc::new(Self {
             budget,
-            pending: bytes.into(),
+            state: Mutex::new(UploadState {
+                pending: bytes,
+                unread: 0,
+                replacements: Vec::new(),
+            }),
         })
+    }
+
+    pub(crate) fn include_replacement(&self, budget: &Arc<crate::budget::SharedBudget>) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending == 0 {
+            // Settlement won the race, but local usage still includes the debit
+            // until the VM receives the completion.
+            budget.refund(state.unread);
+        } else {
+            state.replacements.retain(|b| b.strong_count() != 0);
+            state.replacements.push(Arc::downgrade(budget));
+        }
     }
 
     /// Call once after dispatch, before reading the response, even if the
     /// process was cancelled. Pass zero for a fully consumed request. If the
     /// request never started, use [IoRequest::cancel_before_dispatch].
     pub fn settle(&self, unread: u64) -> UploadReceipt {
-        let pending = self.pending.swap(0, std::sync::atomic::Ordering::Relaxed);
-        let unread = unread.min(pending);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending == 0 {
+            return UploadReceipt(0);
+        }
+        let unread = unread.min(std::mem::take(&mut state.pending));
+        state.unread = unread;
         if let Some(budget) = &self.budget {
             budget.refund(unread);
         }
-        UploadReceipt(UploadAdjustment {
-            unread,
-            settled: self.budget.clone(),
-        })
+        for budget in std::mem::take(&mut state.replacements)
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+        {
+            budget.refund(unread);
+        }
+        UploadReceipt(unread)
     }
 
     fn undispatched(&self) -> UploadReceipt {
@@ -73,38 +107,16 @@ impl UploadReservation {
 }
 
 /// The VM-local adjustment for an already settled shared reservation.
-pub struct UploadReceipt(UploadAdjustment);
-
-#[derive(Debug, Clone)]
-struct UploadAdjustment {
-    unread: u64,
-    settled: Option<Arc<crate::budget::SharedBudget>>,
-}
-
-impl UploadAdjustment {
-    fn apply(self, heap: &mut crate::heap::Heap) {
-        // set_max_io_bytes seeds a replacement counter from local usage,
-        // including this upload. Only the original counter was settled above.
-        if let Some(current) = heap.io_budget()
-            && self
-                .settled
-                .as_ref()
-                .is_none_or(|old| !Arc::ptr_eq(old, current))
-        {
-            current.refund(self.unread);
-        }
-        heap.release_local_unwritten(self.unread);
-    }
-}
+pub struct UploadReceipt(u64);
 
 impl UploadReceipt {
     /// Wrap the completion returned by the backend to reconcile local usage.
     pub fn complete(self, result: IoResult) -> IoResult {
-        if self.0.unread == 0 {
+        if self.0 == 0 {
             return result;
         }
         IoResult::Upload(UploadCompletion {
-            adjustment: self.0,
+            unread: self.0,
             result: Box::new(result),
         })
     }
@@ -139,7 +151,7 @@ impl IoRequest {
         if let Some(upload) = self.upload() {
             let receipt = upload.undispatched();
             if let Some(heap) = heap {
-                receipt.0.apply(heap);
+                heap.release_unwritten_upload(receipt.0);
             }
         }
     }
@@ -204,7 +216,7 @@ pub enum IoResult {
 
 #[derive(Debug, Clone)]
 pub struct UploadCompletion {
-    adjustment: UploadAdjustment,
+    unread: u64,
     result: Box<IoResult>,
 }
 
@@ -216,7 +228,7 @@ impl IoResult {
     ) -> Result<SendableValue, String> {
         let (debit, result) = match self {
             Self::Upload(upload) => {
-                upload.adjustment.apply(heap);
+                heap.release_unwritten_upload(upload.unread);
                 return upload.result.deliver(heap, builtin);
             }
             Self::Ok { value, io_bytes } => (heap.charge_transferred_bytes(io_bytes), Ok(value)),
@@ -1145,19 +1157,6 @@ pub(crate) fn execute_io_request(request: IoRequest) -> IoResult {
     }
 }
 
-/// Only an all-roots open miss can expose a saved preopen failure.
-#[cfg(feature = "builtin-filesystem")]
-pub(crate) fn read_text_in(
-    candidates: &[CapFsCandidate],
-    preopen_error: Option<std::io::ErrorKind>,
-    max_bytes: ReadLimit,
-) -> TextRead {
-    match open_beneath("read_file", candidates, preopen_error, open_for_read)? {
-        Ok(file) => read_text_from(file, max_bytes),
-        Err(error) => Ok((Err(error), 0)),
-    }
-}
-
 impl From<TextRead> for IoResult {
     fn from(read: TextRead) -> Self {
         match read {
@@ -1991,7 +1990,7 @@ mod tests {
             let mut heap = crate::heap::Heap::new();
             heap.set_max_io_bytes(4);
             heap.charge_io_bytes(4).unwrap();
-            let reservation = UploadReservation::new(heap.io_budget().cloned(), 4);
+            let reservation = heap.track_upload(4);
             let receipt = reservation.settle(unread);
             drop(reservation);
             assert_eq!(heap.remaining_io_bytes(), Some(unread));

@@ -788,6 +788,75 @@ pub enum GeneratedProgram {
     Sealed { script: bool },
 }
 
+/// A validated, immutable set of library exports owned by a Rust host.
+#[derive(Default)]
+pub struct ProviderRegistry {
+    exports: Vec<&'static ProviderExport>,
+    host: NativeHost,
+}
+
+impl ProviderRegistry {
+    pub fn new(exports: &[&ProviderExport], host: NativeHost) -> Result<Self, String> {
+        let linked: Vec<_> = exports.iter().map(|p| p.extension).collect();
+        Extension::validate_linked(&linked)?;
+        for &export in exports {
+            if !std::ptr::eq(export, export.declaration) {
+                return Err(format!(
+                    "invalid provider export for '{}'",
+                    export.extension.name
+                ));
+            }
+        }
+        Ok(Self {
+            exports: exports.iter().map(|p| p.declaration).collect(),
+            host,
+        })
+    }
+
+    /// Check every selected table before creating any provider state.
+    pub fn select<'a>(&self, config: &'a RunConfig) -> Result<ProviderSelection<'a>, String> {
+        self.select_with_error(config, "is not in this build of hiko")
+    }
+
+    fn select_with_error<'a>(
+        &self,
+        config: &'a RunConfig,
+        missing: &str,
+    ) -> Result<ProviderSelection<'a>, String> {
+        let exports = config.select_extensions(&self.exports, |p| p.extension.name, missing)?;
+        for export in &exports {
+            export.validate_table(self.host, &config.extensions[export.extension.name])?;
+        }
+        Ok(ProviderSelection {
+            config,
+            exports,
+            host: self.host,
+        })
+    }
+}
+
+/// The same checked policy and exports supply compilation, generation and startup.
+pub struct ProviderSelection<'a> {
+    config: &'a RunConfig,
+    exports: Vec<&'static ProviderExport>,
+    host: NativeHost,
+}
+
+impl<'a> ProviderSelection<'a> {
+    pub fn extensions(&self) -> Vec<&'static Extension> {
+        self.exports.iter().map(|p| p.extension).collect()
+    }
+
+    pub fn prepare(self) -> Result<PreparedRun<'a>, String> {
+        self.config
+            .configure_selected(self.exports.iter().map(|p| p.extension), self.host)
+    }
+
+    pub fn to_rust_source(&self, program: GeneratedProgram) -> Result<String, String> {
+        self.config.emit_source(program, &self.exports, self.host)
+    }
+}
+
 /// Prepared provider state cannot be applied to another policy or survive
 /// mutation of this one.
 ///
@@ -1050,8 +1119,16 @@ impl RunConfig {
         linked: &[&'static Extension],
         host: NativeHost,
     ) -> Result<PreparedRun<'_>, String> {
+        self.configure_selected(self.configured_extensions(linked)?, host)
+    }
+
+    fn configure_selected(
+        &self,
+        selected: impl IntoIterator<Item = &'static Extension>,
+        host: NativeHost,
+    ) -> Result<PreparedRun<'_>, String> {
         let mut prepared = PreparedExtensions::new(host);
-        for extension in self.configured_extensions(linked)? {
+        for extension in selected {
             prepared = prepared.with_extension(extension, &self.extensions[extension.name])?;
         }
         Ok(PreparedRun {
@@ -1112,21 +1189,17 @@ impl RunConfig {
         extensions: &[&ProviderExport],
         host: NativeHost,
     ) -> Result<String, String> {
-        let linked: Vec<_> = extensions.iter().map(|p| p.extension).collect();
-        Extension::validate_linked(&linked)?;
-        for &export in extensions {
-            if !std::ptr::eq(export, export.declaration) {
-                return Err(format!(
-                    "invalid provider export for '{}'",
-                    export.extension.name
-                ));
-            }
-        }
-        let selected =
-            self.select_extensions(extensions, |p| p.extension.name, "has no crate to link")?;
-        for export in &selected {
-            export.validate_table(host, &self.extensions[export.extension.name])?;
-        }
+        ProviderRegistry::new(extensions, host)?
+            .select_with_error(self, "has no crate to link")?
+            .to_rust_source(program)
+    }
+
+    fn emit_source(
+        &self,
+        program: GeneratedProgram,
+        selected: &[&ProviderExport],
+        host: NativeHost,
+    ) -> Result<String, String> {
         let mut s = String::new();
         if selected.is_empty() {
             s.push_str("use hiko_vm::builder::VMBuilder;\n");
@@ -1180,16 +1253,16 @@ impl RunConfig {
         if !selected.is_empty() {
             let list = selected
                 .iter()
-                .map(|p| format!("{}.extension", p.path))
+                .map(|p| format!("&{}", p.path))
                 .collect::<Vec<_>>()
                 .join(", ");
             s.push_str(&format!(
-                "    let extensions: [&'static hiko_vm::extension::Extension; {}] = [{list}];\n",
+                "    let exports: [&'static hiko_vm::extension::ProviderExport; {}] = [{list}];\n",
                 selected.len()
             ));
             for (i, export) in selected.iter().enumerate() {
                 // The generated dependency graph can unify additional provider features.
-                s.push_str(&format!("    if extensions[{i}].name != {:?} || {}.features != &{:?} {{ eprintln!(\"error: linked provider differs from generated registration\"); std::process::exit(1); }}\n", export.extension.name, export.path, export.features));
+                s.push_str(&format!("    if exports[{i}].extension.name != {:?} || exports[{i}].features != &{:?} {{ eprintln!(\"error: linked provider differs from generated registration\"); std::process::exit(1); }}\n", export.extension.name, export.features));
             }
             let NativeHost::Trusted {
                 max_live_calls,
@@ -1199,8 +1272,8 @@ impl RunConfig {
                 unreachable!("checked before generation")
             };
             s.push_str(&format!("    let native: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {{ max_live_calls: {max_live_calls}, max_calls: {max_calls} }};\n"));
-            s.push_str("    let config = hiko_vm::config::RunConfig::from_toml(EXTENSIONS).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n    let prepared = config.prepare_extensions(&extensions, native).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
-            s.push_str("    let surface = hiko_vm::extension::Extension::compile_surface(&prepared.extensions());\n");
+            s.push_str("    let config = hiko_vm::config::RunConfig::from_toml(EXTENSIONS).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n    let selection = hiko_vm::config::ProviderRegistry::new(&exports, native).and_then(|registry| registry.select(&config)).unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
+            s.push_str("    let surface = hiko_vm::extension::Extension::compile_surface(&selection.extensions());\n");
             s.push_str(
                 "    let options = ModuleLoaderOptions { extensions: surface, ..options };\n",
             );
@@ -1218,6 +1291,7 @@ impl RunConfig {
         if selected.is_empty() {
             s.push_str("        let builder = VMBuilder::new(compiled)\n");
         } else {
+            s.push_str("        let prepared = selection.prepare().unwrap_or_else(|e| { eprintln!(\"error: {e}\"); std::process::exit(1) });\n");
             s.push_str("        let builder = prepared.into_builder_for_generated(compiled)\n");
         }
         for name in unrestricted_runtime_builtin_names() {

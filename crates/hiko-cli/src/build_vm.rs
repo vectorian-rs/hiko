@@ -77,8 +77,17 @@ pub fn generate(
     config: &RunConfig,
     host: &Host,
 ) -> Result<PathBuf, String> {
-    let extensions = host.selected_providers(config)?;
-    let exports: Vec<_> = extensions.iter().map(|p| p.export).collect();
+    let selection = host.registry.select(config)?;
+    let selected = selection.extensions();
+    let extensions: Vec<_> = selected
+        .iter()
+        .map(|extension| {
+            host.providers
+                .iter()
+                .find(|p| p.export.extension.name == extension.name)
+                .expect("linked extensions come from the provider catalog")
+        })
+        .collect();
     let sealing = options.lock.is_some() || options.script.is_some();
     let program = if sealing {
         GeneratedProgram::Sealed {
@@ -87,7 +96,7 @@ pub fn generate(
     } else {
         GeneratedProgram::ScriptArgument
     };
-    let main = config.to_rust_source_for(program, &exports, host.native)?;
+    let main = selection.to_rust_source(program)?;
     let out_dir = match &options.out_dir {
         Some(dir) => dir.clone(),
         None => {
@@ -109,10 +118,7 @@ pub fn generate(
 
     let manifest = cargo_toml(&name, options.hiko_path.as_deref(), sealing, &extensions)?;
     let sealed = sealing
-        .then(|| {
-            let selected: Vec<_> = exports.iter().map(|p| p.extension).collect();
-            collect_sealed(options, &selected, host)
-        })
+        .then(|| collect_sealed(options, &selected, host))
         .transpose()?;
     write(&out_dir.join("src/main.rs"), &main)?;
     if let Some(sealed) = &sealed {

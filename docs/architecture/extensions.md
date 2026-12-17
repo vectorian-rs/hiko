@@ -103,8 +103,9 @@ policy selection. Without `--policy`, the manifest default applies. JSON has
 `scope` (`compiled` or `enabled`) and `modules` (`name`, `provider`). Visibility
 neither verifies imports nor grants a service operation. Filtered inventory,
 `check`, `disasm` and `build-vm` check host trust, then validate tables without calling
-`configure` or initializing clients. `run` calls `configure` once per selected
-provider. A trusted provider must share the same policy parser with `configure`
+`configure` or initializing clients. `run` validates all selected tables before
+compilation. Only after compilation and any strict checks succeed does it call
+`configure` once per selected provider. A trusted provider must share the same policy parser with `configure`
 and keep validation free of output and service calls.
 
 A run config turns a linked extension on with its table, which `configure`
@@ -125,8 +126,8 @@ The extension is fail-closed:
 
 `hiko build-vm` links the extensions a run config turns on into the
 generated crate: it depends on their crates, embeds the `[extensions]` tables
-in `src/main.rs`, and configures each once at generated startup before compiling
-the program. When the config selects a provider, pass
+in `src/main.rs`, and validates them at startup. It configures each provider
+once after successful compilation. When the config selects a provider, pass
 `--hiko-path <checkout>` even if its directory is absolute. The generated host
 and every selected provider must use the same local `hiko-vm` crate: Cargo treats
 path and registry copies as distinct types even at the same version. Relative
@@ -142,7 +143,9 @@ and keep it unchanged through the Cargo build.
 
 Both sealed and unsealed generation require every configured provider in the generating
 host. A missing provider or invalid table stops generation; rebuild the host
-with that provider or correct the policy. Generated hosts check tables again.
+with that provider or correct the policy. Unsealed generated hosts do not inherit
+the distribution’s Std bundle: install the project’s locked packages in the
+verified cache, or use `--lock` to embed them for deployment without that cache.
 
 ## Native host authority
 
@@ -160,9 +163,12 @@ For embedding, `RunConfig::build_vm(program)?` now returns a `Result` and reject
 extension tables instead of ignoring them. To link providers, pass
 `hiko_vm::extension::NativeHost` as the last argument to
 `RunConfig::build_vm_with_extensions` or `to_rust_source_for`. Generated Rust
-retains that choice. To compile first, `RunConfig::prepare_extensions` returns
-a single-use preparation that borrows its policy. Use its `extensions()` for
-compilation, then `into_builder(program).build()` for the same policy.
+retains that choice. For library exports, `ProviderRegistry::new(exports, host)?`
+validates the linked modules and signatures. Use `registry.select(&config)?`
+to validate tables, compile with the selection’s `extensions()`, then call
+`selection.prepare()?.into_builder(program).build()`. For raw extensions without
+a separate validator, `RunConfig::prepare_extensions` configures them immediately
+and returns a single-use preparation borrowing the policy.
 With a builder, use `VMBuilder::new_with_host(program, host)`
 instead of `new`. Handle the registration `Result` from `with_extension`, `register`,
 `VM::register_builtin`, `register_builtin_owned` and `register_async_builtin`.
@@ -255,8 +261,9 @@ outside the extension, unchecked. The compiler refuses it with `module
 <module> of extension '<extension>' declares use './helper.hml'; an
 extension module cannot use a file`.
 
-Each extension's tests call `Extension::undeclared_imports`, so `requires`
-stays complete. It finds direct imports, including those in `let` bodies,
+Registration rejects non-function callback signatures, file access and undeclared
+imports before selection, even if the script never imports the module. Each
+extension’s tests can also call `Extension::undeclared_imports`. It finds direct imports, including those in `let` bodies,
 and reports a `use` as `<module> uses <path>; an extension module cannot use
 a file`.
 

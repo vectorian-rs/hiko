@@ -991,6 +991,7 @@ dependencies = [
  "fixture",
  "hiko-cli",
  "hiko-common",
+ "hiko-compile",
  "toml",
 ]
 
@@ -1288,6 +1289,7 @@ dependencies = [
  "hiko-ext-aws",
  "hiko-ext-github",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

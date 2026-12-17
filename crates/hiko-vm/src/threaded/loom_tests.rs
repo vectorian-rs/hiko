@@ -286,7 +286,7 @@ fn loom_cancel_vs_io_completion() {
         monitor.join().unwrap();
 
         world.assert_runnable(parent_pid);
-        assert!(world.table.io_waiters().is_empty());
+        assert!(!world.table.has_io_waiters());
         let cancelled_with_backend = world.io.cancelled.lock().unwrap().contains(&token);
         if world.table.live().contains(&child_pid) {
             // The completion won.
