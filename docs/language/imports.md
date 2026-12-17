@@ -544,7 +544,7 @@ metadata writers, sealed artifacts, programs and hashes migrated together.
 | Project and two libraries resolve equal and nested names within their own owners | Run/check accept the new grammar and resolve the same programs |
 | Dependency allowlists, collisions and reserved package names are validated | Install writes the approved metadata; missing/invalid metadata fails explicitly |
 | Exact paths, symlink refusal, entry cycles and once-only identity are tested | CLI errors and parser/tree-sitter/formatter behavior agree |
-| Cache, local-package, embedded and extension fixtures retain identity/integrity | Sealed programs use only embedded sources; denied capabilities remain denied |
+| Cache, local-package, embedded and extension fixtures retain identity/integrity | Sealed programs use only embedded library sources; denied capabilities remain denied |
 | Existing source syntax/formats and workspace checks pass unchanged | One inventory migrates imports, builtins, policy keys, fixtures, docs and hashes |
 
 New diagnostic contracts include:

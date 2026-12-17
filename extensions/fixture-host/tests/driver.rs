@@ -366,6 +366,8 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
                 .unwrap()
                 .contains("&::fixture_signal::FIXTURE_EXPORT")
         );
+        // Keep locked versions even if they are yanked from fresh resolution.
+        fs::copy(repo.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
         let manifest = dir.join("Cargo.toml");
         let assertions = cfg!(debug_assertions);
         let original = format!(

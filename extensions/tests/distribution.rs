@@ -85,7 +85,10 @@ fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
         .unwrap()
         .retain(|name, _| name == "Std");
     let pins = toml::to_string(&lock).unwrap();
-    p.write("hiko.toml", &format!("{MANIFEST}[registries.local]\nurl='http://127.0.0.1:8000'\n[dependencies]\nStd={{version='0.1.0', registry='local'}}"));
+    let manifest = format!(
+        "{MANIFEST}[registries.local]\nurl='http://127.0.0.1:8000'\n[dependencies]\nStd={{version='0.1.0', registry='local'}}"
+    );
+    p.write("hiko.toml", &manifest);
     p.write("hiko.lock.toml", &pins);
     p.write("policy.toml", "[extensions.aws]");
     p.write("std.hml", "import Std.Result\nval _ = ()");
@@ -134,6 +137,24 @@ fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
             "{message}"
         );
     }
+    // A different registry needs the external cache, even with identical pins.
+    p.write("hiko.lock.toml", &pins.replace(":8000", ":8001"));
+    p.write("hiko.toml", &manifest.replace(":8000", ":8001"));
+    let out = p
+        .host()
+        .env_remove("HOME")
+        .args(["check", "main.hml"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        error.contains(
+            "module Aws.S3 of extension 'aws' needs Std.Result: \
+                        cannot determine module cache directory; HOME is not set"
+        ),
+        "{error}"
+    );
     p.write("hiko.lock.toml", "schema_version=1\n[packages]");
     assert!(p.invoke(&["check", "main.hml"], false).contains("missing"));
     assert_eq!(fs::read_dir(p.0.join("home")).unwrap().count(), 0);
@@ -145,6 +166,12 @@ fn copied_executable_needs_only_a_matching_project_and_never_repairs_pins() {
 fn sealed_github_host_runs_without_credentials() {
     let p = github_project("github-sealed", true);
     let dir = p.0.join("github");
+    // Seed offline resolution with the builtin-all workspace's locked versions.
+    fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.lock"),
+        dir.join("Cargo.lock"),
+    )
+    .unwrap();
     assert!(
         Command::new(env!("CARGO"))
             .env_remove("CARGO_TARGET_DIR")

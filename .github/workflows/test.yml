@@ -37,6 +37,9 @@ jobs:
       - run: cargo +1.99.1 test --workspace --locked --offline
       - run: cargo +1.99.1 test --workspace --locked --offline --all-features
       - run: cargo +1.99.1 test --locked --offline -p hiko-distribution --features ext-aws
+      # Generated hosts enable builtin-all, beyond the provider workspace lock.
+      - if: runner.os == 'Linux'
+        run: cargo +1.99.1 fetch --locked --manifest-path ../Cargo.toml
       - name: Exercise generated provider binaries
         if: runner.os == 'Linux'
         run: |

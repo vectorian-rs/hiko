@@ -1169,7 +1169,9 @@ fn build_vm(host: &Host, options: &build_vm::BuildVmOptions) {
 
     println!("Generated custom VM project: {out_dir}/");
     if options.lock.is_some() || options.script.is_some() {
-        println!("Sealed: imports resolve only from the sources in {out_dir}/src/embedded.rs");
+        println!(
+            "Sealed: library imports resolve only from the sources in {out_dir}/src/embedded.rs"
+        );
     }
     println!();
     println!("To build:");

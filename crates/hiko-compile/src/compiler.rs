@@ -2756,7 +2756,9 @@ impl Compiler {
         );
         let cache_dir = match &self.module_cache_dir {
             Some(dir) => dir,
-            None => self.module_cache_dir.insert(default_module_cache_dir()?),
+            None => self
+                .module_cache_dir
+                .insert(default_module_cache_dir().map_err(load_failed(""))?),
         };
         let cache_path = module_cache_path(cache_dir, &module_url, &expected_hash);
 

@@ -281,7 +281,9 @@ extension's `requires`. Compiler errors include:
 
 The check is per module: `import Aws.Config`, which imports nothing, needs
 no lockfile. A project that uses `Aws.S3`, `Aws.SQS` or `Aws.CloudWatch`
-declares `Std` in `[dependencies]`. With a matching lock the distribution
+should declare `Std` in `[dependencies]`. As for other named imports, a nonempty
+project dependency map must include it. With an empty map the compiler accepts
+the lockfile alone for dependency declarations. With a matching lock the distribution
 supplies its sources [without installation](../language/imports.md).
 
 An extension module cannot `use` a file. Linked registration and direct
