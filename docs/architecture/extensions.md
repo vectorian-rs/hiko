@@ -202,7 +202,8 @@ only.
 Registration parses each linked module, even when its policy table is absent.
 Imports must precede other declarations. An import of `Proj.Helper` in
 `Example.Main` must name the same extension's `Example.Helper`, not a
-file in the user's project. For a missing declaration, registration reports
+file in the user's project. `Proj` is a local alias, not a library package,
+so `requires` cannot list `Proj.Helper`. For a missing declaration, registration reports
 `undeclared imports or file access` with the importer and full import name.
 Extensions cannot import `__Builtin` modules or list them in `requires`.
 Use the public library modules instead.

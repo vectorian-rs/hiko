@@ -271,6 +271,12 @@ structure Main = struct val n = Helper.n end",
         ],
         ..TEST
     };
+    static INVALID_REQUIREMENT: Extension = Extension {
+        requires: &["Proj.Helper"],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&INVALID_REQUIREMENT]).unwrap_err();
+    assert!(error.contains("reserved package name 'Proj'"), "{error}");
     let error = Extension::validate_linked(&[&MISSING]).unwrap_err();
     assert!(error.contains("Test.Main imports Proj.Helper"), "{error}");
     let config = config(CONFIGURED);

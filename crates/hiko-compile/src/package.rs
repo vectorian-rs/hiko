@@ -554,6 +554,7 @@ pub(crate) fn extension_requirement(import: &str) -> Result<&str, CompileError> 
             "extension requires cannot list internal module '{import}'; use a public library module instead"
         )));
     }
+    validate_package_name(package)?;
     Ok(package)
 }
 
