@@ -405,7 +405,8 @@ Each run config (policy file) defines a capability boundary.
 - `hiko modules [--json]` lists compiled extension modules and their providers, without a project. With `--config hiko.toml [--policy <name>]` it lists only those enabled by that policy (default: the manifest's policy). It neither checks package pins nor grants operations.
 - `hiko build-vm <run-config.toml>` bakes one run config into a generated binary.
   The VM omits disabled core builtins but registers all builtins exported by
-  selected providers. Providers enforce operation permissions at call time.
+  selected providers. Each provider is responsible for enforcing its own
+  [operation policy](docs/architecture/extensions.md).
   Use `--lock <hiko.lock.toml>` to seal the locked modules into the binary and
   `--script <entry.hml>` to seal the program itself (see [imports](docs/language/imports.md#generated-artifacts)).
 
