@@ -350,7 +350,7 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
     rs.push_str("\nuse hiko_compile::compiler::EmbeddedSources;\n\n");
     if let Some(source) = &sealed.script {
         write(&out_dir.join("sealed/main.hml"), source)?;
-        rs.push_str("pub static SCRIPT: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/main.hml\"));\n\n");
+        rs.push_str("pub static SCRIPT: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/sealed/main.hml\"));\n\n");
     }
     rs.push_str("pub static SOURCES: EmbeddedSources = EmbeddedSources {\n    modules: &[\n");
     // Modules are stored by index: import names that differ only in case
@@ -364,7 +364,7 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
             .ok_or_else(|| format!("sealed module {} has no locked provenance", m.import_name))?;
         writeln!(
             rs,
-            "        hiko_compile::compiler::EmbeddedModule {{ import_name: {:?}, version: {:?}, base_url: {:?}, dependencies: &{:?}, blake3: {:?}, source: include_str!(\"../{file}\") }},",
+            "        hiko_compile::compiler::EmbeddedModule {{ import_name: {:?}, version: {:?}, base_url: {:?}, dependencies: &{:?}, blake3: {:?}, source: include_str!(concat!(env!(\"OUT_DIR\"), \"/{file}\")) }},",
             m.import_name, version, base_url, m.dependencies, m.blake3
         )
         .unwrap();
@@ -388,21 +388,19 @@ fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
         )
         .unwrap();
     }
-    build.push_str("    ];\n    for (path, expected) in sources {\n");
+    build.push_str("    ];\n");
+    // Embed the bytes we checked, not a second read of mutable inputs.
+    build.push_str(
+        "    let out = std::path::PathBuf::from(std::env::var_os(\"OUT_DIR\").unwrap());\n",
+    );
+    build.push_str("    std::fs::create_dir_all(out.join(\"sealed/modules\")).unwrap();\n");
+    build.push_str("    for (path, expected) in sources {\n");
     build.push_str("        println!(\"cargo:rerun-if-changed={path}\");\n");
     build.push_str("        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!(\"cannot read {path}: {e}\"));\n");
     build.push_str("        let actual = blake3::hash(&bytes).to_hex();\n");
     build.push_str("        if actual.as_str() != *expected {\n");
     build.push_str("            panic!(\"{path} does not match its sealed hash: expected {expected}, got {actual}\");\n");
-    // Embed the bytes we checked, not a second read of a mutable entry file.
-    build.push_str("        }\n");
-    if sealed.script.is_some() {
-        build.push_str("        if *path == \"sealed/main.hml\" {\n");
-        build.push_str("            let out = std::path::PathBuf::from(std::env::var_os(\"OUT_DIR\").unwrap());\n");
-        build.push_str(
-            "            std::fs::write(out.join(\"main.hml\"), bytes).unwrap();\n        }\n",
-        );
-    }
+    build.push_str("        }\n        std::fs::write(out.join(path), bytes).unwrap();\n");
     build.push_str("    }\n}\n");
     write(&out_dir.join("build.rs"), &build)
 }
@@ -699,7 +697,7 @@ mod tests {
             .lines()
             .find(|l| l.contains(&format!("import_name: \"{import_name}\"")))
             .unwrap_or_else(|| panic!("{import_name} is not embedded"));
-        let start = line.find("../sealed/modules/").unwrap() + 3;
+        let start = line.find("/sealed/modules/").unwrap() + 1;
         let end = line[start..].find('"').unwrap() + start;
         out.join(&line[start..end])
     }
@@ -1123,12 +1121,21 @@ mod tests {
         let original = read(entry.clone());
         let build = out.join("build.rs");
         let verifier = read(build.clone());
-        let race = verifier.trim_end().strip_suffix('}').unwrap().to_owned()
-            + r#"std::fs::write("sealed/main.hml", "val _ = ()").unwrap(); }"#;
+        let module = module_file(&out, "Std.Option");
+        let source = read(module.clone());
+        let race = format!(
+            r#"{}
+            std::fs::write("sealed/main.hml", "val _ = ()").unwrap();
+            std::fs::write({:?}, "val _ = ()").unwrap(); }}"#,
+            verifier.trim_end().strip_suffix('}').unwrap(),
+            module
+        );
         fs::write(&build, race).unwrap();
         let built = cargo();
         assert!(built.status.success(), "{built:?}");
         assert_eq!(read(entry.clone()), "val _ = ()");
+        assert_eq!(read(module.clone()), "val _ = ()");
+        fs::write(module, source).unwrap();
         fs::write(entry, original).unwrap();
         fs::write(build, verifier).unwrap();
         let binary = out.join("target/release/hiko-vm-e2e");

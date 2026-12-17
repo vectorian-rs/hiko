@@ -11,6 +11,7 @@
 //! See `docs/architecture/extensions.md`.
 
 use std::any::Any;
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -190,50 +191,56 @@ impl Extension {
     /// is empty, so those errors cannot reach a user. It reads tokens, so an
     /// import in a `let` is seen like any other.
     pub fn undeclared_imports(&self) -> Result<Vec<String>, String> {
+        use hiko_syntax::token::TokenKind;
+        let declared = self.declared_imports();
         let mut undeclared = Vec::new();
         for (module, source) in self.modules {
             let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
                 .tokenize()
                 .map_err(|e| format!("{module}: {}", e.message))?;
-            self.check_imports(module, &tokens, &mut undeclared);
+            let kinds: Vec<_> = tokens.iter().map(|t| &t.kind).collect();
+            for (i, kind) in kinds.iter().enumerate() {
+                match (kind, &kinds[i + 1..]) {
+                    (
+                        TokenKind::Import,
+                        [
+                            TokenKind::Ident(package) | TokenKind::UpperIdent(package),
+                            rest @ ..,
+                        ],
+                    ) => {
+                        let mut import = package.to_string();
+                        let mut path = rest;
+                        while let [TokenKind::Dot, TokenKind::UpperIdent(part), tail @ ..] = path {
+                            import.push('.');
+                            import.push_str(part);
+                            path = tail;
+                        }
+                        if !declared(module, &import) {
+                            undeclared.push(format!("{module} imports {import}"));
+                        }
+                    }
+                    (TokenKind::Use, [TokenKind::StringLit(path), ..]) => undeclared.push(format!(
+                        "{module} uses {path}; an extension module cannot use a file"
+                    )),
+                    _ => {}
+                }
+            }
         }
         Ok(undeclared)
     }
 
-    fn check_imports(
-        &self,
-        module: &str,
-        tokens: &[hiko_syntax::token::Token],
-        undeclared: &mut Vec<String>,
-    ) {
-        use hiko_syntax::token::TokenKind;
-        let kinds: Vec<_> = tokens.iter().map(|t| &t.kind).collect();
-        for (i, kind) in kinds.iter().enumerate() {
-            match (kind, &kinds[i + 1..]) {
-                (
-                    TokenKind::Import,
-                    [
-                        TokenKind::Ident(package) | TokenKind::UpperIdent(package),
-                        rest @ ..,
-                    ],
-                ) => {
-                    let mut import = package.to_string();
-                    let mut path = rest;
-                    while let [TokenKind::Dot, TokenKind::UpperIdent(part), tail @ ..] = path {
-                        import.push('.');
-                        import.push_str(part);
-                        path = tail;
-                    }
-                    let own = self.modules.iter().any(|(m, _)| *m == import);
-                    if package == "Proj" || (!own && !self.requires.contains(&import.as_str())) {
-                        undeclared.push(format!("{module} imports {import}"));
-                    }
-                }
-                (TokenKind::Use, [TokenKind::StringLit(path), ..]) => undeclared.push(format!(
-                    "{module} uses {path}; an extension module cannot use a file"
-                )),
-                _ => {}
+    // Like the compiler, interpret Proj relative to the importing module's
+    // package, not the extension name or the consuming project.
+    fn declared_imports(&self) -> impl Fn(&str, &str) -> bool {
+        let own: HashSet<_> = self.modules.iter().map(|(name, _)| *name).collect();
+        let required: HashSet<_> = self.requires.iter().copied().collect();
+        move |module, import| {
+            if let Some(path) = import.strip_prefix("Proj.") {
+                return module.split_once('.').is_some_and(|(package, _)| {
+                    own.contains(format!("{package}.{path}").as_str())
+                });
             }
+            own.contains(import) || required.contains(import)
         }
     }
 
@@ -241,7 +248,8 @@ impl Extension {
     /// Check signatures against the owner's types alone as well as collisions
     /// across the complete registry. No provider callbacks run here.
     pub fn validate_linked(extensions: &[&Extension]) -> Result<(), String> {
-        let mut names = std::collections::HashSet::new();
+        use hiko_syntax::ast::DeclKind;
+        let mut names = HashSet::new();
         for extension in extensions {
             if !names.insert(extension.name) {
                 return Err(format!("duplicate extension '{}'", extension.name));
@@ -265,6 +273,7 @@ impl Extension {
             }
             // Inventory and unsealed generation may never import the module.
             // Check syntax here without resolving any project dependencies.
+            let declared = extension.declared_imports();
             for (name, source) in extension.modules {
                 if !name.split('.').all(is_identifier) {
                     return Err(format!("invalid extension module name '{name}'"));
@@ -280,11 +289,18 @@ impl Extension {
                 let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
                     .tokenize()
                     .map_err(|e| diagnostic("lex", e.span, e.message))?;
-                let mut missing = Vec::new();
-                extension.check_imports(name, &tokens, &mut missing);
-                hiko_syntax::parser::Parser::new(tokens)
+                let program = hiko_syntax::parser::Parser::new(tokens)
                     .parse_program()
                     .map_err(|e| diagnostic("parse", e.span, e.message))?;
+                let mut missing = Vec::new();
+                for decl in &program.decls {
+                    if let DeclKind::Import(id) | DeclKind::ImportWithNames(id, _) = &decl.kind {
+                        let import = program.interner.resolve(*id);
+                        if !declared(name, import) {
+                            missing.push(format!("{name} imports {import}"));
+                        }
+                    }
+                }
                 if !missing.is_empty() {
                     return Err(format!(
                         "extension '{}': undeclared imports or file access: {}; check requires",

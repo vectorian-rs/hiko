@@ -56,6 +56,7 @@ fn host_controls_the_entire_surface() {
         ("mixed", "invalid host registration"),
         ("duplicate", "duplicate"),
         ("signature", "invalid type"),
+        ("feature", "duplicate provider feature"),
     ] {
         for args in [
             &["modules"][..],
@@ -74,6 +75,7 @@ fn host_controls_the_entire_surface() {
             let out = p
                 .host()
                 .env("FIXTURE_REGISTRATION", mode)
+                .env("FIXTURE_TRACE", "1")
                 .args(args)
                 .output()
                 .unwrap();
@@ -82,6 +84,7 @@ fn host_controls_the_entire_surface() {
                 String::from_utf8_lossy(&out.stderr).contains(cause),
                 "{out:?}"
             );
+            assert!(!String::from_utf8_lossy(&out.stderr).contains("fixture:configure"));
             assert!(!p.0.join("bad").exists());
         }
     }

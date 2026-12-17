@@ -252,6 +252,50 @@ val _ = Stdio.println (Fiber.join_or_fail child)"#,
 }
 
 #[test]
+fn provider_proj_imports_resolve_only_within_the_owning_package() {
+    static LOCAL: Extension = Extension {
+        modules: &[
+            ("Test.Helper", "structure Helper = struct val n = 42 end"),
+            (
+                "Test.Main",
+                "import Proj.Helper
+structure Main = struct val n = Helper.n end",
+            ),
+        ],
+        ..TEST
+    };
+    static MISSING: Extension = Extension {
+        modules: &[
+            ("Test.Main", "import Proj.Helper"),
+            ("Other.Helper", "val n = 42"),
+        ],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&MISSING]).unwrap_err();
+    assert!(error.contains("Test.Main imports Proj.Helper"), "{error}");
+    let config = config(CONFIGURED);
+    let selected = config
+        .configured_extensions(&[&LOCAL])
+        .expect("local import");
+    assert!(LOCAL.undeclared_imports().unwrap().is_empty());
+    let (program, _) = Compiler::compile_with_options(
+        parse(
+            "import Test.Main
+val n : Int = Main.n",
+        ),
+        ModuleLoaderOptions {
+            extensions: Extension::compile_surface(&selected),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut vm = config
+        .build_vm_with_extensions(program, &[&LOCAL], TRUSTED)
+        .unwrap();
+    vm.run().unwrap();
+}
+
+#[test]
 fn an_import_missing_from_requires_is_an_error_naming_the_module() {
     // A module that imports a library module its extension does not list.
     static UNDECLARED: Extension = Extension {

@@ -806,6 +806,15 @@ impl ProviderRegistry {
                     export.extension.name
                 ));
             }
+            let mut features = BTreeSet::new();
+            for &(name, _) in export.features {
+                if !features.insert(name) {
+                    return Err(format!(
+                        "duplicate provider feature '{name}' for '{}'",
+                        export.extension.name
+                    ));
+                }
+            }
         }
         Ok(Self {
             exports: exports.iter().map(|p| p.declaration).collect(),

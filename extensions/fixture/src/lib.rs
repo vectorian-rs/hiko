@@ -17,6 +17,13 @@ hiko_vm::export_provider!(
     ["default", "signal"]
 );
 
+hiko_vm::export_provider!(
+    DUPLICATE_FEATURE,
+    FIXTURE,
+    validate_config,
+    ["default", "signal", "signal"]
+);
+
 pub static FIXTURE: Extension = Extension {
     name: "fixture",
     types: &[],

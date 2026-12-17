@@ -6,6 +6,7 @@ const PROVIDER: Provider = Provider::new(&fixture_signal::FIXTURE_EXPORT, DIR, H
 const ABSOLUTE: Provider =
     Provider::new(&fixture_signal::FIXTURE_EXPORT, env!("FIXTURE_DIR"), HASH);
 const INVALID: Provider = Provider::new(&fixture_signal::FIXTURE_EXPORT, "../fixture", HASH);
+const DUPLICATE_FEATURE: Provider = Provider::new(&fixture_signal::DUPLICATE_FEATURE, DIR, HASH);
 const BAD: Provider = Provider::new(&fixture_signal::BAD_EXPORT, DIR, HASH);
 
 // Both exports name the same extension. Recombining them must not be valid.
@@ -21,6 +22,7 @@ fn main() {
         Ok("absolute") => &[ABSOLUTE],
         Ok("duplicate") => &[PROVIDER, PROVIDER],
         Ok("signature") => &[BAD],
+        Ok("feature") => &[DUPLICATE_FEATURE],
         Ok("mixed") => &[MIXED_PROVIDER],
         Ok("invalid") => &[INVALID],
         _ => &[PROVIDER],

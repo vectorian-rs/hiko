@@ -83,22 +83,29 @@ impl UploadReservation {
     /// process was cancelled. Pass zero for a fully consumed request. If the
     /// request never started, use [IoRequest::cancel_before_dispatch].
     pub fn settle(&self, unread: u64) -> UploadReceipt {
+        self.settle_for_response(unread).0
+    }
+
+    // Snapshot the current meter at settlement, before draining the list of
+    // replacement meters that inherited the debit.
+    fn settle_for_response(&self, unread: u64) -> (UploadReceipt, Option<u64>) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.pending == 0 {
-            return UploadReceipt(0);
+            return (UploadReceipt(0), Some(0));
         }
         let unread = unread.min(std::mem::take(&mut state.pending));
         state.unread = unread;
         if let Some(budget) = &self.budget {
             budget.refund(unread);
         }
-        for budget in std::mem::take(&mut state.replacements)
-            .iter()
-            .filter_map(std::sync::Weak::upgrade)
-        {
-            budget.refund(unread);
+        let mut current = self.budget.clone();
+        for replacement in state.replacements.drain(..) {
+            current = replacement.upgrade();
+            if let Some(budget) = &current {
+                budget.refund(unread);
+            }
         }
-        UploadReceipt(unread)
+        (UploadReceipt(unread), current.map(|b| b.remaining()))
     }
 
     fn undispatched(&self) -> UploadReceipt {
@@ -1219,15 +1226,14 @@ fn aio_http(
     let response = http::dispatch(method, url, req_headers, &mut unread, timeouts);
     // An early final response (Expect: 100-continue) can leave the entire
     // body unread. Release it before bounding the response, not at resume.
-    let receipt = reservation.map(|r| r.settle(unread.len() as u64));
-    let max_response = if let Some(budget) = reservation.and_then(|r| r.budget.as_ref()) {
-        ReadLimit::new(
-            max_response.max_bytes,
-            max_response.limit_name,
-            Some(budget.remaining()),
+    let (receipt, max_response) = if let Some(reservation) = reservation {
+        let (receipt, remaining) = reservation.settle_for_response(unread.len() as u64);
+        (
+            Some(receipt),
+            ReadLimit::new(max_response.max_bytes, max_response.limit_name, remaining),
         )
     } else {
-        max_response
+        (None, max_response)
     };
     let result = match response {
         Ok(response) => Ok(finish_response(builtin, format, max_response, response)),
@@ -1981,6 +1987,54 @@ mod tests {
             "failed after {elapsed:?}"
         );
         assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
+    fn upload_response_observes_replacement_budget_before_reading() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let timeout = Duration::from_secs(5);
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(timeout)).unwrap();
+            for line in BufReader::new(&stream).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            stream.write_all(b"HTTP/1.1 417 Expectation Failed\r\nContent-Length: 20\r\n\r\n01234567890123456789").unwrap();
+        });
+        let mut heap = crate::heap::Heap::new();
+        heap.set_max_io_bytes(100);
+        let max_response = heap.http_response_limit();
+        heap.charge_io_bytes(4).unwrap();
+        let request = IoRequest::Http {
+            method: "POST".into(),
+            url: url.parse().unwrap(),
+            headers: vec![("Expect".into(), "100-continue".into())],
+            body: "data".into(),
+            reservation: Some(heap.track_upload(4)),
+            format: HttpResponseFormat::Text,
+            max_response,
+            timeouts: HttpTimeouts {
+                connect: timeout,
+                global: timeout,
+            },
+        };
+        heap.set_max_io_bytes(6);
+        let IoResult::Upload(completion) = execute_io_request(request) else {
+            panic!("expected unread upload")
+        };
+        assert_eq!(completion.unread, 4);
+        assert_eq!(heap.remaining_io_bytes(), Some(6));
+        // Six admitted bytes and the overflow probe, not the whole body.
+        assert!(
+            matches!(*completion.result, IoResult::CountedErr { io_bytes: 7, .. }),
+            "{:?}",
+            completion.result
+        );
     }
 
     #[cfg(feature = "builtin-http")]

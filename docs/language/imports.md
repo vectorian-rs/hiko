@@ -320,8 +320,10 @@ bundle identity matches. Verification failure at any step is terminal.
 
 Compilation is offline and reads the cache without changing it. `run`, `check`,
 and `build-vm` never fetch modules, create cache directories, remove corrupt
-entries or populate the cache. A missing entry or BLAKE3 mismatch reports the
-module, cache path and `hiko install` recovery. Run that command if the cache is needed.
+entries or populate the cache. For a missing or corrupt cache entry, the diagnostic gives
+the module and cache path. Run `hiko install` to repair the cache. For a bundle
+pin or dependency mismatch, use the matching lock or rebuild the distribution.
+For corrupt bundled bytes, replace or rebuild the distribution.
 Script HTTP/filesystem permissions do not authorize compiler network access or
 cache writes. Sealed artifacts read only their embedded verified sources.
 
@@ -430,8 +432,9 @@ hiko build-vm run.toml --lock hiko.lock.toml --script main.hml  # exactly this p
   program that imports them is refused explicitly at generation time.
 - The generated `src/embedded.rs` lists every module with its hash, and the
   generated `build.rs` checks these hashes and the generation-time BLAKE3
-  hash of `sealed/main.hml` (when present). Changing either kind of source
-  stops the build. The generated Rust and build environment must be trusted.
+  hash of `sealed/main.hml` (when present). A mismatch stops the build.
+  The binary embeds the verified copies in `OUT_DIR`, not a second read of
+  the originals. The generated Rust and build environment must be trusted.
 - The generated crate uses `hiko-compile` without the HTTP loader
   (`loader-embedded` only), so the artifact has no code to fetch modules.
 

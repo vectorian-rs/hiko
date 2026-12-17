@@ -90,7 +90,8 @@ hiko_cli::Provider::new(&fixture_signal::FIXTURE_EXPORT, "extensions/fixture", e
 The library declares its export once. Its Rust crate name (here `fixture_signal`)
 can differ from its package name (`fixture`) via `[lib] name`. List every provider Cargo feature,
 including `"default"` if declared, implicit optional-dependency features and
-features that are not enabled. Use `[]` for none.
+features that are not enabled. List each feature once; use `[]` for none.
+Registration rejects duplicates. Generation checks completeness against the pinned manifest.
 Generation disables implicit defaults and enables the features compiled into
 the provider. Generated startup checks the selection again before configuration
 in case Cargo unified more features. Register the original static, not a copy.
@@ -198,10 +199,17 @@ in `requires`. For a command that takes a script, the project is the
 `hiko.toml` in or above the script's directory; `--config` selects policy
 only.
 
-While an extension module is compiled, each library module it imports
-directly is checked first, including one in a `let`. Extensions cannot import `__Builtin`
-modules or list them in `requires`. Use the public library modules instead. A library module's own imports are not checked against
-`requires`. The errors are:
+Registration parses each linked module, even when its policy table is absent.
+Imports must precede other declarations. An import of `Proj.Helper` in
+`Example.Main` must name the same extension's `Example.Helper`, not a
+file in the user's project. For a missing declaration, registration reports
+`undeclared imports or file access` with the importer and full import name.
+Extensions cannot import `__Builtin` modules or list them in `requires`.
+Use the public library modules instead.
+
+Compilation also checks direct library imports on surfaces supplied by
+embedders. A library module's own imports are not checked against the
+extension's `requires`. Compiler errors include:
 
 - not in `requires`: `module Aws.S3 of extension 'aws' imports Std.List,
   which the extension does not list in its requires; add it to requires in

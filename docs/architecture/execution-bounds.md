@@ -209,7 +209,7 @@ wall-clock guarantee. Collection remains synchronous/nonmoving.
 | `max_io_bytes` | stdin/stdout, HTTP/file/exec payload bytes, async completion bytes | Number of requests unless separate capability policy denies them |
 | `max_http_response_bytes`, `max_file_read_bytes`, `max_exec_output_bytes` | bytes read by one HTTP response, file read, or exec stream | Cumulative bytes across calls (that is `max_io_bytes`) |
 | `http_timeout_ms`, `http_connect_timeout_ms` | wall-clock duration of one HTTP call, including the body | Total time spent across many calls |
-| `exec_timeout_ms` | wall-clock duration of one `exec` call | Processes that detach from the child's process group |
+| `exec_timeout_ms` | deadline for killing the running child | Escaped descendants or waiting for their inherited pipes to close |
 | `max_memory_bytes` | accounted heap bytes, including JSON reader payloads | Other native resources held behind host handles |
 | `max_host_resources` / `limits.host_resources` | total and per-kind live opaque native host handles, per process tree | Size of the native object behind each handle |
 | `max_heap` | live heap object count of one process | Object byte size |
@@ -294,7 +294,7 @@ gets the default.
 | --- | --- | --- |
 | `http_timeout_ms` | 30000 | Whole HTTP call, including reading the body: `http_get`, `http`, `http_json`, `http_msgpack`, `http_bytes` |
 | `http_connect_timeout_ms` | 10000 | Establishing the HTTP connection |
-| `exec_timeout_ms` | 30000 | Wall clock of one `exec` call |
+| `exec_timeout_ms` | 30000 | Timeout for the running child (see cleanup below) |
 | `max_http_response_bytes` | 67108864 (64 MiB) | One HTTP response body |
 | `max_file_read_bytes` | 67108864 (64 MiB) | One `read_file` or `read_file_bytes` read |
 | `max_exec_output_bytes` | 16777216 (16 MiB) | Each of `exec`'s stdout and stderr |
@@ -314,14 +314,17 @@ Rules:
   returns the entire reservation; after dispatch only bytes the transport did
   not consume are refunded. This settles shared budgets even if the completion
   is discarded, including any replacement budget seeded with the pending debit.
-  A dropped request with unknown transfer status stays charged.
+  At settlement, the response reader also checks the current remaining budget
+  without raising its original read limit. A dropped request with unknown
+  transfer status stays charged.
 - Both runtimes apply the same limits. In the threaded runtime, the HTTP
   request runs on an I/O pool thread while the process is suspended, so other
   processes keep running until the request completes or times out. See
   [Async I/O pool](#async-io-pool) for how requests share the pool.
-- `exec` runs the child in its own process group. On timeout, or when an output
-  stream exceeds `max_exec_output_bytes`, the whole group is killed, including
-  grandchildren, and the call fails without waiting for the timeout.
+- On timeout or when either output stream exceeds `max_exec_output_bytes`,
+  `exec` kills the child’s process group on Unix and only the direct child
+  elsewhere. Descendants outside that group or surviving on other hosts can
+  delay return past the timeout by keeping an output pipe open.
 - Exceeding any of these limits is a controlled runtime error, not an `Err`
   value. The raw builtins return plain tuples, so there is no `Result` to put
   the error in. In the threaded runtime, `Std.Fiber.join` reports a child's
