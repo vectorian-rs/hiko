@@ -440,6 +440,13 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
                 .unwrap()
                 .contains("&::fixture_signal::FIXTURE_EXPORT")
         );
+        let manifest = dir.join("Cargo.toml");
+        let assertions = cfg!(debug_assertions);
+        let original = format!(
+            "{}\n[profile.dev.package.fixture]\ndebug-assertions = {assertions}\n",
+            fs::read_to_string(&manifest).unwrap()
+        );
+        fs::write(&manifest, &original).unwrap();
         build(&dir);
         let mut run = Command::new(dir.join("target/debug").join(name));
         run.current_dir(&p.0).env_clear();
@@ -506,19 +513,26 @@ fn script_argument_and_sealed_binaries_use_the_hosts_provider() {
                 "{err}"
             );
         }
-        // Simulate a different feature selection in the generated dependency graph.
-        let manifest = dir.join("Cargo.toml");
-        let original = fs::read_to_string(&manifest).unwrap();
-        fs::write(&manifest, original.replace(&features.to_string(), "[]")).unwrap();
+        // Change just the compiled module (same pinned source and features),
+        // then just Cargo's feature selection. Neither may reach configure.
         fs::write(&path, &src).unwrap();
-        build(&dir);
-        let out = run.output().unwrap();
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
-        assert!(
-            err.contains("linked provider differs") && !err.contains("fixture:configure"),
-            "{err}"
-        );
+        for changed in [
+            original.replace(
+                &format!("debug-assertions = {assertions}"),
+                &format!("debug-assertions = {}", !assertions),
+            ),
+            original.replace(&features.to_string(), "[]"),
+        ] {
+            fs::write(&manifest, changed).unwrap();
+            build(&dir);
+            let out = run.output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+            assert!(
+                err.contains("linked provider differs") && !err.contains("fixture:configure"),
+                "{err}"
+            );
+        }
         fs::write(manifest, original).unwrap();
         // Rebuild with the default Rust host. Neither the baked table nor the
         // script may reach configure, let alone the builtin.

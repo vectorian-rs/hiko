@@ -92,9 +92,13 @@ can differ from its package name (`fixture`) via `[lib] name`. List every provid
 including `"default"` if declared, implicit optional-dependency features and
 features that are not enabled. List each feature once; use `[]` for none.
 Registration rejects duplicates. Generation checks completeness against the pinned manifest.
+The extension name is a policy key (for example, `fixture-signal`), not a Hiko
+identifier. Builtins and types must be identifiers, not Hiko keywords.
 Generation disables implicit defaults and enables the features compiled into
-the provider. Generated startup checks the selection again before configuration
-in case Cargo unified more features. Register the original static, not a copy.
+the provider. Before calling providers, generated startup compares the linked
+features, name, types, builtin signatures and dispatch modes, module sources
+and requirements with the generating host’s declarations. A different target
+or profile can change these even with the same source pin. Register the original static, not a copy.
 The host and provider are trusted Rust: hand-forged declarations, dependencies
 and build flags are not authenticated.
 
@@ -203,7 +207,10 @@ Registration parses each linked module, even when its policy table is absent.
 Imports must precede other declarations. An import of `Proj.Helper` in
 `Example.Main` must name the same extension's `Example.Helper`, not a
 file in the user's project. `Proj` is a local alias, not a library package,
-so `requires` cannot list `Proj.Helper`. For a missing declaration, registration reports
+so `requires` cannot list `Proj.Helper`. Required names must be importable,
+and a lockfile cannot fill in missing modules in the extension's own
+packages. A linked provider cannot replace a required library either.
+For a missing declaration, registration reports
 `undeclared imports or file access` with the importer and full import name.
 Extensions cannot import `__Builtin` modules or list them in `requires`.
 Use the public library modules instead.
@@ -306,8 +313,8 @@ aws_s3_client = 4
 1. Define the builtins and their signatures. Check the policy in the
    builtin, using the state from `Heap::extension_state`, before any side
    effect.
-2. Put the Hiko modules next to the crate and include them with
-   `include_str!`. A module can use the extension's builtins directly. If
+2. Put Hiko modules and all other `include_str!` inputs under the provider’s
+   `src/` so the source pin covers them. A module can use the extension's builtins directly. If
    the modules import library modules, list them in `requires` (the AWS
    modules list `Std.Result`); see
    [Library modules an extension needs](#library-modules-an-extension-needs). Test that the list is complete

@@ -1270,8 +1270,37 @@ impl RunConfig {
                 selected.len()
             ));
             for (i, export) in selected.iter().enumerate() {
-                // The generated dependency graph can unify additional provider features.
-                s.push_str(&format!("    if exports[{i}].extension.name != {:?} || exports[{i}].features != &{:?} {{ eprintln!(\"error: linked provider differs from generated registration\"); std::process::exit(1); }}\n", export.extension.name, export.features));
+                // The same pinned Rust source can expose different Hiko code under
+                // another profile, target or unified Cargo feature set.
+                let ext = export.extension;
+                let builtins = ext
+                    .builtins
+                    .iter()
+                    .map(|b| {
+                        let asynchronous =
+                            matches!(b.func, crate::extension::ExtensionFn::Async(_));
+                        format!(
+                            "({:?}, &{:?}, {:?}, {asynchronous})",
+                            b.name, b.signature.vars, b.signature.ty
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                s.push_str(&format!(r#"    let export = exports[{i}];
+    let ext = export.extension;
+    let features: &[(&str, bool)] = &{:?};
+    let types: &[&str] = &{:?};
+    let modules: &[(&str, &str)] = &{:?};
+    let requires: &[&str] = &{:?};
+    let builtins: &[(&str, &[&str], &str, bool)] = &[{builtins}];
+    if ext.name != {:?} || export.features != features || ext.types != types
+        || ext.modules != modules || ext.requires != requires
+        || !ext.builtins.iter().map(|b| (b.name, b.signature.vars, b.signature.ty,
+            matches!(b.func, hiko_vm::extension::ExtensionFn::Async(_)))).eq(builtins.iter().copied()) {{
+        eprintln!("error: linked provider differs from generated registration");
+        std::process::exit(1);
+    }}
+"#, export.features, ext.types, ext.modules, ext.requires, ext.name));
             }
             let NativeHost::Trusted {
                 max_live_calls,

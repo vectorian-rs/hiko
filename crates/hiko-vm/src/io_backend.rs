@@ -100,9 +100,9 @@ impl UploadReservation {
         }
         let mut current = self.budget.clone();
         for replacement in state.replacements.drain(..) {
-            current = replacement.upgrade();
-            if let Some(budget) = &current {
+            if let Some(budget) = replacement.upgrade() {
                 budget.refund(unread);
+                current = Some(budget);
             }
         }
         (UploadReceipt(unread), current.map(|b| b.remaining()))
@@ -1987,6 +1987,23 @@ mod tests {
             "failed after {elapsed:?}"
         );
         assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
+    fn upload_response_uses_the_last_live_meter_after_the_owner_exits() {
+        let mut heap = crate::heap::Heap::new();
+        heap.set_max_io_bytes(12);
+        heap.charge_io_bytes(4).unwrap();
+        let reservation = heap.track_upload(4);
+        let sibling = heap.io_budget().unwrap().clone();
+        assert_eq!(sibling.reserve_up_to(8), 8);
+        heap.set_max_io_bytes(20);
+        drop(heap);
+        let (receipt, remaining) = reservation.settle_for_response(4);
+        assert_eq!(receipt.0, 4);
+        assert_eq!(sibling.remaining(), 4);
+        assert_eq!(remaining, Some(4));
     }
 
     #[cfg(feature = "builtin-http")]

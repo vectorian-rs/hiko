@@ -254,11 +254,19 @@ impl Extension {
             if !names.insert(extension.name) {
                 return Err(format!("duplicate extension '{}'", extension.name));
             }
-            for name in std::iter::once(extension.name)
-                .chain(extension.types.iter().copied())
+            // The extension name is an opaque TOML key, not Hiko source.
+            if extension.name.trim().is_empty() || extension.name.chars().any(char::is_control) {
+                return Err(format!("invalid extension name {:?}", extension.name));
+            }
+            for name in extension
+                .types
+                .iter()
+                .copied()
                 .chain(extension.builtins.iter().map(|b| b.name))
             {
-                if !is_identifier(name) {
+                if !is_identifier(name)
+                    || hiko_syntax::token::TokenKind::keyword_from_str(name).is_some()
+                {
                     return Err(format!("invalid extension identifier '{name}'"));
                 }
             }
@@ -273,11 +281,18 @@ impl Extension {
             }
             // Inventory and unsealed generation may never import the module.
             // Check syntax here without resolving any project dependencies.
-            let declared = extension.declared_imports();
-            for (name, source) in extension.modules {
+            for name in extension
+                .modules
+                .iter()
+                .map(|(name, _)| name)
+                .chain(extension.requires)
+            {
                 if !name.split('.').all(is_identifier) {
                     return Err(format!("invalid extension module name '{name}'"));
                 }
+            }
+            let declared = extension.declared_imports();
+            for (name, source) in extension.modules {
                 let diagnostic = |kind: &str, span: hiko_syntax::span::Span, message: String| {
                     let (line, column) =
                         hiko_compile::compiler::source_location(source, span.start as usize);

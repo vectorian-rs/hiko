@@ -43,7 +43,11 @@ pub static FIXTURE: Extension = Extension {
     }],
     modules: &[(
         "Fixture.Signal",
-        "structure Signal = struct fun emit x = fixture_emit x end",
+        if cfg!(debug_assertions) {
+            "structure Signal = struct fun emit x = fixture_emit x end"
+        } else {
+            "structure Signal = struct fun emit n = fixture_emit n end"
+        },
     )],
     requires: &[],
     configure: |table| {

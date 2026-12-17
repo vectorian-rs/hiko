@@ -365,6 +365,34 @@ fn undeclared_imports_finds_an_import_inside_a_let() {
 }
 
 #[test]
+fn linked_policy_keys_are_not_hiko_identifiers() {
+    static SIGNAL: Extension = Extension {
+        name: "fixture-signal",
+        ..TEST
+    };
+    for (policy, expected) in [("", 0), ("[extensions.fixture-signal]", 1)] {
+        let config = RunConfig::from_toml(policy).unwrap();
+        assert_eq!(
+            config.configured_extensions(&[&SIGNAL]).unwrap().len(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn linked_identifiers_cannot_be_hiko_keywords() {
+    static INVALID: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "if",
+            ..TEST.builtins[0]
+        }],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&INVALID]).unwrap_err();
+    assert!(error.contains("'if'"), "{error}");
+}
+
+#[test]
 fn linked_builtin_cannot_shadow_a_core_name_even_when_disabled() {
     static COLLISION: Extension = Extension {
         builtins: &[ExtensionBuiltin {
@@ -401,8 +429,40 @@ fn linked_module_name_must_be_importable() {
         modules: &[("Test.Gre'et", "structure Greet = struct end")],
         ..TEST
     };
+    static BAD_REQUIREMENT: Extension = Extension {
+        requires: &["Std.Res'ult"],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&BAD_REQUIREMENT]).unwrap_err();
+    assert!(error.contains("Std.Res'ult"), "{error}");
     let error = Extension::validate_linked(&[&BAD_NAME]).unwrap_err();
     assert!(error.contains("Test.Gre'et"), "{error}");
+}
+
+#[test]
+fn linked_requirement_cannot_fill_a_missing_module_in_the_same_package() {
+    static MISSING: Extension = Extension {
+        modules: &[("Test.Main", "import Test.Helper")],
+        requires: &["Test.Helper"],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&MISSING]).unwrap_err();
+    assert!(error.contains("Test.Helper"), "{error}");
+}
+
+#[test]
+fn a_linked_provider_cannot_substitute_for_a_required_library() {
+    static CONSUMER: Extension = Extension {
+        name: "consumer",
+        modules: &[("Consumer.Main", "import Test.Greet")],
+        requires: &["Test.Greet"],
+        builtins: &[],
+        types: &[],
+        configure,
+    };
+    Extension::validate_linked(&[&CONSUMER]).unwrap();
+    let error = Extension::validate_linked(&[&CONSUMER, &TEST]).unwrap_err();
+    assert!(error.contains("Test.Greet"), "{error}");
 }
 
 #[test]

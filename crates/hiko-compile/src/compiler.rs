@@ -110,9 +110,6 @@ impl ExtensionSurface {
             for &(module, _) in requires.modules {
                 owners.entry(module).or_insert(requires.extension);
             }
-            for import in requires.imports {
-                crate::package::extension_requirement(import)?;
-            }
         }
         for (name, _) in &self.modules {
             if !extension_modules.insert(name) {
@@ -129,6 +126,20 @@ impl ExtensionSurface {
                 return Err(CompileError::codegen(format!(
                     "package name {package} collides between extensions {previous} and {provider}"
                 )));
+            }
+        }
+        // A library requirement must not silently resolve to a linked provider.
+        for requires in &self.requires {
+            for import in requires.imports {
+                let package = crate::package::extension_requirement(import)?;
+                if let Some(&owner) = extensions.get(package)
+                    && (owner != requires.extension || !extension_modules.contains(import))
+                {
+                    return Err(CompileError::codegen(format!(
+                        "extension '{}' requires {import}, but package {package} belongs to extension '{owner}'; list only library dependencies in requires",
+                        requires.extension
+                    )));
+                }
             }
         }
         Ok(extensions)
