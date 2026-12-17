@@ -18,6 +18,9 @@ Http = { version = "0.1.0", registry = "local" }
 Sre = { version = "0.1.0", registry = "local" }
 Std = { version = "0.1.0", registry = "local" }
 
+[policies.hacker-news]
+path = "policies/hacker-news.policy.toml"
+
 [policies.docs-writer]
 path = "policies/docs-writer.policy.toml"
 
