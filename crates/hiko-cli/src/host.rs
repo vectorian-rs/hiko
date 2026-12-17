@@ -86,15 +86,10 @@ impl Host {
     }
 
     pub fn inspect(&self, config: Option<&RunConfig>) -> ModuleLoaderOptions {
-        let selected = match config {
-            Some(config) => self
-                .registry
-                .select(config)
-                .unwrap_or_else(super::fail)
-                .extensions(),
-            None => Vec::new(),
-        };
-        self.loader(&selected)
+        match config {
+            Some(config) => self.select(config).0,
+            None => self.loader(&[]),
+        }
     }
 
     pub fn select<'a>(

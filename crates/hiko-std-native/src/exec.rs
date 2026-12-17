@@ -158,12 +158,8 @@ fn exec_failure(
 
 fn exec_output(status: ExecStatus, stdout: Vec<u8>, stderr: Vec<u8>) -> Result<Output, ExecError> {
     let text = |bytes, stream| {
-        String::from_utf8(bytes).map_err(|e| {
-            ExecError::InvalidUtf8(ExecOffset {
-                stream,
-                offset: e.utf8_error().valid_up_to() as i64,
-            })
-        })
+        crate::io::decode_utf8(bytes)
+            .map_err(|offset| ExecError::InvalidUtf8(ExecOffset { stream, offset }))
     };
     Ok(Output {
         status,

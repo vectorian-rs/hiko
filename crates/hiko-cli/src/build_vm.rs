@@ -1036,6 +1036,22 @@ mod tests {
     }
 
     #[test]
+    fn provider_names_reserve_the_generated_runtime_dependencies() {
+        use hiko_vm::extension::valid_provider_name;
+        for sealed in [false, true] {
+            let manifest: toml::Table = cargo_toml("test_host", None, sealed, &[])
+                .unwrap()
+                .parse()
+                .unwrap();
+            let deps = manifest["dependencies"].as_table().unwrap();
+            for name in deps.keys() {
+                assert!(!valid_provider_name(&name.replace('-', "_")), "{name}");
+            }
+            assert!(!deps.contains_key("toml") && valid_provider_name("toml"));
+        }
+    }
+
+    #[test]
     fn package_names_are_valid_cargo_names() {
         assert_eq!(package_name(Path::new("hiko-vm-reader")), "hiko-vm-reader");
         assert_eq!(package_name(Path::new("vm.sealed")), "vm-sealed");

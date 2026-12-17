@@ -1369,7 +1369,7 @@ fn finish_response(
     };
     let value = match outcome {
         Err(cause) => encode(Err(cause)),
-        Ok(http::Response { parts, body }) => {
+        Ok((parts, body)) => {
             let body = match body {
                 http::Body::Bytes(bytes) => S::Bytes(bytes.into()),
                 http::Body::Text(text) => S::String(text.into()),

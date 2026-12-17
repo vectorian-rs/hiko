@@ -138,6 +138,10 @@ pub fn classify_ambient(builtin: &str, err: std::io::Error) -> Result<Filesystem
         .ok_or_else(|| format!("{builtin}: {err}"))
 }
 
+pub(crate) fn decode_utf8(bytes: Vec<u8>) -> Result<String, i64> {
+    String::from_utf8(bytes).map_err(|e| e.utf8_error().valid_up_to() as i64)
+}
+
 pub fn read_text_from(file: impl Read, max_bytes: ReadLimit) -> TextRead {
     let (result, io_bytes) = read_counted(file, max_bytes, "read_file")?;
     let bytes = match result {
@@ -150,12 +154,7 @@ pub fn read_text_from(file: impl Read, max_bytes: ReadLimit) -> TextRead {
             ));
         }
     };
-    let text = String::from_utf8(bytes).map_err(|err| {
-        // The offset is below the read limit, so it fits.
-        FilesystemError::InvalidUtf8(
-            i64::try_from(err.utf8_error().valid_up_to()).unwrap_or(i64::MAX),
-        )
-    });
+    let text = decode_utf8(bytes).map_err(FilesystemError::InvalidUtf8);
     Ok((text, io_bytes))
 }
 

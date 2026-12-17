@@ -74,7 +74,7 @@ pub fn reserved_package(name: &str) -> bool {
 pub fn valid_provider_name(name: &str) -> bool {
     is_identifier(name)
         && !reserved_package(name)
-        && !matches!(name, "toml" | "hiko_compile" | "hiko_syntax" | "hiko_vm")
+        && !matches!(name, "hiko_compile" | "hiko_syntax" | "hiko_vm")
 }
 
 impl ProviderExport {

@@ -10,10 +10,7 @@ pub enum Body {
     Json(serde_json::Value),
 }
 
-pub struct Response {
-    pub parts: hiko_common::ResponseParts,
-    pub body: Body,
-}
+type Response = (hiko_common::ResponseParts, Body);
 
 pub fn dispatch(
     method: &str,
@@ -42,7 +39,7 @@ pub fn finish(
         Err(error) => transport(builtin, error.into()).map(Err),
     };
     let outcome = outcome.map_err(|message| ReadFailure { message, io_bytes })?;
-    Ok((outcome.map(|body| Response { parts, body }), io_bytes))
+    Ok((outcome.map(|body| (parts, body)), io_bytes))
 }
 
 pub fn transport(
@@ -91,9 +88,9 @@ fn decode_response(
     match format {
         HttpResponseFormat::Bytes => Ok(Ok(Body::Bytes(bytes))),
         HttpResponseFormat::Text | HttpResponseFormat::Json => {
-            let text = match String::from_utf8(bytes) {
+            let text = match crate::io::decode_utf8(bytes) {
                 Ok(s) => s,
-                Err(e) => return Ok(Err(Error::InvalidUtf8(e.utf8_error().valid_up_to() as i64))),
+                Err(offset) => return Ok(Err(Error::InvalidUtf8(offset))),
             };
             if matches!(format, HttpResponseFormat::Text) {
                 return Ok(Ok(Body::Text(text)));

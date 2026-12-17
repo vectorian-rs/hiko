@@ -466,49 +466,52 @@ pub fn visit_glob(
     Ok(())
 }
 
-pub fn walk(dir: &str, roots: Option<&[CapFsCandidate]>) -> Operation<Vec<PathBuf>> {
+pub fn walk_rooted(dirs: &[CapFsCandidate]) -> Operation<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut visited = std::collections::HashSet::new();
-    if let Some(dirs) = roots {
-        for candidate in dirs {
-            for path in collect_rooted("walk_dir", candidate, false)? {
-                if visited.insert(path.clone()) {
-                    files.push(path);
-                }
+    for candidate in dirs {
+        for path in collect_rooted("walk_dir", candidate, false)? {
+            if visited.insert(path.clone()) {
+                files.push(path);
             }
         }
-    } else {
-        let mut pending = vec![std::path::PathBuf::from(dir)];
-        while let Some(path) = pending.pop() {
-            let metadata = match std::fs::metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                    ) && path != Path::new(dir)
-                        && path.is_symlink() =>
-                {
-                    continue;
-                }
-                Err(e) => return Err(ambient("walk_dir")(e)),
-            };
-            if !metadata.is_dir() && path != Path::new(dir) {
-                if metadata.is_file() {
-                    files.push(path);
-                }
+    }
+    Ok(files)
+}
+
+pub fn walk_ambient(dir: &str) -> Operation<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    let mut pending = vec![PathBuf::from(dir)];
+    while let Some(path) = pending.pop() {
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) && path != Path::new(dir)
+                    && path.is_symlink() =>
+            {
                 continue;
             }
-            if !visited.insert(std::fs::canonicalize(&path).map_err(ambient("walk_dir"))?) {
-                continue;
+            Err(e) => return Err(ambient("walk_dir")(e)),
+        };
+        if !metadata.is_dir() && path != Path::new(dir) {
+            if metadata.is_file() {
+                files.push(path);
             }
-            let mut entries = std::fs::read_dir(path)
-                .map_err(ambient("walk_dir"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(ambient("walk_dir"))?;
-            entries.sort_by_key(|e| e.path());
-            pending.extend(entries.into_iter().rev().map(|e| e.path()));
+            continue;
         }
+        if !visited.insert(std::fs::canonicalize(&path).map_err(ambient("walk_dir"))?) {
+            continue;
+        }
+        let mut entries = std::fs::read_dir(path)
+            .map_err(ambient("walk_dir"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ambient("walk_dir"))?;
+        entries.sort_by_key(|e| e.path());
+        pending.extend(entries.into_iter().rev().map(|e| e.path()));
     }
     Ok(files)
 }

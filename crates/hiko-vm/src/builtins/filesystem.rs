@@ -306,14 +306,13 @@ pub(super) fn glob(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
 }
 
 fn walk_paths(heap: &mut Heap, dir: &str) -> Operation<Value> {
-    let roots = if heap.has_cap_fs_policy() {
+    let files = if heap.has_cap_fs_policy() {
         let dirs = candidates(heap, "walk_dir", dir)?;
         check_preopens(heap, "walk_dir")?;
-        Some(dirs)
+        filesystem::walk_rooted(&dirs)?
     } else {
-        None
+        filesystem::walk_ambient(dir)?
     };
-    let files = filesystem::walk(dir, roots.as_deref())?;
     path_list(heap, "walk_dir", files)
 }
 
