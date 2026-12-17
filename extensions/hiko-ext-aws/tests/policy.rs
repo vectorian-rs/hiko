@@ -13,6 +13,10 @@ use hiko_vm::config::RunConfig;
 use hiko_vm::extension::Extension;
 
 const LINKED: &[&Extension] = &[&AWS];
+const TRUSTED: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {
+    max_live_calls: 8,
+    max_calls: 100,
+};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -92,7 +96,7 @@ fn run(source: &str, policy: &str) -> Result<(), String> {
     let config = RunConfig::from_toml(policy).expect("config");
     let program = compile_in(with_result(), source, loader_options(&config)).expect("compile");
     let mut vm = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .expect("build");
     vm.run().map_err(|e| e.message)
 }

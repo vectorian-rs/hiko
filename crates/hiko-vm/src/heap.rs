@@ -107,83 +107,9 @@ pub struct CapAllowedDir {
 }
 
 #[cfg(feature = "builtin-filesystem")]
-#[derive(Clone, Debug)]
-pub struct CapFsCandidate {
-    pub root: PathBuf,
-    pub dir: Arc<cap_std::fs::Dir>,
-    pub relative_path: PathBuf,
-}
-
-/// Open `path` beneath `dir` for reading. Every file read through a
-/// filesystem policy goes through here.
-///
-/// On macOS, cap-std checks each path component itself, with several
-/// syscalls per component; that made reading a file through a filesystem
-/// policy about four times slower than `std::fs::read`. macOS 15 can enforce
-/// the same rule in the kernel with `O_RESOLVE_BENEATH`, in one `openat`, so
-/// it is tried first. Any failure, including an escape, falls back to
-/// cap-std, so errors are reported exactly as before.
-#[cfg(feature = "builtin-filesystem")]
-pub(crate) fn open_for_read(
-    dir: &cap_std::fs::Dir,
-    path: &std::path::Path,
-) -> std::io::Result<cap_std::fs::File> {
-    #[cfg(target_os = "macos")]
-    if let Some(file) = beneath::open_read(dir, path) {
-        return Ok(file);
-    }
-    dir.open(path)
-}
-
-#[cfg(all(feature = "builtin-filesystem", target_os = "macos"))]
-pub(crate) mod beneath {
-    use rustix::fs::{Mode, OFlags, openat};
-    use std::os::fd::AsFd;
-    use std::path::Path;
-    use std::sync::OnceLock;
-
-    /// `O_RESOLVE_BENEATH` from `<sys/fcntl.h>`; rustix names it only for
-    /// FreeBSD.
-    const RESOLVE_BENEATH: OFlags = OFlags::from_bits_retain(0x0000_1000);
-
-    /// Open `path` read-only, resolved by the kernel strictly beneath `dir`.
-    /// `None` when the kernel does not enforce the flag or the open fails.
-    pub(crate) fn open_read(dir: &cap_std::fs::Dir, path: &Path) -> Option<cap_std::fs::File> {
-        if !supported(dir) {
-            return None;
-        }
-        let fd = openat(
-            dir.as_fd(),
-            path,
-            OFlags::RDONLY | OFlags::CLOEXEC | RESOLVE_BENEATH,
-            Mode::empty(),
-        )
-        .ok()?;
-        // Like cap-std's `open`, this also opens a directory; reading it
-        // then fails.
-        Some(cap_std::fs::File::from_std(std::fs::File::from(fd)))
-    }
-
-    /// Whether the kernel enforces `O_RESOLVE_BENEATH`: `..` must open
-    /// without the flag and fail with it. A kernel that ignored the unknown
-    /// flag would open it both times, and the fast path stays off. (macOS 15
-    /// fails an escape with `EACCES`, although open(2) documents
-    /// `ENOTCAPABLE`.)
-    pub(crate) fn supported(dir: &cap_std::fs::Dir) -> bool {
-        static SUPPORTED: OnceLock<bool> = OnceLock::new();
-        *SUPPORTED.get_or_init(|| {
-            let open_parent = |extra| {
-                openat(
-                    dir.as_fd(),
-                    "..",
-                    OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY | extra,
-                    Mode::empty(),
-                )
-            };
-            open_parent(OFlags::empty()).is_ok() && open_parent(RESOLVE_BENEATH).is_err()
-        })
-    }
-}
+pub use hiko_std_native::filesystem::CapFsCandidate;
+#[cfg(feature = "builtin-regex")]
+use hiko_std_native::regex::RegexCache;
 
 pub struct Heap {
     objects: Vec<Option<HeapObject>>,
@@ -215,6 +141,7 @@ pub struct Heap {
     io_bytes_used: u64,
     /// Cumulative I/O bytes across the process tree, when limited.
     io_budget: Option<Arc<SharedBudget>>,
+    upload: Option<Arc<crate::io_backend::UploadReservation>>,
     io_limits: IoLimits,
     /// Largest value one serialization across a process boundary may produce.
     max_message_bytes: u64,
@@ -236,7 +163,7 @@ pub struct Heap {
     fs: Arc<FsPolicy>,
     /// Compiled regexes, shared with child processes.
     #[cfg(feature = "builtin-regex")]
-    regex_cache: Arc<crate::builtins::RegexCache>,
+    regex_cache: Arc<RegexCache>,
     /// Allowed HTTP hosts (empty = unrestricted).
     http_allowed_hosts: Vec<String>,
     /// Per-builtin HTTP host allowlists.
@@ -351,6 +278,7 @@ impl Heap {
             next_host_handle_id: 1,
             io_bytes_used: 0,
             io_budget: None,
+            upload: None,
             io_limits: IoLimits::default(),
             max_message_bytes: crate::sendable::DEFAULT_MAX_MESSAGE_BYTES,
             host_work_used: 0,
@@ -435,11 +363,20 @@ impl Heap {
         if let Some(budget) = &self.io_budget {
             budget.refund(bytes);
         }
-        self.release_local_unwritten(bytes);
+        self.io_bytes_used -= bytes;
     }
 
-    /// Shared upload reservations settle independently of VM resumption.
-    pub(crate) fn release_local_unwritten(&mut self, bytes: u64) {
+    /// A VM suspends on a single I/O request. Its children inherit the budget,
+    /// not the local upload charge or its receipt.
+    #[cfg(feature = "builtin-http")]
+    pub(crate) fn track_upload(&mut self, bytes: u64) -> Arc<crate::io_backend::UploadReservation> {
+        let upload = crate::io_backend::UploadReservation::new(self.io_budget.clone(), bytes);
+        self.upload = Some(upload.clone());
+        upload
+    }
+
+    pub(crate) fn release_unwritten_upload(&mut self, bytes: u64) {
+        self.upload = None;
         self.io_bytes_used -= bytes;
     }
 
@@ -481,7 +418,7 @@ impl Heap {
     }
 
     #[cfg(feature = "builtin-regex")]
-    pub(crate) fn regex_cache(&self) -> &crate::builtins::RegexCache {
+    pub(crate) fn regex_cache(&self) -> &RegexCache {
         &self.regex_cache
     }
 
@@ -772,7 +709,11 @@ impl Heap {
     }
 
     pub fn set_max_io_bytes(&mut self, max: u64) {
-        self.io_budget = Some(SharedBudget::with_used(max, self.io_bytes_used));
+        let budget = SharedBudget::with_used(max, self.io_bytes_used);
+        if let Some(upload) = &self.upload {
+            upload.include_replacement(&budget);
+        }
+        self.io_budget = Some(budget);
     }
 
     pub fn io_bytes_used(&self) -> u64 {

@@ -26,6 +26,8 @@ use hiko_vm::value::{HeapObject, Value};
 use serde::Deserialize;
 use smallvec::smallvec;
 
+hiko_vm::export_provider!(GITHUB_EXPORT, GITHUB, validate_config, []);
+
 /// The extension, to link into a host and pass to
 /// `RunConfig::build_vm_with_extensions`.
 pub static GITHUB: Extension = Extension {
@@ -84,9 +86,17 @@ struct Policy {
     list: Vec<String>,
 }
 
+fn parse_policy(table: &toml::Value) -> Result<Policy, String> {
+    table.clone().try_into().map_err(|e| e.to_string())
+}
+
+/// Validate inventory policy without initializing provider state.
+pub fn validate_config(table: &toml::Value) -> Result<(), String> {
+    parse_policy(table).map(drop)
+}
+
 fn configure(table: &toml::Value) -> Result<ExtensionState, String> {
-    let policy: Policy = table.clone().try_into().map_err(|e| e.to_string())?;
-    Ok(Arc::new(policy))
+    Ok(Arc::new(parse_policy(table)?))
 }
 
 /// Fail unless the run config lets `builtin` use `repo`.

@@ -201,7 +201,11 @@ impl Runtime {
                 let child_pids = child_pid_vals.into_iter().map(Pid).collect();
                 self.handle_wait_any(pid, child_pids);
             }
-            RunResult::Io(_req) => {
+            RunResult::Io(request) => {
+                let Some(process) = self.processes.get_mut(&pid) else {
+                    return Err(Self::missing_process_message("I/O", pid));
+                };
+                request.abandon(Some(&mut process.vm.heap));
                 self.terminate(
                     pid,
                     ChildOutcome::Err(ProcessFailure::runtime(

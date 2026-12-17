@@ -1,0 +1,17 @@
+[package]
+name = "fixture"
+version = "0.8.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "fixture_signal"
+
+[features]
+default = []
+signal = []
+
+[dependencies]
+toml = "0.8"
+hiko-builtin-meta = { path = "../../crates/hiko-builtin-meta", default-features = false }
+hiko-vm = { path = "../../crates/hiko-vm", default-features = false }

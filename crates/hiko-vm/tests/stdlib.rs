@@ -197,7 +197,7 @@ val result =
     let config =
         hiko_vm::config::RunConfig::from_toml("[capabilities.string.join]\nenabled = true\n")
             .unwrap();
-    let mut vm = config.build_vm(program);
+    let mut vm = config.build_vm(program).unwrap();
     vm.run().unwrap();
     assert!(matches!(
         vm.get_global("result"),
@@ -243,7 +243,7 @@ fn compile_thin_source(source: &str) -> Result<hiko_compile::chunk::CompiledProg
 fn run_thin_source(source: &str, policy: &str) -> Result<(), String> {
     let program = compile_thin_source(source)?;
     let config = hiko_vm::config::RunConfig::from_toml(policy)?;
-    config.build_vm(program).run().map_err(|e| e.message)
+    config.build_vm(program)?.run().map_err(|e| e.message)
 }
 
 #[cfg(all(
@@ -360,7 +360,8 @@ fn thin_conversion_errors_match_native_outcomes() {
         ));
         let mut vm = hiko_vm::config::RunConfig::from_toml(&policy)
             .unwrap()
-            .build_vm(program);
+            .build_vm(program)
+            .unwrap();
         vm.run().unwrap();
         let Some(Value::Heap(value)) = vm.get_global("outcome") else {
             panic!("{raw}")

@@ -168,7 +168,7 @@ signature means outside the structure:
   equalities such as `t = int` stay visible.
 
 Elaboration is in `signature_assertions` in
-`crates/hiko-syntax/src/desugar.rs`. For example:
+`crates/hiko-syntax/src/desugar/signature.rs`. For example:
 
 ```sml
 signature COUNTER = sig

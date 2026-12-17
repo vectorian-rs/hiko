@@ -108,6 +108,16 @@ test("lint runs all feature profiles from the script's repository", async () => 
   ]);
 });
 
+test("lint covers the independent provider workspace when present", async () => {
+  const f = await fixture();
+  await mkdir(join(f.repo, "extensions"));
+  await writeFile(join(f.repo, "extensions/Cargo.toml"), "[workspace]");
+  expect((await f.run("lint.ts")).code).toBe(0);
+  const calls = (await f.calls()).map(c => c.args);
+  expect(calls.slice(4)).toEqual(calls.slice(0, 4).map(([rust, command, ...args]) =>
+    [rust, command, "--manifest-path", "extensions/Cargo.toml", ...args]));
+});
+
 test("lint honors the toolchain override and stops at the failing child", async () => {
   const f = await fixture();
   const result = await f.run("lint.ts", [], { RUST_TOOLCHAIN: "custom", FAIL_TOOL: "cargo", FAIL_ARG: "clippy" });

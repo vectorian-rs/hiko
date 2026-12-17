@@ -10,7 +10,9 @@ The VM is split by responsibility:
 - `crates/hiko-vm/src/vm/dispatch.rs`: opcode interpreter, stack helpers, operand decoding
 - `crates/hiko-vm/src/vm/builtins.rs`: builtin registration and builtin dispatch
 - `crates/hiko-vm/src/vm/gc.rs`: allocation helpers and root-set calculation
-- `crates/hiko-vm/src/vm/host.rs`: output sinks, stdin injection, `exec` preparation/execution
+- `crates/hiko-vm/src/vm/host.rs`: output sinks, stdin injection, authorized `exec` jobs
+- `crates/hiko-std-native/src/`: Rust engines, including child/pipe execution. The VM owns
+  dispatch, cancellation, budgets and conversion to Hiko values.
 
 This keeps the runtime-facing contract narrow while keeping execution-local
 state inside `VM`.

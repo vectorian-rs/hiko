@@ -6,8 +6,6 @@ pub(crate) mod json_work;
 pub(crate) mod support;
 
 #[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
-pub(crate) mod json_decode;
-#[cfg(any(feature = "builtin-json", feature = "builtin-http"))]
 mod json_value;
 
 #[cfg(any(
@@ -83,8 +81,6 @@ mod process;
 mod random;
 #[cfg(feature = "builtin-regex")]
 mod regex;
-#[cfg(feature = "builtin-regex")]
-pub(crate) use regex::RegexCache;
 #[cfg(feature = "builtin-stdio")]
 pub(crate) mod stdio;
 #[cfg(feature = "builtin-string")]

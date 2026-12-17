@@ -40,7 +40,7 @@ mod enabled {
     fn run(profile: &str, program: CompiledProgram) -> Result<(), String> {
         let config = RunConfig::from_toml(&policy(profile))?;
         let runtime = ThreadedRuntime::new(1);
-        let pid = runtime.spawn_root_vm(config.build_vm(program));
+        let pid = runtime.spawn_root_vm(config.build_vm(program).unwrap());
         runtime.run_to_completion()?;
         match runtime.failure(pid) {
             Some(error) => Err(error.to_string()),

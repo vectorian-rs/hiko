@@ -27,6 +27,16 @@ latency and non-preemptive sections, see
 | Heap / memory | `max_memory_bytes`, `max_heap`, allocation preflight helpers, and normal heap allocation failures. |
 | Host resources | Opaque native Rust resources behind `HeapObject::HostHandle`. `Std.JsonReader` creates the dedicated `json_reader` kind. Close, successful finish and operation failure release its slot immediately; GC and teardown also release open readers. `max_host_resources` caps total live handles; `limits.host_resources` / `VMBuilder::host_resource_limits` cap live handles per kind. Both caps count the whole process tree. Current and peak counts are tracked per heap. |
 
+## Native extensions
+
+[Static linking](../architecture/extensions.md) determines availability, not
+operation grants. The default host rejects native callbacks; a trusted host
+requires [finite tree-wide call caps](../architecture/extensions.md#native-host-authority).
+Admission takes one live slot, one cumulative call and one host-work unit before
+sync entry or async preparation. A job retains its slot through actual exit,
+even if its waiter is cancelled. Work is not refunded; I/O settlement remains
+separate. These limits do not bound SDK internals, arbitrary CPU use or RSS.
+
 ## Domain matrix
 
 | Domain | Builtins / paths | Opcode fuel | Host work | I/O bytes | Heap / memory | Host resources | Tests / notes |
@@ -51,7 +61,7 @@ latency and non-preemptive sections, see
 | Environment | `getenv` | ✅ | ◐ no explicit host-work charge; small OS/env lookup | N/A | ✅ optional/string result allocated through heap | N/A | Policy-gated by builtin availability. |
 | Time/date | `epoch`, `epoch_ms`, `monotonic_ms`, date/time helpers | ✅ | ◐ no explicit host-work charge; mostly scalar/timezone/library calls | N/A | ✅ returned strings/data allocated through heap where applicable | N/A | Timezone/date formatting can allocate; currently controlled by heap/memory, not `max_host_work`. |
 | System sleep | `sleep` | ✅ until suspension/request | N/A | N/A | N/A | N/A | In runtime-managed async mode sleep suspends via `IoRequest::Sleep`; direct blocking behavior is controlled by builtin implementation/runtime path. |
-| Exec | `exec` | ✅ | ◐ process spawn/wait not separately host-work charged | ✅ each of stdout/stderr bounded by `max_exec_output_bytes` and the remaining `max_io_bytes`; both pipe prefixes charged on completion, including overflow probes | ✅ result tuple/strings allocated through heap | N/A | Revalidates executable identity before spawn. `exec_timeout_ms` bounds the call. The child leads its own process group, which is killed on timeout or when a stream exceeds its limit. |
+| Exec | `exec` | ✅ | ◐ process spawn/wait not separately host-work charged | ✅ each of stdout/stderr bounded by `max_exec_output_bytes` and the remaining `max_io_bytes`; both pipe prefixes charged on completion, including overflow probes | ✅ result tuple/strings allocated through heap | N/A | Revalidates executable identity before spawn. Timeout (`exec_timeout_ms`) or output overflow kills the process group on Unix and only the child elsewhere. Surviving descendants holding a pipe open can delay return. |
 | Process/concurrency | `spawn`, `await_process`, `await_process_result`, `cancel`, `wait_any` | ✅ `max_live_processes` / `max_spawns` bound spawns | ✅ spawn capture serialization and child result serialization/deserialization charge process-boundary host work | N/A | ✅ captures/results allocate into child/parent heap under heap limits | N/A | Await/wait operations suspend; sendable payload size drives host-work charge. |
 | Testing | `panic`, `assert`, `assert_eq` | ✅ | ◐ `assert_eq` structural equality can walk large values; no separate host-work charge | N/A | ◐ error messages allocate ordinary strings | N/A | Equality implementation is iterative to avoid host stack overflow; large equality checks remain non-preemptive. |
 | Builtin display/output bridge | `print`/`println` display of arbitrary values | ✅ | ◐ display traversal/formatting not separately host-work charged | ✅ displayed bytes charged | ✅ formatted strings allocate outside/inside ordinary Rust before sink write | N/A | For latency-sensitive embedders, avoid printing extremely large structured values or set tight output/heap limits. |

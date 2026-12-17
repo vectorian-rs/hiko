@@ -178,7 +178,7 @@ val result = generic_ok andalso names (Report.ordered checks,
   ["c1", "c2", "u1", "u2", "w1", "w2", "h1", "h2"])
 "#,
     );
-    let mut vm = RunConfig::from_toml("").unwrap().build_vm(program);
+    let mut vm = RunConfig::from_toml("").unwrap().build_vm(program).unwrap();
     run_checked(&mut vm);
 }
 

@@ -4,13 +4,18 @@
    is firing), 3 UNKNOWN (an alarm has insufficient data, or the alarms
    could not be read).
 
-   Needs a hiko built with `--features ext-aws`, an SSO session for the
-   profile below (`aws sso login --profile dev`), and a run config that
-   allows it: policies/sre-cloudwatch.policy.toml lists `dev`. To use
-   another profile, change it in both places. A profile the policy does not
-   list is a setup error: hiko stops with exit 1 and no report.
+   The AWS distribution bundles Std, not Sre. For a cold cache, start the
+   local registry as in examples/README.md and use the install step below
+   to populate the project cache. Install can update hiko.lock.toml. Review
+   any pin changes before logging in and running. From the repository root:
 
-     hiko run --policy sre-cloudwatch examples/sre/cloudwatch_alarms.hml *)
+     cargo build --locked --manifest-path extensions/Cargo.toml --features ext-aws
+     extensions/target/debug/hiko install
+     aws sso login --profile dev
+     extensions/target/debug/hiko run --policy sre-cloudwatch examples/sre/cloudwatch_alarms.hml
+
+   To use another profile, change it below, in the login command and in
+   policies/sre-cloudwatch.policy.toml. *)
 import Std.Result
 import Aws.Config
 import Aws.CloudWatch

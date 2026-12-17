@@ -130,9 +130,11 @@ fn sibling_leases_share_one_cap_and_refund_once() {
 #[test]
 fn actual_run_and_slice_unwind_refund_with_vm_surviving() {
     for slice in [false, true] {
-        let mut vm =
-            machine("import __Builtin.Testing\nval _ = BuiltinTesting.panic \"rust panic\"");
-        vm.register_builtin("panic", |_, _| panic!("injected Rust panic"));
+        let mut vm = super::tests::trusted_vm(
+            "import __Builtin.Testing\nval _ = BuiltinTesting.panic \"rust panic\"",
+        );
+        vm.register_builtin("panic", |_, _| panic!("injected Rust panic"))
+            .unwrap();
         vm.set_fuel(100);
         let original = vm.fuel_budget().unwrap().clone();
         assert!(
@@ -366,6 +368,67 @@ fn every_checked_scan_fault_is_atomic_and_first_cause_terminal() {
         assert_eq!(vm.fuel_budget().unwrap().used(), 0);
     }
 }
+#[cfg(feature = "builtin-http")]
+fn pending_upload_vm() -> VM {
+    let mut vm = VM::new(crate::test_support::compile_source_hermetic(
+        r#"import Http.Client
+val _ = Client.request ("POST", "http://127.0.0.1/", [], "data")"#,
+    ));
+    vm.set_http_allowed_hosts(vec!["127.0.0.1".into()]);
+    vm.set_async_io(true);
+    vm.set_max_io_bytes(4);
+    vm
+}
+
+#[cfg(feature = "builtin-http")]
+#[test]
+fn dropping_vm_refunds_only_an_unclaimed_upload() {
+    for handed_off in [false, true] {
+        let mut vm = pending_upload_vm();
+        let sibling = vm.create_child();
+        assert!(vm.run().unwrap_err().is_runtime_request());
+        assert_eq!(sibling.heap.remaining_io_bytes(), Some(0));
+        assert!(vm.run().unwrap_err().is_runtime_request());
+        vm.set_max_io_bytes(5);
+        let intermediate = vm.create_child();
+        vm.set_max_io_bytes(6);
+        let current = vm.create_child();
+        let request = handed_off.then(|| {
+            let RunResult::Io(request) = vm.run_slice(1000) else {
+                panic!("lost upload")
+            };
+            request
+        });
+        drop(vm);
+        let check_remaining = |charged: u64| {
+            for (child, limit) in [(&sibling, 4u64), (&intermediate, 5), (&current, 6)] {
+                assert_eq!(child.heap.remaining_io_bytes(), Some(limit - charged));
+            }
+        };
+        check_remaining(if handed_off { 4 } else { 0 });
+        if let Some(request) = request {
+            request.cancel_before_dispatch();
+            check_remaining(0);
+        }
+    }
+}
+
+#[cfg(feature = "builtin-http")]
+#[test]
+fn boundary_gc_failure_refunds_an_unclaimed_upload() {
+    let mut vm = pending_upload_vm();
+    garbage(&mut vm, 512);
+    vm.gc_test_fault = Some(GcStage::Commit);
+    assert!(matches!(vm.run_slice(1000), RunResult::Failed(_)));
+    assert_eq!(
+        vm.gc_failure.as_deref(),
+        Some("GC scratch allocation failed")
+    );
+    assert!(vm.take_runtime_request().is_none());
+    assert_eq!(vm.heap.remaining_io_bytes(), Some(4));
+    assert_eq!(vm.heap.io_bytes_used(), 0);
+}
+
 #[test]
 fn ordinary_gc_scratch_failure_is_terminal_without_publishing_allocation() {
     let mut vm = machine("val unused = 0");
@@ -780,7 +843,7 @@ fn concat_restores_only_keepable_buffer_even_when_safepoint_fails() {
 #[test]
 fn constant_cache_hit_does_not_enter_a_safepoint() {
     let (roots, _) = builtin_module_setup("Testing");
-    let mut vm = machine(
+    let mut vm = super::tests::trusted_vm(
         "import __Builtin.Testing
         val first = \"cached\" val _ = BuiltinTesting.panic first
         val result = if first = \"cached\" then 7 else 0",
@@ -791,7 +854,8 @@ fn constant_cache_hit_does_not_enter_a_safepoint() {
                 .map_err(|e| e.to_string())?;
         }
         Ok(Value::Unit)
-    });
+    })
+    .unwrap();
     vm.gc_test_fault = Some(GcStage::Commit);
     vm.run().unwrap();
     assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
@@ -838,7 +902,7 @@ fn spilled_field_roots_survive_translated_caller_to_allocating_fallback() {
     }
     for bytes in [false, true] {
         for slice in [false, true] {
-            let mut vm = machine(
+            let mut vm = super::tests::trusted_vm(
                 "import __Builtin.Int
                 import __Builtin.Testing
                 fun allocating s = let
@@ -854,7 +918,8 @@ fn spilled_field_roots_survive_translated_caller_to_allocating_fallback() {
                 } else {
                     |_, heap| inject(heap, false)
                 },
-            );
+            )
+            .unwrap();
             #[cfg(feature = "register-vm")]
             {
                 let caller = vm

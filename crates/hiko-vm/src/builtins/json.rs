@@ -35,7 +35,7 @@ pub(super) fn json_parse(args: &[Value], heap: &mut Heap) -> Result<Value, Strin
             json_str.len(),
         ),
     )?;
-    let result = match json_decode::decode(&json_str)? {
+    let result = match hiko_std_native::json::decode(&json_str)? {
         Ok(parsed) => Ok(json_to_hiko(&parsed, heap)?),
         Err(position) => Err(JsonError::InvalidSyntax(position)),
     };

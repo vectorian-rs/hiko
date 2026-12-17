@@ -414,7 +414,7 @@ fn global_int(vm: &VM, name: &str) -> i64 {
 #[test]
 fn policy_without_io_limit_keys_uses_defaults() {
     let config = RunConfig::from_toml("[limits]\nmax_fuel = 1000\n").unwrap();
-    let vm = config.build_vm(compile("val x = 1"));
+    let vm = config.build_vm(compile("val x = 1")).unwrap();
     assert_eq!(vm.io_limits(), IoLimits::default());
 }
 
@@ -431,7 +431,7 @@ fn policy_io_limit_keys_reach_the_vm() {
          max_concurrent_io = 40\n",
     )
     .unwrap();
-    let vm = config.build_vm(compile("val x = 1"));
+    let vm = config.build_vm(compile("val x = 1")).unwrap();
     assert_eq!(
         vm.io_limits(),
         IoLimits {

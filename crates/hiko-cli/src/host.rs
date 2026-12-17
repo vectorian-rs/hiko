@@ -1,0 +1,102 @@
+//! One host-owned registration for the compiler, VM and generated crates.
+use std::collections::HashSet;
+use std::path::{Component, Path};
+use std::sync::{Arc, LazyLock};
+
+use hiko_compile::compiler::ModuleLoaderOptions;
+use hiko_compile::package::ModuleCatalog;
+use hiko_vm::config::{ProviderRegistry, ProviderSelection, RunConfig};
+use hiko_vm::extension::{Extension, NativeHost, valid_provider_name};
+
+/// Host source pin for one static export. The library, not the host, binds
+/// its Rust path, extension, validator and Cargo feature selection.
+///
+/// ```compile_fail,E0616
+/// fn substitute(p: &mut hiko_cli::Provider) { p.export.path = "::other::OTHER"; }
+/// ```
+pub struct Provider {
+    pub(crate) export: &'static hiko_vm::extension::ProviderExport,
+    pub(crate) directory: &'static str,
+    pub(crate) source_hash: &'static str,
+}
+
+impl Provider {
+    pub const fn new(
+        export: &'static hiko_vm::extension::ProviderExport,
+        directory: &'static str,
+        source_hash: &'static str,
+    ) -> Self {
+        Self {
+            export,
+            directory,
+            source_hash,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Host {
+    pub registry: ProviderRegistry,
+    pub providers: &'static [Provider],
+    pub bundled: Option<Arc<LazyLock<ModuleCatalog>>>,
+}
+
+impl Host {
+    pub fn new(
+        providers: &'static [Provider],
+        bundled: Option<fn() -> ModuleCatalog>,
+        native: NativeHost,
+    ) -> Result<Self, String> {
+        let mut packages = HashSet::new();
+        let mut exports = Vec::new();
+        for p in providers {
+            let ext = p.export.extension;
+            let package = p.export.package.replace('-', "_");
+            if !valid_provider_name(&package)
+                || p.source_hash.len() != 64
+                || !p.source_hash.bytes().all(|c| c.is_ascii_hexdigit())
+                || p.directory.is_empty()
+                || Path::new(p.directory)
+                    .components()
+                    .any(|c| c == Component::ParentDir)
+            {
+                return Err(format!(
+                    "invalid host registration for extension '{}'",
+                    ext.name
+                ));
+            }
+            if !packages.insert(package) {
+                return Err(format!("duplicate provider crate for '{}'", ext.name));
+            }
+            exports.push(p.export);
+        }
+        Ok(Self {
+            registry: ProviderRegistry::new(&exports, native)?,
+            providers,
+            bundled: bundled.map(|load| Arc::new(LazyLock::new(load))),
+        })
+    }
+
+    fn loader(&self, selected: &[&'static Extension]) -> ModuleLoaderOptions {
+        ModuleLoaderOptions {
+            extensions: Extension::compile_surface(selected),
+            bundled: self.bundled.clone(),
+            ..Default::default()
+        }
+    }
+
+    pub fn inspect(&self, config: Option<&RunConfig>) -> ModuleLoaderOptions {
+        match config {
+            Some(config) => self.select(config).0,
+            None => self.loader(&[]),
+        }
+    }
+
+    pub fn select<'a>(
+        &self,
+        config: &'a RunConfig,
+    ) -> (ModuleLoaderOptions, ProviderSelection<'a>) {
+        let selected = self.registry.select(config).unwrap_or_else(super::fail);
+        (self.loader(&selected.extensions()), selected)
+    }
+}

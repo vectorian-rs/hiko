@@ -20,3 +20,28 @@ jobs:
       # --locked: a Cargo.lock that no longer matches the manifests fails the run.
       - name: cargo test ${{ matrix.features }}
         run: cargo +1.99.1 test --workspace --locked ${{ matrix.features }}
+
+  providers:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: extensions
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.99.1 --profile minimal
+      - run: cargo +1.99.1 fetch --locked
+      - run: cargo +1.99.1 test --workspace --locked --offline
+      - run: cargo +1.99.1 test --workspace --locked --offline --all-features
+      - run: cargo +1.99.1 test --locked --offline -p hiko-distribution --features ext-aws
+      # Generated hosts enable builtin-all, beyond the provider workspace lock.
+      - if: runner.os == 'Linux'
+        run: cargo +1.99.1 fetch --locked --manifest-path ../Cargo.toml
+      - name: Exercise generated provider binaries
+        if: runner.os == 'Linux'
+        run: |
+          cargo +1.99.1 test --locked --offline -p fixture-host --test driver -- --ignored --test-threads=1
+          cargo +1.99.1 test --locked --offline -p hiko-distribution --features ext-github --test distribution -- --ignored --test-threads=1
