@@ -6,7 +6,8 @@
 
    The AWS distribution bundles Std, not Sre. For a cold cache, start the
    local registry as in examples/README.md and use the install step below
-   to populate the project cache. From the repository root:
+   to populate the project cache. Install can update hiko.lock.toml. Review
+   any pin changes before logging in and running. From the repository root:
 
      cargo build --locked --manifest-path extensions/Cargo.toml --features ext-aws
      extensions/target/debug/hiko install

@@ -35,7 +35,8 @@ the VM run until a terminal state or runtime request.
 - a builtin emits a runtime request such as spawn/await/I/O.
 
 Calling `request_cancellation()` drops any unclaimed request still owned by the VM.
-After cancellation, `run()` refuses re-entry and `run_slice` reports `Cancelled`.
+After cancellation, `run()` refuses re-entry. `run_slice` reports `Cancelled`
+unless it first reports an existing startup or GC failure.
 A request already handed to the runtime remains the runtime's responsibility.
 
 If no fuel/work limit is configured, `run()` has no reduction boundary. A
@@ -102,7 +103,7 @@ The following operations do not yield in the middle of their Rust implementation
 | --- | --- | --- |
 | One opcode dispatch | `max_work` / slice reductions | Dispatch checks fuel between opcodes, not inside an opcode. |
 | Native sync builtins | `max_host_work`, `max_io_bytes`, `max_memory_bytes` where applicable | JSON, regex, random, string, bytes, hash, HTTP/file, and process-boundary paths have first-pass accounting. |
-| Synchronous HTTP/file/exec reads | per-operation byte limits and `max_io_bytes`; HTTP and exec timeouts | Bounded readers stop one byte past the limit, so an oversized result is never buffered in full. See [Per-operation I/O limits](#per-operation-io-limits). |
+| Synchronous HTTP/file/exec reads | per-operation byte limits and `max_io_bytes`; HTTP and exec timeouts | Bounded readers consume at most the limit plus one byte per stream. See [Per-operation I/O limits](#per-operation-io-limits). |
 | Async I/O worker execution | request carries the per-operation byte limit and HTTP timeouts; completion is charged on delivery | The process is suspended while the worker runs. The worker itself is not preempted by VM reductions. |
 | Process-boundary serialization/deserialization | `max_message_bytes`, `max_host_work`, heap/memory limits | Used for spawn captures and child results. Iterative, with a depth limit; see [Budgets across process boundaries](#budgets-across-process-boundaries). |
 | GC collection | heap/memory thresholds and limits | Mark/sweep is local to one VM and runs to completion. |
@@ -309,11 +310,10 @@ Rules:
 - Each byte limit is combined with the remaining `max_io_bytes` budget; the
   smaller one wins, and the error names the limit that was hit, for example
   `read_file: result exceeds max_file_read_bytes (1024 bytes)`.
-- Reads stream and stop one byte past the limit. A response, file, or command
-  that produces more is never buffered in full. Inline reads and delivered
-  completions measure the overflow probe even on rejection. The debit is
-  capped at the remaining `max_io_bytes` budget. Late results discarded after
-  cancellation do not reach that settlement step.
+- Counted readers buffer at most the limit plus one byte per stream.
+  Inline reads and delivered completions measure the overflow probe even on
+  rejection. The debit is capped at the remaining `max_io_bytes` budget. Late
+  results discarded after cancellation do not reach that settlement step.
 - HTTP reserves the request body before dispatch. Cancellation before dispatch
   returns the entire reservation; after dispatch only bytes the transport did
   not consume are refunded. This settles shared budgets even if the completion
@@ -323,13 +323,15 @@ Rules:
   host replaces the meter while the upload is pending, the reader uses the
   latest live meter, not the original meter’s stale balance. Bodyless requests
   keep their original read limit.
-- Custom backends must call `IoRequest::cancel_before_dispatch` before dropping
-  a cancelled upload known not to have started. Unknown transfers stay charged.
-  Claim the upload with `UploadReservation::begin_dispatch` before sending. On
-  refusal, skip transport and use the returned receipt with a cancellation
-  error. After dispatch, call `settle` with the unread byte count before reading
-  the response, even on failure or cancellation. Use `UploadReceipt::complete`
-  to return the response or terminal error so delivery reconciles VM usage.
+- Custom backends must follow the [`IoBackend` upload protocol](../../crates/hiko-vm/src/io_backend.rs).
+  For rejection or cancellation without a completion, call
+  `IoRequest::cancel_before_dispatch` before dropping a known-unsent request.
+  If a queued upload expires with a waiter, settle the entire unread body and
+  return the timeout through `UploadReceipt::complete` to reconcile VM usage.
+  Claim uploads with `UploadReservation::begin_dispatch` before sending. On
+  refusal, skip transport and complete the receipt with a cancellation error.
+  After dispatch, settle known unread bytes before reading the response body,
+  even on failure or cancellation. Unknown transfers stay charged.
 - Both runtimes apply the same limits. In the threaded runtime, the HTTP
   request runs on an I/O pool thread while the process is suspended, so other
   processes keep running until the request completes or times out. See

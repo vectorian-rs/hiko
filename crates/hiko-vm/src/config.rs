@@ -780,9 +780,9 @@ fn validate_config_paths(config: &RunConfig) -> Result<(), String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GeneratedProgram {
     /// The script named on the command line (or the config's `entry`), with
-    /// named imports from the lockfile, cache or network at run time.
+    /// locked library imports from the verified cache at run time.
     ScriptArgument,
-    /// Named imports resolve only from `embedded::SOURCES`, a module that
+    /// Library imports resolve only from `embedded::SOURCES`, a module that
     /// `build-vm` writes next to `main.rs`. With `script`, the program is
     /// `embedded::SCRIPT` and the binary refuses any argument.
     Sealed { script: bool },

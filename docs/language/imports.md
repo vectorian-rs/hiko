@@ -422,13 +422,12 @@ hiko build-vm run.toml --lock hiko.lock.toml --script main.hml  # exactly this p
 ```
 
 - `--lock` embeds every module in the lockfile. Each is read through the
-  normal loader and checked against its BLAKE3 hash. In the artifact, named
-  imports resolve only from these modules, and each is checked again when it
-  is imported.
+  normal loader and checked against its BLAKE3 hash. Locked library imports
+  resolve only from these copies and are verified again on import. Selected
+  linked providers still supply their own modules, even without `--lock`.
 - `--script` also embeds the entry script. The binary runs only that program
-  and refuses any argument. `build-vm` compiles the program once against
-  exactly the embedded sources, so a missing module fails at generation time,
-  not in the artifact.
+  and refuses any argument. `build-vm` checks the entry against the sealed
+  libraries and selected providers. A missing module fails at generation time.
 - Sealed builds do not embed project modules. An entry importing `Proj.Helper`
   fails during generation with `--script`, or at startup when passed to a
   `--lock`-only binary. Use an unsealed host or move the helper into a locked

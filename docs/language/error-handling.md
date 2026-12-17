@@ -392,8 +392,10 @@ remain terminal.
 
 Current `Std.Fiber` cancellation rules are:
 
-- `Fiber.cancel fiber` is fire-and-forget
-- the child observes cancellation at the next suspension point
+- `Fiber.cancel fiber` requests cancellation without joining the child. It
+  can wait for cleanup of a running `exec` before returning.
+- a blocked child stops without another slice; a runnable or running child
+  observes cancellation at the start of its next slice
 - `Fiber.cancel` on an already-finished child is a no-op
 - after cancellation, `Fiber.join fiber` returns `Result.Err ...`
 

@@ -452,7 +452,7 @@ hiko-vm-reader/
 hiko-vm-reader/target/release/  ← single binary, config-locked
 ```
 
-A sealed artifact (`--lock`, `--script`) also gets `src/embedded.rs`, which lists every embedded module with its BLAKE3 hash, the sources under `sealed/`, and a `build.rs` that refuses to build if a module no longer matches its hash. Its imports resolve only from those sources: no lockfile, cache or network at run time. `--hiko-path <checkout>` makes the generated crate depend on a local hiko checkout instead of crates.io. When the config selects any provider, pass the checkout that provider uses, even for an absolute provider path.
+A sealed artifact (`--lock`, `--script`) also gets `src/embedded.rs`, which lists every embedded module with its BLAKE3 hash, the sources under `sealed/`, and a `build.rs` that refuses to build if a module no longer matches its hash. Locked library imports use only those sources, without a runtime lockfile, cache or network lookup. Selected providers supply their own modules. `--hiko-path <checkout>` makes the generated crate depend on a local hiko checkout instead of crates.io. When the config selects any provider, pass the checkout that provider uses, even for an absolute provider path.
 
 Review the generated `src/main.rs` for registrations, command allowlists and limits. For a provider-enabled VM, also review `Cargo.toml` and the selected provider exports and sources. Commit the generated sources alongside your run config TOML. The `target/` directory is gitignored.
 

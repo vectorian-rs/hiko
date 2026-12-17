@@ -43,9 +43,8 @@ pub struct ModuleLoaderOptions {
     pub bundled: Option<Arc<std::sync::LazyLock<crate::package::ModuleCatalog>>>,
     /// Types, builtins and modules contributed by extensions.
     pub extensions: ExtensionSurface,
-    /// Sources compiled into a sealed `build-vm` artifact. When set, named
-    /// imports resolve only from these and never from the lockfile, the
-    /// cache or the network.
+    /// Sealed library sources replace runtime lockfile and cache lookup.
+    /// Selected providers still supply their own modules.
     pub embedded: Option<&'static EmbeddedSources>,
 }
 
@@ -166,7 +165,7 @@ impl ExtensionSurface {
 
 /// Sources compiled into a sealed `build-vm` artifact (#59).
 ///
-/// Named imports resolve only from `modules`, each checked against its
+/// Locked library imports resolve only from `modules`, each checked against its
 /// BLAKE3 hash when it is loaded.
 #[derive(Debug)]
 pub struct EmbeddedSources {
@@ -1399,11 +1398,9 @@ impl Compiler {
         Ok(load_import_loader_config(entry_file, None)?.lockfile_path)
     }
 
-    /// The source of every module in the lockfile of the project that
-    /// `entry_file` belongs to, each read through the normal loader (local
-    /// package root, then installed cache) and checked against its BLAKE3
-    /// hash. `build-vm` embeds these in a sealed artifact. Sorted by import
-    /// name.
+    /// Read every module locked by the project containing `entry_file` through
+    /// the normal loader and verify each BLAKE3 hash. `build-vm` embeds the
+    /// verified sources in import-name order.
     #[cfg(feature = "loader-integrity-blake3")]
     pub fn locked_module_sources(
         entry_file: &Path,

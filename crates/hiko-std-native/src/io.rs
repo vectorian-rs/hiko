@@ -91,8 +91,7 @@ impl From<String> for ReadFailure {
     }
 }
 
-/// Read until EOF, stopping one byte past the limit so an oversized source is
-/// never buffered in full.
+/// Read until EOF or the first byte past the limit, counting that probe.
 pub fn read_counted<R: Read>(
     reader: R,
     limit: ReadLimit,

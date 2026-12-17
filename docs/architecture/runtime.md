@@ -292,11 +292,11 @@ fun first_body url_a url_b =
 
 Cancellation is cooperative:
 
-- `Fiber.cancel` is fire-and-forget
-- a child that is blocked (on `await`, `wait_any`, a timer or other I/O)
-  terminates as `Cancelled` without another slice. The runtime cancels its
-  pending wait and discards late results. For a running `exec`, cleanup can
-  delay cancellation and join
+- `Fiber.cancel` does not join the child, but it can wait for cleanup of a
+  running `exec` before returning
+- a child blocked on `await`, `wait_any`, a timer or other I/O terminates as
+  `Cancelled` without another slice. The runtime cancels its pending wait and
+  discards late results
 - a runnable or running child observes it at the start of its next slice
 - cancelling an already-finished child is a no-op
 - `Fiber.join` on a cancelled child returns `Result.Err (Fiber.Child Fiber.Cancelled)`

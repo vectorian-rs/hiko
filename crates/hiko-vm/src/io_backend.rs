@@ -119,9 +119,10 @@ impl UploadReservation {
         Ok(())
     }
 
-    /// Call once after dispatch, before reading the response, even if the
-    /// process was cancelled. Pass zero for a fully consumed request. If the
-    /// request never started, use [IoRequest::cancel_before_dispatch].
+    /// Settle once after transport, before reading the response body, even
+    /// on cancellation. Pass only known unread bytes (zero if fully sent).
+    /// For an exclusively owned, unsent request that needs a completion,
+    /// pass the full body length. See [IoBackend::register].
     pub fn settle(&self, unread: u64) -> UploadReceipt {
         self.settle_for_response(unread).0
     }
@@ -387,10 +388,23 @@ impl Default for IoContext {
 }
 
 pub trait IoBackend: Send + Sync {
-    /// Register an I/O request. The backend will eventually produce a result.
-    /// Before dispatching an HTTP upload call [UploadReservation::begin_dispatch].
-    /// For dispatched HTTP uploads, call [UploadReservation::settle] and
-    /// return [UploadReceipt::complete] with the response or terminal error.
+    /// Register an I/O request. An accepted request must eventually produce a
+    /// result unless cancelled. These rules also apply to [Self::register_for].
+    ///
+    /// Before dropping a rejected or cancelled request known not to have
+    /// started, call [IoRequest::cancel_before_dispatch]. Never assume that
+    /// removing a waiter means an upload sent no bytes.
+    ///
+    /// If a queued upload expires before dispatch and you own the unsent
+    /// request, settle the full body length and complete the timeout with
+    /// the receipt instead. The waiting VM needs it to reconcile local usage.
+    ///
+    /// Claim uploads with [UploadReservation::begin_dispatch] before sending.
+    /// On refusal, skip transport and complete the receipt with a cancellation
+    /// error. After dispatch, call [UploadReservation::settle] with the unread
+    /// byte count before reading the response body, even on failure or
+    /// cancellation. Count only known unread bytes.
+    /// Return [UploadReceipt::complete] with the response or terminal error.
     fn register(&self, token: IoToken, request: IoRequest) -> Result<(), String>;
 
     /// Register a request on behalf of `context`. Backends that schedule
@@ -425,6 +439,7 @@ pub trait IoBackend: Send + Sync {
     /// (for example a pending timer) and may drop its result. A completion
     /// that is still reported for a cancelled token is ignored by the runtime.
     /// Cancelling an unknown or already completed token is a no-op.
+    /// Follow [Self::register] for queued requests and upload settlement.
     /// A backend executing `Exec` must additionally prevent queued start or
     /// call `ExecJob::cancel` and wait for child/reader cleanup before returning.
     fn cancel(&self, _token: IoToken) {}

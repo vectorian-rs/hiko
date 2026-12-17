@@ -23,7 +23,7 @@ pub const USAGE: &str = "Usage: hiko build-vm <config.toml> [--lock <hiko.lock.t
 #[derive(Debug, Default, PartialEq)]
 pub struct BuildVmOptions {
     pub config_path: String,
-    /// Embed every module in this lockfile; imports resolve only from them.
+    /// Embed every locked library module. Linked providers supply their own modules.
     pub lock: Option<PathBuf>,
     /// Embed the entry script. The binary runs only that script.
     pub script: Option<PathBuf>,
@@ -304,7 +304,7 @@ fn check_sealed_program(sealed: &Sealed, extensions: &[&'static Extension]) -> R
 fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String> {
     let mut rs = String::new();
     rs.push_str("//! Sources sealed into this artifact by `hiko build-vm` (generated).\n//!\n");
-    rs.push_str("//! Named imports resolve only from these modules; each is checked\n");
+    rs.push_str("//! Library imports resolve only from these modules; each is checked\n");
     rs.push_str("//! against its lockfile hash by `build.rs` and again when imported.\n//!\n");
     if sealed.modules.is_empty() {
         rs.push_str("//! Modules: none.\n");
