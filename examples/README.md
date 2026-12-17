@@ -18,11 +18,12 @@ target/release/hiko-cli run --policy test-runner tools/run_all.hml
 ```
 
 Compilation reads the installed modules offline. Keep the server running for the
-HTTP example. For filesystem and HTTP access, use the repository default policy
+local HTTP example. For the live [Hacker News example](../README.md#quick-start),
+use `--policy hacker-news`. For filesystem and HTTP access, use the repository default policy
 instead of `core`.
 
 [The runner](../tools/run_all.hml) discovers scripts recursively. It skips the live
-CloudWatch example, the intentional failures checked by [CLI tests](../crates/hiko-cli/tests/examples.rs)
+Hacker News and CloudWatch examples, the intentional failures checked by [CLI tests](../crates/hiko-cli/tests/examples.rs)
 and the Git benchmark when no local `.git/objects` directory exists (including linked
 worktrees). Use `bun scripts/bench.ts` for the benchmark in a worktree.
 
