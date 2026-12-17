@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::Duration;
 
-use crate::{find_project_manifest_from, parse_flag_value};
+use crate::args::parse_flag_value;
 use hiko_common::{blake3_hex, http_get_text_limited};
-use hiko_compile::compiler::{bounded_lockfile_path, toml_error_text};
+use hiko_compile::compiler::{bounded_lockfile_path, find_project_manifest_from, toml_error_text};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize, Default)]
