@@ -174,7 +174,9 @@ extension tables instead of ignoring them. To link providers, pass
 `RunConfig::build_vm_with_extensions` or `to_rust_source_for`. Generated Rust
 retains that choice. For library exports, `ProviderRegistry::new(exports, host)?`
 validates the linked modules and signatures. Use `registry.select(&config)?`
-to validate tables, compile with the selection’s `extensions()`, then call
+to validate tables. Set `ModuleLoaderOptions::extensions` to
+`Extension::compile_surface(&selection.extensions())` when compiling. After
+compilation and any strict checks succeed, call
 `selection.prepare()?.into_builder(program).build()`. For raw extensions without
 a separate validator, `RunConfig::prepare_extensions` configures them immediately
 and returns a single-use preparation borrowing the policy.

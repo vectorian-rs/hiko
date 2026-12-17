@@ -318,9 +318,11 @@ Rules:
   returns the entire reservation; after dispatch only bytes the transport did
   not consume are refunded. This settles shared budgets even if the completion
   is discarded, including any replacement budget seeded with the pending debit.
-  For requests with an upload reservation, the response reader also checks the
-  remaining budget at settlement without raising its original limit. Bodyless
-  requests keep their original read limit. A dropped request with unknown
+  For uploads, the built-in HTTP backend checks the remaining budget at
+  settlement without raising the response reader’s original limit. If a Rust
+  host replaces the meter while the upload is pending, the reader uses the
+  latest live meter, not the original meter’s stale balance. Bodyless requests
+  keep their original read limit. A dropped request with unknown
   transfer status stays charged. Custom backends must claim the reservation
   with `UploadReservation::begin_dispatch` before sending, skip transport on
   refusal and call `settle` after an admitted transfer.

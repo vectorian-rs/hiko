@@ -525,9 +525,9 @@ repeated imports execute a module once.
 New filesystem resolution requires exact spelling and refuses symlinks below
 the owner's source root. Missing modules name the owner and expected path;
 undeclared imports name the dependency to declare. Compilation remains offline
-and hash-checks locked sources. Sealed builds snapshot reached project modules
-with build-time hashes and never fall back to disk; ordinary local runs still
-read mutable project source without package pins.
+and hash-checks locked sources. Local runs read mutable project source without
+package pins. [Sealed builds](#generated-artifacts) reject imports of project
+modules; they do not snapshot the project’s `src/` directory.
 
 ### Public Cutover And Acceptance Matrix
 

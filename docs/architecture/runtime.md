@@ -306,7 +306,10 @@ and expiry see a complete registration. Cancellation keeps that lock until both
 the timer and queued job are removed. A worker releases the queue lock before
 cancelling its queue timer. Refused publication rolls the deadline back; repeated
 cleanup remains harmless. The runtime also rechecks cancellation after backend
-registration, covering cancellation before the backend knew the request token.
+registration in case the backend did not yet know the request token. This
+recheck can remove a queued request, but cannot undo a bodyless HTTP request
+that a worker already started. Do not rely on cancellation to prevent a remote
+side effect.
 
 ### Semantics
 
