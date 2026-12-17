@@ -271,7 +271,7 @@ fn loom_cancel_vs_io_completion() {
         let (parent_pid, child_pid) = (parent.pid, child.pid);
         parent.children.insert(child_pid);
         let token = IoToken(1);
-        world.table.add_io_waiter(token, child_pid);
+        world.table.add_io_waiter(token, child_pid, None);
         world.park_blocked(child, BlockReason::Io(token));
 
         let w = world.clone();
@@ -286,7 +286,7 @@ fn loom_cancel_vs_io_completion() {
         monitor.join().unwrap();
 
         world.assert_runnable(parent_pid);
-        assert!(world.table.io_waiters().is_empty());
+        assert!(!world.table.has_io_waiters());
         let cancelled_with_backend = world.io.cancelled.lock().unwrap().contains(&token);
         if world.table.live().contains(&child_pid) {
             // The completion won.

@@ -191,6 +191,58 @@ fn header_helpers_and_one_http_leaf_need_no_peer_grant() {
 }
 
 #[test]
+fn single_threaded_runtime_releases_rejected_upload() {
+    let source = r#"import Http.Client
+val _ = Client.request ("POST", "http://127.0.0.1/", [], "data")"#;
+    let mut vm = VM::new(common::compile_source_hermetic(source));
+    vm.set_http_allowed_hosts(vec!["127.0.0.1".into()]);
+    vm.set_async_io(true);
+    vm.set_max_io_bytes(4);
+    let budget = vm.heap().io_budget().unwrap().clone();
+    let mut runtime = hiko_vm::runtime::Runtime::new();
+    let pid = runtime.spawn_root_vm(vm);
+    runtime.run_to_completion().unwrap();
+    let Some(hiko_vm::process::ProcessStatus::Failed(failure)) = runtime.get_status(pid) else {
+        panic!("expected async I/O rejection");
+    };
+    let error = failure.to_string();
+    assert!(
+        error.contains("async I/O requires ThreadedRuntime"),
+        "{error}"
+    );
+    assert_eq!(budget.remaining(), 4);
+}
+
+#[test]
+fn abandoning_a_vm_owned_upload_releases_both_debits() {
+    use hiko_vm::vm::RunResult;
+    let source = r#"import Http.Client
+val _ = Client.request ("POST", "http://127.0.0.1/", [], "data")"#;
+    for cancel in [true, false] {
+        let mut vm = VM::new(common::compile_source_hermetic(source));
+        vm.set_http_allowed_hosts(vec!["127.0.0.1".into()]);
+        vm.set_async_io(true);
+        vm.set_max_io_bytes(4);
+        assert!(vm.run().unwrap_err().is_runtime_request());
+        assert_eq!(vm.heap().io_bytes_used(), 4);
+        assert_eq!(vm.heap().remaining_io_bytes(), Some(0));
+        let original = vm.heap().io_budget().unwrap().clone();
+        if cancel {
+            vm.set_max_io_bytes(4);
+            vm.request_cancellation();
+            assert!(matches!(vm.run_slice(1000), RunResult::Cancelled));
+        } else {
+            vm.set_fuel(0);
+            assert!(matches!(vm.run_slice(1000), RunResult::Failed(_)));
+        }
+        assert!(vm.take_runtime_request().is_none());
+        assert_eq!(original.remaining(), 4);
+        assert_eq!(vm.heap().remaining_io_bytes(), Some(4));
+        assert_eq!(vm.heap().io_bytes_used(), 0);
+    }
+}
+
+#[test]
 fn final_response_before_upload_can_use_the_unsent_body_budget() {
     for mode in [Mode::Sync, Mode::Threaded] {
         response(mode, "early", b"x", IGNORE, 417, b"", |vm| {

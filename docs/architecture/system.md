@@ -13,9 +13,10 @@ stale.
 | `hiko-types` | Hindley-Milner inference with the value restriction, exhaustiveness and redundancy checks |
 | `hiko-compile` | Bytecode compiler, opcode set (`op.rs`), chunk format, import loading |
 | `hiko-vm` | Bytecode verifier, stack VM, GC, builtins, `VMBuilder`, run config, single-threaded and threaded runtimes |
+| `hiko-std-native` | Rust engines for filesystem traversal, counted I/O, HTTP, exec, JSON DOM decoding, regex and dates. No VM dependency. |
 | `hiko-builtin-meta` | Builtin names, type signatures, and domain metadata shared by the type checker, compiler, and VM |
 | `hiko-common` | Shared raw helpers (hashing, HTTP, and similar) used by the VM and CLI |
-| `hiko-cli` | `hiko` command: `run`, `check`, `fmt`, `install`, `lock`, `hash`, `inspect-work`, `disasm`, `probe`, `build-vm` |
+| `hiko-cli` | `hiko` command: `run`, `check`, `fmt`, `install`, `lock`, `hash`, `inspect-work`, `disasm`, `probe`, `modules`, `build-vm` |
 | `hiko-docgen` | Static documentation generator for published Hiko libraries |
 | `tree-sitter-hiko` | Tree-sitter grammar for editors |
 
@@ -30,6 +31,7 @@ hiko-cli ──→ hiko-vm ──→ hiko-compile ──→ hiko-types ──→
                 │              │               │
                 └──────────────┴───────────────┴──→ hiko-builtin-meta
 
+hiko-vm ──→ hiko-std-native ──→ hiko-builtin-meta, hiko-common (HTTP)
 hiko-common  ←── hiko-cli, hiko-vm, hiko-compile, hiko-docgen
 ```
 

@@ -219,7 +219,7 @@ impl ThreadedRuntime {
         note("waiters", table.waiters().len());
         note("any_waiters", table.any_waiters().len());
         note("group_waiters", table.group_waiters().len());
-        note("io_waiters", table.io_waiters().len());
+        note("io_waiters", table.io_waiter_count());
         if let Err(message) = table.check_invariants() {
             leftovers.push(message);
         }

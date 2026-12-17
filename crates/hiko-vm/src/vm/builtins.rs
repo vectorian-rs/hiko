@@ -1,12 +1,13 @@
 //! Builtin registration and runtime-bound builtin dispatch.
 
 use super::*;
+use crate::extension::{NativeBudgets, TOO_MANY_BUILTINS};
 use crate::value::BuiltinFn;
 
 impl VM {
     pub(super) fn register_builtins(&mut self) {
         for (name, func) in crate::builtins::builtin_entries() {
-            self.register_builtin(name, func);
+            self.register_core_builtin(name, func);
         }
     }
 
@@ -26,27 +27,47 @@ impl VM {
         &mut self,
         name: impl Into<Arc<str>>,
         prepare: crate::extension::AsyncBuiltinFn,
-    ) {
-        let name: Arc<str> = name.into();
-        self.register_builtin(name.clone(), async_builtin_placeholder);
-        let table = Arc::make_mut(&mut self.builtins);
-        let idx = table.async_fns.len() as u16;
-        table.async_fns.push(prepare);
-        let id = table.by_name[&name] as usize;
-        table.kinds[id] = BuiltinKind::Async(idx);
+    ) -> Result<(), String> {
+        NativeBudgets::require(self.builtins.native.as_ref())?;
+        let idx = u16::try_from(self.builtins.async_fns.len()).map_err(|_| TOO_MANY_BUILTINS)?;
+        self.install(
+            name.into(),
+            async_builtin_placeholder,
+            BuiltinKind::Async(idx),
+        )?;
+        Arc::make_mut(&mut self.builtins).async_fns.push(prepare);
+        Ok(())
     }
 
-    /// Register a single builtin function by name.
-    pub fn register_builtin(&mut self, name: impl Into<Arc<str>>, func: BuiltinFn) {
-        let name: Arc<str> = name.into();
+    /// Register a raw Rust callback. Its name cannot opt it into core dispatch.
+    pub fn register_builtin(
+        &mut self,
+        name: impl Into<Arc<str>>,
+        func: BuiltinFn,
+    ) -> Result<(), String> {
+        NativeBudgets::require(self.builtins.native.as_ref())?;
+        self.install(name.into(), func, BuiltinKind::Native)
+    }
+
+    pub(crate) fn register_core_builtin(&mut self, name: &'static str, func: BuiltinFn) {
+        self.install(name.into(), func, BuiltinKind::of(name))
+            .expect("reserved core builtin slot");
+    }
+
+    fn install(
+        &mut self,
+        name: Arc<str>,
+        func: BuiltinFn,
+        kind: BuiltinKind,
+    ) -> Result<(), String> {
+        let idx = u16::try_from(self.builtins.entries.len()).map_err(|_| TOO_MANY_BUILTINS)?;
         let table = Arc::make_mut(&mut self.builtins);
-        let idx = table.entries.len() as u16;
         table.entries.push(BuiltinEntry {
             name: name.clone(),
             func,
         });
         table.values.push(Value::Builtin(idx));
-        table.kinds.push(BuiltinKind::of(&name));
+        table.kinds.push(kind);
         table.by_name.insert(name.clone(), idx);
         // A global already resolved to an earlier builtin of this name now
         // refers to the new one.
@@ -55,11 +76,12 @@ impl VM {
         {
             *global = Value::Builtin(idx);
         }
+        Ok(())
     }
 
     /// Register a builtin with an owned name string.
-    pub fn register_builtin_owned(&mut self, name: String, func: BuiltinFn) {
-        self.register_builtin(name, func);
+    pub fn register_builtin_owned(&mut self, name: String, func: BuiltinFn) -> Result<(), String> {
+        self.register_builtin(name, func)
     }
 
     /// Common path for builtins that suspend the current process and hand
@@ -91,7 +113,12 @@ impl VM {
             });
         }
         let kind = self.builtins.kinds[builtin_id as usize];
-        if kind == BuiltinKind::Plain {
+        if matches!(kind, BuiltinKind::Plain | BuiltinKind::Native) {
+            let _slot = if kind == BuiltinKind::Native {
+                Some(self.admit_native()?)
+            } else {
+                None
+            };
             let func = self.builtins.entries[builtin_id as usize].func;
             let args = &self.stack[callee_pos + 1..callee_pos + 2];
             let result = func(args, &mut self.heap).map_err(|msg| RuntimeError { message: msg })?;
@@ -408,6 +435,12 @@ impl VM {
 }
 
 impl VM {
+    fn admit_native(&mut self) -> Result<crate::budget::BudgetSlot, RuntimeError> {
+        NativeBudgets::require(self.builtins.native.as_ref())
+            .and_then(|budgets| budgets.admit(&mut self.heap))
+            .map_err(|message| RuntimeError { message })
+    }
+
     /// Prepare an async extension builtin's job. Under the threaded runtime
     /// the job runs on the I/O pool and the process suspends; otherwise it
     /// runs here, and its result is charged as I/O the same way.
@@ -417,11 +450,12 @@ impl VM {
         idx: u16,
         callee_pos: usize,
     ) -> Result<(), RuntimeError> {
+        let slot = self.admit_native()?;
         let prepare = self.builtins.async_fns[idx as usize];
         let name = self.builtins.entries[builtin_id as usize].name.clone();
         let args = &self.stack[callee_pos + 1..callee_pos + 2];
         let job = prepare(args, &mut self.heap).map_err(|message| RuntimeError { message })?;
-        let job = crate::extension::ExtensionJob::new(name, job);
+        let job = crate::extension::ExtensionJob::new(name, job, slot);
         if self.async_io {
             return self.suspend_for_runtime_request(
                 RuntimeRequest::Io(crate::io_backend::IoRequest::Extension(job)),

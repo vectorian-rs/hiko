@@ -25,7 +25,7 @@ pub(super) fn block_on_io(
     // Register and park before handing the request to the backend, so
     // a completion always finds the process parked.
     process.status = ProcessStatus::Blocked(BlockReason::Io(token));
-    cx.table.add_io_waiter(token, pid);
+    cx.table.add_io_waiter(token, pid, request.cancellation());
     let mut terminations = Terminations::new();
     park(cx, process, &mut terminations);
     drain_terminations(cx, &mut terminations);

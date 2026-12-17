@@ -512,7 +512,7 @@ been taken.
 | `hiko-builtin-meta` | Core         | Embeds Hiko source for internal modules such as `Filesystem`.                                                              |
 | `hiko-common`       | Core         |                                                                                                                          |
 | `tree-sitter-hiko`  | Tooling      | Editor support. Used by `hiko-docgen`.                                                                                   |
-| `hiko-ext-github`, `hiko-ext-aws` | Extension | Under `extensions/`. Linked into `hiko-cli` by the `ext-github` and `ext-aws` features (#147). |
+| `hiko-ext-github`, `hiko-ext-aws` | Extension | Under `extensions/`. Linked into the separate `hiko` distribution by `ext-github` and `ext-aws` (#324). |
 | `hiko-docgen`       | Tooling      | Generates the HTML under `libraries/`.                                                                                   |
 
 ### Builtin domains in `hiko-vm`

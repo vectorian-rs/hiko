@@ -17,7 +17,7 @@ fn compile(source: &str) -> Result<CompiledProgram, CompileError> {
 }
 fn configured(source: &str) -> VM {
     let config = RunConfig::from_toml("[capabilities]\njson_reader = true\n[limits]\nmax_fuel = 1000000000\nmax_host_work = 1000000000\nmax_host_resources = 32\n").unwrap();
-    config.build_vm(compile(source).unwrap())
+    config.build_vm(compile(source).unwrap()).unwrap()
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn single_grant_is_required_and_does_not_enable_legacy_json_or_peers() {
     let source = "import Std.JsonReader\nimport Std.Result\nval r = JsonReader.of_string \"null\"\nval _ = JsonReader.finish r";
     let program = compile(source).unwrap();
     let denied = RunConfig::from_toml("").unwrap();
-    let error = denied.build_vm(program.clone()).run().unwrap_err();
+    let error = denied.build_vm(program.clone()).unwrap().run().unwrap_err();
     assert!(error.message.contains("json_reader_of_string"), "{error:?}");
     let granted = RunConfig::from_toml("[capabilities]\njson_reader = true\n").unwrap();
     let names = granted.enabled_builtin_names();
@@ -196,7 +196,7 @@ fn single_grant_is_required_and_does_not_enable_legacy_json_or_peers() {
     for meta in hiko_builtin_meta::JSON_READER_BUILTINS {
         assert!(names.contains(meta.name));
     }
-    granted.build_vm(program).run().unwrap();
+    granted.build_vm(program).unwrap().run().unwrap();
     // The previous JSON profile does not grant the reader.
     assert!(
         !RunConfig::from_toml("[capabilities.json.parse]\nenabled = true\n")
