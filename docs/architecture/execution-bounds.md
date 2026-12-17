@@ -310,7 +310,8 @@ Rules:
 - Each byte limit is combined with the remaining `max_io_bytes` budget; the
   smaller one wins, and the error names the limit that was hit, for example
   `read_file: result exceeds max_file_read_bytes (1024 bytes)`.
-- Counted readers buffer at most the limit plus one byte per stream.
+- Counted readers read at most the limit plus one payload byte per stream.
+  This is not a bound on allocated buffer capacity.
   Inline reads and delivered completions measure the overflow probe even on
   rejection. The debit is capped at the remaining `max_io_bytes` budget. Late
   results discarded after cancellation do not reach that settlement step.
@@ -323,15 +324,10 @@ Rules:
   host replaces the meter while the upload is pending, the reader uses the
   latest live meter, not the original meter’s stale balance. Bodyless requests
   keep their original read limit.
-- Custom backends must follow the [`IoBackend` upload protocol](../../crates/hiko-vm/src/io_backend.rs).
-  For rejection or cancellation without a completion, call
-  `IoRequest::cancel_before_dispatch` before dropping a known-unsent request.
-  If a queued upload expires with a waiter, settle the entire unread body and
-  return the timeout through `UploadReceipt::complete` to reconcile VM usage.
-  Claim uploads with `UploadReservation::begin_dispatch` before sending. On
-  refusal, skip transport and complete the receipt with a cancellation error.
-  After dispatch, settle known unread bytes before reading the response body,
-  even on failure or cancellation. Unknown transfers stay charged.
+- For custom backends, [`IoBackend::register`](../../crates/hiko-vm/src/io_backend.rs)
+  defines the upload protocol, including rejection, queued timeouts and
+  dispatch. Settlement refunds shared counters. Delivering the receipt
+  with the result reconciles the waiting VM’s local usage.
 - Both runtimes apply the same limits. In the threaded runtime, the HTTP
   request runs on an I/O pool thread while the process is suspended, so other
   processes keep running until the request completes or times out. See

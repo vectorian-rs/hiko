@@ -297,7 +297,9 @@ Cancellation is cooperative:
 - a child blocked on `await`, `wait_any`, a timer or other I/O terminates as
   `Cancelled` without another slice. The runtime cancels its pending wait and
   discards late results
-- a runnable or running child observes it at the start of its next slice
+- a running slice is not interrupted and can finish before cancellation
+  takes effect. The threaded runtime checks for pending cancellation when
+  parking a child or before its next slice
 - cancelling an already-finished child is a no-op
 - `Fiber.join` on a cancelled child returns `Result.Err (Fiber.Child Fiber.Cancelled)`
 

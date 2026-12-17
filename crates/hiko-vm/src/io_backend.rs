@@ -395,9 +395,10 @@ pub trait IoBackend: Send + Sync {
     /// started, call [IoRequest::cancel_before_dispatch]. Never assume that
     /// removing a waiter means an upload sent no bytes.
     ///
-    /// If a queued upload expires before dispatch and you own the unsent
-    /// request, settle the full body length and complete the timeout with
-    /// the receipt instead. The waiting VM needs it to reconcile local usage.
+    /// If you exclusively own a timed-out, undispatched upload and must
+    /// return a result, settle the full body length and return
+    /// `receipt.complete(IoResult::CountedErr { message, io_bytes: 0 })`.
+    /// A plain `IoResult::Err` would charge the diagnostic as transferred bytes.
     ///
     /// Claim uploads with [UploadReservation::begin_dispatch] before sending.
     /// On refusal, skip transport and complete the receipt with a cancellation

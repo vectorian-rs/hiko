@@ -111,7 +111,7 @@ impl VM {
         self.pending_runtime_request.take()
     }
 
-    /// Abandon unclaimed work now. The next slice exits with `RunResult::Cancelled`.
+    /// Abandon unclaimed work now. See [VM::run_slice] for failure precedence.
     ///
     /// Cancellation is deliberately owned by the VM. Runtimes can request
     /// cancellation, but the interpreter decides when it becomes observable.
@@ -255,9 +255,9 @@ impl VM {
     /// Run one scheduling slice and report the resulting execution transition.
     ///
     /// Slice lifecycle:
-    /// - validate startup state
+    /// - report a latched GC or startup failure before cancellation
+    /// - return `RunResult::Cancelled` if cancellation was requested
     /// - cap the slice by the remaining persistent fuel budget
-    /// - observe any previously requested cancellation
     /// - ensure the outermost frame exists
     /// - interpret until halt, failure, fuel exhaustion, or runtime request
     /// - translate any pending `RuntimeRequest` into a `RunResult`

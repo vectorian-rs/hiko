@@ -325,7 +325,7 @@ the module and cache path. Run `hiko install` to repair the cache. For a bundle
 pin or dependency mismatch, use the matching lock or rebuild the distribution.
 For corrupt bundled bytes, replace or rebuild the distribution.
 Script HTTP/filesystem permissions do not authorize compiler network access or
-cache writes. Sealed artifacts read only their embedded verified sources.
+cache writes. For sealed library imports, see [Generated Artifacts](#generated-artifacts).
 
 Default cache location:
 
@@ -413,8 +413,9 @@ The cache should be treated as **untrusted storage**. Verification on reuse is n
 
 ## Generated Artifacts
 
-`hiko build-vm` can seal a program's modules into the binary it generates
-(#59), so the artifact reads no lockfile, cache or network at run time:
+`hiko build-vm` can embed locked libraries in the generated binary (#59).
+Resolving those imports needs no runtime lockfile, cache or network access.
+The script’s own network and filesystem access still depends on its policy:
 
 ```sh
 hiko build-vm run.toml --lock hiko.lock.toml                    # scripts from the command line
