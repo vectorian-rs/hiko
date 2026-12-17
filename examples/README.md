@@ -67,7 +67,7 @@ needs `builtin-json`. The examples use fixed inputs, not live services or the sy
 | Effects | [effects_overview](effects/effects_overview.hml), [effects_and_io](effects/effects_and_io.hml), [log_plain](effects/log_plain.hml), [log_effect](effects/log_effect.hml) | Providers, aborts and two ways to pass a logger. Set `HIKO_LOG=debug` for more detail. |
 | Concurrency | [spawn_stress](concurrency/spawn_stress.hml) | Spawn and await many isolated processes. |
 | Filesystem | [file_io](filesystem/file_io.hml), [io_builtins](filesystem/io_builtins.hml), [dir_walk](filesystem/dir_walk.hml), [glob_walk](filesystem/glob_walk.hml), [pipeline](filesystem/pipeline.hml) | Read and write files, walk directories and process matching files. |
-| HTTP | [http_effect_wrapper_test](http/http_effect_wrapper_test.hml) | Run the same code with mock and real HTTP handlers. Keep the local server running. |
+| HTTP | [http_effect_wrapper_test](http/http_effect_wrapper_test.hml), [hacker_news](http/hacker_news.hml) | Test mock and local HTTP handlers, or fetch the live Hacker News status with `--policy hacker-news`. |
 | JSON | [json](json/json.hml), [json_typed](json/json_typed.hml) | Compare path lookups with pattern matching on JSON values. |
 | System | [env_and_time](system/env_and_time.hml), [exec_demo](system/exec_demo.hml), [random_demo](system/random_demo.hml), [rng_demo](system/rng_demo.hml) | Environment, clocks, command policy, entropy and seeded random numbers. |
 | Error handling | [option](error-handling/option.hml), [either](error-handling/either.hml), [error_handling](error-handling/error_handling.hml) | Define option and either types, then handle errors with `Std.Result`. |
