@@ -14,7 +14,7 @@ use hiko_compile::compiler::{
 #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
 use hiko_syntax::{lexer::Lexer, parser::Parser};
 use hiko_vm::config::{GeneratedProgram, RunConfig};
-use hiko_vm::extension::Extension;
+use hiko_vm::extension::{Extension, reserved_package};
 
 use crate::{Host, Provider};
 
@@ -131,32 +131,6 @@ pub fn generate(
 /// Files only a sealed build has. An unsealed build into the same directory
 /// would leave them behind, and `build.rs` would then fail.
 const SEALED_FILES: &[&str] = &["build.rs", "src/embedded.rs", "sealed"];
-
-pub(crate) const RUST_KEYWORDS: &[&str] = &[
-    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
-    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
-    "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
-    "unsafe", "use", "where", "while", "abstract", "become", "box", "do", "final", "macro",
-    "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
-];
-
-const CARGO_RESERVED: &[&str] = &[
-    "build",
-    "deps",
-    "examples",
-    "incremental",
-    "test",
-    "doc",
-    "std",
-    "core",
-    "alloc",
-    "proc_macro",
-    "proc-macro",
-];
-
-pub(crate) fn reserved_package(name: &str) -> bool {
-    RUST_KEYWORDS.contains(&name) || CARGO_RESERVED.contains(&name)
-}
 
 /// A Cargo package name from the output directory: ASCII letters, digits,
 /// `-` and `_`, starting with a letter.

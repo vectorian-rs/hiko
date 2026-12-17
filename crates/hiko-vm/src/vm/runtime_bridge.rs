@@ -111,12 +111,13 @@ impl VM {
         self.pending_runtime_request.take()
     }
 
-    /// Mark this VM so the next slice exits with `RunResult::Cancelled`.
+    /// Abandon unclaimed work now. The next slice exits with `RunResult::Cancelled`.
     ///
     /// Cancellation is deliberately owned by the VM. Runtimes can request
     /// cancellation, but the interpreter decides when it becomes observable.
     pub fn request_cancellation(&mut self) {
         self.cancelled = true;
+        self.abandon_runtime_request();
     }
 
     #[cfg(all(test, loom))]
@@ -223,6 +224,11 @@ impl VM {
         if let Some(message) = self.startup_error.as_ref() {
             return Err(RuntimeError {
                 message: format!("program verification failed: {message}"),
+            });
+        }
+        if self.cancelled {
+            return Err(RuntimeError {
+                message: "cancelled".into(),
             });
         }
         let entry = FuelEntry::new(self, None)?;

@@ -6,6 +6,20 @@
 mod admission;
 mod common;
 
+hiko_vm::export_provider!(DENIED_EXPORT, admission::DENIED, admission::validate, []);
+
+#[test]
+fn linked_builtins_cannot_be_constructors() {
+    static BAD: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "Emit",
+            ..TEST.builtins[0]
+        }],
+        ..TEST
+    };
+    assert!(config("").configured_extensions(&[&BAD]).is_err());
+}
+
 use common::Captured;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};

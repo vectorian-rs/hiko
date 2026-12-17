@@ -43,7 +43,62 @@ pub struct ProviderExport {
     pub features: &'static [(&'static str, bool)],
 }
 
+const RUST_KEYWORDS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+    "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
+    "unsafe", "use", "where", "while", "abstract", "become", "box", "do", "final", "macro",
+    "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "gen",
+];
+
+const CARGO_RESERVED: &[&str] = &[
+    "build",
+    "deps",
+    "examples",
+    "incremental",
+    "test",
+    "doc",
+    "std",
+    "core",
+    "alloc",
+    "proc_macro",
+    "proc-macro",
+];
+
+/// Names reserved by Rust or Cargo in generated artifacts.
+pub fn reserved_package(name: &str) -> bool {
+    RUST_KEYWORDS.contains(&name) || CARGO_RESERVED.contains(&name)
+}
+
+/// Provider package (hyphens normalized) or library name usable by a generated host.
+pub fn valid_provider_name(name: &str) -> bool {
+    is_identifier(name)
+        && !reserved_package(name)
+        && !matches!(name, "toml" | "hiko_compile" | "hiko_syntax" | "hiko_vm")
+}
+
 impl ProviderExport {
+    // Source emission references the static directly. Only a crate-root
+    // declaration is guaranteed reachable without a private module path.
+    pub(crate) fn export_crate(&self) -> Result<&'static str, String> {
+        let (krate, symbol) = self
+            .path
+            .strip_prefix("::")
+            .and_then(|path| path.split_once("::"))
+            .unwrap_or_default();
+        if !std::ptr::eq(self, self.declaration)
+            || !valid_provider_name(krate)
+            || !is_identifier(symbol)
+            || RUST_KEYWORDS.contains(&symbol)
+        {
+            return Err(format!(
+                "invalid host registration for extension '{}': declare the provider export in the library root",
+                self.extension.name
+            ));
+        }
+        Ok(krate)
+    }
+
     /// Check a selected table without creating provider state.
     pub fn validate_table(&self, host: NativeHost, table: &toml::Value) -> Result<(), String> {
         host.require_trusted()?;
@@ -272,6 +327,12 @@ impl Extension {
             }
             // Generated hosts enable builtin-all. A disabled family still owns its names.
             for builtin in extension.builtins {
+                if builtin.name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    return Err(format!(
+                        "invalid extension builtin '{}': expected a value name, not a constructor",
+                        builtin.name
+                    ));
+                }
                 if hiko_builtin_meta::missing_builtin_feature(builtin.name).is_some() {
                     return Err(format!(
                         "extension builtin '{}' is already defined",

@@ -90,23 +90,42 @@ fn machine(source: &str, live: u64, calls: u64) -> (VM, Arc<Probe>) {
     (vm, probe)
 }
 
+static CONFIGURED_COUNT: AtomicUsize = AtomicUsize::new(0);
+pub(super) static DENIED: Extension = Extension {
+    configure: |_| {
+        CONFIGURED_COUNT.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::new(()))
+    },
+    ..METER
+};
+pub(super) fn validate(table: &toml::Value) -> Result<(), String> {
+    if table.get("unknown").is_some() {
+        return Err("unknown key".into());
+    }
+    Ok(())
+}
+hiko_vm::export_provider!(NESTED_EXPORT, DENIED, validate, []);
+
+#[test]
+fn generation_refuses_a_nested_export() {
+    let error = config(CONFIGURED)
+        .to_rust_source_for(GeneratedProgram::ScriptArgument, &[&NESTED_EXPORT], TRUSTED)
+        .err();
+    assert!(error.is_some_and(|e| e.contains("invalid host registration")));
+}
+
+#[test]
+fn non_table_entries_do_not_enable_providers() {
+    let scalar = config("[extensions]\ntest = true");
+    let error = scalar
+        .to_rust_source_for(GeneratedProgram::ScriptArgument, &[&DENIED_EXPORT], TRUSTED)
+        .err();
+    assert!(error.is_some_and(|e| e.contains("extensions.test: expected a table")));
+    assert!(scalar.configured_extensions(&[&DENIED]).is_err());
+}
+
 #[test]
 fn default_host_refuses_before_configure_and_raw_registration() {
-    static CONFIGURED_COUNT: AtomicUsize = AtomicUsize::new(0);
-    static DENIED: Extension = Extension {
-        configure: |_| {
-            CONFIGURED_COUNT.fetch_add(1, Ordering::SeqCst);
-            Ok(Arc::new(()))
-        },
-        ..METER
-    };
-    fn validate(table: &toml::Value) -> Result<(), String> {
-        if table.get("unknown").is_some() {
-            return Err("unknown key".into());
-        }
-        Ok(())
-    }
-    hiko_vm::export_provider!(DENIED_EXPORT, DENIED, validate, []);
     let config = config(CONFIGURED);
     let program = compile(SYNC, &config).unwrap();
     let denied = NativeHost::default();
@@ -353,9 +372,10 @@ fn cancellation_abandons_a_vm_owned_job_but_keeps_debits() {
         cancelled.set_async_io(true);
         assert!(cancelled.run().unwrap_err().is_runtime_request());
         cancelled.request_cancellation();
-        assert!(cancelled.take_runtime_request().is_none());
-        assert!(matches!(cancelled.run_slice(1000), RunResult::Cancelled));
         vm.create_child().run().unwrap();
+        assert!(cancelled.take_runtime_request().is_none());
+        assert_eq!(cancelled.run().unwrap_err().message, "cancelled");
+        assert!(matches!(cancelled.run_slice(1000), RunResult::Cancelled));
         assert!(cancelled.take_runtime_request().is_none());
         assert!(
             vm.create_child()

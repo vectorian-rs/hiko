@@ -20,7 +20,9 @@ pub static GITHUB: Extension = Extension {
 };
 ```
 
-Use importable dotted module names. Core builtin names are reserved even when
+For module names and `requires`, start each dotted segment with an uppercase
+ASCII letter and use only ASCII letters, digits and underscores.
+Core builtin names are reserved even when
 the driver disables their Cargo feature: generated hosts use `builtin-all`.
 
 Each `ExtensionBuiltin` has a name, a host type signature in the same dialect
@@ -87,13 +89,14 @@ hiko_vm::export_provider!(FIXTURE_EXPORT, FIXTURE, validate_config, ["default", 
 hiko_cli::Provider::new(&fixture_signal::FIXTURE_EXPORT, "extensions/fixture", env!("FIXTURE_SOURCE"))
 ```
 
-The library declares its export once. Its Rust crate name (here `fixture_signal`)
+Declare the export once at the library root, not in a submodule. Its Rust crate name (here `fixture_signal`)
 can differ from its package name (`fixture`) via `[lib] name`. List every provider Cargo feature,
 including `"default"` if declared, implicit optional-dependency features and
 features that are not enabled. List each feature once; use `[]` for none.
 Registration rejects duplicates. Generation checks completeness against the pinned manifest.
 The extension name is a policy key (for example, `fixture-signal`), not a Hiko
-identifier. Builtins and types must be identifiers, not Hiko keywords.
+identifier. Builtins and types must be identifiers, not Hiko keywords. Builtin
+names cannot start with an uppercase letter: those are constructors.
 Generation disables implicit defaults and enables the features compiled into
 the provider. Before calling providers, generated startup compares the linked
 features, name, types, builtin signatures and dispatch modes, module sources
@@ -113,8 +116,9 @@ compilation. Only after compilation and any strict checks succeed does it call
 `configure` once per selected provider. A trusted provider must share the same policy parser with `configure`
 and keep validation free of output and service calls.
 
-A run config turns a linked extension on with its table, which `configure`
-turns into the extension's state:
+A run config turns a linked extension on with a table. Selection rejects
+non-table entries before any provider callback. `configure` turns the table
+into the extension's state:
 
 ```toml
 [extensions.github]

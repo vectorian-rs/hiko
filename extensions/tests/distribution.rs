@@ -99,10 +99,15 @@ fn inventory_matches_the_linked_and_enabled_modules() {
     for policy in [
         "[extensions.unknown]",
         "[extensions.github]\nbogus=true",
+        "[extensions]\ngithub = [[], [], [], []]",
         "[extensions.aws]\ns3='private-value'",
     ] {
         p.write("policy.toml", policy);
         assert!(!p.invoke(&default, false).contains("private-value"));
+        assert!(
+            !p.invoke(&["modules", "--config", "hiko.toml", "--json"], false)
+                .contains("private-value")
+        );
         for sealed in [false, true] {
             let mut args = vec!["build-vm", "policy.toml", "--out", "out"];
             if sealed {

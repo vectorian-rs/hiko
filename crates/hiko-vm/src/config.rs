@@ -799,10 +799,11 @@ impl ProviderRegistry {
     pub fn new(exports: &[&ProviderExport], host: NativeHost) -> Result<Self, String> {
         let linked: Vec<_> = exports.iter().map(|p| p.extension).collect();
         Extension::validate_linked(&linked)?;
+        let mut crates = BTreeSet::new();
         for &export in exports {
-            if !std::ptr::eq(export, export.declaration) {
+            if !crates.insert(export.export_crate()?) {
                 return Err(format!(
-                    "invalid provider export for '{}'",
+                    "duplicate provider crate for '{}'",
                     export.extension.name
                 ));
             }
@@ -1097,13 +1098,17 @@ impl RunConfig {
         missing: &str,
     ) -> Result<Vec<T>, String> {
         self.extensions
-            .keys()
-            .map(|name| {
-                linked
+            .iter()
+            .map(|(name, table)| {
+                let item = linked
                     .iter()
                     .copied()
                     .find(|&item| name_of(item) == name)
-                    .ok_or_else(|| format!("extension '{name}' {missing}"))
+                    .ok_or_else(|| format!("extension '{name}' {missing}"))?;
+                if !table.is_table() {
+                    return Err(format!("extensions.{name}: expected a table"));
+                }
+                Ok(item)
             })
             .collect()
     }

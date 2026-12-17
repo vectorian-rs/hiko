@@ -44,11 +44,24 @@ fn success(out: Output) -> String {
 #[test]
 fn host_controls_the_entire_surface() {
     let p = Project::new("direct");
-    assert_eq!(p.invoke(&["modules"]), "Fixture.Signal\tfixture\n");
-    assert_eq!(
-        p.invoke(&["modules", "--config", "hiko.toml"]),
-        "Fixture.Signal\tfixture\n"
-    );
+    let inventory = |args: &[&str], scope: &str, visible: bool| {
+        let (plain, modules) = if visible {
+            (
+                "Fixture.Signal\tfixture\n",
+                serde_json::json!([{"name":"Fixture.Signal","provider":"fixture"}]),
+            )
+        } else {
+            ("", serde_json::json!([]))
+        };
+        assert_eq!(p.invoke(args), plain);
+        let mut args = args.to_vec();
+        args.push("--json");
+        let output: serde_json::Value = serde_json::from_str(&p.invoke(&args)).unwrap();
+        assert_eq!(output, serde_json::json!({"scope":scope,"modules":modules}));
+    };
+    let enabled = ["modules", "--config", "hiko.toml"];
+    inventory(&["modules"], "compiled", true);
+    inventory(&enabled, "enabled", true);
     assert_eq!(p.invoke(&["check", "main.hml"]), "OK\n");
     assert_eq!(p.invoke(&["run", "main.hml"]), "fixture:42\n");
     for (mode, cause) in [
@@ -89,7 +102,7 @@ fn host_controls_the_entire_surface() {
         }
     }
     fs::write(p.0.join("policy.toml"), "").unwrap();
-    assert_eq!(p.invoke(&["modules", "--config", "hiko.toml"]), "");
+    inventory(&enabled, "enabled", false);
     for command in ["check", "run"] {
         let out = p.host().args([command, "main.hml"]).output().unwrap();
         assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");

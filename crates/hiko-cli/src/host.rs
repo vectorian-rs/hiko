@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use hiko_compile::compiler::ModuleLoaderOptions;
 use hiko_compile::package::ModuleCatalog;
 use hiko_vm::config::{ProviderRegistry, ProviderSelection, RunConfig};
-use hiko_vm::extension::{Extension, NativeHost, is_identifier};
+use hiko_vm::extension::{Extension, NativeHost, valid_provider_name};
 
 /// Host source pin for one static export. The library, not the host, binds
 /// its Rust path, extension, validator and Cargo feature selection.
@@ -48,27 +48,11 @@ impl Host {
         native: NativeHost,
     ) -> Result<Self, String> {
         let mut packages = HashSet::new();
-        let mut crates = HashSet::new();
         let mut exports = Vec::new();
         for p in providers {
             let ext = p.export.extension;
             let package = p.export.package.replace('-', "_");
-            let export = p
-                .export
-                .path
-                .strip_prefix("::")
-                .and_then(|path| path.split_once("::"));
-            let (krate, symbol) = export.unwrap_or_default();
-            if !std::ptr::eq(p.export, p.export.declaration)
-                || !is_identifier(&package)
-                || crate::build_vm::reserved_package(&package)
-                || !is_identifier(krate)
-                || crate::build_vm::reserved_package(krate)
-                || !is_identifier(symbol)
-                || crate::build_vm::RUST_KEYWORDS.contains(&symbol)
-                || [&*package, krate].iter().any(|name| {
-                    matches!(*name, "toml" | "hiko_compile" | "hiko_syntax" | "hiko_vm")
-                })
+            if !valid_provider_name(&package)
                 || p.source_hash.len() != 64
                 || !p.source_hash.bytes().all(|c| c.is_ascii_hexdigit())
                 || p.directory.is_empty()
@@ -81,7 +65,7 @@ impl Host {
                     ext.name
                 ));
             }
-            if !packages.insert(package) || !crates.insert(krate) {
+            if !packages.insert(package) {
                 return Err(format!("duplicate provider crate for '{}'", ext.name));
             }
             exports.push(p.export);

@@ -74,8 +74,14 @@ impl UploadReservation {
             // until the VM receives the completion.
             budget.refund(state.unread);
         } else {
-            state.replacements.retain(|b| b.strong_count() != 0);
-            state.replacements.push(Arc::downgrade(budget));
+            let meters = &mut state.replacements;
+            if meters.len() == meters.capacity() {
+                // Leave at least one free slot per survivor so a long-lived
+                // sibling cannot force a full scan on each replacement.
+                meters.retain(|b| b.strong_count() != 0);
+                meters.reserve(meters.len());
+            }
+            meters.push(Arc::downgrade(budget));
         }
     }
 
@@ -1987,6 +1993,23 @@ mod tests {
             "failed after {elapsed:?}"
         );
         assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
+    fn upload_refunds_every_live_replacement_once() {
+        let mut heap = crate::heap::Heap::new();
+        heap.charge_io_bytes(4).unwrap();
+        let reservation = heap.track_upload(4);
+        let mut meters = Vec::new();
+        for _ in 0..256 {
+            heap.set_max_io_bytes(10);
+            meters.push(heap.io_budget().unwrap().clone());
+        }
+        assert!(meters.iter().all(|budget| budget.remaining() == 6));
+        assert_eq!(reservation.settle(2).0, 2);
+        assert_eq!(reservation.settle(2).0, 0);
+        assert!(meters.iter().all(|budget| budget.remaining() == 8));
     }
 
     #[cfg(feature = "builtin-http")]

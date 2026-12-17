@@ -992,6 +992,7 @@ dependencies = [
  "hiko-cli",
  "hiko-common",
  "hiko-compile",
+ "serde_json",
  "toml",
 ]
 
