@@ -154,9 +154,11 @@ provide local effects without changing how the runtime schedules I/O.
 and arguments before suspending. A threaded runtime submits the owned,
 pinned command to its I/O backend; it never runs the command on a VM worker.
 The exec deadline includes time queued in the backend. Cancellation before
-start prevents spawning; cancellation during execution kills the command's
-process group, reaps its direct child and joins its output readers before
-returning. Timeout, output overflow and backend shutdown use the same cleanup.
+start prevents spawning. During execution, cancellation kills the command's
+process group on Unix and only its direct child elsewhere. Cleanup reaps the
+direct child and joins the output readers; a surviving descendant holding a
+pipe open can delay return. Timeout, output overflow and backend shutdown use
+the same cleanup.
 Late results cannot resume a cancelled process. Output limits, executable
 identity checks, argument rules and cumulative I/O accounting remain enforced.
 

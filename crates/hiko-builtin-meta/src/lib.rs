@@ -225,6 +225,11 @@ const ALL_FAMILIES: &[(&str, &[BuiltinMeta])] = &[
     ("builtin-testing", testing::BUILTINS),
 ];
 
+/// Number of core slots a generated host may need, regardless of this build's features.
+pub fn all_builtin_count() -> usize {
+    ALL_FAMILIES.iter().map(|(_, family)| family.len()).sum()
+}
+
 pub fn builtins() -> impl Iterator<Item = &'static BuiltinMeta> {
     BUILTIN_FAMILIES.iter().flat_map(|family| family.iter())
 }

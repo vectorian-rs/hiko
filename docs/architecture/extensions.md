@@ -182,6 +182,11 @@ With a builder, use `VMBuilder::new_with_host(program, host)`
 instead of `new`. Handle the registration `Result` from `with_extension`, `register`,
 `VM::register_builtin`, `register_builtin_owned` and `register_async_builtin`.
 Core functions selected by name do not require this opt-in.
+Pass a TOML table to `with_extension`, even for an empty policy. Builder and
+catalog checks reserve enough of the 65,536 builtin slots for all core families,
+including those disabled here but available in generated hosts. Raw registrations
+and extension callbacks share the remaining slots. On a built VM, registration
+fails when the actual table is full; a repeated name also needs a new slot.
 
 Each process tree shares both caps. Zero allows no calls. Before a sync
 callback or async preparation, admission reserves one live slot and charges
@@ -276,10 +281,8 @@ no lockfile. A project that uses `Aws.S3`, `Aws.SQS` or `Aws.CloudWatch`
 declares `Std` in `[dependencies]`. With a matching lock the distribution
 supplies its sources [without installation](../language/imports.md).
 
-An extension module cannot `use` a file, because that would load code from
-outside the extension, unchecked. The compiler refuses it with `module
-<module> of extension '<extension>' declares use './helper.hml'; an
-extension module cannot use a file`.
+An extension module cannot `use` a file. Linked registration and direct
+compilation both report the parser error `use was removed`.
 
 Registration rejects non-function callback signatures, file access and undeclared
 imports before selection, even if the script never imports the module. Each

@@ -102,6 +102,7 @@ impl ProviderExport {
     /// Check a selected table without creating provider state.
     pub fn validate_table(&self, host: NativeHost, table: &toml::Value) -> Result<(), String> {
         host.require_trusted()?;
+        check_table(self.extension.name, table)?;
         (self.validate_config)(table)
             .map_err(|e| format!("extensions.{}: {e}", self.extension.name))
     }
@@ -237,6 +238,31 @@ pub struct Extension {
     pub configure: fn(&toml::Value) -> Result<ExtensionState, String>,
 }
 
+pub(crate) fn check_table(name: &str, value: &toml::Value) -> Result<(), String> {
+    if !value.is_table() {
+        return Err(format!("extensions.{name}: expected a table"));
+    }
+    Ok(())
+}
+
+pub(crate) const TOO_MANY_BUILTINS: &str = "too many builtins for the VM's 16-bit builtin table";
+
+// Builder core grants may follow native registration, and generated hosts use
+// builtin-all. Reserve space for every family before accepting host callbacks.
+pub(crate) fn check_builtin_capacity<'a>(
+    raw: usize,
+    extensions: impl IntoIterator<Item = &'a Extension>,
+) -> Result<(), String> {
+    let mut remaining = usize::from(u16::MAX) + 1 - hiko_builtin_meta::all_builtin_count();
+    remaining = remaining.checked_sub(raw).ok_or(TOO_MANY_BUILTINS)?;
+    for extension in extensions {
+        remaining = remaining
+            .checked_sub(extension.builtins.len())
+            .ok_or(TOO_MANY_BUILTINS)?;
+    }
+    Ok(())
+}
+
 impl Extension {
     /// What keeps `requires` in step with the sources: the imports in the
     /// extension's modules, at any depth, that are neither its own modules
@@ -303,7 +329,12 @@ impl Extension {
     /// Check signatures against the owner's types alone as well as collisions
     /// across the complete registry. No provider callbacks run here.
     pub fn validate_linked(extensions: &[&Extension]) -> Result<(), String> {
+        Self::validate_with_raw(extensions, 0)
+    }
+
+    pub(crate) fn validate_with_raw(extensions: &[&Extension], raw: usize) -> Result<(), String> {
         use hiko_syntax::ast::DeclKind;
+        check_builtin_capacity(raw, extensions.iter().copied())?;
         let mut names = HashSet::new();
         for extension in extensions {
             if !names.insert(extension.name) {

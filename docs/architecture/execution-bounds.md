@@ -318,9 +318,12 @@ Rules:
   returns the entire reservation; after dispatch only bytes the transport did
   not consume are refunded. This settles shared budgets even if the completion
   is discarded, including any replacement budget seeded with the pending debit.
-  At settlement, the response reader also checks the current remaining budget
-  without raising its original read limit. A dropped request with unknown
-  transfer status stays charged.
+  For requests with an upload reservation, the response reader also checks the
+  remaining budget at settlement without raising its original limit. Bodyless
+  requests keep their original read limit. A dropped request with unknown
+  transfer status stays charged. Custom backends must claim the reservation
+  with `UploadReservation::begin_dispatch` before sending, skip transport on
+  refusal and call `settle` after an admitted transfer.
 - Both runtimes apply the same limits. In the threaded runtime, the HTTP
   request runs on an I/O pool thread while the process is suspended, so other
   processes keep running until the request completes or times out. See
@@ -359,14 +362,14 @@ while the request runs on the I/O backend (`ThreadPoolIoBackend`):
   `http: timeout: deadline passed while the request was queued`. A request
   that starts late gets only the time left, and one with less than 10 ms left
   fails instead of starting.
-- **Cancelled requests are dropped.** Cancelling a process removes its queued
-  request; a request already running finishes, and its result is discarded.
+- **Cancellation removes queued requests.** Running exec commands are
+  interrupted; other running requests finish and their results are discarded.
 
 The single-threaded runtime runs I/O inline, one request at a time, so these
 rules do not apply there.
 
-Module fetching (`import` of remote modules and `hiko lock verify`) does not
-follow redirects, and accepts plain `http://` only for loopback hosts
+Named imports never fetch modules. Downloads by `hiko install` and
+`hiko lock verify` do not follow redirects and accept plain `http://` only for loopback hosts
 (`localhost`, `127.0.0.0/8`, `::1`). Other hosts must use `https://`.
 
 ## Untimed heap metrics

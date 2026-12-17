@@ -45,8 +45,17 @@ pub struct UploadReservation {
     state: Mutex<UploadState>,
 }
 
+#[derive(Debug, Default)]
+enum Dispatch {
+    #[default]
+    Queued,
+    Cancelled,
+    Started,
+}
+
 #[derive(Debug)]
 struct UploadState {
+    dispatch: Dispatch,
     pending: u64,
     unread: u64,
     // Each replacement inherits the pending debit. Without a sibling using
@@ -60,6 +69,7 @@ impl UploadReservation {
         Arc::new(Self {
             budget,
             state: Mutex::new(UploadState {
+                dispatch: Dispatch::Queued,
                 pending: bytes,
                 unread: 0,
                 replacements: Vec::new(),
@@ -85,6 +95,30 @@ impl UploadReservation {
         }
     }
 
+    // Waiter removal alone cannot prove that a custom backend sent nothing.
+    // Mark cancellation here; only the backend can return an unused debit.
+    fn cancel(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(state.dispatch, Dispatch::Queued) {
+            state.dispatch = Dispatch::Cancelled;
+        }
+    }
+
+    /// Claim this upload once immediately before transport. On failure, return
+    /// the receipt with a cancellation error without sending the request.
+    pub fn begin_dispatch(&self) -> Result<(), UploadReceipt> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending == 0 || matches!(state.dispatch, Dispatch::Started) {
+            return Err(UploadReceipt(0));
+        }
+        if matches!(state.dispatch, Dispatch::Cancelled) {
+            drop(state);
+            return Err(self.undispatched());
+        }
+        state.dispatch = Dispatch::Started;
+        Ok(())
+    }
+
     /// Call once after dispatch, before reading the response, even if the
     /// process was cancelled. Pass zero for a fully consumed request. If the
     /// request never started, use [IoRequest::cancel_before_dispatch].
@@ -105,7 +139,7 @@ impl UploadReservation {
             budget.refund(unread);
         }
         let mut current = self.budget.clone();
-        for replacement in state.replacements.drain(..) {
+        for replacement in std::mem::take(&mut state.replacements) {
             if let Some(budget) = replacement.upgrade() {
                 budget.refund(unread);
                 current = Some(budget);
@@ -115,6 +149,12 @@ impl UploadReservation {
     }
 
     fn undispatched(&self) -> UploadReceipt {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(state.dispatch, Dispatch::Started) {
+            return UploadReceipt(0);
+        }
+        state.dispatch = Dispatch::Cancelled;
+        drop(state);
         self.settle(u64::MAX)
     }
 }
@@ -135,8 +175,33 @@ impl UploadReceipt {
     }
 }
 
+/// Only the cancellation handle crosses the waiter map, never the request body.
+pub(crate) enum IoCancellation {
+    Extension(crate::extension::ExtensionJob),
+    Exec(crate::vm::ExecJob),
+    Upload(Arc<UploadReservation>),
+}
+
+impl IoCancellation {
+    pub(crate) fn cancel(self) {
+        match self {
+            Self::Extension(job) => job.cancel_before_dispatch(),
+            Self::Exec(job) => job.cancel(),
+            Self::Upload(upload) => upload.cancel(),
+        }
+    }
+}
+
 impl IoRequest {
-    pub(crate) fn extension_job(&self) -> Option<crate::extension::ExtensionJob> {
+    pub(crate) fn cancellation(&self) -> Option<IoCancellation> {
+        match self {
+            Self::Exec(job) => Some(IoCancellation::Exec(job.clone())),
+            Self::Extension(job) => Some(IoCancellation::Extension(job.clone())),
+            _ => self.upload().cloned().map(IoCancellation::Upload),
+        }
+    }
+
+    fn extension_job(&self) -> Option<crate::extension::ExtensionJob> {
         match self {
             Self::Extension(job) => Some(job.clone()),
             _ => None,
@@ -323,6 +388,7 @@ impl Default for IoContext {
 
 pub trait IoBackend: Send + Sync {
     /// Register an I/O request. The backend will eventually produce a result.
+    /// Before dispatching an HTTP upload call [UploadReservation::begin_dispatch].
     /// For dispatched HTTP uploads, call [UploadReservation::settle] and
     /// return [UploadReceipt::complete] with the response or terminal error.
     fn register(&self, token: IoToken, request: IoRequest) -> Result<(), String>;
@@ -401,6 +467,9 @@ impl IoBackend for MockIoBackend {
                 ..
             } => {
                 if let Some(reservation) = reservation {
+                    if reservation.begin_dispatch().is_err() {
+                        return Err("http: upload cancelled".into());
+                    }
                     reservation.settle(0);
                 }
                 mock_http(format!("mock {method} {url}"), format)
@@ -1228,6 +1297,14 @@ fn aio_http(
     timeouts: HttpTimeouts,
 ) -> Result<IoResult, String> {
     use crate::outcome::encode;
+    if let Some(reservation) = reservation
+        && let Err(receipt) = reservation.begin_dispatch()
+    {
+        return Ok(receipt.complete(IoResult::CountedErr {
+            message: format!("{builtin}: upload cancelled"),
+            io_bytes: 0,
+        }));
+    }
     let mut unread = body.as_bytes();
     let response = http::dispatch(method, url, req_headers, &mut unread, timeouts);
     // An early final response (Expect: 100-continue) can leave the entire
@@ -1993,6 +2070,20 @@ mod tests {
             "failed after {elapsed:?}"
         );
         assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[cfg(feature = "builtin-http")]
+    #[test]
+    fn upload_cancellation_after_dispatch_leaves_settlement_to_transport() {
+        let budget = crate::budget::SharedBudget::with_used(4, 4);
+        let reservation = UploadReservation::new(Some(budget.clone()), 4);
+        assert!(reservation.begin_dispatch().is_ok());
+        reservation.cancel();
+        assert!(reservation.begin_dispatch().is_err());
+        assert_eq!(reservation.undispatched().0, 0);
+        assert_eq!(budget.remaining(), 0);
+        assert_eq!(reservation.settle(1).0, 1);
+        assert_eq!(budget.remaining(), 1);
     }
 
     #[cfg(feature = "builtin-http")]

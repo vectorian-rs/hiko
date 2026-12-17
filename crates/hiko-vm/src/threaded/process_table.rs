@@ -5,8 +5,7 @@
 use std::ops::DerefMut;
 use std::sync::Arc;
 
-use crate::extension::ExtensionJob;
-use crate::io_backend::IoToken;
+use crate::io_backend::{IoCancellation, IoToken};
 use crate::process::{
     BlockReason, ChildOutcome, ChildRecord, Pid, Process, ProcessFailure, ProcessStatus, Scope,
     ScopeId,
@@ -34,7 +33,7 @@ pub(super) struct ProcessTable {
     /// One wake registration per positively-owned group/cleanup member.
     group_waiters: DashMap<Pid, Arc<GroupInbox>>,
     /// Keep a cancellation handle even while backend registration is in progress.
-    io_waiters: DashMap<IoToken, (Pid, Option<ExtensionJob>)>,
+    io_waiters: DashMap<IoToken, (Pid, Option<IoCancellation>)>,
     #[allow(dead_code)] // scaffolding for structured concurrency
     scopes: DashMap<ScopeId, Scope>,
     next_pid: AtomicU64,
@@ -285,7 +284,7 @@ impl ProcessTable {
 
     // --- I/O waiters -------------------------------------------------------------
 
-    pub(super) fn add_io_waiter(&self, token: IoToken, pid: Pid, job: Option<ExtensionJob>) {
+    pub(super) fn add_io_waiter(&self, token: IoToken, pid: Pid, job: Option<IoCancellation>) {
         self.io_waiters.insert(token, (pid, job));
     }
 
@@ -299,10 +298,10 @@ impl ProcessTable {
 
     pub(super) fn take_io_waiter(&self, token: IoToken) -> Option<Pid> {
         let (_, (pid, job)) = self.io_waiters.remove(&token)?;
-        // Outside the map lock: dropping native captures can run arbitrary code.
-        // Completed and running jobs have already taken the one-shot closure.
+        // Outside the map lock: dropping native captures or waiting for exec
+        // cleanup must not block other waiters. Running uploads settle normally.
         if let Some(job) = job {
-            job.cancel_before_dispatch();
+            job.cancel();
         }
         Some(pid)
     }

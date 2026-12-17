@@ -1,5 +1,7 @@
 use crate::builtins;
-use crate::extension::{Extension, ExtensionFn, ExtensionState, NativeHost};
+use crate::extension::{
+    Extension, ExtensionFn, ExtensionState, NativeHost, check_builtin_capacity, check_table,
+};
 use crate::io_limits::IoLimits;
 use crate::value::BuiltinFn;
 use crate::vm::VM;
@@ -55,7 +57,7 @@ impl ExecArgvRule {
     }
 }
 
-/// Host-authorized state prepared once, before compiling a script. Consumed
+/// Host-authorized state prepared once, before building the VM. Consumed
 /// by the VM builder so installation cannot substitute a different host.
 pub(crate) struct PreparedExtensions {
     native: NativeHost,
@@ -80,6 +82,7 @@ impl PreparedExtensions {
         config: &toml::Value,
     ) -> Result<Self, String> {
         self.native.require_trusted()?;
+        check_table(extension.name, config)?;
         let state = (extension.configure)(config)
             .map_err(|e| format!("extensions.{}: {e}", extension.name))?;
         self.states.push((extension, state));
@@ -96,6 +99,7 @@ enum Registration {
 pub struct VMBuilder {
     program: CompiledProgram,
     builtins: Vec<(&'static str, Registration)>,
+    raw_count: usize,
     exec_allowed: Vec<String>,
     exec_rules: Vec<ExecArgvRule>,
     fs_root: String,
@@ -138,6 +142,7 @@ impl VMBuilder {
         Self {
             program,
             builtins: Vec::new(),
+            raw_count: 0,
             exec_allowed: Vec::new(),
             exec_rules: Vec::new(),
             fs_root: String::new(),
@@ -187,6 +192,7 @@ impl VMBuilder {
 
     /// Include all builtins with no restrictions (current behavior).
     pub fn with_all(mut self) -> Self {
+        self.raw_count = 0;
         self.builtins = builtins::builtin_entries()
             .into_iter()
             .map(|(name, f)| (name, Registration::Core(f)))
@@ -273,6 +279,11 @@ impl VMBuilder {
     /// Register a custom host function.
     pub fn register(mut self, name: &'static str, func: BuiltinFn) -> Result<Self, String> {
         self.extensions.native.require_trusted()?;
+        self.raw_count += 1;
+        check_builtin_capacity(
+            self.raw_count,
+            self.extensions.states.iter().map(|(ext, _)| *ext),
+        )?;
         self.builtins.push((name, Registration::Native(func)));
         Ok(self)
     }
@@ -289,7 +300,7 @@ impl VMBuilder {
         self.extensions.native.require_trusted()?;
         let mut linked = self.extensions.extensions();
         linked.push(extension);
-        Extension::validate_linked(&linked)?;
+        Extension::validate_with_raw(&linked, self.raw_count)?;
         self.extensions = self.extensions.with_extension(extension, config)?;
         Ok(self)
     }

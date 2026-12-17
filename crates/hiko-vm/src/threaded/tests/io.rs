@@ -77,11 +77,8 @@ fn test_async_sleep() {
     assert_eq!(output, vec!["after sleep\n"]);
 }
 
-#[test]
-fn cancellation_during_registration_prevents_native_dispatch() {
-    use crate::budget::{BudgetSlot, SharedBudget};
-    use crate::extension::ExtensionJob;
-    use crate::io_backend::IoRequest;
+fn cancel_during_registration(request: crate::io_backend::IoRequest) {
+    use crate::io_backend::{IoRequest, execute_io_request};
     use crate::sync::atomic::AtomicU64;
     use crate::threaded::{io::block_on_io, lifecycle::cancel_pid};
 
@@ -91,37 +88,95 @@ fn cancellation_during_registration_prevents_native_dispatch() {
     impl IoBackend for DuringRegistration<'_> {
         fn register(&self, _: IoToken, request: IoRequest) -> Result<(), String> {
             with_ctx(self.0, |cx, pending| cancel_pid(cx, self.1, pending));
-            let IoRequest::Extension(job) = request else {
-                unreachable!()
-            };
-            assert!(job.run().is_err());
+            let result = execute_io_request(request);
+            assert!(
+                matches!(result, IoResult::Err(_) | IoResult::Upload(_)),
+                "{result:?}"
+            );
             Ok(())
         }
         fn poll(&self) -> Vec<(IoToken, IoResult)> {
             vec![]
         }
     }
-    let live = SharedBudget::new(1);
-    let job = ExtensionJob::new(
-        "test".into(),
-        Box::new(|| panic!("started after cancellation")),
-        BudgetSlot::acquire(&live).unwrap(),
-    );
     let table = ProcessTable::new();
     let pid = Pid(1);
     let process = Process::new(pid, VM::new(compile("val _ = ()")), None);
     with_ctx(&table, |cx, _| {
         let backend = DuringRegistration(&table, pid);
         let cx = crate::threaded::Ctx { io: &backend, ..cx };
-        block_on_io(
-            cx,
-            process,
-            IoRequest::Extension(job.clone()),
-            &AtomicU64::new(1),
-        );
+        block_on_io(cx, process, request, &AtomicU64::new(1));
     });
+}
+
+#[test]
+fn cancellation_during_registration_prevents_native_dispatch() {
+    use crate::budget::{BudgetSlot, SharedBudget};
+    use crate::extension::ExtensionJob;
+    use crate::io_backend::IoRequest;
+
+    let live = SharedBudget::new(1);
+    let job = ExtensionJob::new(
+        "test".into(),
+        Box::new(|| panic!("started after cancellation")),
+        BudgetSlot::acquire(&live).unwrap(),
+    );
+    cancel_during_registration(IoRequest::Extension(job.clone()));
     assert_eq!(live.used(), 0);
     assert!(job.run().is_err());
+}
+
+#[cfg(feature = "builtin-http")]
+#[test]
+fn cancellation_during_registration_prevents_upload_dispatch() {
+    use crate::budget::SharedBudget;
+    use crate::io_backend::{HttpResponseFormat, IoRequest, UploadReservation};
+    use crate::io_limits::HttpTimeouts;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let budget = SharedBudget::with_used(4, 4);
+    let timeout = std::time::Duration::from_secs(1);
+    cancel_during_registration(IoRequest::Http {
+        method: "POST".into(),
+        url: format!("http://{}/", listener.local_addr().unwrap())
+            .parse()
+            .unwrap(),
+        headers: vec![],
+        body: "data".into(),
+        reservation: Some(UploadReservation::new(Some(budget.clone()), 4)),
+        format: HttpResponseFormat::Text,
+        max_response: crate::heap::Heap::new().http_response_limit(),
+        timeouts: HttpTimeouts {
+            connect: timeout,
+            global: timeout,
+        },
+    });
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(budget.remaining(), 4);
+}
+
+#[cfg(all(unix, feature = "builtin-exec"))]
+#[test]
+fn cancellation_during_registration_prevents_exec_dispatch() {
+    let program = compile(
+        r#"import __Builtin.Exec
+val _ = BuiltinExec.exec ("/bin/echo", [])"#,
+    );
+    let mut vm = crate::builder::VMBuilder::new(program)
+        .with_all()
+        .with_exec(crate::builder::ExecPolicy {
+            allowed: vec!["/bin/echo".into()],
+            rules: vec![],
+        })
+        .build();
+    vm.set_async_io(true);
+    let crate::vm::RunResult::Io(request) = vm.run_slice(10_000) else {
+        panic!("expected exec")
+    };
+    cancel_during_registration(request);
 }
 
 #[test]

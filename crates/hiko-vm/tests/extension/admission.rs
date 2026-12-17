@@ -125,6 +125,77 @@ fn non_table_entries_do_not_enable_providers() {
 }
 
 #[test]
+fn builder_requires_a_table_before_configure() {
+    static STRICT: Extension = Extension {
+        configure: |_| panic!("scalar reached configure"),
+        ..METER
+    };
+    let program = compile(SYNC, &config(CONFIGURED)).unwrap();
+    let scalar = toml::Value::Boolean(true);
+    let denied = VMBuilder::new(program.clone())
+        .with_extension(&STRICT, &scalar)
+        .err();
+    assert!(denied.is_some_and(|e| e.contains("trusted Rust host")));
+    assert!(DENIED_EXPORT.validate_table(TRUSTED, &scalar).is_err());
+    let error = VMBuilder::new_with_host(program, TRUSTED)
+        .with_extension(&STRICT, &scalar)
+        .err();
+    assert_eq!(error.as_deref(), Some("extensions.test: expected a table"));
+}
+
+#[test]
+fn builtin_slots_do_not_wrap() {
+    let program = compile(SYNC, &config(CONFIGURED)).unwrap();
+    let mut vm = VMBuilder::new_with_host(program, TRUSTED).build();
+    for _ in 0..u16::MAX {
+        vm.register_builtin("host", |_, _| Ok(Value::Unit)).unwrap();
+    }
+    vm.register_builtin("test_greet", |args, _| Ok(args[0]))
+        .unwrap();
+    assert!(
+        vm.register_builtin("test_greet", |_, _| panic!("replaced"))
+            .is_err()
+    );
+    assert!(
+        vm.register_async_builtin("test_greet", |_, _| unreachable!())
+            .is_err()
+    );
+    vm.run().unwrap();
+}
+
+#[test]
+fn linked_builtin_slots_do_not_wrap() {
+    // Reject the size before inspecting individual declarations.
+    static OVERSIZED: Extension = Extension {
+        builtins: &[METER.builtins[0]; u16::MAX as usize + 1],
+        ..METER
+    };
+    let error = Extension::validate_linked(&[&OVERSIZED]).unwrap_err();
+    assert!(error.contains("too many builtins"), "{error}");
+}
+
+#[test]
+fn builder_reserves_core_and_extension_slots_in_either_order() {
+    let policy = config(CONFIGURED);
+    let program = compile(SYNC, &policy).unwrap();
+    let table = &policy.extensions["test"];
+    let capacity = usize::from(u16::MAX) + 1 - hiko_builtin_meta::all_builtin_count();
+    for first in [false, true] {
+        let mut builder = VMBuilder::new_with_host(program.clone(), TRUSTED);
+        if first {
+            builder = builder.with_extension(&METER, table).unwrap();
+        }
+        for _ in 0..capacity - METER.builtins.len() {
+            builder = builder.register("host", |_, _| Ok(Value::Unit)).unwrap();
+        }
+        if !first {
+            builder = builder.with_extension(&METER, table).unwrap();
+        }
+        assert!(builder.register("extra", |_, _| Ok(Value::Unit)).is_err());
+    }
+}
+
+#[test]
 fn default_host_refuses_before_configure_and_raw_registration() {
     let config = config(CONFIGURED);
     let program = compile(SYNC, &config).unwrap();

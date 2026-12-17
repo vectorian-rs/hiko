@@ -1,7 +1,7 @@
 //! Builtin registration and runtime-bound builtin dispatch.
 
 use super::*;
-use crate::extension::NativeBudgets;
+use crate::extension::{NativeBudgets, TOO_MANY_BUILTINS};
 use crate::value::BuiltinFn;
 
 impl VM {
@@ -29,12 +29,12 @@ impl VM {
         prepare: crate::extension::AsyncBuiltinFn,
     ) -> Result<(), String> {
         NativeBudgets::require(self.builtins.native.as_ref())?;
-        let idx = self.builtins.async_fns.len() as u16;
+        let idx = u16::try_from(self.builtins.async_fns.len()).map_err(|_| TOO_MANY_BUILTINS)?;
         self.install(
             name.into(),
             async_builtin_placeholder,
             BuiltinKind::Async(idx),
-        );
+        )?;
         Arc::make_mut(&mut self.builtins).async_fns.push(prepare);
         Ok(())
     }
@@ -46,17 +46,22 @@ impl VM {
         func: BuiltinFn,
     ) -> Result<(), String> {
         NativeBudgets::require(self.builtins.native.as_ref())?;
-        self.install(name.into(), func, BuiltinKind::Native);
-        Ok(())
+        self.install(name.into(), func, BuiltinKind::Native)
     }
 
     pub(crate) fn register_core_builtin(&mut self, name: &'static str, func: BuiltinFn) {
-        self.install(name.into(), func, BuiltinKind::of(name));
+        self.install(name.into(), func, BuiltinKind::of(name))
+            .expect("reserved core builtin slot");
     }
 
-    fn install(&mut self, name: Arc<str>, func: BuiltinFn, kind: BuiltinKind) {
+    fn install(
+        &mut self,
+        name: Arc<str>,
+        func: BuiltinFn,
+        kind: BuiltinKind,
+    ) -> Result<(), String> {
+        let idx = u16::try_from(self.builtins.entries.len()).map_err(|_| TOO_MANY_BUILTINS)?;
         let table = Arc::make_mut(&mut self.builtins);
-        let idx = table.entries.len() as u16;
         table.entries.push(BuiltinEntry {
             name: name.clone(),
             func,
@@ -71,6 +76,7 @@ impl VM {
         {
             *global = Value::Builtin(idx);
         }
+        Ok(())
     }
 
     /// Register a builtin with an owned name string.

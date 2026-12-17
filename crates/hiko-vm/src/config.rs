@@ -1105,9 +1105,7 @@ impl RunConfig {
                     .copied()
                     .find(|&item| name_of(item) == name)
                     .ok_or_else(|| format!("extension '{name}' {missing}"))?;
-                if !table.is_table() {
-                    return Err(format!("extensions.{name}: expected a table"));
-                }
+                crate::extension::check_table(name, table)?;
                 Ok(item)
             })
             .collect()
