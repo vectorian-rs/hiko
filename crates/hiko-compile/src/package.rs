@@ -63,7 +63,8 @@ impl PackageOwner {
         Self(Arc::new(OwnerIdentity::Locked {
             name: name.into(),
             version: version.into(),
-            base_url: base_url.into(),
+            // The manifest comparison and module cache keys ignore trailing slashes.
+            base_url: base_url.trim_end_matches('/').into(),
         }))
     }
 
@@ -296,6 +297,42 @@ impl ModuleCatalog {
         Ok(catalog)
     }
 
+    /// A bundle supplies bytes only. The project still chooses the owner,
+    /// authorizes the import and provides every pin and dependency edge.
+    #[cfg(feature = "loader-integrity-blake3")]
+    pub(crate) fn matches_bundle(
+        &self,
+        owner: &PackageOwner,
+        import: &str,
+        dependencies: &[String],
+        pins: &HashMap<String, String>,
+    ) -> Result<bool, CompileError> {
+        let Some(package) = self.owners.get(owner) else {
+            return Ok(false);
+        };
+        let ModuleSources::Pinned {
+            hashes,
+            source: PinnedSource::Embedded(_),
+        } = &package.sources
+        else {
+            return Err(CompileError::codegen(format!(
+                "expected embedded sources for {import}"
+            )));
+        };
+        if package.dependencies != dependencies.iter().cloned().collect()
+            || hashes.len() != pins.len()
+            || pins.iter().any(|(name, hash)| {
+                hashes.get(name) != Some(&crate::compiler::normalize_blake3(hash))
+            })
+        {
+            return Err(CompileError::codegen(format!(
+                "locked pins or dependencies differ from bundled package {}; use the matching lock or rebuild the distribution",
+                owner.name()
+            )));
+        }
+        Ok(true)
+    }
+
     /// Resolve relative to the supplied source owner, never the consuming project.
     /// The caller keeps this identity with inferred and compiled source.
     pub fn resolve(
@@ -427,6 +464,7 @@ enum ModuleTarget<'a> {
         relative: PathBuf,
         hash: Option<&'a str>,
     },
+    #[cfg(feature = "loader-integrity-blake3")]
     File {
         path: PathBuf,
         hash: Option<&'a str>,
@@ -467,6 +505,7 @@ impl ResolvedModule<'_> {
                 })?;
                 (Cow::Owned(source), *hash)
             }
+            #[cfg(feature = "loader-integrity-blake3")]
             ModuleTarget::File { path, hash } => {
                 let source = std::fs::read_to_string(path).map_err(|e| {
                     CompileError::codegen(format!(
@@ -515,6 +554,7 @@ pub(crate) fn extension_requirement(import: &str) -> Result<&str, CompileError> 
             "extension requires cannot list internal module '{import}'; use a public library module instead"
         )));
     }
+    validate_package_name(package)?;
     Ok(package)
 }
 

@@ -34,6 +34,11 @@ the VM run until a terminal state or runtime request.
 - configured persistent fuel/work is exhausted;
 - a builtin emits a runtime request such as spawn/await/I/O.
 
+Calling `request_cancellation()` drops any unclaimed request still owned by the VM.
+After cancellation, `run()` refuses re-entry. `run_slice` reports `Cancelled`
+unless it first reports an existing startup or GC failure.
+A request already handed to the runtime remains the runtime's responsibility.
+
 If no fuel/work limit is configured, `run()` has no reduction boundary. A
 non-terminating pure bytecode loop can retain control indefinitely.
 
@@ -98,7 +103,7 @@ The following operations do not yield in the middle of their Rust implementation
 | --- | --- | --- |
 | One opcode dispatch | `max_work` / slice reductions | Dispatch checks fuel between opcodes, not inside an opcode. |
 | Native sync builtins | `max_host_work`, `max_io_bytes`, `max_memory_bytes` where applicable | JSON, regex, random, string, bytes, hash, HTTP/file, and process-boundary paths have first-pass accounting. |
-| Synchronous HTTP/file/exec reads | per-operation byte limits and `max_io_bytes`; HTTP and exec timeouts | Bounded readers stop one byte past the limit, so an oversized result is never buffered in full. See [Per-operation I/O limits](#per-operation-io-limits). |
+| Synchronous HTTP/file/exec reads | per-operation byte limits and `max_io_bytes`; HTTP and exec timeouts | Bounded readers consume at most the limit plus one byte per stream. See [Per-operation I/O limits](#per-operation-io-limits). |
 | Async I/O worker execution | request carries the per-operation byte limit and HTTP timeouts; completion is charged on delivery | The process is suspended while the worker runs. The worker itself is not preempted by VM reductions. |
 | Process-boundary serialization/deserialization | `max_message_bytes`, `max_host_work`, heap/memory limits | Used for spawn captures and child results. Iterative, with a depth limit; see [Budgets across process boundaries](#budgets-across-process-boundaries). |
 | GC collection | heap/memory thresholds and limits | Mark/sweep is local to one VM and runs to completion. |
@@ -209,7 +214,7 @@ wall-clock guarantee. Collection remains synchronous/nonmoving.
 | `max_io_bytes` | stdin/stdout, HTTP/file/exec payload bytes, async completion bytes | Number of requests unless separate capability policy denies them |
 | `max_http_response_bytes`, `max_file_read_bytes`, `max_exec_output_bytes` | bytes read by one HTTP response, file read, or exec stream | Cumulative bytes across calls (that is `max_io_bytes`) |
 | `http_timeout_ms`, `http_connect_timeout_ms` | wall-clock duration of one HTTP call, including the body | Total time spent across many calls |
-| `exec_timeout_ms` | wall-clock duration of one `exec` call | Processes that detach from the child's process group |
+| `exec_timeout_ms` | deadline including threaded queue time; expiry prevents spawn or kills the child | Escaped descendants or waiting for their inherited pipes to close |
 | `max_memory_bytes` | accounted heap bytes, including JSON reader payloads | Other native resources held behind host handles |
 | `max_host_resources` / `limits.host_resources` | total and per-kind live opaque native host handles, per process tree | Size of the native object behind each handle |
 | `max_heap` | live heap object count of one process | Object byte size |
@@ -294,7 +299,7 @@ gets the default.
 | --- | --- | --- |
 | `http_timeout_ms` | 30000 | Whole HTTP call, including reading the body: `http_get`, `http`, `http_json`, `http_msgpack`, `http_bytes` |
 | `http_connect_timeout_ms` | 10000 | Establishing the HTTP connection |
-| `exec_timeout_ms` | 30000 | Wall clock of one `exec` call |
+| `exec_timeout_ms` | 30000 | Includes threaded queue time; can expire before spawn (see cleanup below) |
 | `max_http_response_bytes` | 67108864 (64 MiB) | One HTTP response body |
 | `max_file_read_bytes` | 67108864 (64 MiB) | One `read_file` or `read_file_bytes` read |
 | `max_exec_output_bytes` | 16777216 (16 MiB) | Each of `exec`'s stdout and stderr |
@@ -305,19 +310,34 @@ Rules:
 - Each byte limit is combined with the remaining `max_io_bytes` budget; the
   smaller one wins, and the error names the limit that was hit, for example
   `read_file: result exceeds max_file_read_bytes (1024 bytes)`.
-- Reads stream and stop one byte past the limit. A response, file, or command
-  that produces more is never buffered in full, and nothing is charged to
-  `max_io_bytes` for a rejected read.
+- Counted readers read at most the limit plus one payload byte per stream.
+  This is not a bound on allocated buffer capacity.
+  Inline reads and delivered completions measure the overflow probe even on
+  rejection. The debit is capped at the remaining `max_io_bytes` budget. Late
+  results discarded after cancellation do not reach that settlement step.
+- HTTP reserves the request body before dispatch. Cancellation before dispatch
+  returns the entire reservation; after dispatch only bytes the transport did
+  not consume are refunded. This settles shared budgets even if the completion
+  is discarded, including any replacement budget seeded with the pending debit.
+  For uploads, the built-in HTTP backend checks the remaining budget at
+  settlement without raising the response reader’s original limit. If a Rust
+  host replaces the meter while the upload is pending, the reader uses the
+  latest live meter, not the original meter’s stale balance. Bodyless requests
+  keep their original read limit.
+- For custom backends, [`IoBackend::register`](../../crates/hiko-vm/src/io_backend.rs)
+  defines the upload protocol, including rejection, queued timeouts and
+  dispatch. Settlement refunds shared counters. Delivering the receipt
+  with the result reconciles the waiting VM’s local usage.
 - Both runtimes apply the same limits. In the threaded runtime, the HTTP
   request runs on an I/O pool thread while the process is suspended, so other
   processes keep running until the request completes or times out. See
   [Async I/O pool](#async-io-pool) for how requests share the pool.
-- `exec` runs the child in its own process group. On timeout, or when an output
-  stream exceeds `max_exec_output_bytes`, the whole group is killed, including
-  grandchildren, and the call fails without waiting for the timeout.
-- Exceeding any of these limits is a controlled runtime error, not an `Err`
-  value. The raw builtins return plain tuples, so there is no `Result` to put
-  the error in. In the threaded runtime, `Std.Fiber.join` reports a child's
+- On timeout or when either output stream exceeds `max_exec_output_bytes`,
+  `exec` kills the child’s process group on Unix and only the direct child
+  elsewhere. Descendants outside that group or surviving on other hosts can
+  delay return past the timeout by keeping an output pipe open.
+- Limit refusals are terminal runtime errors even when ordinary operation
+  failures return a typed `Err`. In the threaded runtime, `Std.Fiber.join` reports a child's
   failure as `Result.Err`, which is how a script recovers from one.
 - Spawned child processes inherit the parent's per-operation limits.
 
@@ -346,14 +366,14 @@ while the request runs on the I/O backend (`ThreadPoolIoBackend`):
   `http: timeout: deadline passed while the request was queued`. A request
   that starts late gets only the time left, and one with less than 10 ms left
   fails instead of starting.
-- **Cancelled requests are dropped.** Cancelling a process removes its queued
-  request; a request already running finishes, and its result is discarded.
+- **Cancellation removes queued requests.** Running exec commands are
+  interrupted; other running requests finish and their results are discarded.
 
 The single-threaded runtime runs I/O inline, one request at a time, so these
 rules do not apply there.
 
-Module fetching (`import` of remote modules and `hiko lock verify`) does not
-follow redirects, and accepts plain `http://` only for loopback hosts
+Named imports never fetch modules. Downloads by `hiko install` and
+`hiko lock verify` do not follow redirects and accept plain `http://` only for loopback hosts
 (`localhost`, `127.0.0.0/8`, `::1`). Other hosts must use `https://`.
 
 ## Untimed heap metrics

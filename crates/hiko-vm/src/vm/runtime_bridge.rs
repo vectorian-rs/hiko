@@ -94,20 +94,30 @@ impl VM {
         });
     }
 
-    /// Take ownership of the next pending runtime request.
+    // run() can leave an unclaimed request in a VM that outlives its siblings.
+    // Never let a terminal transition retain it or hand it out later.
+    pub(super) fn abandon_runtime_request(&mut self) {
+        if let Some(RuntimeRequest::Io(request)) = self.pending_runtime_request.take() {
+            request.abandon(Some(&mut self.heap));
+        }
+    }
+
+    /// Take ownership of the next pending runtime request unless cancelled.
     pub fn take_runtime_request(&mut self) -> Option<RuntimeRequest> {
-        if self.gc_failure.is_some() {
+        if self.cancelled || self.gc_failure.is_some() {
+            self.abandon_runtime_request();
             return None;
         }
         self.pending_runtime_request.take()
     }
 
-    /// Mark this VM so the next slice exits with `RunResult::Cancelled`.
+    /// Abandon unclaimed work now. See [VM::run_slice] for failure precedence.
     ///
     /// Cancellation is deliberately owned by the VM. Runtimes can request
     /// cancellation, but the interpreter decides when it becomes observable.
     pub fn request_cancellation(&mut self) {
         self.cancelled = true;
+        self.abandon_runtime_request();
     }
 
     #[cfg(all(test, loom))]
@@ -216,7 +226,17 @@ impl VM {
                 message: format!("program verification failed: {message}"),
             });
         }
+        if self.cancelled {
+            return Err(RuntimeError {
+                message: "cancelled".into(),
+            });
+        }
         let entry = FuelEntry::new(self, None)?;
+        if entry.vm.pending_runtime_request.is_some() {
+            return Err(RuntimeError {
+                message: "runtime request".into(),
+            });
+        }
         entry.vm.frames.push(CallFrame {
             proto_idx: usize::MAX,
             ip: 0,
@@ -235,9 +255,9 @@ impl VM {
     /// Run one scheduling slice and report the resulting execution transition.
     ///
     /// Slice lifecycle:
-    /// - validate startup state
+    /// - report a latched GC or startup failure before cancellation
+    /// - return `RunResult::Cancelled` if cancellation was requested
     /// - cap the slice by the remaining persistent fuel budget
-    /// - observe any previously requested cancellation
     /// - ensure the outermost frame exists
     /// - interpret until halt, failure, fuel exhaustion, or runtime request
     /// - translate any pending `RuntimeRequest` into a `RunResult`
@@ -254,6 +274,7 @@ impl VM {
             )));
         }
         if self.cancelled {
+            self.abandon_runtime_request();
             return RunResult::Cancelled;
         }
         let result = {
@@ -271,17 +292,27 @@ impl VM {
                     captures: Captures::Empty,
                 });
             }
-            entry.vm.dispatch()
+            // A previous run() may have suspended without handing off its request.
+            if entry.vm.pending_runtime_request.is_some() {
+                Ok(())
+            } else {
+                entry.vm.dispatch()
+            }
         }; // Settle the exact original lease BEFORE any boundary/mapping.
         if let Some(message) = &self.gc_failure {
             return RunResult::Failed(ProcessFailure::from_runtime_message(message.clone()));
         }
 
-        if let Some(req) = self.pending_runtime_request.take() {
+        if self.pending_runtime_request.is_some() {
+            // GC failure abandons the request and settles any unsent upload.
             if let Err(error) = self.gc_collect_at_boundary_if_needed() {
                 return RunResult::Failed(ProcessFailure::from_runtime_message(error.message));
             }
-            return match req {
+            return match self
+                .pending_runtime_request
+                .take()
+                .expect("pending request")
+            {
                 RuntimeRequest::Spawn {
                     proto_idx,
                     captures,

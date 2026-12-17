@@ -1,0 +1,32 @@
+[workspace]
+members = ["hiko-ext-aws", "hiko-ext-github", "fixture", "fixture-host"]
+resolver = "2"
+
+[package]
+name = "hiko-distribution"
+version = "0.8.0"
+edition = "2024"
+publish = false
+default-run = "hiko"
+
+[[bin]]
+name = "hiko"
+path = "src/main.rs"
+
+[features]
+ext-aws = ["dep:hiko-ext-aws", "dep:hiko-compile"]
+ext-github = ["dep:hiko-ext-github"]
+
+[build-dependencies]
+hiko-common = { path = "../crates/hiko-common", default-features = false, features = ["hash"] }
+hiko-compile = { path = "../crates/hiko-compile", optional = true, default-features = false, features = ["loader-integrity-blake3"] }
+
+[dependencies]
+hiko-compile = { path = "../crates/hiko-compile", optional = true, default-features = false }
+hiko-cli = { path = "../crates/hiko-cli" }
+hiko-ext-aws = { path = "hiko-ext-aws", optional = true }
+hiko-ext-github = { path = "hiko-ext-github", optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+toml = "0.8"

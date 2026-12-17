@@ -239,6 +239,7 @@ pub(super) struct ResolvedExecPolicy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BuiltinKind {
     Plain,
+    Native,
     Print,
     Println,
     Eprint,
@@ -302,6 +303,7 @@ impl BuiltinKind {
 /// The builtins a VM can call, with the name each is registered under.
 #[derive(Clone, Default)]
 struct BuiltinTable {
+    native: Option<crate::extension::NativeBudgets>,
     entries: Vec<BuiltinEntry>,
     /// `Value::Builtin(id)` for each entry, so lookups can hand out a
     /// reference.
@@ -356,6 +358,7 @@ impl<'a> FuelEntry<'a> {
         let remaining = if let Some(budget) = &grant {
             let reserved = budget.reserve_up_to(quantum.unwrap_or(u64::MAX));
             if reserved == 0 {
+                vm.abandon_runtime_request();
                 return Err(RuntimeError {
                     message: crate::process::FUEL_EXHAUSTED_MESSAGE.into(),
                 });
@@ -558,6 +561,15 @@ impl VM {
             Ok(loaded) => Self::from_loaded(program, None, loaded),
             Err(err) => Self::from_loaded(program, Some(err.to_string()), Loaded::default()),
         }
+    }
+
+    pub(crate) fn from_program_with_host(
+        program: CompiledProgram,
+        host: crate::extension::NativeHost,
+    ) -> Self {
+        let mut vm = Self::from_program(program);
+        Arc::make_mut(&mut vm.builtins).native = host.budgets();
+        vm
     }
 
     /// Create a VM with no builtins (for builder/embedding use) after validation.
@@ -933,6 +945,7 @@ impl VM {
 impl Drop for VM {
     fn drop(&mut self) {
         self.settle_fuel_entry();
+        self.abandon_runtime_request();
         #[cfg(feature = "opcode-stats")]
         crate::opcode_stats::dump();
     }
@@ -976,6 +989,18 @@ mod tests {
         let mut vm = compile_vm(input);
         vm.run().expect("runtime error");
         vm
+    }
+
+    pub(super) fn trusted_vm(input: &str) -> VM {
+        crate::builder::VMBuilder::new_with_host(
+            compile_program(input),
+            crate::extension::NativeHost::Trusted {
+                max_live_calls: 1,
+                max_calls: 10,
+            },
+        )
+        .with_all()
+        .build()
     }
 
     pub(super) fn compile_vm(input: &str) -> VM {
@@ -1674,11 +1699,11 @@ mod tests {
 
     #[test]
     fn test_register_builtin_owned_keeps_owned_name_and_clones_to_child() {
-        let program = compile_program("val x = 0");
-        let mut vm = VM::new(program);
+        let mut vm = trusted_vm("val x = 0");
         let name = "dynamic_builtin_answer".to_string();
 
-        vm.register_builtin_owned(name.clone(), builtin_answer);
+        vm.register_builtin_owned(name.clone(), builtin_answer)
+            .unwrap();
 
         let builtin_id = vm.builtins.by_name[name.as_str()] as usize;
         assert_eq!(vm.builtins.entries[builtin_id].name.as_ref(), name);

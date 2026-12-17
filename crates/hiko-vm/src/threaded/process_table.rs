@@ -5,7 +5,7 @@
 use std::ops::DerefMut;
 use std::sync::Arc;
 
-use crate::io_backend::IoToken;
+use crate::io_backend::{IoCancellation, IoToken};
 use crate::process::{
     BlockReason, ChildOutcome, ChildRecord, Pid, Process, ProcessFailure, ProcessStatus, Scope,
     ScopeId,
@@ -32,8 +32,8 @@ pub(super) struct ProcessTable {
     any_waiters: DashMap<Pid, Vec<Pid>>,
     /// One wake registration per positively-owned group/cleanup member.
     group_waiters: DashMap<Pid, Arc<GroupInbox>>,
-    /// I/O token -> process blocked on it.
-    io_waiters: DashMap<IoToken, Pid>,
+    /// Keep a cancellation handle even while backend registration is in progress.
+    io_waiters: DashMap<IoToken, (Pid, Option<IoCancellation>)>,
     #[allow(dead_code)] // scaffolding for structured concurrency
     scopes: DashMap<ScopeId, Scope>,
     next_pid: AtomicU64,
@@ -284,8 +284,8 @@ impl ProcessTable {
 
     // --- I/O waiters -------------------------------------------------------------
 
-    pub(super) fn add_io_waiter(&self, token: IoToken, pid: Pid) {
-        self.io_waiters.insert(token, pid);
+    pub(super) fn add_io_waiter(&self, token: IoToken, pid: Pid, job: Option<IoCancellation>) {
+        self.io_waiters.insert(token, (pid, job));
     }
 
     pub(super) fn has_io_waiter(&self, token: IoToken) -> bool {
@@ -297,18 +297,24 @@ impl ProcessTable {
     }
 
     pub(super) fn take_io_waiter(&self, token: IoToken) -> Option<Pid> {
-        self.io_waiters.remove(&token).map(|(_, pid)| pid)
+        let (_, (pid, job)) = self.io_waiters.remove(&token)?;
+        // Outside the map lock: dropping native captures or waiting for exec
+        // cleanup must not block other waiters. Running uploads settle normally.
+        if let Some(job) = job {
+            job.cancel();
+        }
+        Some(pid)
     }
 
     pub(super) fn remove_io_waiters_of(&self, pid: Pid) {
         let tokens: Vec<IoToken> = self
             .io_waiters
             .iter()
-            .filter(|entry| *entry.value() == pid)
+            .filter(|entry| entry.value().0 == pid)
             .map(|entry| *entry.key())
             .collect();
         for token in tokens {
-            self.io_waiters.remove(&token);
+            self.take_io_waiter(token);
         }
     }
 
@@ -443,7 +449,7 @@ impl ProcessTable {
 
         for entry in self.io_waiters.iter() {
             let token = *entry.key();
-            let pid = *entry.value();
+            let pid = entry.value().0;
             let Some(process) = self.processes.get(&pid) else {
                 return Err(format!("I/O waiter {pid:?} for {token:?} is missing"));
             };
@@ -524,8 +530,8 @@ impl ProcessTable {
         &self.group_waiters
     }
 
-    pub(super) fn io_waiters(&self) -> &DashMap<IoToken, Pid> {
-        &self.io_waiters
+    pub(super) fn io_waiter_count(&self) -> usize {
+        self.io_waiters.len()
     }
 
     /// The largest number of tombstones held at any point so far.

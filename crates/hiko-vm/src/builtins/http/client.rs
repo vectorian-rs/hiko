@@ -130,9 +130,7 @@ pub(crate) fn prepare(
         method,
         url,
         headers,
-        reservation: (!body.is_empty()).then(|| {
-            crate::io_backend::UploadReservation::new(heap.io_budget().cloned(), body.len() as u64)
-        }),
+        reservation: (!body.is_empty()).then(|| heap.track_upload(body.len() as u64)),
         body,
         format,
         max_response,

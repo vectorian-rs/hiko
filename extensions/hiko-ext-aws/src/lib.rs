@@ -38,6 +38,8 @@ const S3_CLIENT: &str = "aws_s3_client";
 const SQS_CLIENT: &str = "aws_sqs_client";
 const CLOUDWATCH_CLIENT: &str = "aws_cloudwatch_client";
 
+hiko_vm::export_provider!(AWS_EXPORT, AWS, validate_config, []);
+
 /// The extension, to link into a host and pass to
 /// `RunConfig::build_vm_with_extensions`.
 pub static AWS: Extension = Extension {
@@ -116,9 +118,17 @@ struct Policy {
     cloudwatch: bool,
 }
 
+fn parse_policy(table: &toml::Value) -> Result<Policy, String> {
+    table.clone().try_into().map_err(|e| e.to_string())
+}
+
+/// Validate inventory policy without initializing provider state.
+pub fn validate_config(table: &toml::Value) -> Result<(), String> {
+    parse_policy(table).map(drop)
+}
+
 fn configure(table: &toml::Value) -> Result<ExtensionState, String> {
-    let policy: Policy = table.clone().try_into().map_err(|e| e.to_string())?;
-    Ok(Arc::new(policy))
+    Ok(Arc::new(parse_policy(table)?))
 }
 
 fn policy(heap: &Heap, builtin: &str) -> Result<Arc<Policy>, String> {
