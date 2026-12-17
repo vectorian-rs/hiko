@@ -280,8 +280,16 @@ pub enum PatKind {
     Cons(Box<Pat>, Box<Pat>),
     List(Vec<Pat>),
     Ann(Box<Pat>, TypeExpr),
+    /// Success binder and named target of a two-arm checked range case.
+    InRange(Symbol, TypeExpr),
     As(Symbol, Box<Pat>),
     Paren(Box<Pat>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IntBound {
+    pub value: i64,
+    pub span: Span,
 }
 
 // ── Type expressions (surface syntax) ────────────────────────────────
@@ -294,6 +302,8 @@ pub struct TypeExpr {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeExprKind {
+    /// Only permitted as the complete RHS of a nullary type alias.
+    IntRange(Box<[IntBound; 2]>),
     /// A named type: `int`, `bool`, `option`, etc.
     Named(Symbol),
     /// A type variable: `'a`

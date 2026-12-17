@@ -115,9 +115,19 @@ module.exports = grammar({
     type_alias_declaration: $ => seq(
       "type",
       field("name", $.upper_identifier),
-      optional(field("type_parameters", $.type_parameters)),
-      "=",
-      field("value", $._type_expression),
+      choice(
+        seq(optional(field("type_parameters", $.type_parameters)), "=", field("value", $._type_expression)),
+        seq("=", field("value", $.integer_range)),
+      ),
+    ),
+
+    integer_range: $ => seq(
+      "Int", "range", field("lower", $.integer_bound), "..", field("upper", $.integer_bound),
+    ),
+
+    integer_bound: $ => choice(
+      seq(optional("~"), $.integer_literal),
+      seq("Int", ".", choice("min", "max")),
     ),
 
     local_declaration: $ => seq(
@@ -399,9 +409,20 @@ module.exports = grammar({
       field("scrutinee", $._expression),
       "of",
       optional("|"),
-      $.case_arm,
-      repeat(seq("|", $.case_arm)),
+      choice(
+        seq($.case_arm, repeat(seq("|", $.case_arm))),
+        seq($.range_arm, "|", $.range_fallback),
+      ),
     )),
+
+    range_arm: $ => seq(
+      field("binder", $.identifier), "in", field("target", $.type_name),
+      "=>", field("body", $._expression),
+    ),
+
+    range_fallback: $ => seq(
+      field("binder", choice($.identifier, $.wildcard)), "=>", field("body", $._expression),
+    ),
 
     case_arm: $ => seq(
       field("pattern", $._pattern),
@@ -618,12 +639,15 @@ module.exports = grammar({
     ),
 
     type_name: $ => choice(
-      $.upper_identifier,
+      $._type_head,
       $.qualified_type_name,
     ),
 
+    // At an alias RHS, Int may also start an ordinary type path.
+    _type_head: $ => choice($.upper_identifier, alias("Int", $.upper_identifier)),
+
     qualified_type_name: $ => seq(
-      $.upper_identifier,
+      $._type_head,
       repeat1(seq(".", $.upper_identifier)),
     ),
 

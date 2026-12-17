@@ -924,6 +924,11 @@ fn pretty_pat(buf: &mut String, pat: &Pat, interner: &StringInterner) {
     match &pat.kind {
         PatKind::Wildcard => buf.push('_'),
         PatKind::Var(sym) => buf.push_str(interner.resolve(*sym)),
+        PatKind::InRange(sym, ty) => {
+            buf.push_str(interner.resolve(*sym));
+            buf.push_str(" in ");
+            pretty_type(buf, ty, interner);
+        }
         PatKind::IntLit(n) => {
             if *n < 0 {
                 write!(buf, "~{}", -n).unwrap();
@@ -1021,6 +1026,20 @@ fn pretty_atom_pat(buf: &mut String, pat: &Pat, interner: &StringInterner) {
 
 fn pretty_type(buf: &mut String, ty: &TypeExpr, interner: &StringInterner) {
     match &ty.kind {
+        TypeExprKind::IntRange(bounds) => {
+            buf.push_str("Int range ");
+            for (i, bound) in bounds.iter().enumerate() {
+                if i != 0 {
+                    buf.push_str(" .. ");
+                }
+                match bound.value {
+                    i64::MIN => buf.push_str("Int.min"),
+                    i64::MAX => buf.push_str("Int.max"),
+                    n if n < 0 => write!(buf, "~{}", -n).unwrap(),
+                    n => write!(buf, "{n}").unwrap(),
+                }
+            }
+        }
         TypeExprKind::Named(sym) => buf.push_str(interner.resolve(*sym)),
         TypeExprKind::Var(sym) => buf.push_str(interner.resolve(*sym)),
         TypeExprKind::App(sym, args) => {

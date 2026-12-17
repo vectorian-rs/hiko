@@ -171,7 +171,7 @@ fn bound_value_names(decl: &Decl, out: &mut Vec<Symbol>) {
 
 fn pat_value_names(pat: &Pat, out: &mut Vec<Symbol>) {
     match &pat.kind {
-        PatKind::Var(name) => out.push(*name),
+        PatKind::Var(name) | PatKind::InRange(name, _) => out.push(*name),
         PatKind::As(name, inner) => {
             out.push(*name);
             pat_value_names(inner, out);
@@ -754,6 +754,7 @@ fn rename_expr(expr: Expr, scope: &ModuleScope, local_values: &HashSet<Symbol>) 
 fn rename_pat(pat: Pat, scope: &ModuleScope, export_names: bool) -> Pat {
     let span = pat.span;
     let kind = match pat.kind {
+        PatKind::InRange(sym, ty) => PatKind::InRange(sym, rename_type_expr(ty, scope)),
         PatKind::Var(sym) => PatKind::Var(if export_names {
             *scope.values.get(&sym).unwrap_or(&sym)
         } else {
@@ -804,6 +805,7 @@ fn rename_pat(pat: Pat, scope: &ModuleScope, export_names: bool) -> Pat {
 fn rename_type_expr(ty: TypeExpr, scope: &ModuleScope) -> TypeExpr {
     let span = ty.span;
     let kind = match ty.kind {
+        TypeExprKind::IntRange(bounds) => TypeExprKind::IntRange(bounds),
         TypeExprKind::Named(sym) => TypeExprKind::Named(*scope.types.get(&sym).unwrap_or(&sym)),
         TypeExprKind::Var(sym) => TypeExprKind::Var(sym),
         TypeExprKind::App(sym, args) => TypeExprKind::App(
@@ -851,7 +853,7 @@ fn pat_bound_names(pat: &Pat) -> HashSet<Symbol> {
 
 fn collect_pat_bound_names(pat: &Pat, out: &mut HashSet<Symbol>) {
     match &pat.kind {
-        PatKind::Var(sym) => {
+        PatKind::Var(sym) | PatKind::InRange(sym, _) => {
             out.insert(*sym);
         }
         PatKind::Record(fields) => fields
@@ -924,6 +926,7 @@ fn remap_signature_type_expr(
 ) -> TypeExpr {
     let span = ty.span;
     let kind = match ty.kind {
+        TypeExprKind::IntRange(bounds) => TypeExprKind::IntRange(bounds),
         TypeExprKind::Named(sym) => TypeExprKind::Named(remap_signature_type_name(
             sym,
             module_path,
@@ -1287,6 +1290,25 @@ mod tests {
             ExprKind::Var(sym) => program.interner.resolve(*sym).to_string(),
             other => panic!("expected var, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn range_case_qualifies_the_type_but_only_shadows_the_success_binder() {
+        let program = desugar(
+            "structure S = struct type T = Int range 0..1 val x = 7 val y = case x of x in T => x | _ => x end",
+        );
+        let ExprKind::Case(input, arms) = &val_expr(&program, "S.y").kind else {
+            panic!()
+        };
+        let PatKind::InRange(_, target) = &arms[0].0.kind else {
+            panic!()
+        };
+        assert!(
+            matches!(target.kind, TypeExprKind::Named(n) if program.interner.resolve(n) == "S.T")
+        );
+        assert_eq!(var_name(&program, input), "S.x");
+        assert_eq!(var_name(&program, &arms[0].1), "x");
+        assert_eq!(var_name(&program, &arms[1].1), "S.x");
     }
 
     #[test]

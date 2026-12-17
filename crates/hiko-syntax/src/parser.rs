@@ -11,7 +11,7 @@ const IMPORT_POSITION: &str =
 /// Editor grammars must reject these without reserving them as value names.
 pub const RESERVED_LOWERCASE_TYPES: &[&str] = &[
     "int", "float", "word", "bool", "string", "char", "unit", "bytes", "rng", "list", "pid",
-    "option", "result",
+    "option", "result", "natural", "positive",
 ];
 
 #[derive(Debug, Clone)]
@@ -620,7 +620,31 @@ impl Parser {
         self.advance(); // consume `type`
         let (name, tyvars, _) = self.parse_type_head()?;
         self.expect(&TokenKind::Eq, "=")?;
-        let ty = self.parse_type_expr()?;
+        let mut ty = self.parse_type_expr()?;
+        if matches!(self.peek(), TokenKind::Ident(s) if s == "range") {
+            if !tyvars.is_empty()
+                || !matches!(ty.kind, TypeExprKind::Named(n) if self.interner.resolve(n) == "Int")
+            {
+                return Err(self
+                    .err("expected a nullary alias of the form 'type Name = Int range lo .. hi'"));
+            }
+            self.advance();
+            let lo = self.parse_int_bound()?;
+            let dot = self.expect(&TokenKind::Dot, "'..'")?;
+            if dot.end != self.span().start {
+                return Err(self.err("expected contiguous '..' between range bounds"));
+            }
+            self.expect(&TokenKind::Dot, "second '.' in '..'")?;
+            let hi = self.parse_int_bound()?;
+            if lo.value > hi.value {
+                return Err(ParseError {
+                    message: "upper bound must be at least the lower bound".into(),
+                    span: hi.span,
+                });
+            }
+            ty.span = ty.span.merge(hi.span);
+            ty.kind = TypeExprKind::IntRange(Box::new([lo, hi]));
+        }
         let span = start.merge(ty.span);
         Ok(Decl {
             kind: DeclKind::TypeAlias(TypeAliasDecl {
@@ -631,6 +655,28 @@ impl Parser {
             }),
             span,
         })
+    }
+
+    fn parse_int_bound(&mut self) -> Result<IntBound, ParseError> {
+        let start = self.span();
+        let value = if matches!(self.peek(), TokenKind::UpperIdent(s) if s == "Int") {
+            self.advance();
+            self.expect(&TokenKind::Dot, "'.'")?;
+            match self.peek() {
+                TokenKind::Ident(s) if s == "min" => i64::MIN,
+                TokenKind::Ident(s) if s == "max" => i64::MAX,
+                _ => return Err(self.err("expected Int.min or Int.max")),
+            }
+        } else {
+            let negative = self.eat(&TokenKind::Tilde).is_some();
+            let TokenKind::IntLit(n) = *self.peek() else {
+                return Err(self.err("expected an integer bound, Int.min or Int.max"));
+            };
+            if negative { -n } else { n }
+        };
+        let span = start.merge(self.span());
+        self.advance();
+        Ok(IntBound { value, span })
     }
 
     fn parse_local_decl(&mut self) -> Result<Decl, ParseError> {
@@ -1415,14 +1461,43 @@ impl Parser {
         let scrutinee = self.parse_expr()?;
         self.expect(&TokenKind::Of, "of")?;
         self.eat(&TokenKind::Bar); // optional leading |
+        let mut pat = self.parse_pat()?;
+        let range_case = self.eat(&TokenKind::In).is_some();
+        if range_case {
+            let PatKind::Var(binder) = pat.kind else {
+                return Err(ParseError {
+                    message: "expected a variable before 'in' in a range case".into(),
+                    span: pat.span,
+                });
+            };
+            let (name, span) = self.parse_type_path()?;
+            pat.kind = PatKind::InRange(
+                binder,
+                TypeExpr {
+                    kind: TypeExprKind::Named(name),
+                    span,
+                },
+            );
+            pat.span = pat.span.merge(span);
+        }
         let mut branches = Vec::new();
         loop {
-            let pat = self.parse_pat()?;
             self.expect(&TokenKind::Arrow, "=>")?;
-            let body = self.parse_expr()?;
-            branches.push((pat, body));
-            if self.eat(&TokenKind::Bar).is_none() {
+            branches.push((pat, self.parse_expr()?));
+            if range_case {
+                if branches.len() == 2 {
+                    break;
+                }
+                self.expect(&TokenKind::Bar, "'|' and a range fallback")?;
+            } else if self.eat(&TokenKind::Bar).is_none() {
                 break;
+            }
+            pat = self.parse_pat()?;
+            if range_case && !matches!(pat.kind, PatKind::Var(_) | PatKind::Wildcard) {
+                return Err(ParseError {
+                    message: "expected a fallback variable or '_'".into(),
+                    span: pat.span,
+                });
             }
         }
         let last_span = branches.last().unwrap().1.span;
@@ -1787,6 +1862,22 @@ impl Parser {
         Ok(args)
     }
 
+    fn parse_type_path(&mut self) -> Result<(Symbol, Span), ParseError> {
+        let (first, start) = self.expect_type_name()?;
+        if !self.at(&TokenKind::Dot) {
+            return Ok((first, start));
+        }
+        let mut path = self.interner.resolve(first).to_owned();
+        let mut end = start;
+        while self.eat(&TokenKind::Dot).is_some() {
+            let (part, span) = self.expect_type_name()?;
+            path.push('.');
+            path.push_str(self.interner.resolve(part));
+            end = span;
+        }
+        Ok((self.interner.intern(&path), start.merge(end)))
+    }
+
     fn parse_atom_type(&mut self) -> Result<TypeExpr, ParseError> {
         let start = self.span();
         match self.peek() {
@@ -1798,19 +1889,7 @@ impl Parser {
                 })
             }
             TokenKind::UpperIdent(_) => {
-                let (first, mut end) = self.expect_type_name()?;
-                let name = if self.at(&TokenKind::Dot) {
-                    let mut path = self.interner.resolve(first).to_owned();
-                    while self.eat(&TokenKind::Dot).is_some() {
-                        let (part, span) = self.expect_type_name()?;
-                        path.push('.');
-                        path.push_str(self.interner.resolve(part));
-                        end = span;
-                    }
-                    self.interner.intern(&path)
-                } else {
-                    first
-                };
+                let (name, mut end) = self.parse_type_path()?;
                 let kind = if self.eat(&TokenKind::LParen).is_some() {
                     let args = self.parse_type_args()?;
                     end = self.expect(&TokenKind::RParen, ")")?;
@@ -2032,6 +2111,7 @@ fn check_pat_nesting(pat: &Pat, depth: u32) -> Result<(), ParseError> {
         PatKind::Constructor(_, Some(p)) | PatKind::As(_, p) | PatKind::Paren(p) => {
             check_pat_nesting(p, inner)
         }
+        PatKind::InRange(_, ty) => check_type_nesting(ty, inner),
         PatKind::Ann(p, ty) => {
             check_pat_nesting(p, inner)?;
             check_type_nesting(ty, inner)
@@ -2042,7 +2122,7 @@ fn check_pat_nesting(pat: &Pat, depth: u32) -> Result<(), ParseError> {
 fn check_type_nesting(ty: &TypeExpr, depth: u32) -> Result<(), ParseError> {
     let inner = enter(depth, ty.span)?;
     match &ty.kind {
-        TypeExprKind::Named(_) | TypeExprKind::Var(_) => Ok(()),
+        TypeExprKind::IntRange(_) | TypeExprKind::Named(_) | TypeExprKind::Var(_) => Ok(()),
         TypeExprKind::App(_, args) | TypeExprKind::Tuple(args) => args
             .iter()
             .try_for_each(|arg| check_type_nesting(arg, inner)),
@@ -2320,6 +2400,43 @@ mod tests {
         } else {
             panic!("expected datatype");
         }
+    }
+
+    #[test]
+    fn range_bounds_keep_leaf_spans() {
+        let source = "type Signed = Int range Int.min..~42";
+        let prog = parse(source);
+        let DeclKind::TypeAlias(alias) = &prog.decls[0].kind else {
+            panic!()
+        };
+        let TypeExprKind::IntRange(bounds) = &alias.ty.kind else {
+            panic!()
+        };
+        let [lo, hi] = **bounds;
+        assert_eq!((lo.value, hi.value), (i64::MIN, -42));
+        let slice = |span: Span| &source[span.start as usize..span.end as usize];
+        assert_eq!(slice(lo.span), "Int.min");
+        assert_eq!(slice(hi.span), "~42");
+        assert_eq!(slice(alias.ty.span), "Int range Int.min..~42");
+    }
+
+    #[test]
+    fn invalid_bounds_do_not_extend_integer_lexing() {
+        for source in [
+            "type T = Int range ~9223372036854775808 .. 0",
+            "type T = Int range 0 .. 9223372036854775808",
+        ] {
+            assert!(Lexer::new(source, 0).tokenize().is_err());
+        }
+        let source = "type T = Int range 1 .. ~2";
+        let err = Parser::new(Lexer::new(source, 0).tokenize().unwrap())
+            .parse_program()
+            .unwrap_err();
+        assert!(err.message.contains("upper bound"));
+        assert_eq!(
+            &source[err.span.start as usize..err.span.end as usize],
+            "~2"
+        );
     }
 
     #[test]
