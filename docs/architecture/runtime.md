@@ -153,12 +153,12 @@ provide local effects without changing how the runtime schedules I/O.
 `exec` follows the same split. The VM resolves and authorizes the executable
 and arguments before suspending. A threaded runtime submits the owned,
 pinned command to its I/O backend; it never runs the command on a VM worker.
-The exec deadline includes time queued in the backend. Cancellation before
-start prevents spawning. During execution, cancellation kills the command's
-process group on Unix and only its direct child elsewhere. Cleanup reaps the
-direct child and joins the output readers; a surviving descendant holding a
-pipe open can delay return. Timeout, output overflow and backend shutdown use
-the same cleanup.
+The exec deadline includes time queued in the backend. Cancelling a queued
+command prevents spawn. Cancellation racing with spawn cannot prevent all
+side effects. Cleanup targets the command’s process group on Unix and only
+the direct child elsewhere. It reaps the direct child and joins the output
+readers. A surviving descendant holding a pipe open can delay return.
+Timeout, output overflow and backend shutdown use the same cleanup.
 Late results cannot resume a cancelled process. Output limits, executable
 identity checks, argument rules and cumulative I/O accounting remain enforced.
 
@@ -294,8 +294,9 @@ Cancellation is cooperative:
 
 - `Fiber.cancel` is fire-and-forget
 - a child that is blocked (on `await`, `wait_any`, a timer or other I/O)
-  terminates as `Cancelled` immediately; its pending timer or I/O request is
-  cancelled with the I/O backend, and a late result is discarded
+  terminates as `Cancelled` without another slice. The runtime cancels its
+  pending wait and discards late results. For a running `exec`, cleanup can
+  delay cancellation and join
 - a runnable or running child observes it at the start of its next slice
 - cancelling an already-finished child is a no-op
 - `Fiber.join` on a cancelled child returns `Result.Err (Fiber.Child Fiber.Cancelled)`
@@ -307,9 +308,9 @@ the timer and queued job are removed. A worker releases the queue lock before
 cancelling its queue timer. Refused publication rolls the deadline back; repeated
 cleanup remains harmless. The runtime also rechecks cancellation after backend
 registration in case the backend did not yet know the request token. This
-recheck can remove a queued request, but cannot undo a bodyless HTTP request
-that a worker already started. Do not rely on cancellation to prevent a remote
-side effect.
+recheck can remove a queued request but cannot undo a dispatched HTTP
+request. Even a bodyless request can start during registration. Do not rely
+on cancellation to prevent a remote side effect.
 
 ### Semantics
 

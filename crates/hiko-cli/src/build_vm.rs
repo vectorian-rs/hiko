@@ -25,8 +25,7 @@ pub struct BuildVmOptions {
     pub config_path: String,
     /// Embed every module in this lockfile; imports resolve only from them.
     pub lock: Option<PathBuf>,
-    /// Embed this program and the local files it uses; the binary runs only
-    /// it.
+    /// Embed the entry script. The binary runs only that script.
     pub script: Option<PathBuf>,
     /// Depend on the hiko crates in this checkout instead of crates.io.
     pub hiko_path: Option<PathBuf>,
@@ -65,7 +64,6 @@ pub fn parse_args(args: &[String]) -> Result<BuildVmOptions, String> {
 #[derive(Debug, Default)]
 struct Sealed {
     modules: Vec<LockedModuleSource>,
-    /// The entry script and its local files, with `--script`.
     script: Option<String>,
 }
 

@@ -428,8 +428,11 @@ hiko build-vm run.toml --lock hiko.lock.toml --script main.hml  # exactly this p
 - `--script` also embeds the entry script. The binary runs only that program
   and refuses any argument. `build-vm` compiles the program once against
   exactly the embedded sources, so a missing module fails at generation time,
-  not in the artifact. Project (`Proj`) modules are not embedded yet; a sealed
-  program that imports them is refused explicitly at generation time.
+  not in the artifact.
+- Sealed builds do not embed project modules. An entry importing `Proj.Helper`
+  fails during generation with `--script`, or at startup when passed to a
+  `--lock`-only binary. Use an unsealed host or move the helper into a locked
+  library.
 - The generated `src/embedded.rs` lists every module with its hash, and the
   generated `build.rs` checks these hashes and the generation-time BLAKE3
   hash of `sealed/main.hml` (when present). A mismatch stops the build.

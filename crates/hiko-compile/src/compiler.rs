@@ -1447,9 +1447,7 @@ impl Compiler {
         Ok(sources)
     }
 
-    /// Compile a sealed artifact's embedded entry program. Imports resolve
-    /// only from `options.embedded`, and local `use` paths are relative to
-    /// the entry script's directory.
+    /// Compile a sealed artifact's entry without consulting project source files.
     pub fn compile_embedded(
         program: Program,
         options: ModuleLoaderOptions,

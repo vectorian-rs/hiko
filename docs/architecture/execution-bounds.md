@@ -322,10 +322,14 @@ Rules:
   settlement without raising the response reader’s original limit. If a Rust
   host replaces the meter while the upload is pending, the reader uses the
   latest live meter, not the original meter’s stale balance. Bodyless requests
-  keep their original read limit. A dropped request with unknown
-  transfer status stays charged. Custom backends must claim the reservation
-  with `UploadReservation::begin_dispatch` before sending, skip transport on
-  refusal and call `settle` after an admitted transfer.
+  keep their original read limit.
+- Custom backends must call `IoRequest::cancel_before_dispatch` before dropping
+  a cancelled upload known not to have started. Unknown transfers stay charged.
+  Claim the upload with `UploadReservation::begin_dispatch` before sending. On
+  refusal, skip transport and use the returned receipt with a cancellation
+  error. After dispatch, call `settle` with the unread byte count before reading
+  the response, even on failure or cancellation. Use `UploadReceipt::complete`
+  to return the response or terminal error so delivery reconciles VM usage.
 - Both runtimes apply the same limits. In the threaded runtime, the HTTP
   request runs on an I/O pool thread while the process is suspended, so other
   processes keep running until the request completes or times out. See
