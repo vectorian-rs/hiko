@@ -1,7 +1,7 @@
 # Constrained integers: design and implications
 
-**Proposal, not a language contract.** [#315 rev 2](https://github.com/vectorian-rs/hiko/issues/315)
-proposes phase 1. Phases 2 and 3 are research questions, not commitments. The
+**Approved phase 1 design, not yet shipped.** [#315 rev 2](https://github.com/vectorian-rs/hiko/issues/315)
+defines phase 1. Phases 2 and 3 are research questions, not commitments. The
 [earlier design](natural-positive.md) and [draft #319](https://github.com/vectorian-rs/hiko/pull/319)
 use two distinct primitives instead. See [numeric policy](../language/numerics.md) for what ships.
 

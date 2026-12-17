@@ -39,12 +39,32 @@ declaration head. Signature `val` specs and ordinary annotations infer free
 variables independently; annotations do not bypass the value restriction.
 Effect payloads are closed. Legacy ticked variables and postfix applications
 are rejected. In type positions alone, lowercase primitive spellings and
-`list`, `pid`, `option`, and `result` are reserved so typos don't become
+`list`, `pid`, `option`, `result`, `natural`, and `positive` are reserved so typos don't become
 unintended variables.
 
 A type import such as `import Std.Result (type Result, Ok)` exposes `Result`
 in type positions and `Ok` in value and pattern positions. It does not
 expose `Err` unqualified. See [imports](imports.md) and the [grammar](hiko.ebnf).
+
+## Integer subranges (#315, phase 1)
+
+Only an alias without parameters can declare an inclusive subrange:
+
+```sml
+type Octet = Int range 0 .. 255
+fun octet n = case n of b in Octet => Ok b | bad => Err bad
+```
+
+The example assumes `import Std.Result (Ok, Err)`. The word `range` is contextual.
+The dots must be adjacent. Each bound is a decimal integer (optional `~`),
+`Int.min` or `Int.max`. These last two spellings are bounds, not term lookups.
+Use `Int.min` for the least signed 64-bit value. Equal bounds are valid;
+reversed bounds are not. See [numeric policy](numerics.md#integer-subranges).
+
+A range case has exactly two arms. The first names a variable and a visible
+range type, possibly qualified. The fallback binds the original value or uses
+`_`. This test is not a general pattern or a type annotation. The scrutinee
+is evaluated once and only the success binder receives the narrower type.
 
 ## String templates
 

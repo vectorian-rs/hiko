@@ -44,7 +44,11 @@ datatype_decl      ::= "datatype" type_head "=" [ "|" ] constructor
 
 constructor        ::= upper_ident [ "of" type_expr ] ;
 
-type_alias_decl    ::= "type" type_head "=" type_expr ;
+type_alias_decl    ::= "type" type_head "=" type_expr
+                     | "type" upper_ident "=" "Int" "range" int_bound ".." int_bound ;
+
+(* Inclusive, ordered bounds. The two dots form a single contiguous separator. *)
+int_bound          ::= [ "~" ] int_literal | "Int" "." ( "min" | "max" ) ;
 
 local_decl         ::= "local" { decl } "in" { decl } "end" ;
 
@@ -120,7 +124,9 @@ fn_expr            ::= "fn" pat "=>" expr ;
 
 let_expr           ::= "let" { decl } "in" expr "end" ;
 
-case_expr          ::= "case" expr "of" case_arm { "|" case_arm } ;
+case_expr          ::= "case" expr "of" [ "|" ] ( case_arm { "|" case_arm } | range_arms ) ;
+
+range_arms         ::= ident "in" type_path "=>" expr "|" ( ident | "_" ) "=>" expr ;
 
 case_arm           ::= pat "=>" expr ;
 

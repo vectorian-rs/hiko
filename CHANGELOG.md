@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Integer subrange syntax (#315)
+
+- Add nullary aliases such as `type Octet = Int range 0 .. 255` and two-arm
+  range cases. The formatter and editor grammar recognize both forms.
+- Lowercase `natural` and `positive` are now reserved in type positions only.
+
 ### Breaking source change (#310)
 
 Projects and extensions can no longer import `__Builtin` modules. Use `Std.*`

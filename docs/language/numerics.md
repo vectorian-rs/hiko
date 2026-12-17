@@ -3,6 +3,17 @@
 This document is the source of truth for Hiko's numeric representation and
 width-specific numeric module policy.
 
+## Integer subranges
+
+The [phase 1 design](definition.md#integer-subranges-315-phase-1) uses inclusive
+intervals of signed Int, not distinct storage widths. Natural starts at 0 and
+Positive at 1; both end at Int.max. Equal bounds denote equal ranges. At a known
+scalar target a literal must fit, and a range can widen only if the target
+contains its entire interval. A bound Int requires an explicit case to narrow.
+Arithmetic returns Int, not the operand range. These rules do not introduce
+variance for lists or functions. Type checking and execution follow the syntax
+work in [#315](https://github.com/vectorian-rs/hiko/issues/315).
+
 ## Core Numeric Representations
 
 Hiko has three core numeric primitives:
