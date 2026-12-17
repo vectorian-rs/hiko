@@ -410,7 +410,7 @@ folders = ["."]
 From the repository root, generate a VM with that policy built in:
 
 ```bash
-cargo run -p hiko-cli -- build-vm reader.toml
+cargo run -p hiko-cli -- build-vm reader.toml --hiko-path .
 cd hiko-vm-reader && cargo build --release
 
 # Run scripts with it

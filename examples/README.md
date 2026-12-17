@@ -18,9 +18,9 @@ target/release/hiko-cli run --policy test-runner tools/run_all.hml
 ```
 
 Compilation reads the installed modules offline. Keep the server running for the
-local HTTP example. For the live [Hacker News example](../README.md#quick-start),
-use `--policy hacker-news`. For filesystem and HTTP access, use the repository default policy
-instead of `core`.
+local HTTP example. Use the repository default policy instead of `core` for
+filesystem and local HTTP examples. The live [Hacker News example](../README.md#quick-start)
+uses `--policy hacker-news`.
 
 [The runner](../tools/run_all.hml) discovers scripts recursively. It skips the live
 Hacker News and CloudWatch examples, the intentional failures checked by [CLI tests](../crates/hiko-cli/tests/examples.rs)
