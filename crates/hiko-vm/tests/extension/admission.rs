@@ -107,6 +107,14 @@ pub(super) fn validate(table: &toml::Value) -> Result<(), String> {
 hiko_vm::export_provider!(NESTED_EXPORT, DENIED, validate, []);
 
 #[test]
+fn registration_distinguishes_sync_and_async_with_the_same_signature() {
+    assert!(DENIED_EXPORT.builtin_registrations().eq([
+        ("test_greet", &[][..], "string -> string", false),
+        ("test_shout", &[][..], "string -> string", true),
+    ]));
+}
+
+#[test]
 fn generation_refuses_a_nested_export() {
     let error = config(CONFIGURED)
         .to_rust_source_for(GeneratedProgram::ScriptArgument, &[&NESTED_EXPORT], TRUSTED)
@@ -141,6 +149,50 @@ fn builder_requires_a_table_before_configure() {
         .with_extension(&STRICT, &scalar)
         .err();
     assert_eq!(error.as_deref(), Some("extensions.test: expected a table"));
+}
+
+#[test]
+fn builder_checks_new_declarations_alone_and_against_prior_extensions() {
+    static OTHER: Extension = Extension {
+        name: "other",
+        types: &[],
+        builtins: &[],
+        modules: &[("Other.Main", "val x = 1")],
+        requires: &[],
+        configure: |_| Ok(Arc::new(())),
+    };
+    static COLLISION: Extension = Extension {
+        modules: &[("Test.Other", "val x = 1")],
+        ..OTHER
+    };
+    static FOREIGN_TYPE: Extension = Extension {
+        // The combined basis knows test_counter, but this owner does not.
+        builtins: &[TEST.builtins[1]],
+        ..OTHER
+    };
+    static INVALID: Extension = Extension {
+        modules: &[("Other.Main", "val x =")],
+        ..OTHER
+    };
+    let policy = config(CONFIGURED);
+    let table = &policy.extensions["test"];
+    let program = compile(SYNC, &policy).unwrap();
+    let builder = || {
+        VMBuilder::new_with_host(program.clone(), TRUSTED)
+            .with_extension(&METER, table)
+            .unwrap()
+    };
+    builder().with_extension(&OTHER, table).unwrap();
+    for (next, message) in [
+        (&METER, "duplicate extension"),
+        (&COLLISION, "package name Test collides"),
+        (&FOREIGN_TYPE, "invalid type"),
+        (&INVALID, "parse error"),
+    ] {
+        let error = Extension::validate_linked(&[&METER, next]).unwrap_err();
+        assert!(error.contains(message), "{error}");
+        assert_eq!(builder().with_extension(next, table).err(), Some(error));
+    }
 }
 
 #[test]

@@ -9,7 +9,7 @@ use hiko_compile::compiler::LockedModuleSource;
 #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
 use hiko_compile::compiler::{
     CompileError, Compiler, EmbeddedModule, EmbeddedSources, ModuleLoaderOptions, codegen_message,
-    resolve_directory_of,
+    resolve_directory_of, source_location,
 };
 #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
 use hiko_syntax::{lexer::Lexer, parser::Parser};
@@ -284,11 +284,8 @@ fn check_sealed_program(sealed: &Sealed, extensions: &[&'static Extension]) -> R
                 CompileError::Codegen(message) => message,
                 CompileError::Type(error) => {
                     let start = error.span.start as usize;
-                    if error.span.file_id == ENTRY_FILE
-                        && let Some(prefix) = source.get(..start)
-                    {
-                        let line = prefix.matches('\n').count() + 1;
-                        let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+                    if error.span.file_id == ENTRY_FILE && source.is_char_boundary(start) {
+                        let (line, column) = source_location(source, start);
                         format!("{line}:{column}: {}", error.message)
                     } else {
                         error.message
@@ -898,6 +895,9 @@ mod tests {
             error.contains(": 2:3: `entry module` cannot import"),
             "{error}"
         );
+        sealed.script = Some("\nval _ = (\"é\", 1 + true)".into());
+        let error = check_sealed_program(&sealed, &[]).unwrap_err();
+        assert!(error.contains(": 2:15: type mismatch"), "{error}");
         sealed.script = Some("import Other.Bad".into());
         // Include a nested type error whose offset would fit in the entry.
         for (source, digest, expected) in [

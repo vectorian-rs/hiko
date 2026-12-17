@@ -1238,34 +1238,30 @@ impl RunConfig {
                 // The same pinned Rust source can expose different Hiko code under
                 // another profile, target or unified Cargo feature set.
                 let ext = export.extension;
-                let builtins = ext
-                    .builtins
-                    .iter()
-                    .map(|b| {
-                        let asynchronous =
-                            matches!(b.func, crate::extension::ExtensionFn::Async(_));
-                        format!(
-                            "({:?}, &{:?}, {:?}, {asynchronous})",
-                            b.name, b.signature.vars, b.signature.ty
-                        )
+                let builtins = export
+                    .builtin_registrations()
+                    .map(|(name, vars, ty, asynchronous)| {
+                        format!("({name:?}, &{vars:?}, {ty:?}, {asynchronous})")
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                s.push_str(&format!(r#"    let export = exports[{i}];
+                s.push_str(&format!(
+                    r#"    let export = exports[{i}];
     let ext = export.extension;
     let features: &[(&str, bool)] = &{:?};
     let types: &[&str] = &{:?};
     let modules: &[(&str, &str)] = &{:?};
     let requires: &[&str] = &{:?};
-    let builtins: &[(&str, &[&str], &str, bool)] = &[{builtins}];
+    let builtins: &[hiko_vm::extension::BuiltinRegistration] = &[{builtins}];
     if ext.name != {:?} || export.features != features || ext.types != types
         || ext.modules != modules || ext.requires != requires
-        || !ext.builtins.iter().map(|b| (b.name, b.signature.vars, b.signature.ty,
-            matches!(b.func, hiko_vm::extension::ExtensionFn::Async(_)))).eq(builtins.iter().copied()) {{
+        || !export.builtin_registrations().eq(builtins.iter().copied()) {{
         eprintln!("error: linked provider differs from generated registration");
         std::process::exit(1);
     }}
-"#, export.features, ext.types, ext.modules, ext.requires, ext.name));
+"#,
+                    export.features, ext.types, ext.modules, ext.requires, ext.name
+                ));
             }
             let NativeHost::Trusted {
                 max_live_calls,

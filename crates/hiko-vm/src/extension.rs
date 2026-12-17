@@ -77,7 +77,23 @@ pub fn valid_provider_name(name: &str) -> bool {
         && !matches!(name, "hiko_compile" | "hiko_syntax" | "hiko_vm")
 }
 
+/// Generated hosts compare the Hiko signature and dispatch mode, not Rust function pointers.
+#[doc(hidden)]
+pub type BuiltinRegistration = (&'static str, &'static [&'static str], &'static str, bool);
+
 impl ProviderExport {
+    #[doc(hidden)]
+    pub fn builtin_registrations(&self) -> impl Iterator<Item = BuiltinRegistration> {
+        self.extension.builtins.iter().map(|b| {
+            (
+                b.name,
+                b.signature.vars,
+                b.signature.ty,
+                matches!(b.func, ExtensionFn::Async(_)),
+            )
+        })
+    }
+
     // Source emission references the static directly. Only a crate-root
     // declaration is guaranteed reachable without a private module path.
     pub(crate) fn export_crate(&self) -> Result<&'static str, String> {
@@ -329,14 +345,21 @@ impl Extension {
     /// Check signatures against the owner's types alone as well as collisions
     /// across the complete registry. No provider callbacks run here.
     pub fn validate_linked(extensions: &[&Extension]) -> Result<(), String> {
-        Self::validate_with_raw(extensions, 0)
+        Self::validate_additions(extensions, 0, 0)
     }
 
-    pub(crate) fn validate_with_raw(extensions: &[&Extension], raw: usize) -> Result<(), String> {
+    // Only the immutable declarations in the prepared prefix have been checked.
+    // Capacity and the combined compiler namespace always cover the entire list.
+    pub(crate) fn validate_additions(
+        extensions: &[&Extension],
+        prepared: usize,
+        raw: usize,
+    ) -> Result<(), String> {
         use hiko_syntax::ast::DeclKind;
         check_builtin_capacity(raw, extensions.iter().copied())?;
-        let mut names = HashSet::new();
-        for extension in extensions {
+        let (checked, additions) = extensions.split_at(prepared);
+        let mut names: HashSet<_> = checked.iter().map(|ext| ext.name).collect();
+        for extension in additions {
             if !names.insert(extension.name) {
                 return Err(format!("duplicate extension '{}'", extension.name));
             }
