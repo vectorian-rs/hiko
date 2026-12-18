@@ -31,23 +31,48 @@ and [VM](docs/architecture/vm.md).
 
 ## Quick Start
 
-From the repository root, try a script that needs no downloaded modules:
+Fetch the Hacker News front page and print its HTTP status. The
+[script](examples/http/hacker_news.hml) is already in the repository:
 
-```bash
-example=$(mktemp -d)/jobs.hml
-cat > "$example" <<'HIKO'
-datatype Status = Pending | Finished of Int
-fun succeeded Pending = false
-  | succeeded (Finished code) = code = 0
-val ok = succeeded (Finished 0)
-HIKO
+```sml
+import Http.Client
+import Std.Int
+import Std.Result
+import Std.Stdio
 
-cargo run -p hiko-cli -- check "$example"
-cargo run -p hiko-cli -- run --config hiko.toml --policy core "$example"
+val _ =
+  case Client.get "https://news.ycombinator.com/" of
+      Result.Ok (status, _, _) => Stdio.println ("HTTP " ^ Int.to_string status)
+    | Result.Err _ => Stdio.println "Request failed"
 ```
 
-The checker reports `OK`. The script computes `ok` without printing anything.
-In `$example`, change `Finished 0` to `Finished "0"` and run the checker again.
+A **policy** specifies which operations a script can use and sets resource
+limits. [`hiko.toml`](hiko.toml) maps the name `hacker-news` to
+[its policy file](policies/hacker-news.policy.toml). It allows HTTP GET only
+for `news.ycombinator.com`, integer-to-string conversion, and printing a line.
+Importing `Http.Client` alone doesn't grant network access.
+
+From the repository root, serve the bundled libraries for installation:
+
+```bash
+python3 -m http.server 8000 -d libraries --bind 127.0.0.1
+```
+
+In another terminal at the repository root, install the modules, check the
+script without making a request, then run it:
+
+```bash
+cargo run -p hiko-cli -- install
+cargo run -p hiko-cli -- check --policy hacker-news examples/http/hacker_news.hml
+cargo run -p hiko-cli -- run --policy hacker-news examples/http/hacker_news.hml
+```
+
+You can stop the local server after `install`. The checker prints `OK`.
+The script prints the status returned by Hacker News, for example `HTTP 200`,
+or `Request failed` if the client returns an error.
+
+Try replacing `--policy hacker-news` with `--policy core` in the last command.
+Hiko rejects the GET before sending it because `core` doesn't grant HTTP access.
 
 ### Optional release builds
 
@@ -145,14 +170,22 @@ fun describe xs = case xs of
 
 ### Generators and State
 
-Generators and state need no special feature: a datatype and closures are
-enough. A generator returns the next item and a function for the rest, so it
-can be infinite and runs in constant stack (see `examples/functional/generator.hml`):
+A [generator](examples/functional/generator.hml) returns either `Done` or an
+item paired with a function that produces the rest. This range includes both
+endpoints. At `lo = hi`, it yields the last item with an empty tail. It only
+adds one when `lo < hi`, so even the largest `Int` is a safe upper bound.
 
 ```sml
+import Std.Int
+import Std.Ordering (Smaller, Bigger, Equal)
+
 datatype Stream(a) = Done | Next of a * (Unit -> Stream(a))
 
-fun range lo hi () = if lo > hi then Done else Next (lo, range (lo + 1) hi)
+fun range lo hi () =
+  case Int.compare (lo, hi) of
+      Bigger => Done
+    | Equal => Next (lo, fn () => Done)
+    | Smaller => Next (lo, range (lo + 1) hi)
 
 fun sfold f acc s =
   case s () of
@@ -359,12 +392,10 @@ Agent (Claude, etc.)
 
 ### Setup
 
-```bash
-# Install hiko
-cargo install hiko-cli
+Save this policy as `reader.toml`. It allows printing and reading text files
+under the current directory:
 
-# Write a run config — defines what the VM can do
-cat > reader.toml << 'EOF'
+```toml
 [limits]
 max_fuel = 10_000_000
 max_io_bytes = 67_108_864
@@ -374,13 +405,15 @@ max_heap = 500_000
 [capabilities.stdio.println]
 enabled = true
 
-[capabilities.filesystem.read_file]
+[capabilities.filesystem.read_text]
 enabled = true
 folders = ["."]
-EOF
+```
 
-# Generate a config-locked VM binary
-hiko build-vm reader.toml
+From the repository root, generate a VM with that policy built in:
+
+```bash
+cargo run -p hiko-cli -- build-vm reader.toml --hiko-path .
 cd hiko-vm-reader && cargo build --release
 
 # Run scripts with it
@@ -427,15 +460,15 @@ max_heap = 1_000_000
 [capabilities.stdio.println]
 enabled = true
 
-[capabilities.filesystem.read_file]
+[capabilities.filesystem.read_text]
 enabled = true
 folders = ["/deploy"]
 
-[capabilities.filesystem.write_file]
+[capabilities.filesystem.write_text]
 enabled = true
 folders = ["/deploy"]
 
-[capabilities.http.http]
+[capabilities.http.client.request]
 enabled = true
 allowed_hosts = ["deploy.internal.example.com"]
 

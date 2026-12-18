@@ -1,0 +1,6 @@
+structure Ordering = struct
+  datatype Ordering =
+      Smaller
+    | Bigger
+    | Equal
+end
