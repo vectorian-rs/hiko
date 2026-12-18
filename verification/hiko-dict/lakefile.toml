@@ -1,0 +1,5 @@
+name = "dictproof"
+defaultTargets = ["Dict"]
+
+[[lean_lib]]
+name = "Dict"
