@@ -130,6 +130,36 @@ static TEST: Extension = Extension {
 };
 
 const LINKED: &[&Extension] = &[&TEST];
+
+#[test]
+fn natural_positive_sync_and_async_declarations_cannot_be_configured() {
+    static SYNC: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "bad_sync",
+            signature: sig("natural -> int"),
+            func: ExtensionFn::Sync(greet),
+        }],
+        ..TEST
+    };
+    static ASYNC: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "bad_async",
+            signature: sig("int -> positive list"),
+            func: ExtensionFn::Async(shout),
+        }],
+        ..TEST
+    };
+    for ext in [&SYNC, &ASYNC] {
+        let error = hiko_vm::builder::VMBuilder::new_with_host(
+            common::compile_source("val x = 1"),
+            TRUSTED,
+        )
+        .with_extension(ext, &toml::Value::Table(Default::default()))
+        .err()
+        .unwrap();
+        assert!(error.contains("reserved for core"), "{error}");
+    }
+}
 const TRUSTED: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {
     max_live_calls: 8,
     max_calls: 100,

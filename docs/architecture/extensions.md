@@ -66,6 +66,12 @@ incomplete or ambiguous ownership fails closed. The entry still has its
 configured host basis. Ownership never grants a runtime capability: the
 existing extension policy and current-process limits still apply.
 
+Only core native signatures may mention the integer domains `natural` and
+`positive`. Extension declarations (sync or async) cannot use them, even inside
+containers or callbacks. As with other types, a polymorphic Rust implementation
+must forward values according to its declared signature; the runtime cannot
+recover an erased type variable.
+
 ## Turning one on
 
 The core workspace builds without `extensions/`, even with all features.

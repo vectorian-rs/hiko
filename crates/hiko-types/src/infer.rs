@@ -322,7 +322,7 @@ impl InferCtx {
             return Err(format!("extension builtin '{name}' is already defined"));
         }
         let invalid = |err| format!("invalid type for extension builtin '{name}': {err}");
-        let ty = NativeType::parse(sig.ty).map_err(invalid)?;
+        let ty = NativeType::parse_extension(name, sig.ty)?;
         if !matches!(ty, NativeType::Arrow(..)) {
             return Err(invalid("expected a function type".into()));
         }
