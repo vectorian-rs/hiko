@@ -13,8 +13,8 @@ const PREC = {
   cons: 6,
   add: 7,
   mul: 8,
-  application: 9,
-  unary: 10,
+  unary: 9,
+  application: 10,
   type_arrow: 1,
   type_tuple: 2,
   type_application: 3,
@@ -280,9 +280,9 @@ module.exports = grammar({
       prec.left(PREC.mul, seq(
         field("left", $.multiplicative_expression),
         field("operator", $.multiplicative_operator),
-        field("right", $.application_expression),
+        field("right", $.unary_expression),
       )),
-      $.application_expression,
+      $.unary_expression,
     ),
 
     multiplicative_operator: _ => choice("*", "/", "mod"),
@@ -292,11 +292,7 @@ module.exports = grammar({
         field("function", $.application_expression),
         field("argument", $.application_argument),
       )),
-      prec.left(PREC.application, seq(
-        field("function", $.unary_expression),
-        field("argument", $.application_argument),
-      )),
-      $.unary_expression,
+      $._atomic_expression,
     ),
 
     application_argument: $ => choice(
@@ -304,23 +300,18 @@ module.exports = grammar({
       $.application_atom,
     ),
 
+    // Unlike a leading prefix, an argument prefix takes just one postfix operand.
     prefixed_argument: $ => prec(PREC.unary, seq(
       field("operator", choice("~", "not")),
-      field("argument", $._postfix_operand),
+      field("argument", $._atomic_expression),
     )),
-
-    _postfix_operand: $ => choice(
-      $.application_atom,
-      $.let_expression,
-      alias($._let_projection, $.field_projection),
-    ),
 
     unary_expression: $ => choice(
       prec(PREC.unary, seq(
         field("operator", choice("~", "not")),
         field("argument", $.unary_expression),
       )),
-      $._atomic_expression,
+      $.application_expression,
     ),
 
     _atomic_expression: $ => choice(
@@ -440,7 +431,7 @@ module.exports = grammar({
     perform_expression: $ => seq(
       "perform",
       field("effect", $.upper_identifier),
-      field("argument", $._postfix_operand),
+      field("argument", $._atomic_expression),
     ),
 
     handle_expression: $ => prec.right(seq(
@@ -464,8 +455,8 @@ module.exports = grammar({
 
     resume_expression: $ => seq(
       "resume",
-      field("continuation", $._postfix_operand),
-      field("argument", $._postfix_operand),
+      field("continuation", $._atomic_expression),
+      field("argument", $._atomic_expression),
     ),
 
     tuple_expression: $ => seq(

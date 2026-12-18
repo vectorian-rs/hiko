@@ -391,10 +391,6 @@
           {
             "type": "application_expression",
             "named": true
-          },
-          {
-            "type": "unary_expression",
-            "named": true
           }
         ]
       }
@@ -404,7 +400,7 @@
       "required": false,
       "types": [
         {
-          "type": "unary_expression",
+          "type": "_atomic_expression",
           "named": true
         }
       ]
@@ -1488,7 +1484,7 @@
         "required": false,
         "types": [
           {
-            "type": "application_expression",
+            "type": "unary_expression",
             "named": true
           }
         ]
@@ -1499,7 +1495,7 @@
       "required": false,
       "types": [
         {
-          "type": "application_expression",
+          "type": "unary_expression",
           "named": true
         }
       ]
@@ -1656,15 +1652,7 @@
         "required": true,
         "types": [
           {
-            "type": "application_atom",
-            "named": true
-          },
-          {
-            "type": "field_projection",
-            "named": true
-          },
-          {
-            "type": "let_expression",
+            "type": "_atomic_expression",
             "named": true
           }
         ]
@@ -1726,15 +1714,7 @@
         "required": true,
         "types": [
           {
-            "type": "application_atom",
-            "named": true
-          },
-          {
-            "type": "field_projection",
-            "named": true
-          },
-          {
-            "type": "let_expression",
+            "type": "_atomic_expression",
             "named": true
           }
         ]
@@ -1946,15 +1926,7 @@
         "required": true,
         "types": [
           {
-            "type": "application_atom",
-            "named": true
-          },
-          {
-            "type": "field_projection",
-            "named": true
-          },
-          {
-            "type": "let_expression",
+            "type": "_atomic_expression",
             "named": true
           }
         ]
@@ -1964,15 +1936,7 @@
         "required": true,
         "types": [
           {
-            "type": "application_atom",
-            "named": true
-          },
-          {
-            "type": "field_projection",
-            "named": true
-          },
-          {
-            "type": "let_expression",
+            "type": "_atomic_expression",
             "named": true
           }
         ]
@@ -2439,7 +2403,7 @@
       "required": false,
       "types": [
         {
-          "type": "_atomic_expression",
+          "type": "application_expression",
           "named": true
         }
       ]

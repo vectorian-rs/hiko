@@ -1,0 +1,323 @@
+==================
+~f 2
+==================
+val x = ~f 2
+---
+
+(source_file
+  (value_declaration
+    (annotated_pattern
+      (as_pattern
+        (cons_pattern
+          (application_pattern
+            (atomic_pattern
+              (identifier))))))
+    (annotated_expression
+      (pipe_expression
+        (orelse_expression
+          (andalso_expression
+            (comparison_expression
+              (cons_expression
+                (additive_expression
+                  (multiplicative_expression
+                    (unary_expression
+                      (unary_expression
+                        (application_expression
+                          (application_expression
+                            (application_atom
+                              (identifier)))
+                          (application_argument
+                            (application_atom
+                              (integer_literal))))))))))))))))
+
+==================
+not g true
+==================
+val x = not g true
+---
+
+(source_file
+  (value_declaration
+    (annotated_pattern
+      (as_pattern
+        (cons_pattern
+          (application_pattern
+            (atomic_pattern
+              (identifier))))))
+    (annotated_expression
+      (pipe_expression
+        (orelse_expression
+          (andalso_expression
+            (comparison_expression
+              (cons_expression
+                (additive_expression
+                  (multiplicative_expression
+                    (unary_expression
+                      (unary_expression
+                        (application_expression
+                          (application_expression
+                            (application_atom
+                              (identifier)))
+                          (application_argument
+                            (application_atom
+                              (boolean_literal))))))))))))))))
+
+==================
+f ~g x
+==================
+val x = f ~g x
+---
+
+(source_file
+  (value_declaration
+    (annotated_pattern
+      (as_pattern
+        (cons_pattern
+          (application_pattern
+            (atomic_pattern
+              (identifier))))))
+    (annotated_expression
+      (pipe_expression
+        (orelse_expression
+          (andalso_expression
+            (comparison_expression
+              (cons_expression
+                (additive_expression
+                  (multiplicative_expression
+                    (unary_expression
+                      (application_expression
+                        (application_expression
+                          (application_expression
+                            (application_atom
+                              (identifier)))
+                          (application_argument
+                            (prefixed_argument
+                              (application_atom
+                                (identifier)))))
+                        (application_argument
+                          (application_atom
+                            (identifier)))))))))))))))
+
+==================
+f ~fn y => y
+==================
+val x = f ~fn y => y
+---
+
+(source_file
+  (value_declaration
+    (annotated_pattern
+      (as_pattern
+        (cons_pattern
+          (application_pattern
+            (atomic_pattern
+              (identifier))))))
+    (annotated_expression
+      (pipe_expression
+        (orelse_expression
+          (andalso_expression
+            (comparison_expression
+              (cons_expression
+                (additive_expression
+                  (multiplicative_expression
+                    (unary_expression
+                      (application_expression
+                        (application_expression
+                          (application_atom
+                            (identifier)))
+                        (application_argument
+                          (prefixed_argument
+                            (fn_expression
+                              (annotated_pattern
+                                (as_pattern
+                                  (cons_pattern
+                                    (application_pattern
+                                      (atomic_pattern
+                                        (identifier))))))
+                              (annotated_expression
+                                (pipe_expression
+                                  (orelse_expression
+                                    (andalso_expression
+                                      (comparison_expression
+                                        (cons_expression
+                                          (additive_expression
+                                            (multiplicative_expression
+                                              (unary_expression
+                                                (application_expression
+                                                  (application_atom
+                                                    (identifier)))))))))))))))))))))))))))
+
+==================
+f not if a then b else c
+==================
+val x = f not if a then b else c
+---
+
+(source_file
+  (value_declaration
+    (annotated_pattern
+      (as_pattern
+        (cons_pattern
+          (application_pattern
+            (atomic_pattern
+              (identifier))))))
+    (annotated_expression
+      (pipe_expression
+        (orelse_expression
+          (andalso_expression
+            (comparison_expression
+              (cons_expression
+                (additive_expression
+                  (multiplicative_expression
+                    (unary_expression
+                      (application_expression
+                        (application_expression
+                          (application_atom
+                            (identifier)))
+                        (application_argument
+                          (prefixed_argument
+                            (if_expression
+                              (annotated_expression
+                                (pipe_expression
+                                  (orelse_expression
+                                    (andalso_expression
+                                      (comparison_expression
+                                        (cons_expression
+                                          (additive_expression
+                                            (multiplicative_expression
+                                              (unary_expression
+                                                (application_expression
+                                                  (application_atom
+                                                    (identifier))))))))))))
+                              (annotated_expression
+                                (pipe_expression
+                                  (orelse_expression
+                                    (andalso_expression
+                                      (comparison_expression
+                                        (cons_expression
+                                          (additive_expression
+                                            (multiplicative_expression
+                                              (unary_expression
+                                                (application_expression
+                                                  (application_atom
+                                                    (identifier))))))))))))
+                              (annotated_expression
+                                (pipe_expression
+                                  (orelse_expression
+                                    (andalso_expression
+                                      (comparison_expression
+                                        (cons_expression
+                                          (additive_expression
+                                            (multiplicative_expression
+                                              (unary_expression
+                                                (application_expression
+                                                  (application_atom
+                                                    (identifier)))))))))))))))))))))))))))
+
+==================
+a |> f |> g : T
+==================
+val x = a |> f |> g : T
+---
+
+(source_file
+  (value_declaration
+    (annotated_pattern
+      (as_pattern
+        (cons_pattern
+          (application_pattern
+            (atomic_pattern
+              (identifier))))))
+    (annotated_expression
+      (pipe_expression
+        (pipe_expression
+          (pipe_expression
+            (orelse_expression
+              (andalso_expression
+                (comparison_expression
+                  (cons_expression
+                    (additive_expression
+                      (multiplicative_expression
+                        (unary_expression
+                          (application_expression
+                            (application_atom
+                              (identifier)))))))))))
+          (orelse_expression
+            (andalso_expression
+              (comparison_expression
+                (cons_expression
+                  (additive_expression
+                    (multiplicative_expression
+                      (unary_expression
+                        (application_expression
+                          (application_atom
+                            (identifier)))))))))))
+        (orelse_expression
+          (andalso_expression
+            (comparison_expression
+              (cons_expression
+                (additive_expression
+                  (multiplicative_expression
+                    (unary_expression
+                      (application_expression
+                        (application_atom
+                          (identifier)))))))))))
+      (arrow_type
+        (tuple_type
+          (type_name
+            (upper_identifier)))))))
+
+==================
+(1 < 2) = true
+==================
+val x = (1 < 2) = true
+---
+
+(source_file
+  (value_declaration
+    (annotated_pattern
+      (as_pattern
+        (cons_pattern
+          (application_pattern
+            (atomic_pattern
+              (identifier))))))
+    (annotated_expression
+      (pipe_expression
+        (orelse_expression
+          (andalso_expression
+            (comparison_expression
+              (cons_expression
+                (additive_expression
+                  (multiplicative_expression
+                    (unary_expression
+                      (application_expression
+                        (application_atom
+                          (parenthesized_expression
+                            (annotated_expression
+                              (pipe_expression
+                                (orelse_expression
+                                  (andalso_expression
+                                    (comparison_expression
+                                      (cons_expression
+                                        (additive_expression
+                                          (multiplicative_expression
+                                            (unary_expression
+                                              (application_expression
+                                                (application_atom
+                                                  (integer_literal)))))))
+                                      (comparison_operator)
+                                      (cons_expression
+                                        (additive_expression
+                                          (multiplicative_expression
+                                            (unary_expression
+                                              (application_expression
+                                                (application_atom
+                                                  (integer_literal)))))))))))))))))))
+              (comparison_operator)
+              (cons_expression
+                (additive_expression
+                  (multiplicative_expression
+                    (unary_expression
+                      (application_expression
+                        (application_atom
+                          (boolean_literal))))))))))))))

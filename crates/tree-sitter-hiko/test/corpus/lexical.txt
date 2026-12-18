@@ -27,7 +27,7 @@ fun _f 0wxFF 1e-7 #"a" = 0w42
                   (cons_expression
                     (additive_expression
                       (multiplicative_expression
-                        (application_expression
-                          (unary_expression
+                        (unary_expression
+                          (application_expression
                             (application_atom
                               (word_literal))))))))))))))))

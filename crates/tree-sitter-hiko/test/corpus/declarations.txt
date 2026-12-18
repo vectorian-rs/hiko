@@ -50,8 +50,8 @@ val rec inc = fn x => x + 1
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
-                      (unary_expression
+                    (unary_expression
+                      (application_expression
                         (application_atom
                           (integer_literal)))))))))))))
   (value_rec_declaration
@@ -72,14 +72,14 @@ val rec inc = fn x => x + 1
                   (additive_expression
                     (additive_expression
                       (multiplicative_expression
-                        (application_expression
-                          (unary_expression
+                        (unary_expression
+                          (application_expression
                             (application_atom
                               (identifier))))))
                     (additive_operator)
                     (multiplicative_expression
-                      (application_expression
-                        (unary_expression
+                      (unary_expression
+                        (application_expression
                           (application_atom
                             (integer_literal)))))))))))))))
 
@@ -113,8 +113,8 @@ type Pair = Int * Int
                   (cons_expression
                     (additive_expression
                       (multiplicative_expression
-                        (application_expression
-                          (unary_expression
+                        (unary_expression
+                          (application_expression
                             (application_atom
                               (identifier))))))))))))))
     (function_binding
@@ -132,8 +132,8 @@ type Pair = Int * Int
                   (cons_expression
                     (additive_expression
                       (multiplicative_expression
-                        (application_expression
-                          (unary_expression
+                        (unary_expression
+                          (application_expression
                             (case_expression
                               (annotated_expression
                                 (pipe_expression
@@ -143,8 +143,8 @@ type Pair = Int * Int
                                         (cons_expression
                                           (additive_expression
                                             (multiplicative_expression
-                                              (application_expression
-                                                (unary_expression
+                                              (unary_expression
+                                                (application_expression
                                                   (application_atom
                                                     (identifier))))))))))))
                               (case_arm
@@ -162,8 +162,8 @@ type Pair = Int * Int
                                           (cons_expression
                                             (additive_expression
                                               (multiplicative_expression
-                                                (application_expression
-                                                  (unary_expression
+                                                (unary_expression
+                                                  (application_expression
                                                     (application_atom
                                                       (identifier)))))))))))))
                               (case_arm
@@ -185,8 +185,8 @@ type Pair = Int * Int
                                           (cons_expression
                                             (additive_expression
                                               (multiplicative_expression
-                                                (application_expression
-                                                  (unary_expression
+                                                (unary_expression
+                                                  (application_expression
                                                     (application_atom
                                                       (identifier)))))))))))))))))))))))))))
   (datatype_declaration

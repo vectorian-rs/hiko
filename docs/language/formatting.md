@@ -2,6 +2,14 @@
 
 Hiko source is formatted through the AST formatter. Comments are preserved when they follow the formatter's public-library convention.
 
+## Expression grouping
+
+Application binds tighter than a leading prefix: `~f 2` means `~(f 2)`, and
+`not g true` means `not (g true)`. Write `(~f) 2` to apply the negated value.
+In argument position the prefix takes one operand: `f ~g x` means `(f (~g)) x`.
+Pipelines associate left, below `orelse` and above type annotations:
+`a |> f |> g : T` annotates the entire pipeline.
+
 ## Comment placement convention
 
 Use comments as documentation for declarations:

@@ -1239,7 +1239,7 @@
                 "name": "right",
                 "content": {
                   "type": "SYMBOL",
-                  "name": "application_expression"
+                  "name": "unary_expression"
                 }
               }
             ]
@@ -1247,7 +1247,7 @@
         },
         {
           "type": "SYMBOL",
-          "name": "application_expression"
+          "name": "unary_expression"
         }
       ]
     },
@@ -1273,7 +1273,7 @@
       "members": [
         {
           "type": "PREC_LEFT",
-          "value": 9,
+          "value": 10,
           "content": {
             "type": "SEQ",
             "members": [
@@ -1297,33 +1297,8 @@
           }
         },
         {
-          "type": "PREC_LEFT",
-          "value": 9,
-          "content": {
-            "type": "SEQ",
-            "members": [
-              {
-                "type": "FIELD",
-                "name": "function",
-                "content": {
-                  "type": "SYMBOL",
-                  "name": "unary_expression"
-                }
-              },
-              {
-                "type": "FIELD",
-                "name": "argument",
-                "content": {
-                  "type": "SYMBOL",
-                  "name": "application_argument"
-                }
-              }
-            ]
-          }
-        },
-        {
           "type": "SYMBOL",
-          "name": "unary_expression"
+          "name": "_atomic_expression"
         }
       ]
     },
@@ -1342,7 +1317,7 @@
     },
     "prefixed_argument": {
       "type": "PREC",
-      "value": 10,
+      "value": 9,
       "content": {
         "type": "SEQ",
         "members": [
@@ -1368,40 +1343,18 @@
             "name": "argument",
             "content": {
               "type": "SYMBOL",
-              "name": "_postfix_operand"
+              "name": "_atomic_expression"
             }
           }
         ]
       }
-    },
-    "_postfix_operand": {
-      "type": "CHOICE",
-      "members": [
-        {
-          "type": "SYMBOL",
-          "name": "application_atom"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "let_expression"
-        },
-        {
-          "type": "ALIAS",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_let_projection"
-          },
-          "named": true,
-          "value": "field_projection"
-        }
-      ]
     },
     "unary_expression": {
       "type": "CHOICE",
       "members": [
         {
           "type": "PREC",
-          "value": 10,
+          "value": 9,
           "content": {
             "type": "SEQ",
             "members": [
@@ -1435,7 +1388,7 @@
         },
         {
           "type": "SYMBOL",
-          "name": "_atomic_expression"
+          "name": "application_expression"
         }
       ]
     },
@@ -2095,7 +2048,7 @@
           "name": "argument",
           "content": {
             "type": "SYMBOL",
-            "name": "_postfix_operand"
+            "name": "_atomic_expression"
           }
         }
       ]
@@ -2218,7 +2171,7 @@
           "name": "continuation",
           "content": {
             "type": "SYMBOL",
-            "name": "_postfix_operand"
+            "name": "_atomic_expression"
           }
         },
         {
@@ -2226,7 +2179,7 @@
           "name": "argument",
           "content": {
             "type": "SYMBOL",
-            "name": "_postfix_operand"
+            "name": "_atomic_expression"
           }
         }
       ]
