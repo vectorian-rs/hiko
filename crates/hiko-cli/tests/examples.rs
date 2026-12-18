@@ -325,20 +325,30 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
             &["fmt", "--check", "main.hml"],
             &["check", "--strict", "main.hml"],
             &["run", "main.hml"],
-            &[
-                "build-vm",
-                "policy.toml",
-                "--lock",
-                "hiko.lock.toml",
-                "--script",
-                "main.hml",
-                "--out",
-                "sealed",
-            ],
         ] {
             let output = project.hiko(args);
             assert!(output.status.success(), "{args:?}: {}", stderr(&output));
         }
+        let seal = project.hiko(&[
+            "build-vm",
+            "policy.toml",
+            "--lock",
+            "hiko.lock.toml",
+            "--script",
+            "main.hml",
+            "--out",
+            "sealed",
+        ]);
+        if !cfg!(feature = "loader-embedded") {
+            let msg = stderr(&seal);
+            assert!(
+                !seal.status.success()
+                    && msg.contains("loader-integrity-blake3 and loader-embedded"),
+                "{msg}"
+            );
+            return;
+        }
+        assert!(seal.status.success(), "build-vm: {}", stderr(&seal));
         let embedded = fs::read_to_string(project.0.join("sealed/src/embedded.rs")).unwrap();
         for name in ["Natural", "Positive"] {
             assert!(embedded.contains(&format!("Std.{name}")), "{name}");
