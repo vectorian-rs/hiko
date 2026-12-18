@@ -16,20 +16,24 @@ await main(async () => {
   await check(dir, "lake", "build");
   const audit = await check(dir, "lake", "env", "lean", "Audit.lean");
   const allowed = new Set(["propext", "Classical.choice", "Quot.sound"]);
-  const reports = audit.trim().split("\n");
-  const audited = new Set<string>();
-  for (const line of reports) {
+  const pending = new Set([
+    "balanced", "grows", "pop_ok", "shrinks", "put_mem", "put_order", "insert_spec",
+    "remove_spec", "lookup", "distinct_size", "traversal", "update_valid", "lookup_cost",
+    "recurrence", "min_nodes", "height_bound", "intermediate_height", "updates",
+  ]);
+  for (const line of audit.trim().split("\n")) {
     const match = /^'Dict\.(\w+)' depends on axioms: \[(.*)\]$/.exec(line);
-    if (!match || match[2].split(", ").some(name => !allowed.has(name))) {
+    if (!match || !pending.delete(match[1]) || match[2].split(", ").some(name => !allowed.has(name))) {
       throw new Error("Unexpected Lean axiom report: " + line);
     }
-    audited.add(match[1]);
   }
-  if (audited.size !== 18) throw new Error("Expected 18 distinct Lean axiom reports");
+  if (pending.size) throw new Error(`Missing Lean reports: ${[...pending].join(", ")}`);
 
   // cargo kani can exit successfully with no harnesses. Require the complete suite.
   const result = await check(root, "cargo", "kani", "-p", "hiko-dict", "--output-format", "terse");
-  if (!result.includes("Complete - 6 successfully verified harnesses, 0 failures, 6 total.")) {
-    throw new Error("Expected all six hiko-dict harnesses to pass");
+  const checked = new Set(Array.from(result.matchAll(/^Checking harness verification::(\w+)/gm), m => m[1]));
+  for (const name of ["four_rotations", "replacement_and_miss", "successor", "deletion_tie",
+    "failed_double_rotation", "checked_metadata"]) {
+    if (!checked.has(name)) throw new Error("Missing Kani harness: " + name);
   }
 });

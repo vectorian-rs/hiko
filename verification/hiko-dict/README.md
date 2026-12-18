@@ -13,7 +13,7 @@ cargo-kani 0.67.0 already set up on PATH:
 	bun scripts/verify-dict.ts
 
 The [runner](../../scripts/verify-dict.ts) builds the local Lake package, audits
-the exported results and checks all six Rust harnesses. No Mathlib is needed.
+the exported results and checks all six Rust harnesses by name. No Mathlib is needed.
 For individual diagnostics run `lake build` and `lake env lean Audit.lean` in
 this directory, or `cargo kani -p hiko-dict` at the repository root. Do not
 turn off unwinding assertions. A timeout or unreachable test scenario is not
@@ -36,7 +36,7 @@ These are input requirements, not assumptions about the output of updates.
 | take_min, remove | pop_ok, shrinks, remove_spec: split off exactly the first entry, lose at most one level, and match filtering out the requested key. |
 | get | lookup, updates: presence is list membership. A replacement changes only its key; deletion removes only that key. |
 | visit, cached size | traversal, distinct_size, update_valid: reverse agrees with forward traversal reversed, keys are distinct, count is exact and updates preserve validity. |
-| search and metadata bounds | lookup_cost counts one three-way comparison per visited node. recurrence and min_nodes imply height_bound. intermediate_height checks the two successive construction levels given child heights at most 46. |
+| search and metadata bounds | get and comparisons project from one search. lookup_cost bounds its three-way comparisons. recurrence and min_nodes imply height_bound. intermediate_height checks the two successive construction levels given child heights at most 46. |
 
 A tree of height 46 needs at least 4,807,526,975 entries. Thus a valid tree
 whose size fits u32 has height at most 45. This is not a bound on compared
@@ -44,8 +44,8 @@ bytes, machine stack frames, wall time or VM work. The model uses unbounded
 arithmetic: it does not promise that inserting a new key at u32::MAX succeeds.
 
 The model is immutable by construction. It may rebuild a path for a missing
-key where Rust returns the old handle, and computes pop on the right before
-checking an empty left child. These choices model contents, not allocation
+key where Rust returns the old handle. On a hit with an empty left child, it
+returns the right tree without calling pop. The model describes contents, not allocation
 order, sharing or fallible effects. The impossible rotation branches return
 nil in the model; balanced rules out losing entries on the stated domain.
 [Audit.lean](Audit.lean) reports dependencies of 18 theorems. Only Lean's

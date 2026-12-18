@@ -101,9 +101,10 @@ def remove (k : Nat) : Tree V → Tree V
   | node l p r _ _ =>
     if k < p.1 then balance (remove k l) p r
     else if p.1 < k then balance l p (remove k r)
+    else if ht l = 0 then r
     else match pop r with
     | none => l
-    | some (q,t) => if ht l = 0 then r else balance l q t
+    | some (q,t) => balance l q t
 
 theorem grows (k : Nat) (v : V) {t : Tree V} (ok : Good t) :
     Good (insert k v t) ∧ ht t ≤ ht (insert k v t) ∧ ht (insert k v t) ≤ ht t + 1 := by
@@ -162,6 +163,8 @@ theorem shrinks (k : Nat) {t : Tree V} (ok : Good t) :
     · have a := ir ok.2.1
       have z := balanced p ok.1 a.1 (by omega) (by omega)
       exact ⟨z.1, by omega⟩
+    split
+    · exact ⟨ok.2.1, by omega, by omega⟩
     have ih := pop_ok ok.2.1
     cases e : pop r with
     | none =>
@@ -175,8 +178,6 @@ theorem shrinks (k : Nat) {t : Tree V} (ok : Good t) :
       obtain ⟨q,s⟩ := pair
       rw [e] at ih
       dsimp only at ih ⊢
-      split
-      · exact ⟨ok.2.1, by omega, by omega⟩
       have z := balanced q ok.1 ih.1 (by omega) (by omega)
       exact ⟨z.1, by omega⟩
 
@@ -281,7 +282,12 @@ theorem remove_spec (k : Nat) {t : Tree V} (ok : Good t) (ord : Ordered (entries
     · have a := shrinks k ok.2.1
       rw [(balanced p ok.1 a.1 (by omega) (by omega)).2.1, ite_eq_left (by simp; omega)]
       simp only [make, entries, ir ok.2.1 ord.2.1]
-    rw [erase_miss k (xs := entries r) (by grind), ite_eq_right (by simp; omega)]
+    have eq : p.1 = k := by omega
+    rw [erase_miss k (xs := entries r) (by grind), ite_eq_right (show ¬(p.1 != k) = true by simp [eq])]
+    split
+    · cases l with
+      | nil => rfl
+      | node => simp [Good, ht] at *; omega
     have ih := pop_ok ok.2.1
     cases e : pop r with
     | none =>
@@ -293,26 +299,28 @@ theorem remove_spec (k : Nat) {t : Tree V} (ok : Good t) (ord : Ordered (entries
       obtain ⟨q,s⟩ := pair
       rw [e] at ih
       dsimp only at ih ⊢
-      split
-      · cases l with
-        | nil => rfl
-        | node => simp [Good, ht] at *; omega
       rw [(balanced q ok.1 ih.1 (by omega) (by omega)).2.1, ih.2.1]
       rfl
 
-def get (k : Nat) : Tree V → Option V
-  | nil => none
-  | node l p r _ _ => if k < p.1 then get k l else if p.1 < k then get k r else some p.2
+-- Count one three-way comparison per visited node on the actual lookup path.
+def search (k : Nat) : Tree V → Option V × Nat
+  | nil => (none, 0)
+  | node l p r _ _ =>
+    let next := if k < p.1 then search k l else if p.1 < k then search k r else (some p.2, 0)
+    (next.1, next.2 + 1)
+
+def get (k : Nat) (t : Tree V) := (search k t).1
+def comparisons (k : Nat) (t : Tree V) := (search k t).2
 
 theorem lookup (k : Nat) (v : V) {t : Tree V} (ord : Ordered (entries t)) :
     get k t = some v ↔ (k,v) ∈ entries t := by
   induction t with
-  | nil => simp [get, entries]
+  | nil => simp [get, search, entries]
   | node l p r h n il ir =>
     rw [entries, ordered_node] at ord
     have a := il ord.1
     have b := ir ord.2.1
-    simp only [get, entries, List.mem_append, List.mem_cons]
+    simp only [get, search, entries, List.mem_append, List.mem_cons] at a b ⊢
     split <;> try split
     all_goals grind
 
@@ -356,11 +364,6 @@ example (k : Nat) (v : V) : Valid (insert k v nil) := by
   have empty : Valid (nil : Tree V) := by simp [Valid, Good, Ordered, entries]
   exact (update_valid empty k v).1
 
-def comparisons (k : Nat) : Tree V → Nat
-  | nil => 0
-  | node l p r _ _ => 1 + (if k < p.1 then comparisons k l else
-                              if p.1 < k then comparisons k r else 0)
-
 theorem lookup_cost (k : Nat) {t : Tree V} (ok : Good t) : comparisons k t ≤ ht t := by
   induction t with
   | nil => exact Nat.le_refl _
@@ -368,7 +371,8 @@ theorem lookup_cost (k : Nat) {t : Tree V} (ok : Good t) : comparisons k t ≤ h
     rw [Good] at ok
     have a := il ok.1
     have b := ir ok.2.1
-    rw [comparisons, show ht (node l p r h n) = h from rfl]
+    simp only [comparisons, search] at a b ⊢
+    rw [show ht (node l p r h n) = h from rfl]
     split <;> try split
     all_goals omega
 

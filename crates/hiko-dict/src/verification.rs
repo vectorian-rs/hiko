@@ -191,10 +191,12 @@ fn deletion_tie() {
     check(&mut a, newer, &[(0, v), (1, v), (2, v), (3, v)]);
 }
 
+const DOUBLE_ROTATION_CALLS: u8 = 17;
+
 #[kani::proof]
 #[kani::unwind(19)]
 fn failed_double_rotation() {
-    for fail_at in 0..=17 {
+    for fail_at in 0..=DOUBLE_ROTATION_CALLS {
         inject(fail_at);
     }
 }
@@ -213,11 +215,11 @@ fn inject(fail_at: u8) {
     // Tie the injection sweep to this path: extending it must fail the check.
     if fail_at == 0 {
         assert!(result.is_ok());
-        assert_eq!(a.calls, 17);
+        assert_eq!(a.calls, DOUBLE_ROTATION_CALLS);
     } else {
         assert_eq!(result, Err(Error::Injected));
         assert_eq!(a.calls, fail_at);
-        if fail_at == 17 {
+        if fail_at == DOUBLE_ROTATION_CALLS {
             assert!(a.next > 3);
         }
     }
