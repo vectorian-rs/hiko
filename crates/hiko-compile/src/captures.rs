@@ -210,7 +210,7 @@ impl<'a> PrivateCaptures<'a> {
 
 fn pattern_names(pat: &Pat, names: &mut Vec<Symbol>) {
     match &pat.kind {
-        PatKind::Var(name) => names.push(*name),
+        PatKind::Var(name) | PatKind::InRange(name, _) => names.push(*name),
         PatKind::As(name, inner) => {
             names.push(*name);
             pattern_names(inner, names);

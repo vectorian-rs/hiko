@@ -979,6 +979,7 @@ fn exported_capture_analysis_respects_lexical_binders() {
                  fun tuple (y : Int, z : Int) = y + z
                  fun binding () = let val y = 12 in y end
                  fun pattern n = case n of y => y + 1
+                 fun checked n = case n of y in Positive => y + 1 | _ => 0
                  fun recursive () = let fun y (n : Int) = if n = 0 then 0 else y (n - 1) in y 3 end
                  fun inner_local () = let local val y = 12 in val y = 13 end in y end
                  fun capture () = fn () => y
@@ -991,6 +992,7 @@ fn exported_capture_analysis_respects_lexical_binders() {
         "tuple",
         "binding",
         "pattern",
+        "checked",
         "recursive",
         "inner_local",
     ] {
@@ -1328,6 +1330,34 @@ fn compile_bool_pattern_branches_without_generic_eq() {
         .expect("function proto");
     assert!(!proto.chunk.ops().contains(&Op::Eq));
     assert!(proto.chunk.ops().contains(&Op::Not));
+}
+
+#[test]
+fn compile_range_pattern_checks_both_bounds_on_one_scrutinee() {
+    let (compiled, _) = Compiler::compile(parse_program(
+        "type Window = Int range ~3 .. 5
+         fun next (n : Int) = n + 1
+         fun f n = case next n of y in Window => y + 1 | bad => bad",
+    ))
+    .expect("compile");
+    let proto = compiled
+        .functions
+        .iter()
+        .find(|f| f.name.as_deref() == Some("f"))
+        .expect("function proto");
+    let ops = proto.chunk.ops();
+    for op in [Op::CallDirect, Op::JumpIfNotGeInt, Op::JumpIfNotLeInt] {
+        assert_eq!(ops.iter().filter(|&&o| o == op).count(), 1, "{ops:?}");
+    }
+    for bound in [-3, 5] {
+        assert!(
+            proto
+                .chunk
+                .constants
+                .iter()
+                .any(|c| matches!(c, Constant::Int(n) if *n == bound))
+        );
+    }
 }
 
 #[test]
