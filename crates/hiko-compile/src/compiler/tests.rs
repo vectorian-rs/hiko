@@ -479,6 +479,192 @@ fn named_import_not_embedded_is_refused() {
 
 #[cfg(feature = "loader-embedded")]
 #[test]
+fn project_inventory_captures_the_diamond_not_the_lock_or_unused_files() {
+    let root = unique_temp_dir("inventory");
+    let entry = root.join("main.hml");
+    let script = "import Proj.Net.Client
+import Proj.Shared
+val n = Client.n + Shared.n";
+    write_file(&entry, script);
+    write_file(
+        &root.join("hiko.toml"),
+        "[project]
+name = 'p'",
+    );
+    write_file(&root.join("hiko.lock.toml"), "not a lock");
+    let shared = "import Pkg.Greet
+structure Shared = struct val n = Greet.hello end";
+    write_file(&root.join("src/Shared.hml"), shared);
+    write_file(
+        &root.join("src/Net/Client.hml"),
+        "import Proj.Shared
+structure Client = struct val n = Shared.n end",
+    );
+    write_file(&root.join("src/Unused.hml"), "!!!");
+    let records =
+        Compiler::project_inventory(parse_program(script), &entry, embedded(GREET, None)).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .map(|m| m.import_name.as_str())
+            .collect::<Vec<_>>(),
+        ["Proj.Net.Client", "Proj.Shared"]
+    );
+    assert_eq!(records[1].source, shared);
+    assert_eq!(records[1].blake3, blake3_hex(shared.as_bytes()));
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn project_inventory_counts_distinct_sources_not_edges_or_digests() {
+    let root = unique_temp_dir("inventory-counts");
+    write_file(&root.join("hiko.toml"), "[project]\nname = 'app'");
+    let entry = root.join("main.hml");
+    let source = "val _ = 1";
+    for count in [1, 2, 4] {
+        let mut script = String::new();
+        for i in 0..count {
+            write_file(&root.join(format!("src/Item{i}.hml")), source);
+            script.push_str(&format!("import Proj.Item{i}\nimport Proj.Item{i}\n"));
+        }
+        write_file(&entry, &script);
+        let records =
+            Compiler::project_inventory(parse_program(&script), &entry, embedded(GREET, None))
+                .unwrap();
+        assert_eq!(records.len(), count);
+        assert_eq!(
+            records.iter().map(|m| m.source.len()).sum::<usize>(),
+            count * source.len()
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn project_inventory_preserves_entry_and_path_checks() {
+    let root = unique_temp_dir("inventory-cycle");
+    let entry = root.join("src/Main.hml");
+    let check = |script: &str, expected: &str| {
+        write_file(&entry, script);
+        let err = Compiler::project_inventory(parse_program(script), &entry, embedded(GREET, None))
+            .unwrap_err();
+        assert!(format!("{err:?}").contains(expected), "{err:?}");
+    };
+    check("import Proj.Main", "requires an owning package");
+    write_file(
+        &root.join("hiko.toml"),
+        "[project]
+name = 'p'",
+    );
+    check("import Proj.Main", "circular import");
+    check("import Proj.MAIN", "exact spelling");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&entry, root.join("src/Linked.hml")).unwrap();
+        check("import Proj.Linked", "symlink");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn embedded_project_checks_names_pins_and_missing_sources_before_use() {
+    let good = project_record("Proj.Shared", GREET);
+    for (records, expected) in [
+        (vec![good, good], "duplicate embedded"),
+        (
+            vec![EmbeddedProjectModule {
+                import_name: "Pkg.Shared",
+                ..good
+            }],
+            "invalid embedded",
+        ),
+        (
+            vec![EmbeddedProjectModule {
+                import_name: "Proj...Shared",
+                ..good
+            }],
+            "invalid embedded",
+        ),
+        (
+            vec![EmbeddedProjectModule { source: "", ..good }],
+            "failed BLAKE3",
+        ),
+        (vec![], "missing embedded project module"),
+        (
+            vec![project_record("Proj.Shared", "import __Builtin.String")],
+            "cannot import",
+        ),
+    ] {
+        let err = replay("import Proj.Shared", records, GREET).unwrap_err();
+        assert!(format!("{err:?}").contains(expected), "{err:?}");
+    }
+}
+
+#[cfg(feature = "loader-embedded")]
+fn project_record(import_name: &'static str, source: &'static str) -> EmbeddedProjectModule {
+    EmbeddedProjectModule {
+        import_name,
+        source,
+        blake3: leak(blake3_hex(source.as_bytes())),
+    }
+}
+
+#[cfg(feature = "loader-embedded")]
+fn replay(
+    script: &str,
+    records: Vec<EmbeddedProjectModule>,
+    locked: &str,
+) -> Result<(), CompileError> {
+    Compiler::compile_embedded_script(
+        parse_program(script),
+        embedded(locked, None),
+        &EmbeddedProject {
+            modules: Box::leak(records.into_boxed_slice()),
+        },
+    )
+    .map(|_| ())
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn embedded_project_shares_types_only_within_its_own_namespace() {
+    let shared = project_record(
+        "Proj.Shared",
+        "structure Shared = struct datatype Ticket = Ticket of Int end",
+    );
+    let client = project_record(
+        "Proj.Net.Client",
+        "import Proj.Shared
+structure Client = struct val ticket = Shared.Ticket 42 end",
+    );
+    replay(
+        "import Proj.Net.Client
+import Proj.Shared (type Ticket)
+val t : Ticket = Client.ticket",
+        vec![shared, client],
+        GREET,
+    )
+    .unwrap();
+    // Proj inside a locked source must refer to Pkg, never the script.
+    let err = replay("import Pkg.Greet", vec![shared], "import Proj.Shared").unwrap_err();
+    assert!(format!("{err:?}").contains("Pkg.Shared"), "{err:?}");
+    let same = "structure Greet = struct datatype T = Mk of Int val t = Mk 1 end";
+    let err = replay(
+        "import Proj.Greet (type T)
+import Pkg.Greet
+val t : T = Greet.t",
+        vec![project_record("Proj.Greet", same)],
+        same,
+    )
+    .unwrap_err();
+    assert!(matches!(err, CompileError::Type(_)), "{err:?}");
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
 fn embedded_program_cannot_reach_project_modules() {
     let program = parse_program("import Proj.Helper\nval y = 1");
     let err = Compiler::compile_embedded(program, embedded(GREET, None))

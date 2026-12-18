@@ -408,7 +408,7 @@ Each run config (policy file) defines a capability boundary.
   selected providers. Each provider is responsible for enforcing its own
   [operation policy](docs/architecture/extensions.md).
   Use `--lock <hiko.lock.toml>` to seal the locked modules into the binary and
-  `--script <entry.hml>` to seal the program itself (see [imports](docs/language/imports.md#generated-artifacts)).
+  `--script <entry.hml>` to seal the entry and its transitive `Proj` imports (see [imports](docs/language/imports.md#generated-artifacts)).
 
 Path rules:
 - relative `entry` and filesystem `folders` are resolved from the current working directory

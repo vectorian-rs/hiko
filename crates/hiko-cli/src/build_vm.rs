@@ -107,6 +107,19 @@ pub fn generate(
     }
 
     let manifest = cargo_toml(&name, options.hiko_path.as_deref(), sealing, &extensions)?;
+    if sealing {
+        let project = out_dir.join("sealed/project");
+        match fs::symlink_metadata(&project) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot inspect '{}': {e}", project.display())),
+            Ok(_) => {
+                return Err(format!(
+                    "'{}' already exists; use a fresh output directory",
+                    project.display()
+                ));
+            }
+        }
+    }
     let sealed = sealing
         .then(|| collect_sealed(options, &selected, host))
         .transpose()?;

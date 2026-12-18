@@ -21,6 +21,8 @@ use crate::Host;
 pub(super) struct Sealed {
     pub(super) modules: Vec<LockedModuleSource>,
     script: Option<String>,
+    #[cfg(feature = "loader-embedded")]
+    project: &'static [hiko_compile::compiler::EmbeddedProjectModule],
 }
 
 /// Sealing reads every locked module through the verified loader and
@@ -89,16 +91,24 @@ pub(super) fn collect_sealed(
         }
         None => None,
     };
-    let sealed = Sealed { modules, script };
-    check_sealed_program(&sealed, extensions)?;
+    let mut sealed = Sealed {
+        modules,
+        script,
+        project: &[],
+    };
+    sealed.project = check_sealed_program(&sealed, extensions, options.script.as_deref())?;
     Ok(sealed)
 }
 
-/// Compile the embedded program once, now, against exactly the embedded
-/// sources, so a missing module or file fails `build-vm` instead of the
-/// artifact.
+/// Capture local imports, then compile again against only the sealed bytes.
+/// The second pass uses the same loader as the generated executable.
 #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
-fn check_sealed_program(sealed: &Sealed, extensions: &[&'static Extension]) -> Result<(), String> {
+fn check_sealed_program(
+    sealed: &Sealed,
+    extensions: &[&'static Extension],
+    script_path: Option<&Path>,
+) -> Result<&'static [hiko_compile::compiler::EmbeddedProjectModule], String> {
+    use hiko_compile::compiler::{EmbeddedProject, EmbeddedProjectModule};
     // Validate embedded/extension namespaces even for an unsealed entry.
     let source = sealed.script.as_deref().unwrap_or("");
     let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
@@ -130,34 +140,54 @@ fn check_sealed_program(sealed: &Sealed, extensions: &[&'static Extension]) -> R
     }));
     // Imported sources share file id 0. Only locate errors in this script.
     const ENTRY_FILE: u32 = 1;
-    let tokens = Lexer::new(source, ENTRY_FILE)
-        .tokenize()
-        .map_err(|e| format!("the script does not lex: {}", e.message))?;
-    let program = Parser::new(tokens)
-        .parse_program()
-        .map_err(|e| format!("the script does not parse: {}", e.message))?;
+    let parse = || {
+        let tokens = Lexer::new(source, ENTRY_FILE)
+            .tokenize()
+            .map_err(|e| format!("the script does not lex: {}", e.message))?;
+        Parser::new(tokens)
+            .parse_program()
+            .map_err(|e| format!("the script does not parse: {}", e.message))
+    };
     let options = ModuleLoaderOptions {
         embedded: Some(embedded),
         extensions: Extension::compile_surface(extensions),
         ..ModuleLoaderOptions::default()
     };
-    Compiler::compile_embedded(program, options)
-        .map(|_| ())
-        .map_err(|e| {
-            let message = match e {
-                CompileError::Codegen(message) => message,
-                CompileError::Type(error) => {
-                    let start = error.span.start as usize;
-                    if error.span.file_id == ENTRY_FILE && source.is_char_boundary(start) {
-                        let (line, column) = source_location(source, start);
-                        format!("{line}:{column}: {}", error.message)
-                    } else {
-                        error.message
-                    }
+    let diagnostic = |e| {
+        let message = match e {
+            CompileError::Codegen(message) => message,
+            CompileError::Type(error) => {
+                let start = error.span.start as usize;
+                if error.span.file_id == ENTRY_FILE && source.is_char_boundary(start) {
+                    let (line, column) = source_location(source, start);
+                    format!("{line}:{column}: {}", error.message)
+                } else {
+                    error.message
                 }
-            };
-            format!("the script does not compile with only the embedded sources: {message}")
+            }
+        };
+        format!("the script does not compile with only the embedded sources: {message}")
+    };
+    let Some(path) = script_path else {
+        Compiler::compile_embedded(parse()?, options).map_err(diagnostic)?;
+        return Ok(&[]);
+    };
+    let records =
+        Compiler::project_inventory(parse()?, path, options.clone()).map_err(diagnostic)?;
+    // Like the locked table above, this is the static loader input for this CLI invocation.
+    let modules = records
+        .into_iter()
+        .map(|record| EmbeddedProjectModule {
+            import_name: Box::leak(record.import_name.into_boxed_str()),
+            source: Box::leak(record.source.into_boxed_str()),
+            blake3: Box::leak(record.blake3.into_boxed_str()),
         })
+        .collect::<Vec<_>>();
+    let project = EmbeddedProject {
+        modules: Box::leak(modules.into_boxed_slice()),
+    };
+    Compiler::compile_embedded_script(parse()?, options, &project).map_err(diagnostic)?;
+    Ok(project.modules)
 }
 
 /// `src/embedded.rs`, the sources under `sealed/`, and `build.rs`, which
@@ -203,6 +233,16 @@ pub(super) fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String
         .unwrap();
     }
     rs.push_str("    ],\n};\n");
+    #[cfg(feature = "loader-embedded")]
+    if sealed.script.is_some() {
+        rs.push_str("pub static PROJECT: hiko_compile::compiler::EmbeddedProject = hiko_compile::compiler::EmbeddedProject { modules: &[\n");
+        for (i, m) in sealed.project.iter().enumerate() {
+            let file = format!("sealed/project/{i}.hml");
+            write(&out_dir.join(&file), m.source)?;
+            writeln!(rs, "    hiko_compile::compiler::EmbeddedProjectModule {{ import_name: {:?}, blake3: {:?}, source: include_str!(concat!(env!(\"OUT_DIR\"), \"/{file}\")) }},", m.import_name, m.blake3).unwrap();
+        }
+        rs.push_str("] };\n");
+    }
     write(&out_dir.join("src/embedded.rs"), &rs)?;
 
     let mut build = String::new();
@@ -221,12 +261,25 @@ pub(super) fn write_sealed(out_dir: &Path, sealed: &Sealed) -> Result<(), String
         )
         .unwrap();
     }
+    #[cfg(feature = "loader-embedded")]
+    for (i, m) in sealed.project.iter().enumerate() {
+        writeln!(
+            build,
+            "        (\"sealed/project/{i}.hml\", {:?}), // {}",
+            m.blake3, m.import_name
+        )
+        .unwrap();
+    }
     build.push_str("    ];\n");
     // Embed the bytes we checked, not a second read of mutable inputs.
     build.push_str(
         "    let out = std::path::PathBuf::from(std::env::var_os(\"OUT_DIR\").unwrap());\n",
     );
     build.push_str("    std::fs::create_dir_all(out.join(\"sealed/modules\")).unwrap();\n");
+    #[cfg(feature = "loader-embedded")]
+    if !sealed.project.is_empty() {
+        build.push_str("    std::fs::create_dir_all(out.join(\"sealed/project\")).unwrap();\n");
+    }
     build.push_str("    for (path, expected) in sources {\n");
     build.push_str("        println!(\"cargo:rerun-if-changed={path}\");\n");
     build.push_str("        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!(\"cannot read {path}: {e}\"));\n");
@@ -246,15 +299,16 @@ mod tests {
     fn builtin_denials_only_locate_the_entry_import() {
         let mut sealed = Sealed {
             modules: vec![],
+            project: &[],
             script: Some("\n  import __Builtin.String".into()),
         };
-        let error = check_sealed_program(&sealed, &[]).unwrap_err();
+        let error = check_sealed_program(&sealed, &[], None).unwrap_err();
         assert!(
             error.contains(": 2:3: `entry module` cannot import"),
             "{error}"
         );
         sealed.script = Some("\nval _ = (\"é\", 1 + true)".into());
-        let error = check_sealed_program(&sealed, &[]).unwrap_err();
+        let error = check_sealed_program(&sealed, &[], None).unwrap_err();
         assert!(error.contains(": 2:15: type mismatch"), "{error}");
         sealed.script = Some("import Other.Bad".into());
         // Include a nested type error whose offset would fit in the entry.
@@ -282,7 +336,7 @@ mod tests {
                 digest: digest.into(),
                 source: source.into(),
             }];
-            let error = check_sealed_program(&sealed, &[]).unwrap_err();
+            let error = check_sealed_program(&sealed, &[], None).unwrap_err();
             assert!(
                 error.contains(&format!("embedded sources: {expected}")),
                 "{error}"

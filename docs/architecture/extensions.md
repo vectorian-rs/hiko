@@ -209,7 +209,9 @@ The project lock determines library identity. The AWS distribution embeds
 verified Std sources for matching locks, so importing `Aws.S3` needs no
 module installation, service credentials or network. This does not bundle
 other project packages. Sealed artifacts resolve library imports only from
-their embedded sources. Linked providers supply their own modules.
+their embedded sources. A script’s embedded project modules are not available
+to providers or locked libraries: `Proj` still names the importing owner.
+Linked providers supply their own modules.
 See [source selection](../language/imports.md). When an extension imports a library module, such as `Std.Result`, it lists it
 in `requires`. For a command that takes a script, the project is the
 `hiko.toml` in or above the script's directory; `--config` selects policy

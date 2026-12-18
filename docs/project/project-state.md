@@ -186,7 +186,7 @@ retained evidence. Merging an implementation does not waive unmet acceptance.
   are implemented. The
   [remaining boundary findings](https://github.com/vectorian-rs/hiko/issues/186#issuecomment-6888445426)
   concern ambient caller bindings, escaping local-package symlinks and sealing
-  reached project modules. Full package isolation is not established. Ambient
+  reached project modules. Script builds now [seal reached project sources](../language/imports.md#generated-artifacts). Full package isolation is not established. Ambient
   environment isolation needs a reviewed design/approval before implementation.
   Cross-cutover timing remains unmet after two load-refused authorized attempts;
   [attempt 2](https://github.com/vectorian-rs/hiko/issues/186#issuecomment-6894330367)
