@@ -1285,7 +1285,7 @@ impl RunConfig {
             );
         }
         let compile = if embedded_script {
-            "compile_embedded(program, options)"
+            "compile_embedded_script(program, options, &embedded::PROJECT)"
         } else {
             "compile_file_with_options(program, std::path::Path::new(&path), options)"
         };

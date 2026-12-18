@@ -429,10 +429,12 @@ hiko build-vm run.toml --lock hiko.lock.toml --script main.hml  # exactly this p
 - `--script` also embeds the entry script. The binary runs only that program
   and refuses any argument. `build-vm` checks the entry against the sealed
   libraries and selected providers. A missing module fails at generation time.
-- Sealed builds do not embed project modules. An entry importing `Proj.Helper`
-  fails during generation with `--script`, or at startup when passed to a
-  `--lock`-only binary. Use an unsealed host or move the helper into a locked
-  library.
+- With `--script`, the compiler follows project imports from the script's own
+  project, not the lockfile's directory. It snapshots just the reached
+  `Proj` sources, then checks the script again using only embedded inputs
+  and linked providers. Project files are readable in `sealed/project/`;
+  use a fresh output directory if it already exists. There is no runtime
+  fallback to disk. A `--lock`-only binary still rejects project imports.
 - The generated `src/embedded.rs` lists every module with its hash, and the
   generated `build.rs` checks these hashes and the generation-time BLAKE3
   hash of `sealed/main.hml` (when present). A mismatch stops the build.
@@ -529,8 +531,8 @@ New filesystem resolution requires exact spelling and refuses symlinks below
 the owner's source root. Missing modules name the owner and expected path;
 undeclared imports name the dependency to declare. Compilation remains offline
 and hash-checks locked sources. Local runs read mutable project source without
-package pins. [Sealed builds](#generated-artifacts) reject imports of project
-modules; they do not snapshot the project’s `src/` directory.
+package pins. [Script builds](#generated-artifacts) pin reached project modules
+separately from locked libraries, not the entire `src/` directory.
 
 ### Public Cutover And Acceptance Matrix
 
