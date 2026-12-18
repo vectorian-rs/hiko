@@ -27,6 +27,7 @@ enum Constructor {
     Cons,
     Tuple(usize),
     IntLit(i64),
+    RangeTest,
     FloatBits(u64),
     WordLit(u64),
     StringLit(String),
@@ -181,6 +182,8 @@ fn simplify_pat(
         PatKind::BoolLit(true) => SPat::Con(Constructor::BoolTrue, vec![]),
         PatKind::BoolLit(false) => SPat::Con(Constructor::BoolFalse, vec![]),
         PatKind::Unit => SPat::Con(Constructor::Unit, vec![]),
+        // A guarded arm never covers the fallback. No interval enumeration.
+        PatKind::InRange(..) => SPat::Con(Constructor::RangeTest, vec![]),
         PatKind::IntLit(n) => SPat::Con(Constructor::IntLit(*n), vec![]),
         PatKind::WordLit(n) => SPat::Con(Constructor::WordLit(*n), vec![]),
         PatKind::FloatLit(n) => SPat::Con(Constructor::FloatBits(n.to_bits()), vec![]),
@@ -399,7 +402,8 @@ fn infer_type_info_from_column<'a>(
                 Constructor::Unit => return Ok(TypeInfo::unit_type()),
                 Constructor::Nil | Constructor::Cons => return Ok(TypeInfo::list_type()),
                 Constructor::Tuple(n) => return Ok(TypeInfo::tuple_type(*n)),
-                Constructor::IntLit(_)
+                Constructor::RangeTest
+                | Constructor::IntLit(_)
                 | Constructor::WordLit(_)
                 | Constructor::FloatBits(_)
                 | Constructor::StringLit(_)

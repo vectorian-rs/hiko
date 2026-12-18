@@ -26,6 +26,7 @@ impl InferCtx {
 
     fn infer_pat_inner(&mut self, pat: &Pat) -> Result<(Type, Vec<(String, Type)>), TypeError> {
         match &pat.kind {
+            PatKind::InRange(..) => Err(self.err("range test requires a two-arm case", pat.span)),
             PatKind::Wildcard => Ok((self.fresh(), vec![])),
             PatKind::Var(sym) => {
                 let name = self.interner.resolve(*sym).to_string();
@@ -124,6 +125,7 @@ impl InferCtx {
         self.charge_at(context, 1)?;
         match &pat.kind {
             PatKind::StringLit(s) => self.charge_at(context, s.len())?,
+            PatKind::InRange(_, target) => self.charge_type_expr_copy(target, context)?,
             PatKind::Record(fields) => {
                 self.charge_at(context, fields.len())?;
                 for field in fields {

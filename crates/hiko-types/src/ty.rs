@@ -1,9 +1,48 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
+
+/// A proper, nonempty subrange of Int. Names are diagnostic only. Sharing
+/// the descriptor keeps alias expansion independent of the name length.
+#[derive(Debug)]
+pub struct IntRange {
+    name: String,
+    lower: i64,
+    upper: i64,
+}
+
+impl PartialEq for IntRange {
+    fn eq(&self, other: &Self) -> bool {
+        self.bounds() == other.bounds()
+    }
+}
+
+impl IntRange {
+    pub fn bounds(&self) -> (i64, i64) {
+        (self.lower, self.upper)
+    }
+
+    pub(crate) fn named(&self, name: String) -> Type {
+        Type::Range(Arc::new(Self { name, ..*self }))
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn contains(&self, value: i64) -> bool {
+        (self.lower..=self.upper).contains(&value)
+    }
+
+    pub(crate) fn includes(&self, other: &Self) -> bool {
+        self.lower <= other.lower && other.upper <= self.upper
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
     Con(String),
+    Range(Arc<IntRange>),
     Var(u32),
     App(String, Vec<Type>),
     /// A function: argument, result, and the effect row of a call. The row
@@ -42,6 +81,16 @@ pub struct Scheme {
 }
 
 impl Type {
+    pub(crate) fn int_range(name: String, lower: i64, upper: i64) -> Option<Type> {
+        if lower > upper {
+            return None;
+        }
+        if (lower, upper) == (i64::MIN, i64::MAX) {
+            return Some(Self::int());
+        }
+        Some(Self::Range(Arc::new(IntRange { name, lower, upper })))
+    }
+
     pub fn int() -> Type {
         Type::Con("Int".into())
     }
@@ -86,10 +135,26 @@ impl Type {
             .map(|(_, internal)| Type::Con((*internal).into()))
     }
 
+    fn range_minimum(name: &str) -> Option<i64> {
+        match name {
+            "Natural" => Some(0),
+            "Positive" => Some(1),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn source_primitive(name: &str) -> Option<Type> {
+        if let Some(min) = Self::range_minimum(name) {
+            return Self::int_range(name.into(), min, i64::MAX);
+        }
+        Self::is_source_primitive(name).then(|| Type::Con(name.into()))
+    }
+
     pub(crate) fn is_source_primitive(name: &str) -> bool {
-        PRIMITIVE_TYPES
-            .iter()
-            .any(|(_, canonical)| *canonical == name)
+        Self::range_minimum(name).is_some()
+            || PRIMITIVE_TYPES
+                .iter()
+                .any(|(_, canonical)| *canonical == name)
     }
 
     pub fn arrow(from: Type, to: Type, row: Type) -> Type {
@@ -110,6 +175,7 @@ impl Type {
 
     pub fn is_equality(&self) -> bool {
         match self {
+            Type::Range(_) => true,
             Type::Con(n) => matches!(
                 n.as_str(),
                 "Int" | "Float" | "Word" | "Bool" | "String" | "Char" | "Unit" | "Bytes"
@@ -235,7 +301,7 @@ impl Type {
                     tail.visit_display_names(visit);
                 }
             }
-            Type::Var(_) => {}
+            Type::Var(_) | Type::Range(_) => {}
         }
     }
 
@@ -264,7 +330,7 @@ impl Type {
                     t.collect_free_vars(vars, seen);
                 }
             }
-            Type::Con(_) => {}
+            Type::Con(_) | Type::Range(_) => {}
         }
     }
 }
@@ -278,6 +344,7 @@ impl Scheme {
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Type::Range(r) => f.write_str(&r.name),
             Type::Con(name) => write!(f, "{}", Type::display_name(name)),
             Type::Var(v) => {
                 let c = (b'a' + (*v % 26) as u8) as char;

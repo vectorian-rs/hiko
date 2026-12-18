@@ -1,4 +1,4 @@
-use hiko_syntax::ast::{BinOp, Expr, ExprKind, Pat};
+use hiko_syntax::ast::{BinOp, Expr, ExprKind, Pat, PatKind};
 use hiko_syntax::intern::Symbol;
 use hiko_syntax::span::Span;
 
@@ -20,18 +20,7 @@ impl InferCtx {
     ) -> Result<Type, TypeError> {
         let inferred = self.infer_expr(receiver)?;
         // Follow links without copying all the fields just to select one.
-        let mut ty = &inferred;
-        let context = WorkContext {
-            construct: WorkConstruct::Inference,
-            span: receiver.span,
-        };
-        while let Type::Var(id) = ty {
-            self.charge_at(context, 1)?;
-            let Some(next) = self.subst.get(id) else {
-                break;
-            };
-            ty = next;
-        }
+        let ty = self.type_head(&inferred, receiver.span)?;
         let name = self.interner.resolve(label);
         let Type::Record(fields) = ty else {
             return Err(match ty {
@@ -125,8 +114,7 @@ impl InferCtx {
 
             ExprKind::UnaryNeg(e) => {
                 let ty = self.infer_expr(e)?;
-                self.overload(ty.clone(), Overload::Neg(e.span), expr.span)?;
-                Ok(ty)
+                self.overload(ty, Overload::Neg(e.span), expr.span)
             }
             ExprKind::Not(_) => {
                 unreachable!("desugared to if-then-else")
@@ -135,7 +123,10 @@ impl InferCtx {
 
             ExprKind::App(func, arg) => {
                 let func_ty = self.infer_expr(func)?;
-                let arg_ty = self.infer_expr(arg)?;
+                let mut arg_ty = self.infer_expr(arg)?;
+                if let Type::Arrow(param, _, _) = self.type_head(&func_ty, func.span)? {
+                    self.fit_expr(arg, &mut arg_ty, param)?;
+                }
                 let result = self.fresh();
                 let expected = self.arrow(arg_ty, result.clone());
                 self.unify(&func_ty, &expected, expr.span)?;
@@ -180,16 +171,21 @@ impl InferCtx {
                 let result_var = self.fresh();
                 for (pat, body) in branches {
                     self.push_scope();
-                    let (pat_ty, bindings) = self.infer_pat(pat)?;
-                    self.unify_record_sites(
-                        &pat_ty,
-                        &scrut_ty,
-                        pat.span,
-                        Some(RecordSite::Pat(pat)),
-                        Some(RecordSite::Expr(scrutinee)),
-                    )?;
-                    for (name, ty) in bindings {
-                        self.bind(name, Scheme::mono(ty));
+                    if let PatKind::InRange(sym, target) = &pat.kind {
+                        let ty = self.range_target(&scrut_ty, target, pat, scrutinee.span)?;
+                        self.bind(self.interner.resolve(*sym).to_owned(), Scheme::mono(ty));
+                    } else {
+                        let (pat_ty, bindings) = self.infer_pat(pat)?;
+                        self.unify_record_sites(
+                            &pat_ty,
+                            &scrut_ty,
+                            pat.span,
+                            Some(RecordSite::Pat(pat)),
+                            Some(RecordSite::Expr(scrutinee)),
+                        )?;
+                        for (name, ty) in bindings {
+                            self.bind(name, Scheme::mono(ty));
+                        }
                     }
                     let body_ty = self.infer_expr(body)?;
                     self.unify(&body_ty, &result_var, body.span)?;
@@ -210,8 +206,9 @@ impl InferCtx {
             }
 
             ExprKind::Ann(e, ty_expr) => {
-                let inferred = self.infer_expr(e)?;
+                let mut inferred = self.infer_expr(e)?;
                 let declared = self.resolve_type_expr(ty_expr, &mut Annotation::default())?;
+                self.fit_expr(e, &mut inferred, &declared)?;
                 self.unify_record_sites(
                     &inferred,
                     &declared,
@@ -298,16 +295,12 @@ impl InferCtx {
 
             // Generic arithmetic: resolve via unification
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
-                self.unify(&lhs_ty, &rhs_ty, span)?;
-                self.overload(lhs_ty.clone(), Overload::Numeric("arithmetic"), span)?;
-                return Ok(lhs_ty);
+                return self.binary_overload(lhs_ty, rhs_ty, Overload::Arithmetic, span);
             }
 
             // Generic comparison: resolve via unification, return bool
             BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
-                self.unify(&lhs_ty, &rhs_ty, span)?;
-                self.overload(lhs_ty, Overload::Numeric("comparison"), span)?;
-                return Ok(Type::bool());
+                return self.binary_overload(lhs_ty, rhs_ty, Overload::Comparison, span);
             }
 
             // Type-specific int ops (kept for safety)
@@ -331,9 +324,7 @@ impl InferCtx {
                 unreachable!("desugared to if-then-else")
             }
             BinOp::Eq | BinOp::Ne => {
-                self.unify(&lhs_ty, &rhs_ty, span)?;
-                self.overload(lhs_ty, Overload::Equality, span)?;
-                return Ok(Type::bool());
+                return self.binary_overload(lhs_ty, rhs_ty, Overload::Equality, span);
             }
         };
 

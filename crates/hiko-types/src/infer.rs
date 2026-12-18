@@ -15,6 +15,7 @@ mod generalize;
 mod interface;
 mod overload;
 mod pattern;
+mod range;
 mod unify;
 
 use annotation::Annotation;
@@ -127,6 +128,8 @@ pub struct CodegenFacts {
     pub expr_types: HashMap<Span, Type>,
     /// The product slot each record projection reads.
     pub projection_slots: HashMap<Span, usize>,
+    /// Inclusive limits for each checked case, keyed by its success pattern.
+    pub range_checks: HashMap<Span, (i64, i64)>,
 }
 
 pub struct InferCtx {
@@ -153,6 +156,8 @@ pub struct InferCtx {
     /// Overloaded operators whose operand type is not known yet. See
     /// [`InferCtx::finish_overloads`].
     pending: Vec<PendingOverload>,
+    /// Connected, undecided arithmetic operands and results (not type equality).
+    arithmetic_links: HashMap<u32, Vec<u32>>,
     /// How many `infer_decl` calls are active; 0 between top-level declarations.
     decl_depth: u32,
     /// String interner for resolving symbols in the AST.
@@ -186,6 +191,7 @@ const TOP_LEVEL: u32 = 1;
 pub struct SuspendedDeclaration {
     depth: u32,
     pending: Vec<PendingOverload>,
+    arithmetic_links: HashMap<u32, Vec<u32>>,
 }
 
 fn lower_native_type(
@@ -250,6 +256,7 @@ impl InferCtx {
             warnings: Vec::new(),
             codegen: CodegenFacts::default(),
             pending: Vec::new(),
+            arithmetic_links: HashMap::new(),
             decl_depth: 0,
             interner: StringInterner::new(),
             work: Cell::new(0),
@@ -489,6 +496,7 @@ impl InferCtx {
         let copy = |ty| self.copy_type(ty, context);
         Ok(match ty {
             Type::Var(v) => Type::Var(*v),
+            Type::Range(_) => ty.clone(),
             Type::Con(name) => {
                 self.charge_at(context, name.len())?;
                 Type::Con(name.clone())
@@ -659,6 +667,7 @@ impl InferCtx {
             Ok(())
         };
         self.pending.clear();
+        self.arithmetic_links.clear();
         result
     }
 
@@ -670,6 +679,7 @@ impl InferCtx {
         SuspendedDeclaration {
             depth: std::mem::take(&mut self.decl_depth),
             pending: std::mem::take(&mut self.pending),
+            arithmetic_links: std::mem::take(&mut self.arithmetic_links),
         }
     }
 
@@ -678,6 +688,7 @@ impl InferCtx {
         debug_assert!(self.decl_depth == 0 && self.pending.is_empty());
         self.decl_depth = suspended.depth;
         self.pending = suspended.pending;
+        self.arithmetic_links = suspended.arithmetic_links;
     }
 
     pub fn infer_decl(&mut self, decl: &Decl) -> Result<(), TypeError> {
@@ -719,8 +730,9 @@ impl InferCtx {
                         .map_err(|message| self.err(&message, decl.span));
                 }
                 let bindings = self.at_inner_level(|this| {
-                    let expr_ty = this.infer_expr(expr)?;
+                    let mut expr_ty = this.infer_expr(expr)?;
                     let (pat_ty, bindings) = this.infer_pat(pat)?;
+                    this.fit_expr(expr, &mut expr_ty, &pat_ty)?;
                     this.unify_record_sites(
                         &expr_ty,
                         &pat_ty,
@@ -1110,7 +1122,16 @@ impl InferCtx {
             ann.tyvars.insert(self.interner.resolve(*tv).to_string(), v);
             param_vars.push(v);
         }
-        let body = self.resolve_type_expr_strict(&ta.ty, &mut ann)?;
+        let body = if let TypeExprKind::IntRange(bounds) = &ta.ty.kind {
+            let [lo, hi] = **bounds;
+            Type::int_range(ta_name.clone(), lo.value, hi.value)
+                .ok_or_else(|| self.err("invalid integer range", hi.span))?
+        } else {
+            match self.resolve_type_expr_strict(&ta.ty, &mut ann)? {
+                Type::Range(range) if param_vars.is_empty() => range.named(ta_name.clone()),
+                body => body,
+            }
+        };
         self.names
             .type_aliases
             .insert(ta_name.clone(), (param_vars, ann.row, body));
@@ -1267,7 +1288,7 @@ impl InferCtx {
                     .map(|t| self.reveal_abstract_types(t, ann, span))
                     .collect::<Result<_, _>>()?,
             ),
-            Type::Row(..) | Type::Var(_) => self.copy_type(ty, context)?,
+            Type::Range(_) | Type::Row(..) | Type::Var(_) => self.copy_type(ty, context)?,
         })
     }
 
@@ -1299,7 +1320,7 @@ impl InferCtx {
             Type::Tuple(elems) => TypeInfo::tuple_type(elems.len()),
             Type::Record(fields) => TypeInfo::tuple_type(fields.len()),
             Type::Var(_) => TypeInfo::infinite(), // unconstrained, assume infinite
-            Type::Arrow(..) | Type::Row(..) => TypeInfo::infinite(),
+            Type::Range(_) | Type::Arrow(..) | Type::Row(..) => TypeInfo::infinite(),
         }
     }
 
@@ -1436,7 +1457,7 @@ impl InferCtx {
 fn mentions_rigid_var(ty: &Type) -> bool {
     match ty {
         Type::Con(name) => name.starts_with('\''),
-        Type::Var(_) => false,
+        Type::Var(_) | Type::Range(_) => false,
         Type::Arrow(a, b, _) => mentions_rigid_var(a) || mentions_rigid_var(b),
         Type::Row(..) => false,
         Type::Tuple(ts) | Type::App(_, ts) => ts.iter().any(mentions_rigid_var),
