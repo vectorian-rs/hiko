@@ -20,10 +20,14 @@ async function checkCLI() {
   }
 }
 
-async function treeSitter(command: string, cwd: string) {
-  const child = Bun.spawn([cli, command], { cwd, stdout: "inherit", stderr: "inherit" });
+async function treeSitter(command: "generate" | "test", cwd: string) {
+  const child = Bun.spawn([cli, command], { cwd, stdout: "pipe", stderr: "inherit" });
+  const output = await new Response(child.stdout).text();
+  process.stdout.write(output);
   const status = await child.exited;
-  if (status !== 0) throw new Error("tree-sitter " + command + " exited with status " + status);
+  if (status !== 0) throw new Error(`tree-sitter ${command} exited with status ${status}`);
+  // CLI 0.24.7 exits successfully with no output for a missing or empty corpus.
+  if (command === "test" && !output.trim()) throw new Error("no corpus tests ran; check test/corpus");
 }
 
 async function checkGenerated() {

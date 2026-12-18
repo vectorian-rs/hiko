@@ -128,6 +128,10 @@ test("syntax reports both drift and corpus failure without rewriting the checkou
   const calls = await f.calls();
   expect(existsSync(calls.find(c => c.args.includes("generate"))!.cwd)).toBe(false);
   expect(calls.find(c => c.tool === "tree-sitter" && c.args.includes("test"))!.cwd).toBe(grammar);
+  await writeFile(parser, "generated");
+  const empty = await f.run("test-syntax.ts");
+  expect(empty.code).not.toBe(0);
+  expect(empty.stderr).toContain("FAIL corpus: no corpus tests ran");
   await rm(cli);
   const missing = await f.run("test-syntax.ts");
   expect(missing.code).not.toBe(0);
