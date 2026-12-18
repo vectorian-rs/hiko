@@ -238,7 +238,8 @@ pub(super) struct ResolvedExecPolicy {
 /// (output, processes, exec) or suspend for async I/O.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BuiltinKind {
-    Plain(Option<hiko_builtin_meta::IntegerDomain>),
+    Plain,
+    Checked(hiko_builtin_meta::IntegerDomain),
     Native(Option<hiko_builtin_meta::IntegerDomain>),
     Print,
     Println,
@@ -295,7 +296,7 @@ impl BuiltinKind {
             "http_msgpack" => Self::Http(HttpFormat::Msgpack),
             "http_bytes" => Self::Http(HttpFormat::Bytes),
             "read_file" => Self::ReadFile,
-            _ => Self::Plain(hiko_builtin_meta::builtin_result_domain(name)),
+            _ => hiko_builtin_meta::builtin_result_domain(name).map_or(Self::Plain, Self::Checked),
         }
     }
 }
@@ -1695,6 +1696,23 @@ mod tests {
 
     fn builtin_answer(_args: &[Value], _heap: &mut Heap) -> Result<Value, String> {
         Ok(Value::Int(42))
+    }
+
+    #[test]
+    fn only_constrained_core_results_need_integer_guards() {
+        for (name, _) in crate::builtins::builtin_entries() {
+            let guard = match BuiltinKind::of(name) {
+                BuiltinKind::Checked(domain) => Some(domain),
+                BuiltinKind::Native(_) => panic!("core builtin {name} requires native admission"),
+                _ => None,
+            };
+            assert_eq!(
+                guard,
+                hiko_builtin_meta::builtin_result_domain(name),
+                "{name}"
+            );
+        }
+        assert_eq!(BuiltinKind::of("natural_to_int"), BuiltinKind::Plain);
     }
 
     #[test]
