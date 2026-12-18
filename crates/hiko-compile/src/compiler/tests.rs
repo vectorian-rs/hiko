@@ -479,6 +479,71 @@ fn named_import_not_embedded_is_refused() {
 
 #[cfg(feature = "loader-embedded")]
 #[test]
+fn project_inventory_captures_the_diamond_not_the_lock_or_unused_files() {
+    let root = unique_temp_dir("inventory");
+    let entry = root.join("main.hml");
+    let script = "import Proj.Net.Client
+import Proj.Shared
+val n = Client.n + Shared.n";
+    write_file(&entry, script);
+    write_file(
+        &root.join("hiko.toml"),
+        "[project]
+name = 'p'",
+    );
+    write_file(&root.join("hiko.lock.toml"), "not a lock");
+    let shared = "import Pkg.Greet
+structure Shared = struct val n = Greet.hello end";
+    write_file(&root.join("src/Shared.hml"), shared);
+    write_file(
+        &root.join("src/Net/Client.hml"),
+        "import Proj.Shared
+structure Client = struct val n = Shared.n end",
+    );
+    write_file(&root.join("src/Unused.hml"), "!!!");
+    let records =
+        Compiler::project_inventory(parse_program(script), &entry, embedded(GREET, None)).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .map(|m| m.import_name.as_str())
+            .collect::<Vec<_>>(),
+        ["Proj.Net.Client", "Proj.Shared"]
+    );
+    assert_eq!(records[1].source, shared);
+    assert_eq!(records[1].blake3, blake3_hex(shared.as_bytes()));
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn project_inventory_preserves_entry_and_path_checks() {
+    let root = unique_temp_dir("inventory-cycle");
+    let entry = root.join("src/Main.hml");
+    let check = |script: &str, expected: &str| {
+        write_file(&entry, script);
+        let err = Compiler::project_inventory(parse_program(script), &entry, embedded(GREET, None))
+            .unwrap_err();
+        assert!(format!("{err:?}").contains(expected), "{err:?}");
+    };
+    check("import Proj.Main", "requires an owning package");
+    write_file(
+        &root.join("hiko.toml"),
+        "[project]
+name = 'p'",
+    );
+    check("import Proj.Main", "circular import");
+    check("import Proj.MAIN", "exact spelling");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&entry, root.join("src/Linked.hml")).unwrap();
+        check("import Proj.Linked", "symlink");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
 fn embedded_program_cannot_reach_project_modules() {
     let program = parse_program("import Proj.Helper\nval y = 1");
     let err = Compiler::compile_embedded(program, embedded(GREET, None))

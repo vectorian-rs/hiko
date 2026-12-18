@@ -163,6 +163,15 @@ impl ExtensionSurface {
     }
 }
 
+/// Exact project bytes consumed by the compiler during script discovery.
+#[cfg(feature = "loader-embedded")]
+#[derive(Debug)]
+pub struct ProjectSource {
+    pub import_name: String,
+    pub source: String,
+    pub blake3: String,
+}
+
 /// Sources compiled into a sealed `build-vm` artifact (#59).
 ///
 /// Locked library imports resolve only from `modules`, each checked against its
@@ -1285,6 +1294,8 @@ struct CodegenInterface {
 }
 
 pub struct Compiler {
+    #[cfg(feature = "loader-embedded")]
+    project_inventory: Option<HashMap<PathBuf, ProjectSource>>,
     functions: Vec<FunctionProto>,
     func_stack: Vec<FuncCtx>,
     constructor_tags: HashMap<String, u16>,
@@ -1444,6 +1455,37 @@ impl Compiler {
         Ok(sources)
     }
 
+    /// Follow only the script's local project imports on disk. All libraries
+    /// must come from the supplied sealed inputs, even when the lock is empty.
+    #[cfg(feature = "loader-embedded")]
+    pub fn project_inventory(
+        program: Program,
+        script: &Path,
+        options: ModuleLoaderOptions,
+    ) -> Result<Vec<ProjectSource>, CompileError> {
+        if options.embedded.is_none() {
+            return Err(CompileError::codegen(
+                "project discovery requires embedded libraries",
+            ));
+        }
+        let entry = std::fs::canonicalize(script).map_err(|e| {
+            CompileError::codegen(format!("cannot resolve script '{}': {e}", script.display()))
+        })?;
+        let owner = entry_package_owner(Some(&entry), false);
+        let (mut compiler, decls) =
+            Self::prepare_entry(program, PathBuf::new(), Some(entry), options);
+        compiler.source_owner = owner;
+        compiler.project_inventory = Some(HashMap::new());
+        compiler.compile_entry(&decls)?;
+        let mut sources: Vec<_> = compiler
+            .project_inventory
+            .expect("discovery inventory")
+            .into_values()
+            .collect();
+        sources.sort_by(|a, b| a.import_name.cmp(&b.import_name));
+        Ok(sources)
+    }
+
     /// Compile a sealed artifact's entry without consulting project source files.
     pub fn compile_embedded(
         program: Program,
@@ -1486,6 +1528,8 @@ impl Compiler {
         let source_owner =
             entry_package_owner(entry_file.as_deref(), loader_options.embedded.is_some());
         let mut c = Compiler {
+            #[cfg(feature = "loader-embedded")]
+            project_inventory: None,
             functions: Vec::new(),
             reserved_builtin_names: None,
             func_stack: vec![FuncCtx::new(None, 0)],
@@ -1536,14 +1580,28 @@ impl Compiler {
         loader_options: ModuleLoaderOptions,
         allow_ownerless_builtins: bool,
     ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
-        // Desugar and constant-fold
+        let (mut c, decls) = Self::prepare_entry(program, base_dir, entry_file, loader_options);
+        c.allow_ownerless_builtins = allow_ownerless_builtins;
+        c.compile_entry(&decls)?;
+        c.finish_entry()
+    }
+
+    fn prepare_entry(
+        program: Program,
+        base_dir: PathBuf,
+        entry_file: Option<PathBuf>,
+        loader_options: ModuleLoaderOptions,
+    ) -> (Self, Vec<Decl>) {
         let program = hiko_syntax::desugar::desugar_program(program);
         let program = hiko_syntax::constfold::fold_program(program);
-        let interner = program.interner;
-        let desugared = program.decls;
+        (
+            Self::new(base_dir, entry_file, loader_options, program.interner),
+            program.decls,
+        )
+    }
 
-        let mut c = Compiler::new(base_dir, entry_file, loader_options, interner);
-        c.allow_ownerless_builtins = allow_ownerless_builtins;
+    fn compile_entry(&mut self, desugared: &[Decl]) -> Result<(), CompileError> {
+        let c = self;
         if let Some(entry) = &c.entry_file {
             c.loading_imports.insert(ImportKey {
                 owner: c.source_owner.clone(),
@@ -1557,7 +1615,7 @@ impl Compiler {
             .map_err(CompileError::Codegen)?;
 
         // Pass 1: type inference (all type errors reported before any codegen)
-        for decl in &desugared {
+        for decl in desugared {
             c.infer_decl_pass(decl)?;
         }
 
@@ -1565,10 +1623,17 @@ impl Compiler {
         c.interner = c.infer_ctx.interner.clone();
 
         // Pass 2: codegen
-        for decl in &desugared {
+        for decl in desugared {
             c.compile_decl(decl)?;
         }
         c.emit(Op::Halt);
+        Ok(())
+    }
+
+    fn finish_entry(
+        self,
+    ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
+        let mut c = self;
         let main = c.func_stack.pop().unwrap();
         let warnings = c.infer_ctx.warnings;
         let visible_effect_tags: HashSet<_> = c.entry_effect_tags.values().copied().collect();
@@ -3137,12 +3202,35 @@ impl Compiler {
             )));
         }
 
+        #[cfg(feature = "loader-embedded")]
+        if let Some(inventory) = &self.project_inventory
+            && let ResolvedImport::File { canonical, .. } = &import
+            && let Some(previous) = inventory.get(canonical)
+            && previous.import_name != display_name
+        {
+            return Err(CompileError::codegen(format!(
+                "inconsistent project source for {display_name}"
+            )));
+        }
         let already_inferred = self.imported_programs.contains_key(&key);
         if already_inferred && !is_remote {
             return self.install_inferred_import(&key);
         }
 
         let (source, imported_base_dir) = import.load_source()?;
+        #[cfg(feature = "loader-embedded")]
+        if let Some(inventory) = &mut self.project_inventory
+            && let ResolvedImport::File { canonical, .. } = &import
+        {
+            inventory.insert(
+                canonical.clone(),
+                ProjectSource {
+                    import_name: display_name.clone(),
+                    blake3: blake3_hex(source.as_bytes()),
+                    source: source.to_string(),
+                },
+            );
+        }
         let tokens = Lexer::new(&source, 0).tokenize().map_err(|e| {
             CompileError::codegen(format!("lex error in '{display_name}': {}", e.message))
         })?;
