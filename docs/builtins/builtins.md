@@ -80,8 +80,8 @@ establish a property of a nested payload.
 
 | Builtin              | Type                                 | Description                            |
 | -------------------- | ------------------------------------ | -------------------------------------- |
-| `string_length`      | `String -> Int`                      | Number of Unicode scalar values        |
-| `string_byte_length` | `String -> Int`                      | Number of UTF-8 bytes                  |
+| `string_length`      | `String -> Natural`                  | Number of Unicode scalar values        |
+| `string_byte_length` | `String -> Natural`                  | Number of UTF-8 bytes                  |
 | `substring` | `String * Int * Int -> Result.Result(String, String.Error)` | Substring from start index with length |
 | `string_contains`    | `String * String -> Bool`            | Does haystack contain needle           |
 | `trim`               | `String -> String`                   | Strip leading/trailing whitespace      |
@@ -247,7 +247,7 @@ speed or complete physical-memory bound is established.
 
 | Builtin           | Type                         | Description                    |
 | ----------------- | ---------------------------- | ------------------------------ |
-| `bytes_length`    | `Bytes -> Int`               | Number of bytes                |
+| `bytes_length`    | `Bytes -> Natural`           | Number of bytes                |
 | `bytes_to_string` | `Bytes -> Result.Result(String, Bytes.Error)` | Decode UTF-8 |
 | `string_to_bytes` | `String -> Bytes`            | Encode UTF-8                   |
 | `bytes_get` | `Bytes * Int -> Option.Option(Int)` | Byte at index (0–255), or None |

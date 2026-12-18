@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-### Standard library domain policy (#316)
+### Standard library domains and collections (#316)
+
+- Breaking: List, String and Bytes lengths, Dict.size and Health.count return
+  Natural. List.nth, take and drop take Natural. Use Natural.of_int for dynamic
+  counts. Take and drop return lists directly; remove matches on List.InvalidCount.
+- Add Std.Set for immutable sets of strings with ordered enumeration.
 
 - Document how to choose between signed integers, counts and positive bounds,
   including where to validate dynamic input. See the [numeric policy](docs/language/numerics.md#standard-library-domain-policy).
@@ -122,10 +127,7 @@ declare the package dependency. Runtime capability grants are unchanged.
 ### Composable Std List, Option and Result Outcomes (#279)
 
 - **Absence returns `Option`**: `List.nth index xs` (index first),
-  `List.last` and `List.find` return `Option` instead of panicking. A
-  negative index returns `None`.
-- **Invalid counts return `Result`**: `List.take` and `List.drop` return
-  `Result.Ok`, or `Result.Err (List.InvalidCount count)` for a negative count.
+  `List.last` and `List.find` return `Option` instead of panicking.
 - **Option fallbacks**: `Option.get_or default opt` takes the default first,
   like `with_default`. New `Option.or_else` and `Option.unwrap_or_else` call
   their fallback only on `None`.

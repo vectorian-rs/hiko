@@ -1,5 +1,6 @@
 (* Tests for Std-v0.1.0/modules/Result.hml *)
 import Std.List
+import Std.Natural
 import Std.Option (type Option)
 import Std.Result (type Result, Ok)
 import Std.Stdio
@@ -45,7 +46,7 @@ val _ = Testing.equal (Result.unwrap_or_else (fn err => err) (Result.flatten (Re
 
 val _ = Testing.equal (Result.fold (fn x => x + 1) (fn _ => 0) (Result.Ok 41)) 42 "fold Ok"
 
-val _ = Testing.equal (Result.fold (fn _ => 0) (fn err => String.length err) (Result.Err "boom")) 4 "fold Err"
+val _ = Testing.equal (Result.fold (fn _ => Natural.zero) (fn err => String.length err) (Result.Err "boom")) 4 "fold Err"
 
 val _ = Testing.equal (Result.unwrap_or 0 (Result.or_else (fn _ => Result.Ok 42) (Result.Err "boom"))) 42 "or_else Err"
 

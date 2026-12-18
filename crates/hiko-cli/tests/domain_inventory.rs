@@ -35,6 +35,7 @@ fn domain_inventory_facades() {
     let source = r#"
 import Std.List
 import Std.Dict
+import Std.Set
 import Std.String
 import Std.Bytes
 import Std.Json
@@ -43,16 +44,17 @@ import Std.Positive
 import Std.Result (type Result)
 import Std.Option (type Option)
 import Sre.Health
-val _ : List(Int) -> Int = List.length
-val _ : Int -> List(Int) -> Option(Int) = List.nth
-val _ : Int -> List(Int) -> Result(List(Int), List.Error) = List.take
-val _ : Int -> List(Int) -> Result(List(Int), List.Error) = List.drop
-val _ : Dict.T(String) -> Int = Dict.size
-val _ : String -> Int = String.length
-val _ : String -> Int = String.byte_length
-val _ : Bytes -> Int = Bytes.length
+val _ : List(Int) -> Natural = List.length
+val _ : Natural -> List(Int) -> Option(Int) = List.nth
+val _ : Natural -> List(Int) -> List(Int) = List.take
+val _ : Natural -> List(Int) -> List(Int) = List.drop
+val _ : Dict.T(String) -> Natural = Dict.size
+val _ : Set.Set -> Natural = Set.size
+val _ : String -> Natural = String.length
+val _ : String -> Natural = String.byte_length
+val _ : Bytes -> Natural = Bytes.length
 val _ : Json.Json -> Result(Int, Json.Error) = Json.length
-val _ : Health.Status -> List(Health.Check) -> Int = Health.count
+val _ : Health.Status -> List(Health.Check) -> Natural = Health.count
 val _ : Natural -> Positive -> Natural = Natural.div
 val _ : Int -> Result(Positive, Positive.Error) = Positive.of_int
 "#;

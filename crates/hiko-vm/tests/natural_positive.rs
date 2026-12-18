@@ -17,6 +17,41 @@ val _ = BuiltinIntegerDomain.{name} ({arg})"
         .build()
 }
 
+#[cfg(all(
+    feature = "builtin-string",
+    feature = "builtin-bytes",
+    feature = "builtin-dict"
+))]
+#[test]
+fn collection_length_overrides_cannot_publish_invalid_results() {
+    use hiko_vm::value::BuiltinFn;
+    for (name, expression) in [
+        ("string_length", r#"String.length "é""#),
+        ("string_byte_length", r#"String.byte_length "é""#),
+        ("bytes_length", r#"Bytes.length (Bytes.of_string "é")"#),
+        ("dict_size", "Dict.size (Dict.empty ())"),
+    ] {
+        let program = common::compile_source_hermetic(&format!(
+            "import Std.String\nimport Std.Bytes\nimport Std.Dict\nval n : Natural = {expression}"
+        ));
+        let negative: BuiltinFn = |_, _| Ok(Value::Int(-1));
+        for invalid in [negative, |_, _| Ok(Value::Unit)] {
+            let mut vm = hiko_vm::builder::VMBuilder::new_with_host(
+                program.clone(),
+                hiko_vm::extension::NativeHost::Trusted {
+                    max_live_calls: 1,
+                    max_calls: 4,
+                },
+            )
+            .with_all()
+            .build();
+            vm.register_builtin(name, invalid).unwrap();
+            let err = vm.run().unwrap_err();
+            assert!(err.message.contains("invalid Natural"), "{name}: {err:?}");
+        }
+    }
+}
+
 #[test]
 fn natural_positive_overrides_cannot_publish_invalid_results() {
     use hiko_vm::value::BuiltinFn;

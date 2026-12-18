@@ -27,7 +27,7 @@ pub(super) fn bytes_length(args: &[Value], heap: &mut Heap) -> Result<Value, Str
     charge(heap, "bytes_length", BYTES_CHEAP_HOST_WORK)?;
     match &args[0] {
         Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
-            HeapObject::Bytes(b) => Ok(Value::Int(b.len() as i64)),
+            HeapObject::Bytes(b) => natural_length(b.len()),
             _ => Err("bytes_length: expected Bytes".into()),
         },
         _ => Err("bytes_length: expected Bytes".into()),

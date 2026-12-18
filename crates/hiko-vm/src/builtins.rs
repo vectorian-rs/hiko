@@ -16,6 +16,13 @@ mod json_value;
 ))]
 pub(crate) use support::alloc_list;
 
+#[cfg(any(feature = "builtin-string", feature = "builtin-bytes"))]
+fn natural_length(length: usize) -> Result<Value, String> {
+    i64::try_from(length)
+        .map(Value::Int)
+        .map_err(|_| "length exceeds Natural range".into())
+}
+
 pub(crate) fn heap_alloc(heap: &mut Heap, obj: HeapObject) -> Result<Value, String> {
     heap.alloc(obj).map(Value::Heap).map_err(|e| e.to_string())
 }

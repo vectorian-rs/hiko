@@ -17,7 +17,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "dict_get" => return poly_a("string * 'a BuiltinDict.t -> 'a Option.option"),
         "dict_insert" => return poly_a("string * 'a * 'a BuiltinDict.t -> 'a BuiltinDict.t"),
         "dict_remove" => return poly_a("string * 'a BuiltinDict.t -> 'a BuiltinDict.t"),
-        "dict_size" => return poly_a("'a BuiltinDict.t -> int"),
+        "dict_size" => return poly_a("'a BuiltinDict.t -> natural"),
         "dict_to_list" => return poly_a("'a BuiltinDict.t -> (string * 'a) list"),
         // I/O
         "print" | "println" | "eprint" | "eprintln" => {
@@ -73,8 +73,8 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         | "numeric_float32_div" => "float * float -> float",
 
         // String
-        "string_length" => "string -> int",
-        "string_byte_length" => "string -> int",
+        "string_length" => "string -> natural",
+        "string_byte_length" => "string -> natural",
         "substring" => "string * int * int -> (string, String.error) Result.result",
         "string_contains" | "starts_with" | "ends_with" => "string * string -> bool",
         "trim" | "to_upper" | "to_lower" => "string -> string",
@@ -117,7 +117,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         }
 
         // Bytes, hash, random
-        "bytes_length" => "bytes -> int",
+        "bytes_length" => "bytes -> natural",
         "bytes_to_string" => "bytes -> (string, Bytes.error) Result.result",
         "string_to_bytes" => "string -> bytes",
         "bytes_get" => "bytes * int -> int Option.option",

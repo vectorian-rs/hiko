@@ -1,6 +1,6 @@
 abs_int: int -> (int, Int.error) Result.result
 bytes_get: bytes * int -> int Option.option
-bytes_length: bytes -> int
+bytes_length: bytes -> natural
 bytes_slice: bytes * int * int -> (bytes, Bytes.error) Result.result
 ceil: float -> (int, Float.error) Result.result
 char_to_int: char -> int
@@ -15,7 +15,7 @@ date_second: string -> int
 date_to_epoch_ms: string -> (int, Date.error) Result.result
 date_weekday: string -> int
 date_year: string -> int
-dict_size: 'a BuiltinDict.t -> int
+dict_size: 'a BuiltinDict.t -> natural
 epoch: unit -> int
 epoch_ms: unit -> (int, Time.error) Result.result
 exit: int -> unit
@@ -54,8 +54,8 @@ random_bytes: int -> (bytes, RandomError.error) Result.result
 rng_bytes: rng * int -> (bytes * rng, RandomError.error) Result.result
 rng_int: rng * int -> (int * rng, RandomError.error) Result.result
 sleep: int -> (unit, Time.error) Result.result
-string_byte_length: string -> int
-string_length: string -> int
+string_byte_length: string -> natural
+string_length: string -> natural
 string_to_int: string -> (int, Int.error) Result.result
 substring: string * int * int -> (string, String.error) Result.result
 word_to_int: word -> (int, Word.error) Result.result

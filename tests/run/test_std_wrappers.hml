@@ -5,6 +5,7 @@ import Std.Env
 import Std.Format
 import Std.Json
 import Std.List
+import Std.Natural
 import Std.Random
 import Std.System
 import Std.Regex
@@ -43,7 +44,8 @@ val _ = Testing.equal (Bytes.to_string bytes) (Result.Ok "abc") "Bytes.to_string
 
 val _ = Testing.equal (Bytes.get 1 bytes) (Option.Some 98) "Bytes.get"
 
-val _ = Testing.equal (Result.map Bytes.length (Bytes.slice 1 2 bytes)) (Result.Ok 2) "Bytes.slice"
+val two : Natural = 2
+val _ = Testing.equal (Result.map Bytes.length (Bytes.slice 1 2 bytes)) (Result.Ok two) "Bytes.slice"
 
 val utf8 = Bytes.of_string "éx"
 val _ = Testing.equal (Bytes.get 0 utf8) (Option.Some 195) "byte not scalar"
@@ -51,7 +53,7 @@ val _ = Testing.equal (Bytes.get 2 utf8) (Option.Some 120) "last byte"
 val _ = Testing.equal (Bytes.get (~1) utf8) Option.None "negative index"
 val _ = Testing.equal (Bytes.get 9223372036854775807 utf8) Option.None "huge index"
 val _ = Testing.equal (Result.bind Bytes.to_string (Bytes.slice 0 1 utf8)) (Result.Err (Bytes.InvalidUtf8 0)) "partial scalar"
-val _ = Testing.equal (Result.map Bytes.length (Bytes.slice 3 0 utf8)) (Result.Ok 0) "byte end"
+val _ = Testing.equal (Result.map Bytes.length (Bytes.slice 3 0 utf8)) (Result.Ok Natural.zero) "byte end"
 val _ = Testing.equal (String.substring 0 1 "éx") (Result.Ok "é") "scalar"
 val _ = Testing.equal (String.substring 2 0 "éx") (Result.Ok "") "scalar end"
 fun bad_range i n = let
@@ -81,7 +83,7 @@ val _ = Testing.equal (Format.row_with_widths [0,2] ["x","é"]) (Result.Ok ["","
 fun draw result = Result.unwrap_or_else (fn _ => System.panic "unexpected random error") result
 
 val entropy = draw (Random.entropy 4)
-val _ = Testing.equal (Result.map Bytes.length (Random.entropy 0)) (Result.Ok 0) "empty entropy"
+val _ = Testing.equal (Result.map Bytes.length (Random.entropy 0)) (Result.Ok Natural.zero) "empty entropy"
 val _ = Testing.equal (Random.entropy ~1) (Result.Err (RandomError.InvalidCount ~1)) "negative entropy"
 
 val _ = Testing.equal (Bytes.length entropy) 4 "Random.entropy"
@@ -127,7 +129,7 @@ val _ = Testing.equal (Result.bind (Json.get [Json.Key "name"]) parsed) (Result.
 
 val _ = Testing.equal (Result.bind Json.length (Json.parse "[1,2,3]")) (Result.Ok 3) "Json.length"
 
-val _ = Testing.equal (Result.map List.length (Result.bind Json.keys parsed)) (Result.Ok 2) "Json.keys"
+val _ = Testing.equal (Result.map List.length (Result.bind Json.keys parsed)) (Result.Ok two) "Json.keys"
 
 val _ = Testing.equal (Result.map (String.contains "hiko") (Result.bind Json.to_string parsed)) (Result.Ok true) "Json.to_string"
 

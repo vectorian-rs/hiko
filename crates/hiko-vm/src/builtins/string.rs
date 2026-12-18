@@ -54,13 +54,13 @@ pub(super) fn string_length(args: &[Value], heap: &mut Heap) -> Result<Value, St
         "string_length",
         host_work(STRING_CHEAP_HOST_WORK, LENGTH_PER_KIB_HOST_WORK, s.len()),
     )?;
-    Ok(Value::Int(s.chars().count() as i64))
+    natural_length(s.chars().count())
 }
 
 pub(super) fn string_byte_length(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     charge(heap, "string_byte_length", STRING_CHEAP_HOST_WORK)?;
     let s = extract_string_arg(args, heap, "string_byte_length")?;
-    Ok(Value::Int(s.len() as i64))
+    natural_length(s.len())
 }
 
 pub(super) fn substring(args: &[Value], heap: &mut Heap) -> Result<Value, String> {

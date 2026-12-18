@@ -11,6 +11,25 @@ fn run_hiko_file(path: &str) -> Vec<String> {
 }
 
 #[test]
+fn list_counts_require_naturals() {
+    for op in ["nth", "take", "drop"] {
+        let source =
+            |n: &str| format!("import Std.List\nval i : Int = 1\nval _ = List.{op} {n} [7]");
+        compile_thin_source(&source("1")).unwrap();
+        for n in ["(~1)", "i"] {
+            let error = compile_thin_source(&source(n)).unwrap_err();
+            assert!(error.contains("does not fit Natural"), "{error}");
+        }
+    }
+}
+
+#[cfg(feature = "builtin-dict")]
+#[test]
+fn test_stdlib_set() {
+    run_hiko_file("../../tests/run/test_set.hml");
+}
+
+#[test]
 fn test_stdlib_list() {
     run_hiko_file("../../tests/run/test_list.hml");
 }
