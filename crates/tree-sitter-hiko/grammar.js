@@ -2,6 +2,8 @@ function record(member) {
   return seq("{", optional(seq(member, repeat(seq(",", member)))), "}");
 }
 
+const escape = /\\(x[0-9a-fA-F]{2}|[ntr0\\"])/;
+
 const PREC = {
   annotation: 1,
   pipe: 2,
@@ -29,7 +31,10 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   // _error_sentinel is never used: it is valid only during error recovery.
-  externals: $ => [$.record_label, $._hole_open, $.type_variable, $._error_sentinel],
+  externals: $ => [
+    $.record_label, $._hole_open, $.type_variable, $._binder, $._comment_body,
+    $.integer_literal, $.float_literal, $.word_literal, $._error_sentinel,
+  ],
 
   supertypes: $ => [
     $._declaration,
@@ -42,14 +47,8 @@ module.exports = grammar({
   rules: {
     source_file: $ => repeat($._declaration),
 
-    comment: _ => token(seq(
-      "(*",
-      repeat(choice(
-        /[^*]+/,
-        /\*+[^*)]/,
-      )),
-      /\*+\)/,
-    )),
+    // Require the final delimiter even when the scanner reaches EOF.
+    comment: $ => seq($._comment_body, token.immediate("*)")),
 
     _declaration: $ => choice(
       $.value_declaration,
@@ -255,10 +254,6 @@ module.exports = grammar({
       ">",
       "<=",
       ">=",
-      "<.",
-      ">.",
-      "<=.",
-      ">=.",
     ),
 
     cons_expression: $ => choice(
@@ -279,7 +274,7 @@ module.exports = grammar({
       $.multiplicative_expression,
     ),
 
-    additive_operator: _ => choice("+", "-", "+.", "-.", "^"),
+    additive_operator: _ => choice("+", "-", "^"),
 
     multiplicative_expression: $ => choice(
       prec.left(PREC.mul, seq(
@@ -290,7 +285,7 @@ module.exports = grammar({
       $.application_expression,
     ),
 
-    multiplicative_operator: _ => choice("*", "/", "mod", "*.", "/."),
+    multiplicative_operator: _ => choice("*", "/", "mod"),
 
     application_expression: $ => choice(
       prec.left(PREC.application, seq(
@@ -359,13 +354,18 @@ module.exports = grammar({
       field("label", $.record_label),
     )),
 
-    _projection_base: $ => choice(
+    _literal: $ => choice(
       $.integer_literal,
       $.float_literal,
+      $.word_literal,
       $.string_literal,
-      $.template,
       $.char_literal,
       $.boolean_literal,
+    ),
+
+    _projection_base: $ => choice(
+      $._literal,
+      $.template,
       $.unit_expression,
       $.identifier,
       alias($._qualified_value, $.qualified_name),
@@ -416,12 +416,12 @@ module.exports = grammar({
     )),
 
     range_arm: $ => seq(
-      field("binder", $.identifier), "in", field("target", $.type_name),
+      field("binder", alias($._binder, $.identifier)), "in", field("target", $.type_name),
       "=>", field("body", $._expression),
     ),
 
     range_fallback: $ => seq(
-      field("binder", choice($.identifier, $.wildcard)), "=>", field("body", $._expression),
+      field("binder", choice(alias($._binder, $.identifier), $.wildcard)), "=>", field("body", $._expression),
     ),
 
     case_arm: $ => seq(
@@ -507,7 +507,7 @@ module.exports = grammar({
 
     as_pattern: $ => choice(
       prec.right(seq(
-        field("name", $.identifier),
+        field("name", alias($._binder, $.identifier)),
         "as",
         field("pattern", $.as_pattern),
       )),
@@ -533,16 +533,12 @@ module.exports = grammar({
 
     atomic_pattern: $ => choice(
       $.wildcard,
-      $.identifier,
+      alias($._binder, $.identifier),
       $.qualified_constructor,
       $.upper_identifier,
       $.negative_integer_pattern,
       $.negative_float_pattern,
-      $.integer_literal,
-      $.float_literal,
-      $.string_literal,
-      $.char_literal,
-      $.boolean_literal,
+      $._literal,
       $.unit_pattern,
       $.tuple_pattern,
       $.list_pattern,
@@ -670,19 +666,11 @@ module.exports = grammar({
 
     boolean_literal: _ => choice("true", "false"),
 
-    identifier: _ => /[a-z][a-zA-Z0-9_]*/,
+    identifier: _ => /([a-z][a-zA-Z0-9_]*|_[a-zA-Z0-9_]+)/,
     internal_package_identifier: _ => /__[A-Za-z][a-zA-Z0-9_]*/,
     upper_identifier: _ => /[A-Z][a-zA-Z0-9_]*/,
-    integer_literal: _ => /\d+/,
-    float_literal: _ => token(seq(/\d+/, ".", /\d+/)),
-    string_literal: _ => token(seq(
-      '"',
-      repeat(choice(
-        /[^"\\]+/,
-        /\\./,
-      )),
-      '"',
-    )),
+    string_literal: _ => token(seq('"', repeat(choice(/[^"\\]+/, escape)), '"')),
+    char_literal: _ => token(seq('#"', choice(/[^\\]/, escape), '"')),
     // Every part is an immediate token, so whitespace and `(* ... *)`
     // inside a template are text, not extras.
     template: $ => seq(
@@ -696,7 +684,7 @@ module.exports = grammar({
       token.immediate('"'),
     ),
     template_text: _ => token.immediate(prec(1, /[^"\\{}]+/)),
-    escape_sequence: _ => token.immediate(/\\(x[0-9a-fA-F]{2}|[ntr0\\"])/),
+    escape_sequence: _ => token.immediate(escape),
     brace_escape: _ => token.immediate(choice("{{", "}}")),
     hole: $ => seq(
       // The scanner checks the name and closing brace before opening.
@@ -704,13 +692,5 @@ module.exports = grammar({
       field("name", alias(token.immediate(/[a-z][a-zA-Z0-9_]*/), $.identifier)),
       token.immediate("}"),
     ),
-    char_literal: _ => token(seq(
-      "'",
-      choice(
-        /[^'\\]/,
-        /\\./,
-      ),
-      "'",
-    )),
   },
 });

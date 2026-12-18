@@ -362,6 +362,10 @@
         {
           "type": "upper_identifier",
           "named": true
+        },
+        {
+          "type": "word_literal",
+          "named": true
         }
       ]
     }
@@ -589,6 +593,10 @@
         {
           "type": "wildcard",
           "named": true
+        },
+        {
+          "type": "word_literal",
+          "named": true
         }
       ]
     }
@@ -657,6 +665,11 @@
         }
       ]
     }
+  },
+  {
+    "type": "comment",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "comparison_expression",
@@ -1056,6 +1069,10 @@
           },
           {
             "type": "unit_expression",
+            "named": true
+          },
+          {
+            "type": "word_literal",
             "named": true
           }
         ]
@@ -2511,15 +2528,11 @@
     "named": false
   },
   {
-    "type": "*.",
+    "type": "*)",
     "named": false
   },
   {
     "type": "+",
-    "named": false
-  },
-  {
-    "type": "+.",
     "named": false
   },
   {
@@ -2528,10 +2541,6 @@
   },
   {
     "type": "-",
-    "named": false
-  },
-  {
-    "type": "-.",
     "named": false
   },
   {
@@ -2551,10 +2560,6 @@
     "named": false
   },
   {
-    "type": "/.",
-    "named": false
-  },
-  {
     "type": ":",
     "named": false
   },
@@ -2571,15 +2576,7 @@
     "named": false
   },
   {
-    "type": "<.",
-    "named": false
-  },
-  {
     "type": "<=",
-    "named": false
-  },
-  {
-    "type": "<=.",
     "named": false
   },
   {
@@ -2599,15 +2596,7 @@
     "named": false
   },
   {
-    "type": ">.",
-    "named": false
-  },
-  {
     "type": ">=",
-    "named": false
-  },
-  {
-    "type": ">=.",
     "named": false
   },
   {
@@ -2648,10 +2637,6 @@
   },
   {
     "type": "char_literal",
-    "named": true
-  },
-  {
-    "type": "comment",
     "named": true
   },
   {
@@ -2829,6 +2814,10 @@
   {
     "type": "with",
     "named": false
+  },
+  {
+    "type": "word_literal",
+    "named": true
   },
   {
     "type": "{",

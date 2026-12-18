@@ -2,20 +2,13 @@
 
 Tree-sitter grammar for the Hiko language.
 
-This package now includes:
-
-- `grammar.js` as the grammar source
-- `queries/highlights.scm` for syntax highlighting
-- generated parser artifacts under `src/`
-- Rust bindings via `tree-sitter-hiko`
-- corpus-driven parser tests under `test/corpus/`
-
 ## Layout
 
 - `grammar.js`: Tree-sitter grammar DSL
 - `queries/highlights.scm`: syntax highlight captures
 - `test/corpus/`: corpus-driven parser tests
 - `tree-sitter.json`: grammar metadata used by the Tree-sitter CLI
+- `src/scanner.c`: nested comments, numeric tokens and restricted names
 - `src/parser.c`: generated parser
 - `src/node-types.json`: generated node metadata
 - `src/lib.rs`: Rust bindings exposing `LANGUAGE`
@@ -23,10 +16,7 @@ This package now includes:
 
 ## Current coverage
 
-The current grammar covers the module/declaration subset needed for the first
-published `Std` package and its effectful filesystem wrapper:
-
-- `use` and `import`
+- `import` with optional exposure lists
 - `val`, `val rec`, and `fun`
 - `datatype` and `type`
 - `signature` and `structure`
@@ -34,22 +24,22 @@ published `Std` package and its effectful filesystem wrapper:
 - the `|>` pipeline operator in expressions
 - closed records, record patterns and `.label` projection
 - `$"..."` string templates with named holes
-- core expressions, patterns, and type expressions used by the current `Std`
-  modules
+- integer ranges and checked cases with variable or wildcard fallback
+- word, exponent float and `#"a"` character literals in expressions and patterns
+- nested `(* ... *)` comments
+
+The editor checks syntax, not overflow or range ordering. `hiko-docgen` uses
+the same parser and queries for highlighted HTML.
 
 ## Development
 
-Generate the parser and run corpus tests with Bun:
+Use the locked CLI in this directory. Regenerate after editing the grammar:
 
 ```sh
-bunx tree-sitter generate
-bunx tree-sitter test
+bun install --frozen-lockfile
+npm run generate
+npm test
 ```
 
-## Next steps
-
-1. Add more expression coverage and reduce internal tree verbosity where it
-   helps query readability.
-2. Add `queries/locals.scm` for scope/reference-aware tooling.
-3. Use `tree-sitter-hiko` from a Rust doc generator to emit syntax-highlighted
-   HTML for `libraries/`.
+Run `bun scripts/test-syntax.ts` from the repository root to check generated
+files, the corpus and Rust parser tests without updating the checked-in parser.

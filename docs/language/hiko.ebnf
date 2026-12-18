@@ -87,26 +87,25 @@ logic_and_expr     ::= compare_expr [ "andalso" logic_and_expr ] ;
 compare_expr       ::= cons_expr
                        { compare_op cons_expr } ;
 
-compare_op         ::= "=" | "<>" | "<" | ">" | "<=" | ">="
-                     | "<." | ">." | "<=." | ">=." ;
+compare_op         ::= "=" | "<>" | "<" | ">" | "<=" | ">=" ;
 
 cons_expr          ::= add_expr [ "::" cons_expr ] ;
 
 add_expr           ::= mul_expr { add_op mul_expr } ;
 
-add_op             ::= "+" | "-" | "+." | "-." | "^" ;
+add_op             ::= "+" | "-" | "^" ;
 
 mul_expr           ::= app_expr { mul_op app_expr } ;
 
-mul_op             ::= "*" | "/" | "mod" | "*." | "/." ;
+mul_op             ::= "*" | "/" | "mod" ;
 
 app_expr           ::= unary_expr { app_argument } ;
 
 app_argument       ::= projected_atom | ( "~" | "not" ) postfix_expr ;
 
-projected_atom     ::= atom_expr { "." ident } ;
+projected_atom     ::= atom_expr { "." lower_name } ;
 
-postfix_expr       ::= projected_atom | let_expr { "." ident } ;
+postfix_expr       ::= projected_atom | let_expr { "." lower_name } ;
 
 unary_expr         ::= "~" unary_expr
                      | "not" unary_expr
@@ -141,6 +140,7 @@ effect_arm         ::= upper_ident ident ident "=>" expr ;
 resume_expr        ::= "resume" postfix_expr postfix_expr ;
 
 atom_expr          ::= int_literal
+                     | word_literal
                      | float_literal
                      | string_literal
                      | template
@@ -161,7 +161,7 @@ qualified_value    ::= upper_ident { "." upper_ident } "." ident ;
 
 record_expr        ::= "{" [ expr_field { "," expr_field } ] "}" ;
 
-expr_field         ::= ident "=" expr ;
+expr_field         ::= lower_name "=" expr ;
 
 tuple_expr         ::= "(" expr "," expr { "," expr } ")" ;
 
@@ -190,6 +190,7 @@ qualified_constructor
 atom_pat           ::= "_"
                      | ident
                      | int_literal
+                     | word_literal
                      | float_literal
                      | string_literal
                      | char_literal
@@ -203,7 +204,7 @@ atom_pat           ::= "_"
 
 record_pat         ::= "{" [ pat_field { "," pat_field } ] "}" ;
 
-pat_field          ::= ident "=" pat ;
+pat_field          ::= lower_name "=" pat ;
 
 tuple_pat          ::= "(" pat "," pat { "," pat } ")" ;
 
@@ -222,27 +223,34 @@ tuple_type         ::= atom_type { "*" atom_type } ;
 
 atom_type          ::= type_path [ "(" type_expr { "," type_expr } ")" ]
                      | record_type
-                     | ident
+                     | type_variable
                      | "(" type_expr ")" ;
 
 type_path          ::= upper_ident { "." upper_ident } ;
 
 record_type        ::= "{" [ type_field { "," type_field } ] "}" ;
 
-type_field         ::= ident ":" type_expr ;
+type_field         ::= lower_name ":" type_expr ;
 
-type_head          ::= upper_ident [ "(" ident { "," ident } ")" ] ;
+type_head          ::= upper_ident [ "(" type_variable { "," type_variable } ")" ] ;
 
 
 (* ── Lexical categories ────────────────────────────────────────── *)
 
-ident              ::= lowercase_letter { letter | digit | "_" } ;
+(* Names exclude reserved keywords; a lone underscore is a wildcard. *)
+ident              ::= lower_name | "_" name_char { name_char } ;
+lower_name         ::= lowercase_letter { name_char } ;
+name_char          ::= letter | digit | "_" ;
+type_variable      ::= lower_name (* excluding reserved lowercase type names *) ;
 
 upper_ident        ::= uppercase_letter { letter | digit | "_" } ;
 
 int_literal        ::= digit { digit } ;
 
-float_literal      ::= digit { digit } "." digit { digit } ;
+word_literal       ::= "0w" ( int_literal | ( "x" | "X" ) hex_digit { hex_digit } ) ;
+hex_digit          ::= digit | ? A through F or a through f ? ;
+float_literal      ::= int_literal ( "." int_literal [ exponent ] | exponent ) ;
+exponent           ::= ( "e" | "E" ) [ "+" | "-" ] int_literal ;
 
 string_literal     ::= '"' { string_char } '"' ;
 
@@ -251,10 +259,10 @@ template           ::= '$"' { template_part } '"' ;
 
 template_part      ::= template_char | "{{" | "}}" | hole ;
 
-(* `ident` excluding keywords. *)
-hole               ::= "{" ident "}" ;
+hole               ::= "{" lower_name "}" ;
 
-char_literal       ::= "'" char_content "'" ;
+char_literal       ::= '#"' char_content '"' ;
+escape             ::= '\' ( "n" | "t" | "r" | "0" | '\' | '"' | "x" hex_digit hex_digit ) ;
 
 letter             ::= lowercase_letter | uppercase_letter ;
 
@@ -268,8 +276,11 @@ uppercase_letter   ::= "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I"
 
 digit              ::= "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
 
-string_char        ::= ? any valid string character or escape ? ;
+string_char        ::= escape | ? one scalar except double quote or backslash ? ;
 
 template_char      ::= ? any string_char except a raw "{" or "}" ? ;
 
-char_content       ::= ? any valid character literal content or escape ? ;
+char_content       ::= escape | ? one scalar except backslash ? ;
+
+(* Comments nest and separate tokens like whitespace. *)
+comment            ::= "(*" { comment | ? scalar not starting either delimiter ? } "*)" ;
