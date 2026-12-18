@@ -13,6 +13,9 @@ afterEach(async () => {
   await Promise.all(temporary.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
+const parserOutputs = ["parser.c", "grammar.json", "node-types.json",
+  "tree_sitter/alloc.h", "tree_sitter/array.h", "tree_sitter/parser.h"];
+
 // Test executables are TypeScript run directly by Bun, including the cargo and
 // hyperfine stand-ins. No shell is involved in these subprocess fixtures.
 const toolSource = `#!${process.execPath}
@@ -23,6 +26,13 @@ const tool = raw.startsWith("hiko") ? "hiko" : raw;
 const args = process.argv.slice(2);
 await appendFile(process.env.TOOL_LOG, JSON.stringify({ tool, args, cwd: process.cwd() }) + "\\n");
 if (tool === process.env.FAIL_TOOL && args.includes(process.env.FAIL_ARG)) process.exit(37);
+if (tool === "tree-sitter" && args.includes("--version")) console.log("tree-sitter 0.24.7");
+if (tool === "tree-sitter" && args.includes("generate")) {
+  await mkdir("src/tree_sitter", { recursive: true });
+  for (const file of ${JSON.stringify(parserOutputs)}) {
+    await writeFile(join("src", file), "generated");
+  }
+}
 if (tool === "cargo" && args.includes("build")) {
   const binary = join(process.cwd(), "target/release/hiko-cli");
   await mkdir(dirname(binary), { recursive: true });
@@ -62,7 +72,7 @@ async function fixture(options: { jit?: boolean; worktree?: boolean } = {}) {
   await writeFile(join(commonGit, "objects/fixture"), "git object");
   if (options.worktree) await writeFile(join(repo, ".git"), `gitdir: ${commonGit}\n`);
   else await mkdir(join(repo, ".git"));
-  for (const file of ["common.ts", "lint.ts", "bench.ts", "compare.ts"]) {
+  for (const file of ["common.ts", "test-syntax.ts", "lint.ts", "bench.ts", "compare.ts"]) {
     await copyFile(join(import.meta.dir, file), join(repo, "scripts", file));
   }
   for (const file of ["benchmarks/fanout_hash.hml", "examples/benchmarks/benchmark.hml", "examples/benchmarks/benchmark.py"]) {
@@ -94,6 +104,36 @@ async function fixture(options: { jit?: boolean; worktree?: boolean } = {}) {
     },
   };
 }
+
+test("syntax reports both drift and corpus failure without rewriting the checkout", async () => {
+  const f = await fixture();
+  const grammar = join(f.repo, "crates/tree-sitter-hiko");
+  const cli = join(grammar, "node_modules/.bin/tree-sitter");
+  await mkdir(dirname(cli), { recursive: true });
+  await writeFile(cli, toolSource, { mode: 0o755 });
+  await writeFile(join(grammar, "bun.lock"), '{"packages":{"tree-sitter-cli":["tree-sitter-cli@0.24.7"]}}');
+  for (const file of ["grammar.js", "tree-sitter.json", "package.json"]) await writeFile(join(grammar, file), "");
+  await mkdir(join(grammar, "src/tree_sitter"), { recursive: true });
+  for (const file of parserOutputs) {
+    await writeFile(join(grammar, "src", file), "generated");
+  }
+  const parser = join(grammar, "src/parser.c");
+  await writeFile(parser, "stale");
+  const result = await f.run("test-syntax.ts", [], { FAIL_TOOL: "tree-sitter", FAIL_ARG: "test" });
+  expect(result.code).not.toBe(0);
+  expect(result.stderr).toContain("stale parser.c");
+  expect(result.stderr).toContain("FAIL corpus");
+  expect(result.stdout).toContain("PASS Rust syntax and editor");
+  expect(await readFile(parser, "utf8")).toBe("stale");
+  const calls = await f.calls();
+  expect(existsSync(calls.find(c => c.args.includes("generate"))!.cwd)).toBe(false);
+  expect(calls.find(c => c.tool === "tree-sitter" && c.args.includes("test"))!.cwd).toBe(grammar);
+  await rm(cli);
+  const missing = await f.run("test-syntax.ts");
+  expect(missing.code).not.toBe(0);
+  expect(missing.stderr).toContain("missing tree-sitter CLI");
+  expect(missing.stdout).toContain("PASS Rust syntax and editor");
+});
 
 test("lint runs all feature profiles from the script's repository", async () => {
   const f = await fixture();

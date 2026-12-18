@@ -46,7 +46,7 @@ mod tests {
         }
     }
 
-    fn parity_checker() -> impl FnMut(&str, bool) {
+    fn parity_checker() -> impl FnMut(&str, bool) -> tree_sitter::Tree {
         use hiko_syntax::{lexer::Lexer, parser::Parser as HikoParser};
 
         let mut editor = Parser::new();
@@ -64,6 +64,7 @@ mod tests {
                 "editor: {src}: {}",
                 root.to_sexp()
             );
+            tree
         }
     }
 
@@ -170,8 +171,6 @@ mod tests {
     #[test]
     fn literal_tokens_span_the_entire_expression_and_pattern() {
         let mut check = parity_checker();
-        let mut editor = Parser::new();
-        editor.set_language(&LANGUAGE.into()).unwrap();
         for (literal, kind) in [
             ("0w42", "word_literal"),
             ("0wxFF", "word_literal"),
@@ -185,8 +184,7 @@ mod tests {
             (r#""\n\t\r\0\\\"\x41""#, "string_literal"),
         ] {
             let src = format!("val {literal} = {literal}");
-            check(&src, true);
-            let tree = editor.parse(&src, None).unwrap();
+            let tree = check(&src, true);
             for (start, _) in src.match_indices(literal) {
                 let end = start + literal.len();
                 let node = tree
@@ -224,8 +222,7 @@ mod tests {
         editor.set_language(&LANGUAGE.into()).unwrap();
         for depth in [32, 64, 128] {
             let mut src = format!("{}x{} val _ = 1", "(*".repeat(depth), "*)".repeat(depth));
-            check(&src, true);
-            let mut tree = editor.parse(&src, None).unwrap();
+            let mut tree = check(&src, true);
             assert_eq!(
                 tree.root_node().named_child(0).unwrap().byte_range(),
                 0..4 * depth + 1
@@ -243,9 +240,8 @@ mod tests {
                     old_end_position: Point::new(0, old_end),
                     new_end_position: Point::new(0, new_end),
                 });
-                check(&src, !new.is_empty());
+                let fresh = check(&src, !new.is_empty());
                 tree = editor.parse(&src, Some(&tree)).unwrap();
-                let fresh = editor.parse(&src, None).unwrap();
                 assert_eq!(tree.root_node().to_sexp(), fresh.root_node().to_sexp());
             }
         }

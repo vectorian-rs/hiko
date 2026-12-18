@@ -22,10 +22,10 @@ static const char *const reserved_types[] = {
     "list", "pid", "option", "result", "natural", "positive",
 };
 
+static bool digit(int32_t c) { return c >= '0' && c <= '9'; }
 static bool lower(int32_t c) { return c >= 'a' && c <= 'z'; }
 static bool ident_continue(int32_t c) {
-    return lower(c) || (c >= 'A' && c <= 'Z') ||
-           (c >= '0' && c <= '9') || c == '_';
+    return lower(c) || (c >= 'A' && c <= 'Z') || digit(c) || c == '_';
 }
 
 void *tree_sitter_hiko_external_scanner_create(void) { return NULL; }
@@ -87,12 +87,12 @@ static bool scan_comment(TSLexer *lexer) {
     return true;
 }
 
-static bool digit(int32_t c) { return c >= '0' && c <= '9'; }
 static bool scan_digits(TSLexer *lexer, bool hex) {
     bool found = false;
     for (;;) {
         int32_t c = lexer->lookahead;
-        if (!digit(c) && !(hex && ((c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')))) return found;
+        bool hex_letter = (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+        if (!digit(c) && !(hex && hex_letter)) return found;
         found = true;
         lexer->advance(lexer, false);
     }
