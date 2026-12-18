@@ -1,7 +1,7 @@
 #[cfg(feature = "builtin-exec")]
 use crate::builder::ExecPolicy as VmExecPolicy;
-use crate::builder::VMBuilder;
-use crate::extension::Extension;
+use crate::builder::{PreparedExtensions, VMBuilder};
+use crate::extension::{Extension, NativeHost, ProviderExport};
 use crate::vm::VM;
 use hiko_builtin_meta::{
     capability_path_for_builtin as meta_capability_path_for_builtin,
@@ -62,54 +62,51 @@ pub struct Limits {
     pub max_concurrent_io: Option<u64>,
 }
 
-type BuilderLimitSetter = fn(VMBuilder, u64) -> VMBuilder;
+// The generated and in-process builders must apply exactly the same scalar
+// limits. Keep the legacy max_fuel fallback here, not in two policy paths.
+macro_rules! scalar_limits {
+    ($($name:ident),+ $(,)?) => {
+        impl Limits {
+            fn apply(&self, mut builder: VMBuilder) -> VMBuilder {
+                if let Some(work) = self.max_work.or(self.max_fuel) {
+                    builder = builder.max_work(work);
+                }
+                $(if let Some(value) = self.$name {
+                    builder = builder.$name(value);
+                })+
+                builder
+            }
 
-impl Limits {
-    /// Per-operation I/O limits that are set, as (builder method name, value,
-    /// setter). The name is also the policy key.
-    fn io_limit_settings(&self) -> Vec<(&'static str, u64, BuilderLimitSetter)> {
-        let all: [(&'static str, Option<u64>, BuilderLimitSetter); 7] = [
-            (
-                "http_timeout_ms",
-                self.http_timeout_ms,
-                VMBuilder::http_timeout_ms,
-            ),
-            (
-                "http_connect_timeout_ms",
-                self.http_connect_timeout_ms,
-                VMBuilder::http_connect_timeout_ms,
-            ),
-            (
-                "exec_timeout_ms",
-                self.exec_timeout_ms,
-                VMBuilder::exec_timeout_ms,
-            ),
-            (
-                "max_http_response_bytes",
-                self.max_http_response_bytes,
-                VMBuilder::max_http_response_bytes,
-            ),
-            (
-                "max_file_read_bytes",
-                self.max_file_read_bytes,
-                VMBuilder::max_file_read_bytes,
-            ),
-            (
-                "max_exec_output_bytes",
-                self.max_exec_output_bytes,
-                VMBuilder::max_exec_output_bytes,
-            ),
-            (
-                "max_concurrent_io",
-                self.max_concurrent_io,
-                VMBuilder::max_concurrent_io,
-            ),
-        ];
-        all.into_iter()
-            .filter_map(|(name, value, setter)| value.map(|value| (name, value, setter)))
-            .collect()
-    }
+            fn emit(&self, out: &mut String) {
+                if let Some(work) = self.max_work.or(self.max_fuel) {
+                    out.push_str(&format!("            .max_work({work})\n"));
+                }
+                $(if let Some(value) = self.$name {
+                    out.push_str(&format!("            .{}({value})\n", stringify!($name)));
+                })+
+            }
+        }
+    };
 }
+
+scalar_limits!(
+    max_heap,
+    max_memory_bytes,
+    max_io_bytes,
+    max_host_work,
+    max_host_resources,
+    max_live_processes,
+    max_spawns,
+    max_message_bytes,
+    max_join_group_bytes,
+    http_timeout_ms,
+    http_connect_timeout_ms,
+    exec_timeout_ms,
+    max_http_response_bytes,
+    max_file_read_bytes,
+    max_exec_output_bytes,
+    max_concurrent_io,
+);
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -632,10 +629,6 @@ impl Capabilities {
             .map(|meta| meta.name)
     }
     fn apply(&self, builder: VMBuilder) -> VMBuilder {
-        let mut builder = builder;
-        for name in unrestricted_runtime_builtin_names() {
-            builder = builder.register_builtin_name(name);
-        }
         let builder = self.stdio.apply(builder);
         let builder = self.int.apply(builder);
         let builder = self.float.apply(builder);
@@ -662,9 +655,6 @@ impl Capabilities {
     }
 
     fn emit(&self, out: &mut String) {
-        for name in unrestricted_runtime_builtin_names() {
-            out.push_str(&format!("            .register_builtin_name({name:?})\n"));
-        }
         self.stdio.emit(out);
         self.int.emit(out);
         self.float.emit(out);
@@ -787,12 +777,127 @@ fn validate_config_paths(config: &RunConfig) -> Result<(), String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GeneratedProgram {
     /// The script named on the command line (or the config's `entry`), with
-    /// named imports from the lockfile, cache or network at run time.
+    /// locked library imports from the verified cache at run time.
     ScriptArgument,
-    /// Named imports resolve only from `embedded::SOURCES`, a module that
+    /// Library imports resolve only from `embedded::SOURCES`, a module that
     /// `build-vm` writes next to `main.rs`. With `script`, the program is
     /// `embedded::SCRIPT` and the binary refuses any argument.
     Sealed { script: bool },
+}
+
+/// A validated, immutable set of library exports owned by a Rust host.
+#[derive(Default)]
+pub struct ProviderRegistry {
+    exports: BTreeMap<&'static str, &'static ProviderExport>,
+    host: NativeHost,
+}
+
+impl ProviderRegistry {
+    pub fn new(exports: &[&ProviderExport], host: NativeHost) -> Result<Self, String> {
+        let linked: Vec<_> = exports.iter().map(|p| p.extension).collect();
+        Extension::validate_linked(&linked)?;
+        let mut crates = BTreeSet::new();
+        let mut by_name = BTreeMap::new();
+        for &export in exports {
+            if !crates.insert(export.export_crate()?) {
+                return Err(format!(
+                    "duplicate provider crate for '{}'",
+                    export.extension.name
+                ));
+            }
+            let mut features = BTreeSet::new();
+            for &(name, _) in export.features {
+                if !features.insert(name) {
+                    return Err(format!(
+                        "duplicate provider feature '{name}' for '{}'",
+                        export.extension.name
+                    ));
+                }
+            }
+            // validate_linked already rejected duplicate extension names.
+            by_name.insert(export.extension.name, export.declaration);
+        }
+        Ok(Self {
+            exports: by_name,
+            host,
+        })
+    }
+
+    /// Check every selected table before creating any provider state.
+    pub fn select<'a>(&self, config: &'a RunConfig) -> Result<ProviderSelection<'a>, String> {
+        self.select_with_error(config, "is not in this build of hiko")
+    }
+
+    fn select_with_error<'a>(
+        &self,
+        config: &'a RunConfig,
+        missing: &str,
+    ) -> Result<ProviderSelection<'a>, String> {
+        let exports = config.select_extensions(|name| self.exports.get(name).copied(), missing)?;
+        for export in &exports {
+            export.validate_table(self.host, &config.extensions[export.extension.name])?;
+        }
+        Ok(ProviderSelection {
+            config,
+            exports,
+            host: self.host,
+        })
+    }
+}
+
+/// The same checked policy and exports supply compilation, generation and startup.
+pub struct ProviderSelection<'a> {
+    config: &'a RunConfig,
+    exports: Vec<&'static ProviderExport>,
+    host: NativeHost,
+}
+
+impl<'a> ProviderSelection<'a> {
+    pub fn extensions(&self) -> Vec<&'static Extension> {
+        self.exports.iter().map(|p| p.extension).collect()
+    }
+
+    pub fn prepare(self) -> Result<PreparedRun<'a>, String> {
+        self.config
+            .configure_selected(self.exports.iter().map(|p| p.extension), self.host)
+    }
+
+    pub fn to_rust_source(&self, program: GeneratedProgram) -> Result<String, String> {
+        self.config.emit_source(program, &self.exports, self.host)
+    }
+}
+
+/// Prepared provider state cannot be applied to another policy or survive
+/// mutation of this one.
+///
+/// ```compile_fail,E0502
+/// use hiko_vm::{config::RunConfig, extension::NativeHost};
+/// let mut config = RunConfig::default();
+/// let prepared = config.prepare_extensions(&[], NativeHost::Deny).unwrap();
+/// config.extensions.clear();
+/// let _ = prepared.extensions();
+/// ```
+pub struct PreparedRun<'a> {
+    config: &'a RunConfig,
+    extensions: PreparedExtensions,
+}
+
+impl PreparedRun<'_> {
+    pub fn extensions(&self) -> Vec<&'static Extension> {
+        self.extensions.extensions()
+    }
+
+    pub fn into_builder(self, program: CompiledProgram) -> VMBuilder {
+        self.config
+            .apply_to_builder(VMBuilder::from_prepared(program, self.extensions))
+    }
+
+    /// Generated hosts prepare only the extension tables. Their emitted builder
+    /// chain supplies all core policy, including the generator's runtime aliases.
+    #[doc(hidden)]
+    pub fn into_builder_for_generated(self, program: CompiledProgram) -> VMBuilder {
+        VMBuilder::from_prepared(program, self.extensions)
+    }
 }
 
 impl Default for RunConfig {
@@ -923,53 +1028,24 @@ impl RunConfig {
         Ok(config)
     }
 
-    /// Configure a VM builder with this run config.
-    pub fn apply_to_builder(&self, builder: VMBuilder) -> VMBuilder {
-        let mut builder = self.capabilities.apply(builder);
+    /// Add core grants and limits to a builder. This does not revoke prior
+    /// registrations or select extensions. Start fresh for a different policy.
+    pub fn apply_to_builder(&self, mut builder: VMBuilder) -> VMBuilder {
+        for name in unrestricted_runtime_builtin_names() {
+            builder = builder.register_builtin_name(name);
+        }
+        builder = self.capabilities.apply(builder);
 
-        if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {
-            builder = builder.max_work(work);
-        }
-        if let Some(heap) = self.limits.max_heap {
-            builder = builder.max_heap(heap);
-        }
-        if let Some(max_memory_bytes) = self.limits.max_memory_bytes {
-            builder = builder.max_memory_bytes(max_memory_bytes);
-        }
-        if let Some(max_io_bytes) = self.limits.max_io_bytes {
-            builder = builder.max_io_bytes(max_io_bytes);
-        }
-        if let Some(max_host_work) = self.limits.max_host_work {
-            builder = builder.max_host_work(max_host_work);
-        }
-        if let Some(max_host_resources) = self.limits.max_host_resources {
-            builder = builder.max_host_resources(max_host_resources);
-        }
-        if let Some(count) = self.limits.max_live_processes {
-            builder = builder.max_live_processes(count);
-        }
-        if let Some(count) = self.limits.max_spawns {
-            builder = builder.max_spawns(count);
-        }
-        if let Some(bytes) = self.limits.max_message_bytes {
-            builder = builder.max_message_bytes(bytes);
-        }
-        if let Some(bytes) = self.limits.max_join_group_bytes {
-            builder = builder.max_join_group_bytes(bytes);
-        }
+        builder = self.limits.apply(builder);
         if !self.limits.host_resources.is_empty() {
             builder = builder.host_resource_limits(self.limits.host_resources.clone());
         }
-        for (_, value, setter) in self.limits.io_limit_settings() {
-            builder = setter(builder, value);
-        }
-
         builder
     }
 
-    /// Build a VM for this run config and compiled program.
-    pub fn build_vm(&self, program: CompiledProgram) -> VM {
-        self.apply_to_builder(VMBuilder::new(program)).build()
+    /// Build under default host authority. Any requested extension is unavailable.
+    pub fn build_vm(&self, program: CompiledProgram) -> Result<VM, String> {
+        self.build_vm_with_extensions(program, &[], NativeHost::Deny)
     }
 
     /// The extensions this config turns on, from the ones linked into the
@@ -978,14 +1054,24 @@ impl RunConfig {
         &self,
         linked: &[&'static Extension],
     ) -> Result<Vec<&'static Extension>, String> {
+        Extension::validate_linked(linked)?;
+        self.select_extensions(
+            |name| linked.iter().copied().find(|ext| ext.name == name),
+            "is not in this build of hiko",
+        )
+    }
+
+    fn select_extensions<T>(
+        &self,
+        lookup: impl Fn(&str) -> Option<T>,
+        missing: &str,
+    ) -> Result<Vec<T>, String> {
         self.extensions
-            .keys()
-            .map(|name| {
-                linked
-                    .iter()
-                    .find(|extension| extension.name == name)
-                    .copied()
-                    .ok_or_else(|| format!("extension '{name}' is not in this build of hiko"))
+            .iter()
+            .map(|(name, table)| {
+                let item = lookup(name).ok_or_else(|| format!("extension '{name}' {missing}"))?;
+                crate::extension::check_table(name, table)?;
+                Ok(item)
             })
             .collect()
     }
@@ -997,12 +1083,35 @@ impl RunConfig {
         &self,
         program: CompiledProgram,
         linked: &[&'static Extension],
+        host: NativeHost,
     ) -> Result<VM, String> {
-        let mut builder = self.apply_to_builder(VMBuilder::new(program));
-        for extension in self.configured_extensions(linked)? {
-            builder = builder.with_extension(extension, &self.extensions[extension.name])?;
+        let prepared = self.prepare_extensions(linked, host)?;
+        Ok(prepared.into_builder(program).build())
+    }
+
+    /// Validate the registry and configure selected providers once, before
+    /// compilation. Install this same state with [`PreparedRun::into_builder`].
+    pub fn prepare_extensions(
+        &self,
+        linked: &[&'static Extension],
+        host: NativeHost,
+    ) -> Result<PreparedRun<'_>, String> {
+        self.configure_selected(self.configured_extensions(linked)?, host)
+    }
+
+    fn configure_selected(
+        &self,
+        selected: impl IntoIterator<Item = &'static Extension>,
+        host: NativeHost,
+    ) -> Result<PreparedRun<'_>, String> {
+        let mut prepared = PreparedExtensions::new(host);
+        for extension in selected {
+            prepared = prepared.with_extension(extension, &self.extensions[extension.name])?;
         }
-        Ok(builder.build())
+        Ok(PreparedRun {
+            config: self,
+            extensions: prepared,
+        })
     }
 
     /// Return builtin names enabled by this run config, including internal
@@ -1043,137 +1152,158 @@ impl RunConfig {
     /// A config that turns on extensions is an error here: the generated
     /// crate must link them ([`RunConfig::to_rust_source_for`]).
     pub fn to_rust_source(&self) -> Result<String, String> {
-        self.to_rust_source_for(GeneratedProgram::ScriptArgument, &[])
+        self.to_rust_source_for(GeneratedProgram::ScriptArgument, &[], NativeHost::default())
     }
 
     /// Like [`RunConfig::to_rust_source`], choosing where the generated
     /// binary gets its program and modules.
     ///
-    /// `extensions` names the Rust path of each extension this config turns
-    /// on, such as `("github", "hiko_ext_github::GITHUB")`; the generated
-    /// crate must depend on those crates and on `toml` 0.8. A configured
-    /// extension missing from `extensions` is an error.
+    /// Pass the trusted library exports declared with [`export_provider!`](crate::export_provider).
+    /// The generated crate must link the same provider crates and features.
     pub fn to_rust_source_for(
         &self,
         program: GeneratedProgram,
-        extensions: &[(&str, &str)],
+        extensions: &[&ProviderExport],
+        host: NativeHost,
     ) -> Result<String, String> {
-        let mut paths = Vec::new();
-        for name in self.extensions.keys() {
-            let path = extensions
-                .iter()
-                .find(|(known, _)| known == name)
-                .map(|(_, path)| *path)
-                .ok_or_else(|| format!("extension '{name}' has no crate to link"))?;
-            paths.push((name.as_str(), path));
-        }
+        ProviderRegistry::new(extensions, host)?
+            .select_with_error(self, "has no crate to link")?
+            .to_rust_source(program)
+    }
+
+    fn emit_source(
+        &self,
+        program: GeneratedProgram,
+        selected: &[&ProviderExport],
+        host: NativeHost,
+    ) -> Result<String, String> {
         let mut s = String::new();
-        s.push_str("use hiko_vm::builder::VMBuilder;\n");
+        if selected.is_empty() {
+            s.push_str("use hiko_vm::builder::VMBuilder;\n");
+        }
         s.push_str("use hiko_compile::compiler::{Compiler, ModuleLoaderOptions};\n");
         s.push_str("use hiko_syntax::lexer::Lexer;\n");
         s.push_str("use hiko_syntax::parser::Parser;\n\n");
         if program != GeneratedProgram::ScriptArgument {
             s.push_str("mod embedded;\n\n");
         }
-        if !paths.is_empty() {
-            let tables = toml::to_string(&self.extensions)
+        if !selected.is_empty() {
+            let tables = toml::to_string(&BTreeMap::from([("extensions", &self.extensions)]))
                 .map_err(|e| format!("cannot write the [extensions] tables: {e}"))?;
             s.push_str("/// The run config's `[extensions]` tables.\n");
             s.push_str(&format!("static EXTENSIONS: &str = {tables:?};\n\n"));
         }
         s.push_str("fn main() {\n");
-        if program == (GeneratedProgram::Sealed { script: true }) {
-            s.push_str("    if std::env::args().len() > 1 {\n");
-            s.push_str("        eprintln!(\"error: this artifact runs only its embedded script and takes no arguments\");\n");
-            s.push_str("        std::process::exit(2);\n");
-            s.push_str("    }\n");
-            s.push_str("    let source = embedded::SCRIPT;\n");
-        } else {
-            if let Some(entry) = &self.entry {
-                s.push_str(&format!(
-                    "    let path = std::env::args().nth(1).unwrap_or_else(|| \"{}\".to_string());\n",
-                    entry.replace('\\', "\\\\").replace('"', "\\\"")
-                ));
-            } else {
-                s.push_str(
-                    "    let path = std::env::args().nth(1).expect(\"usage: <script.hml>\");\n",
-                );
-            }
+        let embedded_script = program == (GeneratedProgram::Sealed { script: true });
+        if embedded_script {
             s.push_str(
-                "    let source = std::fs::read_to_string(&path).expect(\"cannot read file\");\n",
+                r#"    if std::env::args().len() > 1 {
+        eprintln!("error: this artifact runs only its embedded script and takes no arguments");
+        std::process::exit(2);
+    }
+    let source = embedded::SCRIPT;
+"#,
             );
+        } else {
+            let fallback = match &self.entry {
+                Some(entry) => format!("unwrap_or_else(|| {entry:?}.to_string())"),
+                None => "expect(\"usage: <script.hml>\")".into(),
+            };
+            s.push_str(&format!(
+                r#"    let path = std::env::args().nth(1).{fallback};
+    let source = std::fs::read_to_string(&path).expect("cannot read file");
+"#
+            ));
         }
-        s.push_str("    let tokens = Lexer::new(&source, 0).tokenize().expect(\"lex error\");\n");
         s.push_str(
-            "    let program = Parser::new(tokens).parse_program().expect(\"parse error\");\n",
+            r#"    let tokens = Lexer::new(&source, 0).tokenize().expect("lex error");
+    let program = Parser::new(tokens).parse_program().expect("parse error");
+"#,
         );
-        match program {
-            GeneratedProgram::ScriptArgument => s.push_str(
-                "    let options = ModuleLoaderOptions::default();\n",
-            ),
-            GeneratedProgram::Sealed { .. } => s.push_str(
-                "    let options = ModuleLoaderOptions { embedded: Some(&embedded::SOURCES), ..ModuleLoaderOptions::default() };\n",
-            ),
-        }
-        if !paths.is_empty() {
-            let list = paths
+        s.push_str(match program {
+            GeneratedProgram::ScriptArgument => "    let options = ModuleLoaderOptions::default();\n",
+            GeneratedProgram::Sealed { .. } => "    let options = ModuleLoaderOptions { embedded: Some(&embedded::SOURCES), ..ModuleLoaderOptions::default() };\n",
+        });
+        if !selected.is_empty() {
+            let list = selected
                 .iter()
-                .map(|(_, path)| format!("&{path}"))
+                .map(|p| format!("&{}", p.path))
                 .collect::<Vec<_>>()
                 .join(", ");
             s.push_str(&format!(
-                "    let extensions: [&'static hiko_vm::extension::Extension; {}] = [{list}];\n",
-                paths.len()
+                "    let exports: [&'static hiko_vm::extension::ProviderExport; {}] = [{list}];\n",
+                selected.len()
             ));
-            s.push_str("    let extension_tables: toml::Table = toml::from_str(EXTENSIONS).expect(\"[extensions] tables\");\n");
-            s.push_str("    let options = ModuleLoaderOptions { extensions: hiko_vm::extension::Extension::compile_surface(&extensions), ..options };\n");
-        }
-        if program == (GeneratedProgram::Sealed { script: true }) {
+            for (i, export) in selected.iter().enumerate() {
+                // The same pinned Rust source can expose different Hiko code under
+                // another profile, target or unified Cargo feature set.
+                let ext = export.extension;
+                let builtins = export
+                    .builtin_registrations()
+                    .map(|(name, vars, ty, asynchronous)| {
+                        format!("({name:?}, &{vars:?}, {ty:?}, {asynchronous})")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                s.push_str(&format!(
+                    r#"    let export = exports[{i}];
+    let ext = export.extension;
+    let features: &[(&str, bool)] = &{:?};
+    let types: &[&str] = &{:?};
+    let modules: &[(&str, &str)] = &{:?};
+    let requires: &[&str] = &{:?};
+    let builtins: &[hiko_vm::extension::BuiltinRegistration] = &[{builtins}];
+    if ext.name != {:?} || export.features != features || ext.types != types
+        || ext.modules != modules || ext.requires != requires
+        || !export.builtin_registrations().eq(builtins.iter().copied()) {{
+        eprintln!("error: linked provider differs from generated registration");
+        std::process::exit(1);
+    }}
+"#,
+                    export.features, ext.types, ext.modules, ext.requires, ext.name
+                ));
+            }
+            let NativeHost::Trusted {
+                max_live_calls,
+                max_calls,
+            } = host
+            else {
+                unreachable!("checked before generation")
+            };
+            s.push_str(&format!("    let native: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {{ max_live_calls: {max_live_calls}, max_calls: {max_calls} }};\n"));
             s.push_str(
-                "    let (compiled, _) = Compiler::compile_embedded(program, options).expect(\"compile error\");\n",
+                r#"    fn fail<T>(e: String) -> T {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+    let config = hiko_vm::config::RunConfig::from_toml(EXTENSIONS).unwrap_or_else(fail);
+    let selection = hiko_vm::config::ProviderRegistry::new(&exports, native)
+        .and_then(|registry| registry.select(&config)).unwrap_or_else(fail);
+    let surface = hiko_vm::extension::Extension::compile_surface(&selection.extensions());
+    let options = ModuleLoaderOptions { extensions: surface, ..options };
+"#,
             );
+        }
+        let compile = if embedded_script {
+            "compile_embedded_script(program, options, &embedded::PROJECT)"
         } else {
-            s.push_str(
-                "    let (compiled, _) = Compiler::compile_file_with_options(program, std::path::Path::new(&path), options).expect(\"compile error\");\n",
-            );
-        }
+            "compile_file_with_options(program, std::path::Path::new(&path), options)"
+        };
+        s.push_str(&format!(
+            "    let (compiled, _) = Compiler::{compile}.expect(\"compile error\");\n"
+        ));
         s.push_str("    let mut vm = {\n");
-        s.push_str("        let builder = VMBuilder::new(compiled)\n");
+        if selected.is_empty() {
+            s.push_str("        let builder = VMBuilder::new(compiled)\n");
+        } else {
+            s.push_str("        let prepared = selection.prepare().unwrap_or_else(fail);\n");
+            s.push_str("        let builder = prepared.into_builder_for_generated(compiled)\n");
+        }
+        for name in unrestricted_runtime_builtin_names() {
+            s.push_str(&format!("            .register_builtin_name({name:?})\n"));
+        }
         self.capabilities.emit(&mut s);
-        if let Some(work) = self.limits.max_work.or(self.limits.max_fuel) {
-            s.push_str(&format!("            .max_work({work})\n"));
-        }
-        if let Some(heap) = self.limits.max_heap {
-            s.push_str(&format!("            .max_heap({heap})\n"));
-        }
-        if let Some(max_memory_bytes) = self.limits.max_memory_bytes {
-            s.push_str(&format!(
-                "            .max_memory_bytes({max_memory_bytes})\n"
-            ));
-        }
-        if let Some(max_io_bytes) = self.limits.max_io_bytes {
-            s.push_str(&format!("            .max_io_bytes({max_io_bytes})\n"));
-        }
-        if let Some(max_host_work) = self.limits.max_host_work {
-            s.push_str(&format!("            .max_host_work({max_host_work})\n"));
-        }
-        if let Some(max_host_resources) = self.limits.max_host_resources {
-            s.push_str(&format!(
-                "            .max_host_resources({max_host_resources})\n"
-            ));
-        }
-        if let Some(count) = self.limits.max_live_processes {
-            s.push_str(&format!("            .max_live_processes({count})\n"));
-        }
-        if let Some(count) = self.limits.max_spawns {
-            s.push_str(&format!("            .max_spawns({count})\n"));
-        }
-        if let Some(bytes) = self.limits.max_message_bytes {
-            s.push_str(&format!("            .max_message_bytes({bytes})\n"));
-        }
-        if let Some(bytes) = self.limits.max_join_group_bytes {
-            s.push_str(&format!("            .max_join_group_bytes({bytes})\n"));
-        }
+        self.limits.emit(&mut s);
         if !self.limits.host_resources.is_empty() {
             let mut limits: Vec<_> = self.limits.host_resources.iter().collect();
             limits.sort_by_key(|(left, _)| *left);
@@ -1186,29 +1316,19 @@ impl RunConfig {
             }
             s.push_str("            ]))\n");
         }
-        for (name, value, _) in self.limits.io_limit_settings() {
-            s.push_str(&format!("            .{name}({value})\n"));
-        }
-        s.push_str("            ;\n");
-        for (i, (name, _)) in paths.iter().enumerate() {
-            s.push_str(&format!(
-                "        let builder = builder.with_extension(extensions[{i}], &extension_tables[{name:?}]).unwrap_or_else(|e| {{ eprintln!(\"error: [extensions.{name}]: {{e}}\"); std::process::exit(1) }});\n"
-            ));
-        }
-        s.push_str("        builder.build()\n");
-        s.push_str("    };\n");
         s.push_str(
-            "    vm.set_output_sink(std::sync::Arc::new(hiko_vm::vm::StdoutOutputSink::default()));\n",
+            r#"            ;
+        builder.build()
+    };
+    vm.set_output_sink(std::sync::Arc::new(hiko_vm::vm::StdoutOutputSink::default()));
+    vm.set_error_sink(std::sync::Arc::new(hiko_vm::vm::StderrOutputSink));
+    if let Err(e) = vm.run() {
+        eprintln!("error: {}", e.message);
+        std::process::exit(1);
+    }
+}
+"#,
         );
-        s.push_str("    vm.set_error_sink(std::sync::Arc::new(hiko_vm::vm::StderrOutputSink));\n");
-        s.push_str("    match vm.run() {\n");
-        s.push_str("        Ok(()) => {}\n");
-        s.push_str("        Err(e) => {\n");
-        s.push_str("            eprintln!(\"error: {}\", e.message);\n");
-        s.push_str("            std::process::exit(1);\n");
-        s.push_str("        }\n");
-        s.push_str("    }\n");
-        s.push_str("}\n");
         Ok(s)
     }
 }
@@ -1253,6 +1373,23 @@ mod tests {
     }
 
     #[test]
+    fn generated_limits_keep_distinct_values_and_work_precedence() {
+        let config = RunConfig::from_toml("[limits]\nmax_fuel = 1\nmax_work = 2\nmax_heap = 3\nmax_io_bytes = 4\nmax_file_read_bytes = 5\nhttp_timeout_ms = 6\nhttp_connect_timeout_ms = 7").unwrap();
+        let source = config.to_rust_source().unwrap();
+        assert_eq!(source.matches(".max_work(").count(), 1);
+        for setter in [
+            ".max_work(2)",
+            ".max_heap(3)",
+            ".max_io_bytes(4)",
+            ".max_file_read_bytes(5)",
+            ".http_timeout_ms(6)",
+            ".http_connect_timeout_ms(7)",
+        ] {
+            assert!(source.contains(setter), "missing {setter}");
+        }
+    }
+
+    #[test]
     fn bulk_join_policy_is_independent_default_off_and_codegen_preserves_storage_limit() {
         let denied = RunConfig::from_toml("").unwrap();
         assert!(!denied.enabled_builtin_names().contains("fiber_await_all"));
@@ -1272,7 +1409,7 @@ mod tests {
         let source = config.to_rust_source().unwrap();
         assert!(source.contains(".max_join_group_bytes(12345)"));
         assert!(source.contains(".register_builtin_name(\"fiber_await_all\")"));
-        let vm = config.build_vm(compile_program("val x = 0"));
+        let vm = config.build_vm(compile_program("val x = 0")).unwrap();
         assert_eq!(vm.join_group_budget().limit(), 12345);
         assert_eq!(vm.join_group_budget().used(), 0);
     }
@@ -1463,7 +1600,7 @@ enabled = true
             "import __Builtin.Filesystem\nval _ = BuiltinFilesystem.write_text ({:?}, \"ok\")",
             allowed.to_string_lossy()
         ));
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         vm.run().expect("write under docs should succeed");
         assert_eq!(fs::read_to_string(&allowed).unwrap(), "ok");
 
@@ -1472,7 +1609,7 @@ enabled = true
             "import __Builtin.Filesystem\nval _ = BuiltinFilesystem.write_text ({:?}, \"nope\")",
             blocked.to_string_lossy()
         ));
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         let err = vm.run().expect_err("write outside docs should fail");
         assert!(err.message.contains("outside allowed root"));
 
@@ -1485,7 +1622,7 @@ enabled = true
             .expect("policy should parse");
         let program =
             compile_program("import __Builtin.Exec\nval _ = BuiltinExec.exec (\"echo\", [])");
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         let err = vm.run().expect_err("docs policy should not expose exec");
         assert!(err.message.contains("undefined global: exec"));
     }
@@ -1509,14 +1646,14 @@ enabled = true
         let program = compile_program(&format!(
             "import __Builtin.Http\nval response = BuiltinHttp.get \"http://127.0.0.1:{port}/\""
         ));
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         vm.run().expect("localhost http should be allowed");
         server.join().unwrap();
 
         let program = compile_program(
             "import __Builtin.Http\nval response = BuiltinHttp.get \"http://example.com/\"",
         );
-        let mut vm = config.build_vm(program);
+        let mut vm = config.build_vm(program).unwrap();
         let err = vm.run().expect_err("remote host should be rejected");
         assert!(err.message.contains("not in allowed hosts"));
     }

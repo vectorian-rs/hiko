@@ -479,6 +479,192 @@ fn named_import_not_embedded_is_refused() {
 
 #[cfg(feature = "loader-embedded")]
 #[test]
+fn project_inventory_captures_the_diamond_not_the_lock_or_unused_files() {
+    let root = unique_temp_dir("inventory");
+    let entry = root.join("main.hml");
+    let script = "import Proj.Net.Client
+import Proj.Shared
+val n = Client.n + Shared.n";
+    write_file(&entry, script);
+    write_file(
+        &root.join("hiko.toml"),
+        "[project]
+name = 'p'",
+    );
+    write_file(&root.join("hiko.lock.toml"), "not a lock");
+    let shared = "import Pkg.Greet
+structure Shared = struct val n = Greet.hello end";
+    write_file(&root.join("src/Shared.hml"), shared);
+    write_file(
+        &root.join("src/Net/Client.hml"),
+        "import Proj.Shared
+structure Client = struct val n = Shared.n end",
+    );
+    write_file(&root.join("src/Unused.hml"), "!!!");
+    let records =
+        Compiler::project_inventory(parse_program(script), &entry, embedded(GREET, None)).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .map(|m| m.import_name.as_str())
+            .collect::<Vec<_>>(),
+        ["Proj.Net.Client", "Proj.Shared"]
+    );
+    assert_eq!(records[1].source, shared);
+    assert_eq!(records[1].blake3, blake3_hex(shared.as_bytes()));
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn project_inventory_counts_distinct_sources_not_edges_or_digests() {
+    let root = unique_temp_dir("inventory-counts");
+    write_file(&root.join("hiko.toml"), "[project]\nname = 'app'");
+    let entry = root.join("main.hml");
+    let source = "val _ = 1";
+    for count in [1, 2, 4] {
+        let mut script = String::new();
+        for i in 0..count {
+            write_file(&root.join(format!("src/Item{i}.hml")), source);
+            script.push_str(&format!("import Proj.Item{i}\nimport Proj.Item{i}\n"));
+        }
+        write_file(&entry, &script);
+        let records =
+            Compiler::project_inventory(parse_program(&script), &entry, embedded(GREET, None))
+                .unwrap();
+        assert_eq!(records.len(), count);
+        assert_eq!(
+            records.iter().map(|m| m.source.len()).sum::<usize>(),
+            count * source.len()
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn project_inventory_preserves_entry_and_path_checks() {
+    let root = unique_temp_dir("inventory-cycle");
+    let entry = root.join("src/Main.hml");
+    let check = |script: &str, expected: &str| {
+        write_file(&entry, script);
+        let err = Compiler::project_inventory(parse_program(script), &entry, embedded(GREET, None))
+            .unwrap_err();
+        assert!(format!("{err:?}").contains(expected), "{err:?}");
+    };
+    check("import Proj.Main", "requires an owning package");
+    write_file(
+        &root.join("hiko.toml"),
+        "[project]
+name = 'p'",
+    );
+    check("import Proj.Main", "circular import");
+    check("import Proj.MAIN", "exact spelling");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&entry, root.join("src/Linked.hml")).unwrap();
+        check("import Proj.Linked", "symlink");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn embedded_project_checks_names_pins_and_missing_sources_before_use() {
+    let good = project_record("Proj.Shared", GREET);
+    for (records, expected) in [
+        (vec![good, good], "duplicate embedded"),
+        (
+            vec![EmbeddedProjectModule {
+                import_name: "Pkg.Shared",
+                ..good
+            }],
+            "invalid embedded",
+        ),
+        (
+            vec![EmbeddedProjectModule {
+                import_name: "Proj...Shared",
+                ..good
+            }],
+            "invalid embedded",
+        ),
+        (
+            vec![EmbeddedProjectModule { source: "", ..good }],
+            "failed BLAKE3",
+        ),
+        (vec![], "missing embedded project module"),
+        (
+            vec![project_record("Proj.Shared", "import __Builtin.String")],
+            "cannot import",
+        ),
+    ] {
+        let err = replay("import Proj.Shared", records, GREET).unwrap_err();
+        assert!(format!("{err:?}").contains(expected), "{err:?}");
+    }
+}
+
+#[cfg(feature = "loader-embedded")]
+fn project_record(import_name: &'static str, source: &'static str) -> EmbeddedProjectModule {
+    EmbeddedProjectModule {
+        import_name,
+        source,
+        blake3: leak(blake3_hex(source.as_bytes())),
+    }
+}
+
+#[cfg(feature = "loader-embedded")]
+fn replay(
+    script: &str,
+    records: Vec<EmbeddedProjectModule>,
+    locked: &str,
+) -> Result<(), CompileError> {
+    Compiler::compile_embedded_script(
+        parse_program(script),
+        embedded(locked, None),
+        &EmbeddedProject {
+            modules: Box::leak(records.into_boxed_slice()),
+        },
+    )
+    .map(|_| ())
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn embedded_project_shares_types_only_within_its_own_namespace() {
+    let shared = project_record(
+        "Proj.Shared",
+        "structure Shared = struct datatype Ticket = Ticket of Int end",
+    );
+    let client = project_record(
+        "Proj.Net.Client",
+        "import Proj.Shared
+structure Client = struct val ticket = Shared.Ticket 42 end",
+    );
+    replay(
+        "import Proj.Net.Client
+import Proj.Shared (type Ticket)
+val t : Ticket = Client.ticket",
+        vec![shared, client],
+        GREET,
+    )
+    .unwrap();
+    // Proj inside a locked source must refer to Pkg, never the script.
+    let err = replay("import Pkg.Greet", vec![shared], "import Proj.Shared").unwrap_err();
+    assert!(format!("{err:?}").contains("Pkg.Shared"), "{err:?}");
+    let same = "structure Greet = struct datatype T = Mk of Int val t = Mk 1 end";
+    let err = replay(
+        "import Proj.Greet (type T)
+import Pkg.Greet
+val t : T = Greet.t",
+        vec![project_record("Proj.Greet", same)],
+        same,
+    )
+    .unwrap_err();
+    assert!(matches!(err, CompileError::Type(_)), "{err:?}");
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
 fn embedded_program_cannot_reach_project_modules() {
     let program = parse_program("import Proj.Helper\nval y = 1");
     let err = Compiler::compile_embedded(program, embedded(GREET, None))
@@ -1974,6 +2160,161 @@ fn write_pinned_module_project(name: &str, module_source: &str) -> (PathBuf, Pat
     (project_dir, entry_path, cache_path)
 }
 
+#[cfg(feature = "loader-integrity-blake3")]
+fn answer_bundle(
+    url: &str,
+    source: &str,
+    pin: &str,
+) -> Arc<std::sync::LazyLock<crate::package::ModuleCatalog>> {
+    use crate::package::{ModuleCatalog, ModuleSources, PackageDefinition, PinnedSource};
+    Arc::new(
+        ModuleCatalog::new(vec![PackageDefinition {
+            owner: PackageOwner::locked("Test", "0.1.0", url),
+            dependencies: Default::default(),
+            sources: ModuleSources::Pinned {
+                hashes: [("Answer".into(), pin.into())].into(),
+                source: PinnedSource::Embedded([("Answer".into(), source.into())].into()),
+            },
+        }])
+        .unwrap()
+        .into(),
+    )
+}
+
+#[cfg(feature = "loader-integrity-blake3")]
+#[test]
+fn bundled_sources_require_the_exact_owner_edges_and_pins_and_never_repair_corruption() {
+    let source = "structure Answer = struct val n = 42 end";
+    let pin = blake3_hex(source.as_bytes());
+    let (dir, entry, cache) = write_pinned_module_project("bundle", source);
+    let url = "http://127.0.0.1:9/Test-v0.1.0";
+    let compile = |url: &str, bytes: &str, pin: &str| {
+        let options = ModuleLoaderOptions {
+            bundled: Some(answer_bundle(url, bytes, pin)),
+            cache_dir: Some(test_cache_dir(&entry)),
+            local_package_root: Some(dir.join("libraries")),
+            ..Default::default()
+        };
+        Compiler::compile_file_with_options(
+            parse_program("import Test.Answer\nimport Proj.Util\nval n = Answer.n + Util.n"),
+            &entry,
+            options,
+        )
+        .map_err(codegen_message)
+    };
+    write_file(
+        &dir.join("src/Util.hml"),
+        "structure Util = struct val n = 1 end",
+    );
+    // A different origin is unrelated: the valid cache wins. A matching
+    // origin cannot hide corrupt embedded bytes behind that same valid cache.
+    let other = "http://127.0.0.1:10/Test-v0.1.0";
+    compile(other, "corrupt", &pin).unwrap();
+    let error = compile(url, "corrupt", &pin).unwrap_err();
+    assert!(error.contains("rebuild the distribution"), "{error}");
+    assert!(
+        error.contains("hash") || error.contains("BLAKE3"),
+        "{error}"
+    );
+    assert!(
+        compile(url, source, &"0".repeat(64))
+            .unwrap_err()
+            .contains("differ from bundled")
+    );
+    // Manifest validation and cache keys ignore trailing slashes. The same
+    // populated cache must not mask a bundle mismatch under that spelling.
+    let lock = dir.join("hiko.lock.toml");
+    let original = std::fs::read_to_string(&lock).unwrap();
+    write_file(&lock, &original.replace(url, &format!("{url}/")));
+    assert!(
+        compile(url, source, &"0".repeat(64))
+            .unwrap_err()
+            .contains("differ from bundled")
+    );
+    std::fs::remove_file(&cache).unwrap();
+    assert!(
+        compile(other, source, &pin)
+            .unwrap_err()
+            .contains("missing from module cache")
+    );
+    compile(url, source, &pin).unwrap();
+    assert!(!cache.exists());
+    for changed in [
+        original.replace("dependencies = []", "dependencies = [\"Other\"]"),
+        format!("{original}Unused = \"blake3:{pin}\"\n"),
+    ] {
+        write_file(&lock, &changed);
+        assert!(
+            compile(url, source, &pin)
+                .unwrap_err()
+                .contains("differ from bundled")
+        );
+    }
+    write_file(&lock, &original);
+    let local = dir.join("libraries/Test-v0.1.0/modules/Answer.hml");
+    write_file(&local, source);
+    compile(url, "corrupt", &pin).unwrap();
+    write_file(&local, "corrupt");
+    assert!(
+        compile(url, source, &pin)
+            .unwrap_err()
+            .contains("local named import")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(feature = "loader-integrity-blake3")]
+#[test]
+fn bundle_metadata_requires_a_supported_lock() {
+    let (dir, _, _) = write_pinned_module_project("bundle-lock", "val answer = 42");
+    let lock = dir.join("hiko.lock.toml");
+    assert!(
+        locked_package(&lock, "Test")
+            .unwrap()
+            .modules
+            .contains_key("Answer")
+    );
+    write_file(&lock, "schema_version = 2");
+    let error = locked_package(&lock, "Test")
+        .map_err(codegen_message)
+        .unwrap_err();
+    assert!(
+        error.contains("unsupported module lockfile schema_version 2"),
+        "{error}"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[cfg(feature = "loader-integrity-blake3")]
+#[test]
+fn a_bundled_package_cannot_borrow_project_authority() {
+    for (source, denial) in [
+        ("import __Builtin.String", "cannot import"),
+        ("import Other.Secret", "declare Other as its dependency"),
+        ("use \"./helper.hml\"", "not allowed in a remote module"),
+    ] {
+        let (dir, entry, _) = write_pinned_module_project("bundle-owner", source);
+        let options = ModuleLoaderOptions {
+            bundled: Some(answer_bundle(
+                "http://127.0.0.1:9/Test-v0.1.0",
+                source,
+                &blake3_hex(source.as_bytes()),
+            )),
+            cache_dir: Some(test_cache_dir(&entry)),
+            ..Default::default()
+        };
+        let error = Compiler::compile_file_with_options(
+            parse_program("import Test.Answer"),
+            &entry,
+            options,
+        )
+        .map_err(codegen_message)
+        .unwrap_err();
+        assert!(error.contains(denial), "{error}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// Compiles `script` against a cached, pinned module `module_source`,
 /// with a `helper.hml` in the project, `../helper.hml` from the cache.
 #[cfg(feature = "loader-integrity-blake3")]
@@ -2517,8 +2858,8 @@ fn pinned_module_does_not_reuse_unverified_inference_or_codegen() {
 
     // A verified snapshot at the same canonical path must contribute its
     // own declarations, regardless of previously inferred/compiled bytes.
-    let verified = ResolvedImport::VerifiedFile {
-        canonical,
+    let verified = ResolvedImport::Verified {
+        path: Some(canonical),
         owner: PackageOwner::locked("Test", "0.1.0", "https://example.com/Test-v0.1.0"),
         display_name: "Test.Answer".into(),
         source: "val answer = 42".into(),
@@ -2539,9 +2880,9 @@ fn verified_file_import_uses_verified_source_without_rereading_disk() {
     let project_dir = unique_temp_dir("verified-import-source");
     let cache_path = project_dir.join("module.hml");
     write_file(&cache_path, "val answer = 0\n");
-    let import = ResolvedImport::VerifiedFile {
+    let import = ResolvedImport::Verified {
         owner: PackageOwner::locked("Test", "0.1.0", "https://example.com/Test-v0.1.0"),
-        canonical: cache_path.clone(),
+        path: Some(cache_path.clone()),
         display_name: "Test.Module".into(),
         source: "val answer = 42\n".into(),
     };

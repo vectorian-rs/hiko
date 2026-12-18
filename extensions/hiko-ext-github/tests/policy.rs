@@ -8,6 +8,10 @@ use hiko_vm::config::RunConfig;
 use hiko_vm::extension::Extension;
 
 const LINKED: &[&Extension] = &[&GITHUB];
+const TRUSTED: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {
+    max_live_calls: 8,
+    max_calls: 100,
+};
 
 fn compile(source: &str, config: &RunConfig) -> CompiledProgram {
     let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
@@ -30,7 +34,7 @@ fn run_error(source: &str, policy: &str) -> String {
     let config = RunConfig::from_toml(policy).expect("config");
     let program = compile(source, &config);
     let mut vm = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .expect("build");
     vm.run().expect_err("the call must be refused").message
 }
@@ -65,7 +69,7 @@ fn unknown_policy_keys_are_rejected() {
     let config = RunConfig::from_toml("[extensions.github]\ndelete = [\"a/b\"]\n").expect("config");
     let program = compile("val x = 1", &config);
     let err = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .err()
         .expect("unknown key must fail");
     assert!(

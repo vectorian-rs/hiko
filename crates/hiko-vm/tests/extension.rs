@@ -2,7 +2,23 @@
 //! reads configured state, a host resource, an async builtin, a module, and
 //! child processes that inherit all of it.
 
+#[path = "extension/admission.rs"]
+mod admission;
 mod common;
+
+hiko_vm::export_provider!(DENIED_EXPORT, admission::DENIED, admission::validate, []);
+
+#[test]
+fn linked_builtins_cannot_be_constructors() {
+    static BAD: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "Emit",
+            ..TEST.builtins[0]
+        }],
+        ..TEST
+    };
+    assert!(config("").configured_extensions(&[&BAD]).is_err());
+}
 
 use common::Captured;
 use std::sync::Arc;
@@ -114,6 +130,10 @@ static TEST: Extension = Extension {
 };
 
 const LINKED: &[&Extension] = &[&TEST];
+const TRUSTED: hiko_vm::extension::NativeHost = hiko_vm::extension::NativeHost::Trusted {
+    max_live_calls: 8,
+    max_calls: 100,
+};
 
 fn parse(source: &str) -> hiko_syntax::ast::Program {
     let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
@@ -159,7 +179,7 @@ val _ = Stdio.println (test_shout "quiet")"#,
     )
     .expect("compile");
     let mut vm = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .expect("build");
     vm.enable_output_capture();
     vm.run().expect("run");
@@ -193,7 +213,7 @@ fn configure_error_stops_the_build() {
     let config = config("[extensions.test]\nprefix = 3\n");
     let program = compile("val x = 1", &config).expect("compile");
     let err = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .err()
         .expect("configure must fail");
     assert!(
@@ -213,7 +233,7 @@ fn extension_host_resources_count_against_their_kind_limit() {
     )
     .expect("compile");
     let mut vm = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .expect("build");
     let err = vm.run().unwrap_err();
     assert!(err.message.contains("test_counter"), "{}", err.message);
@@ -234,7 +254,7 @@ val _ = Stdio.println (Fiber.join_or_fail child)"#,
     )
     .expect("compile");
     let mut vm = config
-        .build_vm_with_extensions(program, LINKED)
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
         .expect("build");
     let sink = Arc::new(Captured::default());
     vm.set_output_sink(sink.clone());
@@ -243,6 +263,56 @@ val _ = Stdio.println (Fiber.join_or_fail child)"#,
     runtime.run_to_completion().expect("run");
     assert!(runtime.failure(pid).is_none(), "{:?}", runtime.failure(pid));
     assert_eq!(*sink.0.lock().unwrap(), "HI BOB\n");
+}
+
+#[test]
+fn provider_proj_imports_resolve_only_within_the_owning_package() {
+    static LOCAL: Extension = Extension {
+        modules: &[
+            ("Test.Helper", "structure Helper = struct val n = 42 end"),
+            (
+                "Test.Main",
+                "import Proj.Helper
+structure Main = struct val n = Helper.n end",
+            ),
+        ],
+        ..TEST
+    };
+    static MISSING: Extension = Extension {
+        modules: &[
+            ("Test.Main", "import Proj.Helper"),
+            ("Other.Helper", "val n = 42"),
+        ],
+        ..TEST
+    };
+    static INVALID_REQUIREMENT: Extension = Extension {
+        requires: &["Proj.Helper"],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&INVALID_REQUIREMENT]).unwrap_err();
+    assert!(error.contains("reserved package name 'Proj'"), "{error}");
+    let error = Extension::validate_linked(&[&MISSING]).unwrap_err();
+    assert!(error.contains("Test.Main imports Proj.Helper"), "{error}");
+    let config = config(CONFIGURED);
+    let selected = config
+        .configured_extensions(&[&LOCAL])
+        .expect("local import");
+    assert!(LOCAL.undeclared_imports().unwrap().is_empty());
+    let (program, _) = Compiler::compile_with_options(
+        parse(
+            "import Test.Main
+val n : Int = Main.n",
+        ),
+        ModuleLoaderOptions {
+            extensions: Extension::compile_surface(&selected),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut vm = config
+        .build_vm_with_extensions(program, &[&LOCAL], TRUSTED)
+        .unwrap();
+    vm.run().unwrap();
 }
 
 #[test]
@@ -264,11 +334,11 @@ fn an_import_missing_from_requires_is_an_error_naming_the_module() {
         Ok(vec!["Undeclared.M imports Std.List".to_string()])
     );
     let config = RunConfig::from_toml("[extensions.undeclared]\n").expect("config");
-    let configured = config
-        .configured_extensions(&[&UNDECLARED])
-        .expect("linked");
+    let error = config.configured_extensions(&[&UNDECLARED]).unwrap_err();
+    assert!(error.contains("Undeclared.M imports Std.List"), "{error}");
+    // The compiler must also check surfaces supplied directly by embedders.
     let options = ModuleLoaderOptions {
-        extensions: Extension::compile_surface(&configured),
+        extensions: Extension::compile_surface(&[&UNDECLARED]),
         ..Default::default()
     };
     let err = Compiler::compile_with_options(parse("import Undeclared.M"), options)
@@ -289,13 +359,139 @@ fn undeclared_imports_finds_an_import_inside_a_let() {
         name: "in_let",
         types: &[],
         builtins: &[],
-        modules: &[("InLet.M", "val n = let import Std.List in 1 end\n")],
+        modules: &[("InLet.M", "val n = let import Std.List.Nested in 1 end\n")],
         requires: &[],
         configure,
     };
     assert_eq!(
         IN_LET.undeclared_imports(),
-        Ok(vec!["InLet.M imports Std.List".to_string()])
+        Ok(vec!["InLet.M imports Std.List.Nested".to_string()])
+    );
+    let error = Extension::validate_linked(&[&IN_LET]).unwrap_err();
+    assert!(error.contains("import must come before"), "{error}");
+    static TOP: Extension = Extension {
+        modules: &[("InLet.M", "import Std.List.Nested\nval n = 1")],
+        requires: &["Std.List"],
+        ..IN_LET
+    };
+    let error = Extension::validate_linked(&[&TOP]).unwrap_err();
+    assert!(error.contains("InLet.M imports Std.List.Nested"), "{error}");
+}
+
+#[test]
+fn linked_policy_keys_are_not_hiko_identifiers() {
+    static SIGNAL: Extension = Extension {
+        name: "fixture-signal",
+        ..TEST
+    };
+    for (policy, expected) in [("", 0), ("[extensions.fixture-signal]", 1)] {
+        let config = RunConfig::from_toml(policy).unwrap();
+        assert_eq!(
+            config.configured_extensions(&[&SIGNAL]).unwrap().len(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn linked_identifiers_cannot_be_hiko_keywords() {
+    static INVALID: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "if",
+            ..TEST.builtins[0]
+        }],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&INVALID]).unwrap_err();
+    assert!(error.contains("'if'"), "{error}");
+}
+
+#[test]
+fn linked_builtin_cannot_shadow_a_core_name_even_when_disabled() {
+    static COLLISION: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "regex_match",
+            signature: sig("string -> string"),
+            func: ExtensionFn::Sync(greet),
+        }],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&COLLISION]).unwrap_err();
+    assert!(
+        error.contains("'regex_match' is already defined"),
+        "{error}"
+    );
+}
+
+#[test]
+fn linked_callback_must_have_a_function_type() {
+    static INVALID: Extension = Extension {
+        builtins: &[ExtensionBuiltin {
+            name: "ext_constant",
+            signature: sig("int"),
+            func: ExtensionFn::Sync(greet),
+        }],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&INVALID]).unwrap_err();
+    assert!(error.contains("expected a function type"), "{error}");
+}
+
+#[test]
+fn linked_module_name_must_be_importable() {
+    static BAD_NAME: Extension = Extension {
+        modules: &[("Test.Gre'et", "structure Greet = struct end")],
+        ..TEST
+    };
+    static BAD_REQUIREMENT: Extension = Extension {
+        requires: &["Std.Res'ult"],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&BAD_REQUIREMENT]).unwrap_err();
+    assert!(error.contains("Std.Res'ult"), "{error}");
+    let error = Extension::validate_linked(&[&BAD_NAME]).unwrap_err();
+    assert!(error.contains("Test.Gre'et"), "{error}");
+}
+
+#[test]
+fn linked_requirement_cannot_fill_a_missing_module_in_the_same_package() {
+    static MISSING: Extension = Extension {
+        modules: &[("Test.Main", "import Test.Helper")],
+        requires: &["Test.Helper"],
+        ..TEST
+    };
+    let error = Extension::validate_linked(&[&MISSING]).unwrap_err();
+    assert!(error.contains("Test.Helper"), "{error}");
+}
+
+#[test]
+fn a_linked_provider_cannot_substitute_for_a_required_library() {
+    static CONSUMER: Extension = Extension {
+        name: "consumer",
+        modules: &[("Consumer.Main", "import Test.Greet")],
+        requires: &["Test.Greet"],
+        builtins: &[],
+        types: &[],
+        configure,
+    };
+    Extension::validate_linked(&[&CONSUMER]).unwrap();
+    let error = Extension::validate_linked(&[&CONSUMER, &TEST]).unwrap_err();
+    assert!(error.contains("Test.Greet"), "{error}");
+}
+
+#[test]
+fn malformed_module_is_rejected_before_selection() {
+    static BROKEN: Extension = Extension {
+        modules: &[("Test.Broken", "structure Broken = struct val x = end")],
+        ..TEST
+    };
+    let error = RunConfig::default()
+        .configured_extensions(&[&BROKEN])
+        .map(|_| ())
+        .expect_err("invalid linked module");
+    assert!(
+        error.contains("parse error in 'Test.Broken' at line 1, column "),
+        "{error}"
     );
 }
 
@@ -312,6 +508,8 @@ fn an_extension_module_cannot_use_a_file() {
         requires: &[],
         configure,
     };
+    let error = Extension::validate_linked(&[&USES_FILE]).unwrap_err();
+    assert!(error.contains("use was removed"), "{error}");
     assert_eq!(
         USES_FILE.undeclared_imports(),
         Ok(vec![

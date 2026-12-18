@@ -83,7 +83,9 @@ cargo build --release -p hiko-cli
 cargo build --release -p hiko-cli --features builtin-all
 
 # GitHub and AWS are extensions (docs/architecture/extensions.md)
-cargo build --release -p hiko-cli --features ext-github,ext-aws
+cargo build --release --locked --manifest-path extensions/Cargo.toml --features ext-github,ext-aws
+extensions/target/release/hiko modules
+extensions/target/release/hiko modules --config hiko.toml --policy sre-cloudwatch --json
 ```
 
 ## Language Overview
@@ -332,7 +334,8 @@ VM ──> Execution               (stack-based, mark-and-sweep GC)
 | `hiko-syntax` | Lexer, parser, AST, pretty-printer, desugaring pass |
 | `hiko-types` | HM type inference, exhaustiveness/redundancy checking |
 | `hiko-compile` | Bytecode compiler, opcode definitions, chunk format |
-| `hiko-vm` | Stack-based VM, mark-and-sweep GC, builtins |
+| `hiko-vm` | Stack-based VM, mark-and-sweep GC, builtin adapters |
+| `hiko-std-native` | VM-independent native Std engines |
 | `hiko-cli` | CLI entry point (`run` and `check` commands) |
 
 ### Key Implementation Details
@@ -429,9 +432,16 @@ Each run config (policy file) defines a capability boundary.
   `policies/core.policy.toml`; other named policies grant their listed capabilities.
   Policy paths must stay inside their manifest directory, including symlinks.
   `check` can type-check without a policy and never executes the program.
-  Named imports read the verified installed cache offline. Run `hiko install`
-  to populate or repair that cache before compiling a program that needs it.
-- `hiko build-vm <run-config.toml>` bakes one run config into a generated binary, so disallowed builtins are not compiled into that artifact. With `--lock <hiko.lock.toml>` it also seals the locked modules into the binary, and with `--script <entry.hml>` the program itself (see [imports](docs/language/imports.md#generated-artifacts)).
+  Named imports resolve offline. After a local override, a matching host bundle
+  supplies verified sources. Other packages need the verified installed cache;
+  run `hiko install` to populate or repair it.
+- `hiko modules [--json]` lists compiled extension modules and their providers, without a project. With `--config hiko.toml [--policy <name>]` it lists only those enabled by that policy (default: the manifest's policy). It neither checks package pins nor grants operations.
+- `hiko build-vm <run-config.toml>` bakes one run config into a generated binary.
+  The VM omits disabled core builtins but registers all builtins exported by
+  selected providers. Each provider is responsible for enforcing its own
+  [operation policy](docs/architecture/extensions.md).
+  Use `--lock <hiko.lock.toml>` to seal the locked modules into the binary and
+  `--script <entry.hml>` to seal the entry and its transitive `Proj` imports (see [imports](docs/language/imports.md#generated-artifacts)).
 
 Path rules:
 - relative `entry` and filesystem `folders` are resolved from the current working directory
@@ -466,7 +476,9 @@ allowed_hosts = ["deploy.internal.example.com"]
 enabled = true
 ```
 
-`hiko build-vm` reads the run config TOML once and generates a standalone Rust crate (`hiko-vm-{config-name}/`) with the config compiled into `src/main.rs` as hardcoded VMBuilder calls. The generated binary has no runtime config files — the config is the code.
+`hiko build-vm` generates a standalone Rust crate (`hiko-vm-{config-name}/`).
+Its `src/main.rs` contains the VM builder calls and any selected providers’
+configuration. The binary does not read a run config file at startup.
 
 ```
 configs/reader.toml             ← human writes this
@@ -480,9 +492,9 @@ hiko-vm-reader/
 hiko-vm-reader/target/release/  ← single binary, config-locked
 ```
 
-A sealed artifact (`--lock`, `--script`) also gets `src/embedded.rs`, which lists every embedded module with its BLAKE3 hash, the sources under `sealed/`, and a `build.rs` that refuses to build if a module no longer matches its hash. Its imports resolve only from those sources: no lockfile, cache or network at run time. `--hiko-path <checkout>` makes the generated crate depend on a local hiko checkout instead of crates.io.
+A sealed artifact (`--lock`, `--script`) also gets `src/embedded.rs`, which lists every embedded module with its BLAKE3 hash, the sources under `sealed/`, and a `build.rs` that refuses to build if a module no longer matches its hash. Locked library imports use only those sources, without a runtime lockfile, cache or network lookup. Selected providers supply their own modules. `--hiko-path <checkout>` makes the generated crate depend on a local hiko checkout instead of crates.io. When the config selects any provider, pass the checkout that provider uses, even for an absolute provider path.
 
-The generated `src/main.rs` is the auditable source of truth for what the VM can do. Commit it alongside your run config TOML — reviewers can see exactly which builtins are registered, which commands are whitelisted, and what limits are enforced, without running any tools. The `target/` directory is gitignored.
+Review the generated `src/main.rs` for registrations, command allowlists and limits. For a provider-enabled VM, also review `Cargo.toml` and the selected provider exports and sources. Commit the generated sources alongside your run config TOML. The `target/` directory is gitignored.
 
 ### Orchestration with mise
 

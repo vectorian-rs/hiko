@@ -255,10 +255,21 @@ domain rather than placing everything directly under `Http` or under `Std.Http`.
 
 Cloud providers follow the same pattern. The AWS integration (`Aws.Config`,
 `Aws.S3`, `Aws.SQS`, `Aws.CloudWatch`) is an extension: a top-level family, not
-nested under `Std`, behind the optional `ext-aws` Cargo feature, with policy
+nested under `Std`, behind the distribution’s `ext-aws` Cargo feature, with policy
 that is service-aware rather than only host-aware, and with credential sources
 chosen explicitly by policy rather than taken from an SDK's default chain.
 Another provider should take the same shape.
+
+## Native engines
+
+`hiko-std-native` operates on Rust data, not VM values. Its optional features are
+`date`, `regex`, `json`, `http`, `filesystem` and `exec`. HTTP needs the DOM decoder;
+the independent `hiko-json` reader does not. Counted I/O is shared. The VM keeps
+the engine for its public `ExecJob` even without registering the Exec builtins.
+
+VM adapters authorize paths and commands, keep the executable pin, meter results
+and schedule jobs. Settle unread HTTP upload bytes before sizing the response.
+Keep iterative conversion from JSON and MessagePack DOMs to VM values in the VM.
 
 ## Rust Path Convention
 

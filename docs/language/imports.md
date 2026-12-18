@@ -314,14 +314,18 @@ ordinary compilation never upgrades missing metadata implicitly.
 
 ### Cache Model
 
-Remote modules are cached locally for reuse.
+For a locked module, a live compiler first checks any explicit local override,
+then a [matching host bundle](#extensions), then the installed cache if no
+bundle identity matches. Verification failure at any step is terminal.
 
 Compilation is offline and reads the cache without changing it. `run`, `check`,
 and `build-vm` never fetch modules, create cache directories, remove corrupt
-entries or populate the cache. A missing entry or BLAKE3 mismatch reports the
-module, cache path and `hiko install` recovery. Run that command before compiling.
+entries or populate the cache. For a missing or corrupt cache entry, the diagnostic gives
+the module and cache path. Run `hiko install` to repair the cache. For a bundle
+pin or dependency mismatch, use the matching lock or rebuild the distribution.
+For corrupt bundled bytes, replace or rebuild the distribution.
 Script HTTP/filesystem permissions do not authorize compiler network access or
-cache writes. Sealed artifacts read only their embedded verified sources.
+cache writes. For sealed library imports, see [Generated Artifacts](#generated-artifacts).
 
 Default cache location:
 
@@ -364,9 +368,9 @@ For an embedder's `ModuleLoaderOptions::local_package_root`, the live loader and
 root: the versioned package directory, `modules/`, nested directories and file.
 Spelling must match exactly; symlinks (including dangling links and links whose
 target stays inside the root) are refused before reading source or falling
-back to the cache. A wrong-case local path is also an error, even if a valid
-cached copy exists. A genuinely absent local module still falls through to the
-verified installed cache; this option is not an exclusive source selection.
+back to another source. A wrong-case local path is also an error, even if a valid
+cached copy exists. Only a genuinely absent local module falls through to the
+next source in the [resolution order](#cache-model).
 
 Pinned modules cannot contain the removed `use` keyword, including inside
 `let`, `local`, functions, or structures. Their tokens are checked before
@@ -409,8 +413,9 @@ The cache should be treated as **untrusted storage**. Verification on reuse is n
 
 ## Generated Artifacts
 
-`hiko build-vm` can seal a program's modules into the binary it generates
-(#59), so the artifact reads no lockfile, cache or network at run time:
+`hiko build-vm` can embed locked libraries in the generated binary (#59).
+Resolving those imports needs no runtime lockfile, cache or network access.
+The script’s own network and filesystem access still depends on its policy:
 
 ```sh
 hiko build-vm run.toml --lock hiko.lock.toml                    # scripts from the command line
@@ -418,16 +423,23 @@ hiko build-vm run.toml --lock hiko.lock.toml --script main.hml  # exactly this p
 ```
 
 - `--lock` embeds every module in the lockfile. Each is read through the
-  normal loader and checked against its BLAKE3 hash. In the artifact, named
-  imports resolve only from these modules, and each is checked again when it
-  is imported.
+  normal loader and checked against its BLAKE3 hash. Locked library imports
+  resolve only from these copies and are verified again on import. Selected
+  linked providers still supply their own modules, even without `--lock`.
 - `--script` also embeds the entry script. The binary runs only that program
-  and refuses any argument. `build-vm` compiles the program once against
-  exactly the embedded sources, so a missing module fails at generation time,
-  not in the artifact. Project (`Proj`) modules are not embedded yet; a sealed
-  program that imports them is refused explicitly at generation time.
+  and refuses any argument. `build-vm` checks the entry against the sealed
+  libraries and selected providers. A missing module fails at generation time.
+- With `--script`, the compiler follows project imports from the script's own
+  project, not the lockfile's directory. It snapshots just the reached
+  `Proj` sources, then checks the script again using only embedded inputs
+  and linked providers. Project files are readable in `sealed/project/`;
+  use a fresh output directory if it already exists. There is no runtime
+  fallback to disk. A `--lock`-only binary still rejects project imports.
 - The generated `src/embedded.rs` lists every module with its hash, and the
-  generated `build.rs` refuses to build if a module no longer matches it.
+  generated `build.rs` checks these hashes and the generation-time BLAKE3
+  hash of `sealed/main.hml` (when present). A mismatch stops the build.
+  The binary embeds the verified copies in `OUT_DIR`, not a second read of
+  the originals. The generated Rust and build environment must be trusted.
 - The generated crate uses `hiko-compile` without the HTTP loader
   (`loader-embedded` only), so the artifact has no code to fetch modules.
 
@@ -437,7 +449,13 @@ readable, and there is no serialized bytecode format to trust.
 ## Extensions
 
 An extension's modules import library modules through the project's
-lockfile too. See "Library modules an extension needs" in
+lockfile too. A host may bundle verified package bytes. An explicit local
+package still takes precedence. Otherwise a matching locked name, version and
+base URL must also match the complete module hash map and dependency edges;
+a mismatch or corrupt source fails without cache or network fallback. Other
+identities keep their usual resolution. Bundling adds no dependency edges,
+project permissions or extension imports. Sealed artifacts never consult the
+host bundle. See "Library modules an extension needs" in
 [extensions](../architecture/extensions.md).
 
 ## What Is Next
@@ -446,7 +464,7 @@ The remaining library/import work includes public integration blockers and
 operational hardening:
 
 - make `local_package_root` (used by `build-vm` and tests) exclusive: today a
-  module missing from it falls through to the installed cache
+  module missing from it falls through to the next verified source
 - embed only the modules a `--script` program imports, not the whole lockfile
 
 ## Package Contract
@@ -512,9 +530,9 @@ repeated imports execute a module once.
 New filesystem resolution requires exact spelling and refuses symlinks below
 the owner's source root. Missing modules name the owner and expected path;
 undeclared imports name the dependency to declare. Compilation remains offline
-and hash-checks locked sources. Sealed builds snapshot reached project modules
-with build-time hashes and never fall back to disk; ordinary local runs still
-read mutable project source without package pins.
+and hash-checks locked sources. Local runs read mutable project source without
+package pins. [Script builds](#generated-artifacts) pin reached project modules
+separately from locked libraries, not the entire `src/` directory.
 
 ### Public Cutover And Acceptance Matrix
 
@@ -528,7 +546,7 @@ metadata writers, sealed artifacts, programs and hashes migrated together.
 | Project and two libraries resolve equal and nested names within their own owners | Run/check accept the new grammar and resolve the same programs |
 | Dependency allowlists, collisions and reserved package names are validated | Install writes the approved metadata; missing/invalid metadata fails explicitly |
 | Exact paths, symlink refusal, entry cycles and once-only identity are tested | CLI errors and parser/tree-sitter/formatter behavior agree |
-| Cache, local-package, embedded and extension fixtures retain identity/integrity | Sealed programs use only embedded sources; denied capabilities remain denied |
+| Cache, local-package, embedded and extension fixtures retain identity/integrity | Sealed programs use only embedded library sources; denied capabilities remain denied |
 | Existing source syntax/formats and workspace checks pass unchanged | One inventory migrates imports, builtins, policy keys, fixtures, docs and hashes |
 
 New diagnostic contracts include:

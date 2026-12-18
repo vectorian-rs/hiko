@@ -20,6 +20,11 @@ pub static GITHUB: Extension = Extension {
 };
 ```
 
+For module names and `requires`, start each dotted segment with an uppercase
+ASCII letter and use only ASCII letters, digits and underscores.
+Core builtin names are reserved even when
+the driver disables their Cargo feature: generated hosts use `builtin-all`.
+
 Each `ExtensionBuiltin` has a name, a host type signature in the same dialect
 as the core Rust builtin signatures, and a function:
 
@@ -63,15 +68,57 @@ existing extension policy and current-process limits still apply.
 
 ## Turning one on
 
-A host links the extensions it supports. The CLI links them with cargo
-features:
+The core workspace builds without `extensions/`, even with all features.
+Build the reference distribution instead of enabling provider features on
+`hiko-cli`. Copy the resulting `extensions/target/release/hiko` executable;
+there are no plugins to install or discover.
 
 ```sh
-cargo build --release -p hiko-cli --features ext-github,ext-aws
+cargo build --release --locked --manifest-path extensions/Cargo.toml --features ext-github,ext-aws
 ```
 
-A run config turns a linked extension on with its table, which `configure`
-turns into the extension's state:
+A Rust host calls `hiko_cli::run` with its static provider catalog, bundled
+packages and [host authority](#native-host-authority). Each provider pairs
+its extension with a Cargo package, source, Rust export for generated crates
+and a pure policy validator. These are host inputs, not policy keys. For example:
+
+```rust
+// In the provider library root:
+hiko_vm::export_provider!(FIXTURE_EXPORT, FIXTURE, validate_config, ["default", "signal"]);
+// In the host catalog:
+hiko_cli::Provider::new(&fixture_signal::FIXTURE_EXPORT, "extensions/fixture", env!("FIXTURE_SOURCE"))
+```
+
+Declare the export once at the library root, not in a submodule. Its Rust crate name (here `fixture_signal`)
+can differ from its package name (`fixture`) via `[lib] name`. List every provider Cargo feature,
+including `"default"` if declared, implicit optional-dependency features and
+features that are not enabled. List each feature once; use `[]` for none.
+Registration rejects duplicates. Generation checks completeness against the pinned manifest.
+The extension name is a policy key (for example, `fixture-signal`), not a Hiko
+identifier. Builtins and types must be identifiers, not Hiko keywords. Builtin
+names cannot start with an uppercase letter: those are constructors.
+Generation disables implicit defaults and enables the features compiled into
+the provider. Before calling providers, generated startup compares the linked
+features, name, types, builtin signatures and dispatch modes, module sources
+and requirements with the generating host’s declarations. A different target
+or profile can change these even with the same source pin. Register the original static, not a copy.
+The host and provider are trusted Rust: hand-forged declarations, dependencies
+and build flags are not authenticated.
+
+Use `hiko modules` for the sorted compiled list, or
+`hiko modules --config hiko.toml --policy sre-cloudwatch --json` for the
+policy selection. Without `--policy`, the manifest default applies. JSON has
+`scope` (`compiled` or `enabled`) and `modules` (`name`, `provider`). Visibility
+neither verifies imports nor grants a service operation. Filtered inventory,
+`check`, `disasm` and `build-vm` check host trust, then validate tables without calling
+`configure` or initializing clients. `run` validates all selected tables before
+compilation. Only after compilation and any strict checks succeed does it call
+`configure` once per selected provider. A trusted provider must share the same policy parser with `configure`
+and keep validation free of output and service calls.
+
+A run config turns a linked extension on with a table. Selection rejects
+non-table entries before any provider callback. `configure` turns the table
+into the extension's state:
 
 ```toml
 [extensions.github]
@@ -88,25 +135,103 @@ The extension is fail-closed:
 
 `hiko build-vm` links the extensions a run config turns on into the
 generated crate: it depends on their crates, embeds the `[extensions]` tables
-in `src/main.rs`, and registers each with `VMBuilder::with_extension`. When
-the `hiko` running `build-vm` links an extension too, its table is checked
-with `configure` at generation time; a `--script` program that uses
-extensions needs that, so it can be compiled with them. `build-vm` knows the
-bundled `github` and `aws` extensions.
+in `src/main.rs`, and validates them at startup. It configures each provider
+once after successful compilation. When the config selects a provider, pass
+`--hiko-path <checkout>` even if its directory is absolute. The generated host
+and every selected provider must use the same local `hiko-vm` crate: Cargo treats
+path and registry copies as distinct types even at the same version. Relative
+provider paths resolve against that checkout. Canonical dependency paths must
+be UTF-8 for Cargo.toml. At host build time, pin each
+provider’s `Cargo.toml`, `src/` tree and optional `build.rs` with
+`hiko_common::provider_source_hash` (see `extensions/fixture-host/build.rs`). Keep
+provider code and included files in that tree. The library entry must be under
+`src/` and build scripts must be there or at `build.rs`. Generation requires `cli-hash`
+for providers and refuses different bytes before writing the crate. This checks
+the provider source, not its dependencies or toolchain. Use a trusted checkout
+and keep it unchanged through the Cargo build.
+
+Both sealed and unsealed generation require every configured provider in the generating
+host. A missing provider or invalid table stops generation; rebuild the host
+with that provider or correct the policy. Unsealed generated hosts do not inherit
+the distribution’s Std bundle: install the project’s locked packages in the
+verified cache, or use `--lock` to embed them for deployment without that cache.
+
+## Native host authority
+
+Rust hosts deny native extensions and raw Rust builtins by default, before
+any provider callback including `configure`. Neither a policy nor a script can
+opt in. A trusted host explicitly chooses two caps at construction. For
+example, the reference distribution uses:
+
+```rust
+let host = hiko_cli::NativeHost::Trusted { max_live_calls: 32, max_calls: 100_000 };
+hiko_cli::run(PROVIDERS, bundled, host);
+```
+
+For embedding, `RunConfig::build_vm(program)?` now returns a `Result` and rejects
+extension tables instead of ignoring them. To link providers, pass
+`hiko_vm::extension::NativeHost` as the last argument to
+`RunConfig::build_vm_with_extensions` or `to_rust_source_for`. Generated Rust
+retains that choice. For library exports, `ProviderRegistry::new(exports, host)?`
+validates the linked modules and signatures. Use `registry.select(&config)?`
+to validate tables. Set `ModuleLoaderOptions::extensions` to
+`Extension::compile_surface(&selection.extensions())` when compiling. After
+compilation and any strict checks succeed, call
+`selection.prepare()?.into_builder(program).build()`. For raw extensions without
+a separate validator, `RunConfig::prepare_extensions` configures them immediately
+and returns a single-use preparation borrowing the policy.
+With a builder, use `VMBuilder::new_with_host(program, host)`
+instead of `new`. Handle the registration `Result` from `with_extension`, `register`,
+`VM::register_builtin`, `register_builtin_owned` and `register_async_builtin`.
+Core functions selected by name do not require this opt-in.
+Pass a TOML table to `with_extension`, even for an empty policy. Builder and
+catalog checks reserve enough of the 65,536 builtin slots for all core families,
+including those disabled here but available in generated hosts. Raw registrations
+and extension callbacks share the remaining slots. On a built VM, registration
+fails when the actual table is full; a repeated name also needs a new slot.
+
+Each process tree shares both caps. Zero allows no calls. Before a sync
+callback or async preparation, admission reserves one live slot and charges
+one cumulative call and one unit of host work. The policy's `max_host_work`,
+when set, also covers these debits. Refusal starts no callback. Errors and
+cancellation after admission never refund work. Queued cancellation releases
+the slot; a running job holds it until exit even if its process stops waiting.
+Delivered async values incur a separate estimated I/O charge. A late result
+discarded after cancellation does not, but the admission debits stand.
+
+This is not a CPU or memory sandbox. Configuration runs outside the call
+budgets. The per-call debit does not measure arbitrary Rust CPU time, SDK
+work, internal allocations, transient memory or RSS. Trust only reviewed code.
 
 ## Library modules an extension needs
 
-Library modules come from one place: the project's lockfile, or the
-embedded sources of a `build-vm` artifact. An extension does not carry its
-own copies. When its modules import one, such as `Std.Result`, it lists it
+The project lock determines library identity. The AWS distribution embeds
+verified Std sources for matching locks, so importing `Aws.S3` needs no
+module installation, service credentials or network. This does not bundle
+other project packages. Sealed artifacts resolve library imports only from
+their embedded sources. A script’s embedded project modules are not available
+to providers or locked libraries: `Proj` still names the importing owner.
+Linked providers supply their own modules.
+See [source selection](../language/imports.md). When an extension imports a library module, such as `Std.Result`, it lists it
 in `requires`. For a command that takes a script, the project is the
 `hiko.toml` in or above the script's directory; `--config` selects policy
 only.
 
-While an extension module is compiled, each library module it imports
-directly is checked first, including one in a `let`. Extensions cannot import `__Builtin`
-modules or list them in `requires`. Use the public library modules instead. A library module's own imports are not checked against
-`requires`. The errors are:
+Registration parses each linked module, even when its policy table is absent.
+Imports must precede other declarations. An import of `Proj.Helper` in
+`Example.Main` must name the same extension's `Example.Helper`, not a
+file in the user's project. `Proj` is a local alias, not a library package,
+so `requires` cannot list `Proj.Helper`. Required names must be importable,
+and a lockfile cannot fill in missing modules in the extension's own
+packages. A linked provider cannot replace a required library either.
+For a missing declaration, registration reports
+`undeclared imports or file access` with the importer and full import name.
+Extensions cannot import `__Builtin` modules or list them in `requires`.
+Use the public library modules instead.
+
+Compilation also checks direct library imports on surfaces supplied by
+embedders. A library module's own imports are not checked against the
+extension's `requires`. Compiler errors include:
 
 - not in `requires`: `module Aws.S3 of extension 'aws' imports Std.List,
   which the extension does not list in its requires; add it to requires in
@@ -158,15 +283,17 @@ modules or list them in `requires`. Use the public library modules instead. A li
 
 The check is per module: `import Aws.Config`, which imports nothing, needs
 no lockfile. A project that uses `Aws.S3`, `Aws.SQS` or `Aws.CloudWatch`
-declares `Std` in `[dependencies]` and runs `hiko install`.
+should declare `Std` in `[dependencies]`. As for other named imports, a nonempty
+project dependency map must include it. With an empty map the compiler accepts
+the lockfile alone for dependency declarations. With a matching lock the distribution
+supplies its sources [without installation](../language/imports.md).
 
-An extension module cannot `use` a file, because that would load code from
-outside the extension, unchecked. The compiler refuses it with `module
-<module> of extension '<extension>' declares use './helper.hml'; an
-extension module cannot use a file`.
+An extension module cannot `use` a file. Linked registration and direct
+compilation both report the parser error `use was removed`.
 
-Each extension's tests call `Extension::undeclared_imports`, so `requires`
-stays complete. It finds direct imports, including those in `let` bodies,
+Registration rejects non-function callback signatures, file access and undeclared
+imports before selection, even if the script never imports the module. Each
+extension’s tests can also call `Extension::undeclared_imports`. It finds direct imports, including those in `let` bodies,
 and reports a `use` as `<module> uses <path>; an extension module cannot use
 a file`.
 
@@ -200,8 +327,8 @@ aws_s3_client = 4
 1. Define the builtins and their signatures. Check the policy in the
    builtin, using the state from `Heap::extension_state`, before any side
    effect.
-2. Put the Hiko modules next to the crate and include them with
-   `include_str!`. A module can use the extension's builtins directly. If
+2. Put Hiko modules and all other `include_str!` inputs under the provider’s
+   `src/` so the source pin covers them. A module can use the extension's builtins directly. If
    the modules import library modules, list them in `requires` (the AWS
    modules list `Std.Result`); see
    [Library modules an extension needs](#library-modules-an-extension-needs). Test that the list is complete
@@ -211,12 +338,3 @@ aws_s3_client = 4
    before any I/O.
 
 `crates/hiko-vm/tests/extension.rs` is a small complete example.
-
-## Cost
-
-- **Dispatch:** a builtin call dispatches on a kind stored at registration,
-  so extension builtins cost the same as core ones (#147).
-- **Default binary:** the extension hooks add about 104 KB to the default
-  `hiko-cli` (6,449,888 to 6,554,080 bytes after #148, macOS arm64), mostly
-  the generic run-config table parsing. The default build links no
-  extension, and its dependency tree is unchanged (97 crates).

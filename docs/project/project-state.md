@@ -186,7 +186,7 @@ retained evidence. Merging an implementation does not waive unmet acceptance.
   are implemented. The
   [remaining boundary findings](https://github.com/vectorian-rs/hiko/issues/186#issuecomment-6888445426)
   concern ambient caller bindings, escaping local-package symlinks and sealing
-  reached project modules. Full package isolation is not established. Ambient
+  reached project modules. Script builds now [seal reached project sources](../language/imports.md#generated-artifacts). Full package isolation is not established. Ambient
   environment isolation needs a reviewed design/approval before implementation.
   Cross-cutover timing remains unmet after two load-refused authorized attempts;
   [attempt 2](https://github.com/vectorian-rs/hiko/issues/186#issuecomment-6894330367)
@@ -512,7 +512,7 @@ been taken.
 | `hiko-builtin-meta` | Core         | Embeds Hiko source for internal modules such as `Filesystem`.                                                              |
 | `hiko-common`       | Core         |                                                                                                                          |
 | `tree-sitter-hiko`  | Tooling      | Editor support. Used by `hiko-docgen`.                                                                                   |
-| `hiko-ext-github`, `hiko-ext-aws` | Extension | Under `extensions/`. Linked into `hiko-cli` by the `ext-github` and `ext-aws` features (#147). |
+| `hiko-ext-github`, `hiko-ext-aws` | Extension | Under `extensions/`. Linked into the separate `hiko` distribution by `ext-github` and `ext-aws` (#324). |
 | `hiko-docgen`       | Tooling      | Generates the HTML under `libraries/`.                                                                                   |
 
 ### Builtin domains in `hiko-vm`

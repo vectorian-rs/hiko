@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hiko_builtin_meta::{
@@ -24,6 +24,30 @@ use crate::op::{
 };
 use crate::package::PackageOwner;
 
+#[cfg(feature = "loader-integrity-blake3")]
+mod cache;
+mod extensions;
+mod manifest;
+
+#[cfg(feature = "loader-integrity-blake3")]
+use cache::default_module_cache_dir;
+#[cfg(feature = "loader-integrity-blake3")]
+pub use cache::{module_cache_path, project_module_cache_dir, store_cached_module};
+
+#[cfg(any(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
+use extensions::in_extension_module;
+use manifest::ImportLockfile;
+#[cfg(all(test, feature = "loader-integrity-blake3"))]
+use manifest::validate_remote_base_url;
+pub use manifest::{bounded_lockfile_path, bounded_project_path, find_project_manifest_from};
+#[cfg(feature = "loader-integrity-blake3")]
+use manifest::{
+    find_project_manifest_path, load_import_loader_config, read_lockfile,
+    validate_lockfile_against_manifest,
+};
+#[cfg(feature = "loader-integrity-blake3")]
+pub use manifest::{locked_package, resolve_directory_of};
+
 /// Overrides for resolving named imports listed in `hiko.lock.toml`.
 ///
 /// The defaults match the CLI: modules come from the configured local cache.
@@ -39,11 +63,12 @@ pub struct ModuleLoaderOptions {
     /// `<root>/Pkg-vV/modules/Mod.hml` if that file exists (the layout of the
     /// repository's `libraries/` directory). A hash mismatch is an error.
     pub local_package_root: Option<PathBuf>,
+    /// Optional host package bytes, selected only for matching project pins.
+    pub bundled: Option<Arc<std::sync::LazyLock<crate::package::ModuleCatalog>>>,
     /// Types, builtins and modules contributed by extensions.
     pub extensions: ExtensionSurface,
-    /// Sources compiled into a sealed `build-vm` artifact. When set, named
-    /// imports resolve only from these and never from the lockfile, the
-    /// cache or the network.
+    /// Sealed library sources replace runtime lockfile and cache lookup.
+    /// Selected providers still supply their own modules.
     pub embedded: Option<&'static EmbeddedSources>,
 }
 
@@ -53,7 +78,7 @@ pub struct ModuleLoaderOptions {
 pub struct ExtensionSurface {
     pub types: Vec<&'static str>,
     pub builtins: Vec<(&'static str, hiko_builtin_meta::BuiltinTypeSignature)>,
-    /// `(import name, source)`, such as `("Github.Issue", "structure ...")`.
+    /// `(import name, source)`, such as `("Example.Issue", "structure ...")`.
     pub modules: Vec<(&'static str, &'static str)>,
     /// Library modules that extension modules import, per extension.
     pub requires: Vec<ExtensionRequires>,
@@ -83,29 +108,33 @@ pub struct ExtensionRequires {
     pub imports: &'static [&'static str],
 }
 
-impl ExtensionSurface {
-    fn module(&self, import_name: &str) -> Option<(&'static str, &'static str)> {
-        self.modules
-            .iter()
-            .find(|(name, _)| *name == import_name)
-            .copied()
-    }
+/// Script-owned sources, never library packages or provider modules.
+#[cfg(feature = "loader-embedded")]
+#[derive(Debug)]
+pub struct EmbeddedProject {
+    pub modules: &'static [EmbeddedProjectModule],
+}
 
-    fn requires_for(&self, module: &str) -> Option<ExtensionRequires> {
-        self.requires
-            .iter()
-            .find(|r| r.modules.iter().any(|(name, _)| *name == module))
-            .copied()
-    }
+#[cfg(feature = "loader-embedded")]
+#[derive(Debug, Clone, Copy)]
+pub struct EmbeddedProjectModule {
+    pub import_name: &'static str,
+    pub source: &'static str,
+    pub blake3: &'static str,
+}
 
-    fn has_builtin(&self, name: &str) -> bool {
-        self.builtins.iter().any(|(builtin, _)| *builtin == name)
-    }
+/// Exact project bytes consumed by the compiler during script discovery.
+#[cfg(feature = "loader-embedded")]
+#[derive(Debug)]
+pub struct ProjectSource {
+    pub import_name: String,
+    pub source: String,
+    pub blake3: String,
 }
 
 /// Sources compiled into a sealed `build-vm` artifact (#59).
 ///
-/// Named imports resolve only from `modules`, each checked against its
+/// Locked library imports resolve only from `modules`, each checked against its
 /// BLAKE3 hash when it is loaded.
 #[derive(Debug)]
 pub struct EmbeddedSources {
@@ -206,36 +235,11 @@ fn declare_package_fix(package: &str) -> String {
     format!("if hiko.toml does not declare {package}, add it {PACKAGE_ENTRY_AND_INSTALL}")
 }
 
-/// `importer`, as an error about an extension module names it.
-fn extension_module(requires: &ExtensionRequires, importer: &str) -> String {
-    format!("module {importer} of extension '{}'", requires.extension)
-}
-
 /// `error` as text for a user: the message of a loader error.
-#[cfg(any(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
 pub fn codegen_message(error: CompileError) -> String {
     match error {
         CompileError::Codegen(message) => message,
         other => format!("{other:?}"),
-    }
-}
-
-/// `error` from loading `import`; when `extension`'s module imported it, the
-/// error names that module and ends in `fix`.
-#[cfg(any(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
-fn in_extension_module(
-    extension: Option<(ExtensionRequires, &'static str)>,
-    import: &str,
-    fix: &str,
-    error: CompileError,
-) -> CompileError {
-    match extension {
-        Some((requires, importer)) => CompileError::codegen(format!(
-            "{} needs {import}: {}; {fix}",
-            extension_module(&requires, importer),
-            codegen_message(error)
-        )),
-        None => error,
     }
 }
 
@@ -254,7 +258,13 @@ pub fn toml_error_text(error: &toml::de::Error, source: &str) -> String {
     let Some(span) = error.span() else {
         return error.message().to_string();
     };
-    let before = &source.as_bytes()[..span.start.min(source.len())];
+    let (line, column) = source_location(source, span.start);
+    format!("line {line}, column {column}: {}", error.message())
+}
+
+/// One-based line and character column for a diagnostic byte offset.
+pub fn source_location(source: &str, offset: usize) -> (usize, usize) {
+    let before = &source.as_bytes()[..offset.min(source.len())];
     let line_start = before
         .iter()
         .rposition(|b| *b == b'\n')
@@ -264,207 +274,7 @@ pub fn toml_error_text(error: &toml::de::Error, source: &str) -> String {
         .chars()
         .count()
         + 1;
-    format!("line {line}, column {column}: {}", error.message())
-}
-
-/// The lockfile of the project whose manifest is `manifest_path`: `lockfile`,
-/// relative to the manifest, else `hiko.lock.toml` next to it. A path that
-/// leaves the manifest's directory is an error, whether or not it exists yet.
-pub fn bounded_lockfile_path(
-    manifest_path: &Path,
-    lockfile: Option<&str>,
-) -> Result<PathBuf, String> {
-    bounded_project_path(
-        manifest_path,
-        "lockfile",
-        lockfile.unwrap_or("hiko.lock.toml"),
-    )
-}
-
-/// Resolve a project-owned file while confining existing ancestors and symlinks
-/// to the manifest directory. Missing files inside that directory are allowed.
-pub fn bounded_project_path(
-    manifest_path: &Path,
-    kind: &str,
-    value: &str,
-) -> Result<PathBuf, String> {
-    let dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
-    // `--config hiko.toml` has an empty parent.
-    let root = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    };
-    let root = std::fs::canonicalize(root).map_err(|e| {
-        format!(
-            "cannot resolve the directory of project manifest '{}': {e}",
-            manifest_path.display()
-        )
-    })?;
-    let outside = || {
-        format!(
-            "project manifest '{}' sets {kind} to '{value}', which is outside its directory; use a path inside it",
-            manifest_path.display()
-        )
-    };
-
-    // A `..` above the deepest path that exists could climb anywhere. A
-    // symlink that does not resolve cannot be shown to stay inside.
-    let target = root.join(value);
-    let mut existing = target.as_path();
-    while existing.symlink_metadata().is_err() {
-        match existing.parent() {
-            Some(parent) if existing.components().next_back() != Some(Component::ParentDir) => {
-                existing = parent;
-            }
-            _ => return Err(outside()),
-        }
-    }
-    match std::fs::canonicalize(existing) {
-        Ok(real) if real.starts_with(&root) => Ok(dir.join(value)),
-        Ok(_) => Err(outside()),
-        Err(e) => Err(format!(
-            "project manifest '{}' uses {kind} '{value}', but '{}' cannot be resolved ({e}); fix or remove it",
-            manifest_path.display(),
-            existing.display()
-        )),
-    }
-}
-
-/// `path` with its directory resolved and its file name kept: a link at the
-/// file name must not select the project it leads to.
-#[cfg(feature = "loader-integrity-blake3")]
-pub fn resolve_directory_of(path: &Path) -> std::io::Result<PathBuf> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-    let dir = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    Ok(std::fs::canonicalize(dir)?.join(name))
-}
-
-/// Find the nearest project above a directory, following its canonical identity.
-pub fn find_project_manifest_from(start_dir: &Path) -> Option<PathBuf> {
-    let start_dir = if start_dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        start_dir
-    };
-    let canonical = std::fs::canonicalize(start_dir).ok()?;
-    let mut dir = Some(canonical.as_path());
-    while let Some(current) = dir {
-        let candidate = current.join("hiko.toml");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        dir = current.parent();
-    }
-    None
-}
-
-#[cfg(feature = "loader-integrity-blake3")]
-fn find_project_manifest_path(entry_file: &Path) -> Option<PathBuf> {
-    entry_file.parent().and_then(find_project_manifest_from)
-}
-
-#[cfg(feature = "loader-integrity-blake3")]
-fn load_import_loader_config(
-    entry_file: &Path,
-    needed_package: Option<&str>,
-) -> Result<ImportLoaderConfig, CompileError> {
-    let manifest_path = find_project_manifest_path(entry_file).ok_or_else(|| {
-        CompileError::codegen(format!(
-            "named imports require a project hiko.toml above '{}'",
-            entry_file.display()
-        ))
-    })?;
-    let manifest_text = std::fs::read_to_string(&manifest_path).map_err(|e| {
-        CompileError::codegen(format!(
-            "cannot read project manifest '{}': {e}",
-            manifest_path.display()
-        ))
-    })?;
-    let manifest: ImportProjectManifest = toml::from_str(&manifest_text).map_err(|e| {
-        CompileError::codegen(format!(
-            "invalid project manifest '{}': {}",
-            manifest_path.display(),
-            toml_error_text(&e, &manifest_text)
-        ))
-    })?;
-    let lockfile_path =
-        bounded_lockfile_path(&manifest_path, manifest.defaults.lockfile.as_deref())
-            .map_err(CompileError::codegen)?;
-    if !lockfile_path.is_file() {
-        return Err(CompileError::codegen(format!(
-            "project manifest '{}' references missing module lockfile '{}'{}",
-            manifest_path.display(),
-            lockfile_path.display(),
-            loader_error_fix(needed_package)
-        )));
-    }
-    Ok(ImportLoaderConfig {
-        manifest_path,
-        lockfile_path,
-        manifest,
-    })
-}
-
-#[cfg(feature = "loader-integrity-blake3")]
-fn default_module_cache_dir() -> Result<PathBuf, CompileError> {
-    if let Ok(home) = std::env::var("HOME") {
-        return Ok(PathBuf::from(home).join(".hiko").join("lib-cache"));
-    }
-    Err(CompileError::codegen(
-        "cannot determine module cache directory; HOME is not set",
-    ))
-}
-
-/// The module cache of the project whose manifest is `manifest_path`: its
-/// `[defaults] lib_cache`, relative to the manifest, else
-/// `$HOME/.hiko/lib-cache`. An embedder's `ModuleLoaderOptions::cache_dir`
-/// overrides both; `hiko install` has none.
-#[cfg(feature = "loader-integrity-blake3")]
-pub fn project_module_cache_dir(
-    manifest_path: &Path,
-    lib_cache: Option<&str>,
-) -> Result<PathBuf, CompileError> {
-    match lib_cache {
-        Some(dir) => Ok(manifest_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(dir)),
-        None => default_module_cache_dir(),
-    }
-}
-
-/// The cache file for the module at `module_url` with BLAKE3 `hash` (hex,
-/// without the `blake3:` prefix).
-#[cfg(feature = "loader-integrity-blake3")]
-pub fn module_cache_path(cache_dir: &Path, module_url: &str, hash: &str) -> PathBuf {
-    let url_hash = blake3_hex(module_url.as_bytes());
-    cache_dir.join(format!("{url_hash}-{hash}.hml"))
-}
-
-/// Store `source`, already checked against `hash`, as the cached copy of
-/// the module at `module_url`.
-#[cfg(feature = "loader-integrity-blake3")]
-pub fn store_cached_module(
-    cache_dir: &Path,
-    module_url: &str,
-    hash: &str,
-    source: &str,
-) -> Result<PathBuf, CompileError> {
-    std::fs::create_dir_all(cache_dir).map_err(|e| {
-        CompileError::codegen(format!(
-            "cannot create module cache '{}': {e}",
-            cache_dir.display()
-        ))
-    })?;
-    let cache_path = module_cache_path(cache_dir, module_url, hash);
-    write_verified_cache_file(&cache_path, source.as_bytes())?;
-    Ok(cache_path)
+    (line, column)
 }
 
 #[cfg(any(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
@@ -481,210 +291,6 @@ pub(crate) fn verify_blake3(
             "{label} failed BLAKE3 verification: expected {expected_hash}, got {actual}"
         )))
     }
-}
-
-#[cfg(feature = "loader-integrity-blake3")]
-fn write_verified_cache_file(cache_path: &Path, bytes: &[u8]) -> Result<(), CompileError> {
-    let file_name = cache_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("module-cache.hml");
-    let tmp_path = cache_path.with_file_name(format!(
-        ".{file_name}.tmp-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0)
-    ));
-    std::fs::write(&tmp_path, bytes).map_err(|e| {
-        CompileError::codegen(format!(
-            "cannot write cached module '{}': {e}",
-            tmp_path.display()
-        ))
-    })?;
-    if let Err(err) = std::fs::rename(&tmp_path, cache_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(CompileError::codegen(format!(
-            "cannot write cached module '{}': {err}",
-            cache_path.display()
-        )));
-    }
-    Ok(())
-}
-
-#[cfg(feature = "loader-integrity-blake3")]
-fn validate_lockfile(lockfile: &ImportLockfile, path: &Path) -> Result<(), CompileError> {
-    if lockfile.schema_version != 1 {
-        return Err(CompileError::codegen(format!(
-            "unsupported module lockfile schema_version {} in '{}'; expected 1",
-            lockfile.schema_version,
-            path.display()
-        )));
-    }
-    for (package_name, package) in &lockfile.packages {
-        validate_package_name(
-            package_name,
-            &format!("package entry in '{}'", path.display()),
-        )?;
-        if package.version.trim().is_empty() {
-            return Err(CompileError::codegen(format!(
-                "package '{package_name}' in '{}' is missing version",
-                path.display()
-            )));
-        }
-        if package.base_url.trim().is_empty() {
-            return Err(CompileError::codegen(format!(
-                "package '{package_name}' in '{}' is missing base_url",
-                path.display()
-            )));
-        }
-        validate_remote_base_url(package_name, &package.base_url, path)?;
-        for dependency in &package.dependencies {
-            crate::package::validate_package_name(dependency)?;
-        }
-        for (module_name, hash) in &package.modules {
-            if module_name.trim().is_empty() {
-                return Err(CompileError::codegen(format!(
-                    "package '{package_name}' in '{}' contains an empty module name",
-                    path.display()
-                )));
-            }
-            if module_name.split('.').any(str::is_empty) {
-                return Err(CompileError::codegen(format!(
-                    "module '{package_name}.{module_name}' in '{}' must use identifiers separated by dots",
-                    path.display()
-                )));
-            }
-            crate::package::module_file(module_name)?;
-            if hash.trim().is_empty() {
-                return Err(CompileError::codegen(format!(
-                    "module '{package_name}.{module_name}' in '{}' is missing a BLAKE3 hash",
-                    path.display()
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(feature = "loader-integrity-blake3")]
-fn validate_lockfile_against_manifest(
-    lockfile: &ImportLockfile,
-    lockfile_path: &Path,
-    config: &ImportLoaderConfig,
-    needed_package: Option<&str>,
-) -> Result<(), CompileError> {
-    let needed = |package: &str| needed_package.filter(|p| *p == package);
-    let fix = |package: &str| loader_error_fix(needed(package));
-    let rewrite_fix = |package: &str| {
-        needed(package)
-            .map(|_| format!("; {INSTALL_REWRITES_LOCKFILE}"))
-            .unwrap_or_default()
-    };
-    let dependencies = &config.manifest.dependencies;
-    if dependencies.is_empty() {
-        return Ok(());
-    }
-
-    for package_name in lockfile.packages.keys() {
-        if !dependencies.contains_key(package_name) {
-            return Err(CompileError::codegen(format!(
-                "package '{package_name}' in '{}' is not declared in project manifest '{}'{}",
-                lockfile_path.display(),
-                config.manifest_path.display(),
-                fix(package_name)
-            )));
-        }
-    }
-
-    for (package_name, dependency) in dependencies {
-        let package = lockfile.packages.get(package_name).ok_or_else(|| {
-            CompileError::codegen(format!(
-                "dependency '{package_name}' declared in project manifest '{}' is missing from module lockfile '{}'{}",
-                config.manifest_path.display(),
-                lockfile_path.display(),
-                fix(package_name)
-            ))
-        })?;
-        if package.version != dependency.version {
-            return Err(CompileError::codegen(format!(
-                "dependency '{package_name}' version mismatch: project manifest '{}' requires {}, but module lockfile '{}' resolves {}{}",
-                config.manifest_path.display(),
-                dependency.version,
-                lockfile_path.display(),
-                package.version,
-                rewrite_fix(package_name)
-            )));
-        }
-        let registry = config
-            .manifest
-            .registries
-            .get(&dependency.registry)
-            .ok_or_else(|| {
-                CompileError::codegen(format!(
-                    "dependency '{package_name}' references unknown registry '{}' in project manifest '{}'{}",
-                    dependency.registry,
-                    config.manifest_path.display(),
-                    needed(package_name)
-                        .map(|_| format!(
-                            "; add [registries.{}] to hiko.toml (see docs/language/imports.md), then run 'hiko install'",
-                            dependency.registry
-                        ))
-                        .unwrap_or_default()
-                ))
-            })?;
-        let expected_base_url = format!(
-            "{}/{}-v{}",
-            registry.url.trim_end_matches('/'),
-            package_name,
-            dependency.version
-        );
-        if package.base_url.trim_end_matches('/') != expected_base_url {
-            return Err(CompileError::codegen(format!(
-                "dependency '{package_name}' source mismatch: project manifest '{}' expects '{}', but module lockfile '{}' resolves '{}'{}",
-                config.manifest_path.display(),
-                expected_base_url,
-                lockfile_path.display(),
-                package.base_url,
-                rewrite_fix(package_name)
-            )));
-        }
-    }
-
-    Ok(())
-}
-
-#[cfg(feature = "loader-integrity-blake3")]
-fn validate_remote_base_url(
-    package_name: &str,
-    base_url: &str,
-    path: &Path,
-) -> Result<(), CompileError> {
-    let base_url = base_url.trim();
-    if base_url.starts_with("https://") {
-        return Ok(());
-    }
-    if let Some(rest) = base_url.strip_prefix("http://") {
-        // The authority ends at the first '/', '?' or '#'. '\' is treated as a
-        // terminator too, since some URL parsers read it as a path separator.
-        let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
-        let host = authority
-            .rsplit_once('@')
-            .map(|(_, host)| host)
-            .unwrap_or(authority);
-        let host = host
-            .strip_prefix('[')
-            .and_then(|host| host.split_once(']').map(|(host, _)| host))
-            .unwrap_or_else(|| host.split(':').next().unwrap_or(host));
-        if matches!(host, "localhost" | "127.0.0.1" | "::1") {
-            return Ok(());
-        }
-    }
-    Err(CompileError::codegen(format!(
-        "package '{package_name}' in '{}' uses insecure base_url '{base_url}'; use https:// or local http://127.0.0.1/localhost for development",
-        path.display()
-    )))
 }
 
 fn validate_package_name(package_name: &str, context: &str) -> Result<(), CompileError> {
@@ -926,77 +532,20 @@ enum ScalarConstant {
 }
 
 #[cfg_attr(not(feature = "loader-integrity-blake3"), allow(dead_code))]
-#[derive(Debug, Clone)]
-struct ImportLoaderConfig {
-    manifest_path: PathBuf,
-    lockfile_path: PathBuf,
-    manifest: ImportProjectManifest,
-}
-
-#[cfg_attr(not(feature = "loader-integrity-blake3"), allow(dead_code))]
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ImportManifestDefaults {
-    lockfile: Option<String>,
-    /// Module cache directory, relative to the manifest's directory.
-    lib_cache: Option<String>,
-    #[serde(default)]
-    #[serde(rename = "policy")]
-    _policy: Option<String>,
-}
-
-#[cfg_attr(not(feature = "loader-integrity-blake3"), allow(dead_code))]
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ImportRegistry {
-    url: String,
-}
-
-#[cfg_attr(not(feature = "loader-integrity-blake3"), allow(dead_code))]
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ImportDependency {
-    version: String,
-    registry: String,
-}
-
-#[cfg_attr(not(feature = "loader-integrity-blake3"), allow(dead_code))]
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ImportProjectManifest {
-    #[serde(default)]
-    #[serde(rename = "project")]
-    _project: toml::Table,
-    #[serde(default)]
-    defaults: ImportManifestDefaults,
-    #[serde(default)]
-    registries: HashMap<String, ImportRegistry>,
-    #[serde(default)]
-    dependencies: HashMap<String, ImportDependency>,
-    #[serde(default)]
-    #[serde(rename = "policies")]
-    _policies: toml::Table,
-}
-
-#[cfg_attr(not(feature = "loader-integrity-blake3"), allow(dead_code))]
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ImportLockfile {
-    schema_version: u32,
-    #[serde(default)]
-    packages: HashMap<String, LockedPackage>,
-}
-
-#[cfg_attr(not(feature = "loader-integrity-blake3"), allow(dead_code))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LockedPackage {
-    version: String,
-    base_url: String,
+pub struct LockedPackage {
+    // One lockfile and immutable host catalog per compilation. Cache only the
+    // package comparison, never local override selection or byte verification.
+    #[cfg(feature = "loader-integrity-blake3")]
+    #[serde(skip)]
+    bundled: std::sync::OnceLock<bool>,
+    pub version: String,
+    pub base_url: String,
     // Deliberately required: old metadata must fail closed.
-    dependencies: Vec<String>,
+    pub dependencies: Vec<String>,
     #[serde(default)]
-    modules: HashMap<String, String>,
+    pub modules: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1004,6 +553,10 @@ enum ImportSourceKey {
     File(PathBuf),
     #[cfg(feature = "loader-integrity-blake3")]
     VerifiedFile(PathBuf),
+    #[cfg(feature = "loader-integrity-blake3")]
+    Bundled(String),
+    #[cfg(feature = "loader-embedded")]
+    Project(&'static str),
     Synthetic(&'static str),
 }
 
@@ -1035,8 +588,8 @@ enum ResolvedImport {
         owner: Option<PackageOwner>,
     },
     #[cfg(feature = "loader-integrity-blake3")]
-    VerifiedFile {
-        canonical: PathBuf,
+    Verified {
+        path: Option<PathBuf>,
         display_name: String,
         source: String,
         owner: PackageOwner,
@@ -1050,6 +603,7 @@ enum ResolvedImport {
         builtin_module: Option<&'static InternalBuiltinModule>,
         owner: PackageOwner,
     },
+    #[cfg(feature = "loader-embedded")]
     /// A source compiled into a sealed artifact (`EmbeddedSources`).
     Embedded {
         key: ImportSourceKey,
@@ -1067,10 +621,14 @@ impl ResolvedImport {
         let source = match self {
             Self::File { canonical, .. } => ImportSourceKey::File(canonical.clone()),
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { canonical, .. } => {
-                ImportSourceKey::VerifiedFile(canonical.clone())
-            }
+            Self::Verified {
+                path, display_name, ..
+            } => match path {
+                Some(path) => ImportSourceKey::VerifiedFile(path.clone()),
+                None => ImportSourceKey::Bundled(display_name.clone()),
+            },
             Self::Synthetic { import_name, .. } => ImportSourceKey::Synthetic(import_name),
+            #[cfg(feature = "loader-embedded")]
             Self::Embedded { key, .. } => key.clone(),
         };
         ImportKey {
@@ -1083,8 +641,10 @@ impl ResolvedImport {
         match self {
             Self::File { owner, .. } => owner.as_ref(),
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { owner, .. } => Some(owner),
-            Self::Synthetic { owner, .. } | Self::Embedded { owner, .. } => Some(owner),
+            Self::Verified { owner, .. } => Some(owner),
+            Self::Synthetic { owner, .. } => Some(owner),
+            #[cfg(feature = "loader-embedded")]
+            Self::Embedded { owner, .. } => Some(owner),
         }
     }
 
@@ -1092,7 +652,8 @@ impl ResolvedImport {
     fn is_remote(&self) -> bool {
         match self {
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { .. } => true,
+            Self::Verified { .. } => true,
+            #[cfg(feature = "loader-embedded")]
             Self::Embedded { module, .. } => *module,
             _ => false,
         }
@@ -1102,8 +663,9 @@ impl ResolvedImport {
         match self {
             Self::File { display_name, .. } => display_name,
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile { display_name, .. } => display_name,
+            Self::Verified { display_name, .. } => display_name,
             Self::Synthetic { display_name, .. } => display_name,
+            #[cfg(feature = "loader-embedded")]
             Self::Embedded { display_name, .. } => display_name,
         }
     }
@@ -1118,16 +680,18 @@ impl ResolvedImport {
                 Ok((Cow::Owned(source), base_dir))
             }
             #[cfg(feature = "loader-integrity-blake3")]
-            Self::VerifiedFile {
-                canonical, source, ..
-            } => {
-                let base_dir = canonical.parent().unwrap_or(Path::new(".")).to_path_buf();
+            Self::Verified { path, source, .. } => {
+                let base_dir = path
+                    .as_deref()
+                    .map(|p| p.parent().unwrap_or(Path::new(".")).to_path_buf())
+                    .unwrap_or_default();
                 Ok((Cow::Borrowed(source.as_str()), base_dir))
             }
             Self::Synthetic {
                 source, base_dir, ..
-            }
-            | Self::Embedded {
+            } => Ok((Cow::Borrowed(*source), base_dir.clone())),
+            #[cfg(feature = "loader-embedded")]
+            Self::Embedded {
                 source, base_dir, ..
             } => Ok((Cow::Borrowed(*source), base_dir.clone())),
         }
@@ -1172,7 +736,15 @@ struct CodegenInterface {
     effects: HashMap<String, u16>,
 }
 
+#[cfg(feature = "loader-embedded")]
+enum ScriptProject {
+    Discover(HashMap<PathBuf, ProjectSource>),
+    Replay(HashMap<&'static str, &'static str>),
+}
+
 pub struct Compiler {
+    #[cfg(feature = "loader-embedded")]
+    script_project: Option<ScriptProject>,
     functions: Vec<FunctionProto>,
     func_stack: Vec<FuncCtx>,
     constructor_tags: HashMap<String, u16>,
@@ -1286,11 +858,9 @@ impl Compiler {
         Ok(load_import_loader_config(entry_file, None)?.lockfile_path)
     }
 
-    /// The source of every module in the lockfile of the project that
-    /// `entry_file` belongs to, each read through the normal loader (local
-    /// package root, then installed cache) and checked against its BLAKE3
-    /// hash. `build-vm` embeds these in a sealed artifact. Sorted by import
-    /// name.
+    /// Read every module locked by the project containing `entry_file` through
+    /// the normal loader and verify each BLAKE3 hash. `build-vm` embeds the
+    /// verified sources in import-name order.
     #[cfg(feature = "loader-integrity-blake3")]
     pub fn locked_module_sources(
         entry_file: &Path,
@@ -1304,7 +874,7 @@ impl Compiler {
             loader_options,
             StringInterner::default(),
         );
-        let (lockfile, _, _) = c.ensure_import_loader("the lockfile", None)?;
+        let (lockfile, _) = c.ensure_import_loader("the lockfile", None)?;
         let mut names = Vec::new();
         for (package_name, package) in &lockfile.packages {
             for (module, hash) in &package.modules {
@@ -1315,10 +885,10 @@ impl Compiler {
         let mut sources = Vec::new();
         for (import_name, blake3) in names {
             let (package_name, leaf_module) = split_import_name(&import_name)?;
-            let ResolvedImport::VerifiedFile { source, owner, .. } =
+            let ResolvedImport::Verified { source, owner, .. } =
                 c.resolve_external_named_import(&import_name, package_name, leaf_module)?
             else {
-                unreachable!("external named imports resolve to verified files");
+                unreachable!("external named imports resolve to verified sources");
             };
             sources.push(LockedModuleSource {
                 owner,
@@ -1334,9 +904,74 @@ impl Compiler {
         Ok(sources)
     }
 
-    /// Compile a sealed artifact's embedded entry program. Imports resolve
-    /// only from `options.embedded`, and local `use` paths are relative to
-    /// the entry script's directory.
+    /// Follow only the script's local project imports on disk. All libraries
+    /// must come from the supplied sealed inputs, even when the lock is empty.
+    #[cfg(feature = "loader-embedded")]
+    pub fn project_inventory(
+        program: Program,
+        script: &Path,
+        options: ModuleLoaderOptions,
+    ) -> Result<Vec<ProjectSource>, CompileError> {
+        if options.embedded.is_none() {
+            return Err(CompileError::codegen(
+                "project discovery requires embedded libraries",
+            ));
+        }
+        let entry = std::fs::canonicalize(script).map_err(|e| {
+            CompileError::codegen(format!("cannot resolve script '{}': {e}", script.display()))
+        })?;
+        let owner = entry_package_owner(Some(&entry), false);
+        let (mut compiler, decls) =
+            Self::prepare_entry(program, PathBuf::new(), Some(entry), options);
+        compiler.source_owner = owner;
+        compiler.script_project = Some(ScriptProject::Discover(HashMap::new()));
+        compiler.compile_entry(&decls)?;
+        let Some(ScriptProject::Discover(records)) = compiler.script_project else {
+            unreachable!("compilation does not change the project mode")
+        };
+        let mut sources: Vec<_> = records.into_values().collect();
+        sources.sort_by(|a, b| a.import_name.cmp(&b.import_name));
+        Ok(sources)
+    }
+
+    /// Compile a sealed script with its own immutable project namespace.
+    #[cfg(feature = "loader-embedded")]
+    pub fn compile_embedded_script(
+        program: Program,
+        options: ModuleLoaderOptions,
+        project: &EmbeddedProject,
+    ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
+        if options.embedded.is_none() {
+            return Err(CompileError::codegen(
+                "sealed scripts require embedded libraries",
+            ));
+        }
+        let mut sources = HashMap::new();
+        for module in project.modules {
+            let name = module.import_name;
+            if !matches!(crate::package::import_path(name), Ok(("Proj", _))) {
+                return Err(CompileError::codegen(format!(
+                    "invalid embedded project name '{name}'; rebuild with build-vm --script"
+                )));
+            }
+            if sources.insert(name, module.source).is_some() {
+                return Err(CompileError::codegen(format!(
+                    "duplicate embedded project module '{name}'; rebuild with build-vm --script"
+                )));
+            }
+            verify_blake3(
+                module.source.as_bytes(),
+                module.blake3,
+                &format!("embedded project module '{name}' (rebuild with build-vm --script)"),
+            )?;
+        }
+        let (mut compiler, decls) = Self::prepare_entry(program, PathBuf::new(), None, options);
+        compiler.script_project = Some(ScriptProject::Replay(sources));
+        compiler.compile_entry(&decls)?;
+        compiler.finish_entry()
+    }
+
+    /// Compile a sealed artifact's entry without consulting project source files.
     pub fn compile_embedded(
         program: Program,
         options: ModuleLoaderOptions,
@@ -1378,6 +1013,8 @@ impl Compiler {
         let source_owner =
             entry_package_owner(entry_file.as_deref(), loader_options.embedded.is_some());
         let mut c = Compiler {
+            #[cfg(feature = "loader-embedded")]
+            script_project: None,
             functions: Vec::new(),
             reserved_builtin_names: None,
             func_stack: vec![FuncCtx::new(None, 0)],
@@ -1428,55 +1065,67 @@ impl Compiler {
         loader_options: ModuleLoaderOptions,
         allow_ownerless_builtins: bool,
     ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
-        // Desugar and constant-fold
+        let (mut c, decls) = Self::prepare_entry(program, base_dir, entry_file, loader_options);
+        c.allow_ownerless_builtins = allow_ownerless_builtins;
+        c.compile_entry(&decls)?;
+        c.finish_entry()
+    }
+
+    fn prepare_entry(
+        program: Program,
+        base_dir: PathBuf,
+        entry_file: Option<PathBuf>,
+        loader_options: ModuleLoaderOptions,
+    ) -> (Self, Vec<Decl>) {
         let program = hiko_syntax::desugar::desugar_program(program);
         let program = hiko_syntax::constfold::fold_program(program);
-        let interner = program.interner;
-        let desugared = program.decls;
+        (
+            Self::new(base_dir, entry_file, loader_options, program.interner),
+            program.decls,
+        )
+    }
 
-        let mut c = Compiler::new(base_dir, entry_file, loader_options, interner);
-        c.allow_ownerless_builtins = allow_ownerless_builtins;
-        if let Some(entry) = &c.entry_file {
-            c.loading_imports.insert(ImportKey {
-                owner: c.source_owner.clone(),
+    fn compile_entry(&mut self, desugared: &[Decl]) -> Result<(), CompileError> {
+        if let Some(entry) = &self.entry_file {
+            self.loading_imports.insert(ImportKey {
+                owner: self.source_owner.clone(),
                 source: ImportSourceKey::File(entry.clone()),
             });
         }
-        c.validate_package_metadata()?;
-        let surface = &c.loader_options.extensions;
-        for ty in &surface.types {
-            c.infer_ctx
-                .add_opaque_type(ty)
-                .map_err(CompileError::Codegen)?;
-        }
-        for (name, sig) in &surface.builtins {
-            c.infer_ctx
-                .bind_extension_builtin(name, *sig)
-                .map_err(CompileError::Codegen)?;
-        }
+        self.validate_package_metadata()?;
+        self.loader_options
+            .extensions
+            .bind_basis(&mut self.infer_ctx)
+            .map_err(CompileError::Codegen)?;
 
         // Pass 1: type inference (all type errors reported before any codegen)
-        for decl in &desugared {
-            c.infer_decl_pass(decl)?;
+        for decl in desugared {
+            self.infer_decl_pass(decl)?;
         }
 
         // Sync interner back after inference (imports may have added symbols)
-        c.interner = c.infer_ctx.interner.clone();
+        self.interner = self.infer_ctx.interner.clone();
 
         // Pass 2: codegen
-        for decl in &desugared {
-            c.compile_decl(decl)?;
+        for decl in desugared {
+            self.compile_decl(decl)?;
         }
-        c.emit(Op::Halt);
-        let main = c.func_stack.pop().unwrap();
-        let warnings = c.infer_ctx.warnings;
-        let visible_effect_tags: HashSet<_> = c.entry_effect_tags.values().copied().collect();
-        let effects = c
+        self.emit(Op::Halt);
+        Ok(())
+    }
+
+    fn finish_entry(
+        mut self,
+    ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
+        let main = self.func_stack.pop().unwrap();
+        let warnings = self.infer_ctx.warnings;
+        let visible_effect_tags: HashSet<_> = self.entry_effect_tags.values().copied().collect();
+        let effects = self
             .entry_effect_tags
             .into_iter()
             .map(|(name, tag)| crate::chunk::EffectMeta { name, tag })
             .chain(
-                c.effect_metadata
+                self.effect_metadata
                     .into_iter()
                     .filter(|meta| !visible_effect_tags.contains(&meta.tag))
                     .map(|meta| crate::chunk::EffectMeta {
@@ -1489,9 +1138,9 @@ impl Compiler {
             CompiledProgram {
                 main: Arc::new(main.chunk),
                 main_n_locals: checked_u16(main.max_locals, "local slots")?,
-                functions: Arc::<[FunctionProto]>::from(c.functions),
+                functions: Arc::<[FunctionProto]>::from(self.functions),
                 effects: Arc::from(effects),
-                globals: Arc::from(c.global_names),
+                globals: Arc::from(self.global_names),
             },
             warnings,
         ))
@@ -2270,34 +1919,7 @@ impl Compiler {
 
     /// Validate supplied metadata before any module can shadow a namespace.
     fn validate_package_metadata(&self) -> Result<(), CompileError> {
-        let mut extensions = HashMap::new();
-        let mut extension_modules = HashSet::new();
-        for requires in &self.loader_options.extensions.requires {
-            for import in requires.imports {
-                crate::package::extension_requirement(import)?;
-            }
-        }
-        for (name, _) in &self.loader_options.extensions.modules {
-            if !extension_modules.insert(name) {
-                return Err(CompileError::codegen(format!(
-                    "duplicate extension module {name}"
-                )));
-            }
-            let (package, _) = split_import_name(name)?;
-            crate::package::validate_package_name(package)?;
-            let provider = self
-                .loader_options
-                .extensions
-                .requires_for(name)
-                .map_or(package, |requires| requires.extension);
-            if let Some(previous) = extensions.insert(package, provider)
-                && previous != provider
-            {
-                return Err(CompileError::codegen(format!(
-                    "package name {package} collides between extensions {previous} and {provider}"
-                )));
-            }
-        }
+        let extensions = self.loader_options.extensions.package_providers()?;
         if let Some(embedded) = self.loader_options.embedded {
             let mut packages: HashMap<&str, &EmbeddedModule> = HashMap::new();
             let mut modules = HashSet::new();
@@ -2363,7 +1985,7 @@ impl Compiler {
         }
         #[cfg(feature = "loader-integrity-blake3")]
         {
-            let (lockfile, _, _) = self.ensure_import_loader(import, None)?;
+            let (lockfile, _) = self.ensure_import_loader(import, None)?;
             let metadata = lockfile.packages.get(package).ok_or_else(|| {
                 CompileError::codegen(format!(
                     "package {package} has no locked dependency metadata"
@@ -2375,30 +1997,6 @@ impl Compiler {
         Err(CompileError::codegen(format!(
             "package {package} needs dependency metadata; enable cargo feature 'loader-integrity-blake3'"
         )))
-    }
-
-    #[cfg(feature = "loader-integrity-blake3")]
-    fn check_extension_collisions<'a>(
-        &self,
-        packages: impl Iterator<Item = &'a str>,
-    ) -> Result<(), CompileError> {
-        for package in packages {
-            if self
-                .loader_options
-                .extensions
-                .modules
-                .iter()
-                .any(|(name, _)| {
-                    name.split_once('.')
-                        .is_some_and(|(prefix, _)| prefix == package)
-                })
-            {
-                return Err(CompileError::codegen(format!(
-                    "package name {package} collides between lockfile and extension"
-                )));
-            }
-        }
-        Ok(())
     }
 
     fn resolve_named_import(&mut self, module_name: &str) -> Result<ResolvedImport, CompileError> {
@@ -2473,6 +2071,20 @@ impl Compiler {
             });
         }
         if owner.is_embedded_project() {
+            #[cfg(feature = "loader-embedded")]
+            if let Some(ScriptProject::Replay(project)) = &self.script_project {
+                let (&name, &source) = project.get_key_value(module_name).ok_or_else(|| {
+                    CompileError::codegen(format!("missing embedded project module '{module_name}'; rebuild with build-vm --script"))
+                })?;
+                return Ok(ResolvedImport::Embedded {
+                    key: ImportSourceKey::Project(name),
+                    owner,
+                    display_name: module_name.to_owned(),
+                    source,
+                    base_dir: PathBuf::new(),
+                    module: false,
+                });
+            }
             return Err(CompileError::codegen(format!(
                 "import {module_name}: this sealed artifact does not embed project modules; rebuild it from the project sources"
             )));
@@ -2488,68 +2100,6 @@ impl Compiler {
                 "import {module_name} cannot resolve: compiler-owned modules do not own Proj"
             ))),
         }
-    }
-
-    /// `import`, a library module that the extension module `importer`
-    /// imports, is listed in `requires` and available: embedded in a sealed
-    /// artifact, or pinned in the project's lockfile. The error names the
-    /// extension rather than an import the user never wrote.
-    fn check_extension_import(
-        &mut self,
-        requires: &ExtensionRequires,
-        importer: &str,
-        import: &str,
-    ) -> Result<(), CompileError> {
-        let who = extension_module(requires, importer);
-        if !requires.imports.contains(&import) {
-            return Err(CompileError::codegen(format!(
-                "{who} imports {import}, which the extension does not list in its requires; add it to requires in the extension's Extension"
-            )));
-        }
-        match self.loader_options.embedded {
-            Some(embedded) if embedded.modules.iter().any(|m| m.import_name == import) => Ok(()),
-            Some(_) => Err(CompileError::codegen(format!(
-                "{who} needs {import}, which this artifact does not embed; build it with --lock and a lockfile that pins {import}"
-            ))),
-            None => self.check_locked_for_extension(&who, import),
-        }
-    }
-
-    #[cfg(feature = "loader-integrity-blake3")]
-    fn check_locked_for_extension(&mut self, who: &str, import: &str) -> Result<(), CompileError> {
-        let (package, leaf) = split_import_name(import)?;
-        let entry = self.entry_file.as_deref();
-        if !entry.is_some_and(|entry| find_project_manifest_path(entry).is_some()) {
-            let script = entry.map_or("this program".to_string(), |e| e.display().to_string());
-            return Err(CompileError::codegen(format!(
-                "{who} needs {import}, which comes from a project's lockfile, but {script} has no hiko.toml in or above its directory; create one that declares {package} {PACKAGE_ENTRY_AND_INSTALL}"
-            )));
-        }
-        let (lockfile, lockfile_path, _) = self
-            .ensure_import_loader(import, Some(package))
-            .map_err(|e| {
-                CompileError::codegen(format!("{who} needs {import}: {}", codegen_message(e)))
-            })?;
-        if lockfile
-            .packages
-            .get(package)
-            .is_some_and(|p| p.modules.contains_key(leaf))
-        {
-            Ok(())
-        } else {
-            Err(CompileError::codegen(format!(
-                "{who} needs {import}, which {} does not pin; {}",
-                lockfile_path.display(),
-                declare_package_fix(package)
-            )))
-        }
-    }
-
-    #[cfg(not(feature = "loader-integrity-blake3"))]
-    fn check_locked_for_extension(&mut self, who: &str, import: &str) -> Result<(), CompileError> {
-        Err(CompileError::codegen(format!(
-            "{who} needs {import}, but this build cannot load library modules; enable cargo feature 'loader-integrity-blake3'"
-        )))
     }
 
     /// Remote imports need the verified loader; `loader-integrity-blake3`
@@ -2573,11 +2123,12 @@ impl Compiler {
         package_name: &str,
         leaf_module: &str,
     ) -> Result<ResolvedImport, CompileError> {
+        let bundled = self.loader_options.bundled.clone();
         let local_package_root = self.loader_options.local_package_root.clone();
         let extension = self.importing_extension;
         let load_failed =
             |fix: &'static str| move |e| in_extension_module(extension, module_name, fix, e);
-        let (lockfile, lockfile_path, cache_dir) = self.ensure_import_loader(module_name, None)?;
+        let (lockfile, lockfile_path) = self.ensure_import_loader(module_name, None)?;
         let package = lockfile.packages.get(package_name).ok_or_else(|| {
             CompileError::codegen(format!(
                 "package '{package_name}' for named import '{module_name}' not found in {}; {}",
@@ -2623,12 +2174,52 @@ impl Compiler {
             )
             .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?;
             let canonical = std::fs::canonicalize(&local_path).unwrap_or(local_path);
-            return Ok(ResolvedImport::VerifiedFile {
-                canonical,
+            return Ok(ResolvedImport::Verified {
+                path: Some(canonical),
                 display_name: module_name.to_string(),
                 source,
                 owner,
             });
+        }
+
+        if let Some(catalog) = bundled {
+            let matches = match package.bundled.get() {
+                Some(&matches) => matches,
+                None => {
+                    let matches = catalog
+                        .matches_bundle(
+                            &owner,
+                            module_name,
+                            &package.dependencies,
+                            &package.modules,
+                        )
+                        .map_err(load_failed(""))?;
+                    let _ = package.bundled.set(matches);
+                    matches
+                }
+            };
+            if matches {
+                let module = catalog
+                    .resolve(Some(&owner), module_name)
+                    .map_err(load_failed(HASH_DIFFERS_FROM_PIN))?;
+                let source = module
+                    .read_source()
+                    .map_err(|error| {
+                        const FIX: &str = "replace or rebuild the distribution";
+                        if extension.is_some() {
+                            load_failed(FIX)(error)
+                        } else {
+                            CompileError::codegen(format!("{}; {FIX}", codegen_message(error)))
+                        }
+                    })?
+                    .into_owned();
+                return Ok(ResolvedImport::Verified {
+                    path: None,
+                    display_name: module_name.to_string(),
+                    source,
+                    owner,
+                });
+            }
         }
 
         let module_url = format!(
@@ -2639,6 +2230,12 @@ impl Compiler {
                 .to_string_lossy()
                 .replace('\\', "/")
         );
+        let cache_dir = match &self.module_cache_dir {
+            Some(dir) => dir,
+            None => self
+                .module_cache_dir
+                .insert(default_module_cache_dir().map_err(load_failed(""))?),
+        };
         let cache_path = module_cache_path(cache_dir, &module_url, &expected_hash);
 
         let cache_failed = |error| match extension {
@@ -2670,8 +2267,8 @@ impl Compiler {
             ),
         )
         .map_err(cache_failed)?;
-        Ok(ResolvedImport::VerifiedFile {
-            canonical: cache_path,
+        Ok(ResolvedImport::Verified {
+            path: Some(cache_path),
             display_name: module_name.to_string(),
             source,
             owner,
@@ -2712,8 +2309,8 @@ impl Compiler {
         &mut self,
         module_name: &str,
         needed_package: Option<&str>,
-    ) -> Result<(&ImportLockfile, &PathBuf, &PathBuf), CompileError> {
-        if self.import_lockfile.is_none() || self.module_cache_dir.is_none() {
+    ) -> Result<(&ImportLockfile, &PathBuf), CompileError> {
+        if self.import_lockfile.is_none() {
             let entry_file = self.entry_file.as_ref().ok_or_else(|| {
                 CompileError::codegen(format!(
                     "named import '{module_name}' requires file-based compilation context"
@@ -2721,20 +2318,7 @@ impl Compiler {
             })?;
             let loader_config = load_import_loader_config(entry_file, needed_package)?;
             let lockfile_path = &loader_config.lockfile_path;
-            let lockfile_text = std::fs::read_to_string(lockfile_path).map_err(|e| {
-                CompileError::codegen(format!(
-                    "cannot read module lockfile '{}': {e}",
-                    lockfile_path.display()
-                ))
-            })?;
-            let lockfile: ImportLockfile = toml::from_str(&lockfile_text).map_err(|e| {
-                CompileError::codegen(format!(
-                    "invalid module lockfile '{}': {}",
-                    lockfile_path.display(),
-                    toml_error_text(&e, &lockfile_text)
-                ))
-            })?;
-            validate_lockfile(&lockfile, lockfile_path)?;
+            let lockfile = read_lockfile(lockfile_path)?;
             self.check_extension_collisions(lockfile.packages.keys().map(String::as_str))?;
             validate_lockfile_against_manifest(
                 &lockfile,
@@ -2744,19 +2328,20 @@ impl Compiler {
             )?;
             self.import_lockfile = Some(lockfile);
             self.import_lockfile_path = Some(loader_config.lockfile_path.clone());
-            // The embedder's choice, then the manifest's, then the default.
-            self.module_cache_dir = Some(match &self.loader_options.cache_dir {
-                Some(dir) => dir.clone(),
-                None => project_module_cache_dir(
-                    &loader_config.manifest_path,
-                    loader_config.manifest.defaults.lib_cache.as_deref(),
-                )?,
-            });
+            // Don't require HOME for a bundled package. Resolve the default
+            // only if resolution actually reaches the external cache.
+            self.module_cache_dir = match (
+                &self.loader_options.cache_dir,
+                loader_config.manifest.defaults.lib_cache.as_deref(),
+            ) {
+                (Some(dir), _) => Some(dir.clone()),
+                (None, None) if self.loader_options.bundled.is_some() => None,
+                (None, dir) => Some(project_module_cache_dir(&loader_config.manifest_path, dir)?),
+            };
         }
         let lockfile = self.import_lockfile.as_ref().unwrap();
         let lockfile_path = self.import_lockfile_path.as_ref().unwrap();
-        let cache_dir = self.module_cache_dir.as_ref().unwrap();
-        Ok((lockfile, lockfile_path, cache_dir))
+        Ok((lockfile, lockfile_path))
     }
 
     /// Pass 1: type-check a single declaration (handles `use` recursively)
@@ -2809,18 +2394,6 @@ impl Compiler {
         }
     }
 
-    /// The extension whose module `key` is, with that module's name.
-    fn extension_of(&self, key: &ImportKey) -> Option<(ExtensionRequires, &'static str)> {
-        match &key.source {
-            ImportSourceKey::Synthetic(name) => self
-                .loader_options
-                .extensions
-                .requires_for(name)
-                .map(|requires| (requires, *name)),
-            _ => None,
-        }
-    }
-
     fn install_inferred_import(&mut self, key: &ImportKey) -> Result<(), CompileError> {
         let interface = self
             .imported_programs
@@ -2831,83 +2404,6 @@ impl Compiler {
         self.infer_ctx
             .install_source_interface(&interface, Span::dummy())?;
         Ok(())
-    }
-
-    fn install_extension_basis(&mut self) -> Result<(), CompileError> {
-        let Some((requires, _)) = self.importing_extension else {
-            return Ok(());
-        };
-        for provenance in &self.loader_options.extensions.provenance {
-            if provenance.extension != requires.extension {
-                continue;
-            }
-            for name in &provenance.types {
-                self.require_unique_extension_owner("type", name, |p| &p.types)?;
-                if !self.loader_options.extensions.types.contains(name) {
-                    return Err(CompileError::codegen(format!(
-                        "unknown extension-owned type '{name}'"
-                    )));
-                }
-                self.infer_ctx
-                    .add_opaque_type(name)
-                    .map_err(CompileError::codegen)?;
-            }
-            for name in &provenance.builtins {
-                self.require_unique_extension_owner("builtin", name, |p| &p.builtins)?;
-                let (_, signature) = self
-                    .loader_options
-                    .extensions
-                    .builtins
-                    .iter()
-                    .find(|(member, _)| member == name)
-                    .ok_or_else(|| {
-                        CompileError::codegen(format!("unknown extension-owned builtin '{name}'"))
-                    })?;
-                self.infer_ctx
-                    .bind_extension_builtin(name, *signature)
-                    .map_err(CompileError::codegen)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn require_unique_extension_owner(
-        &self,
-        kind: &str,
-        name: &str,
-        members: fn(&ExtensionProvenance) -> &Vec<&'static str>,
-    ) -> Result<(), CompileError> {
-        let owners = self
-            .loader_options
-            .extensions
-            .provenance
-            .iter()
-            .filter(|owner| members(owner).contains(&name))
-            .count();
-        if owners != 1 {
-            return Err(CompileError::codegen(format!(
-                "ambiguous extension-owned {kind} '{name}'"
-            )));
-        }
-        Ok(())
-    }
-
-    fn is_authorized_raw_builtin(&self, name: &str) -> bool {
-        if self.is_private_builtin(name) {
-            return true;
-        }
-        if self.codegen_source_id.is_none() {
-            return self.loader_options.extensions.has_builtin(name);
-        }
-        self.importing_extension.is_some_and(|(requires, _)| {
-            self.loader_options
-                .extensions
-                .provenance
-                .iter()
-                .any(|owner| {
-                    owner.extension == requires.extension && owner.builtins.contains(&name)
-                })
-        })
     }
 
     fn swap_codegen_names(&mut self, names: &mut CodegenNames) {
@@ -3028,6 +2524,16 @@ impl Compiler {
             )));
         }
 
+        #[cfg(feature = "loader-embedded")]
+        if let Some(ScriptProject::Discover(inventory)) = &self.script_project
+            && let ResolvedImport::File { canonical, .. } = &import
+            && let Some(previous) = inventory.get(canonical)
+            && previous.import_name != display_name
+        {
+            return Err(CompileError::codegen(format!(
+                "inconsistent project source for {display_name}"
+            )));
+        }
         let already_inferred = self.imported_programs.contains_key(&key);
         if already_inferred && !is_remote {
             return self.install_inferred_import(&key);
@@ -3037,6 +2543,19 @@ impl Compiler {
         let tokens = Lexer::new(&source, 0).tokenize().map_err(|e| {
             CompileError::codegen(format!("lex error in '{display_name}': {}", e.message))
         })?;
+        #[cfg(feature = "loader-embedded")]
+        if let Some(ScriptProject::Discover(inventory)) = &mut self.script_project
+            && let ResolvedImport::File { canonical, .. } = &import
+        {
+            inventory.insert(
+                canonical.clone(),
+                ProjectSource {
+                    import_name: display_name.clone(),
+                    blake3: blake3_hex(source.as_bytes()),
+                    source: source.into_owned(),
+                },
+            );
+        }
         // Check every pinned source before parsing or reusing inference. A
         // token scan reaches nested declarations even when inference does not.
         if is_remote && let Some(path) = first_use_path(&tokens) {
