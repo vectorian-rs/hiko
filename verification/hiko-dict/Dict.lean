@@ -426,4 +426,3 @@ theorem updates {t : Tree V} (ok : Valid t) (k x : Nat) (v w : V) :
   simp [erase]
 
 end Dict
-

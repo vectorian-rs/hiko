@@ -6,6 +6,9 @@
 
 use std::cmp::Ordering;
 
+#[cfg(kani)]
+mod verification;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Node<H, V> {
     pub key: H,
