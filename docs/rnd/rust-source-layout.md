@@ -1,22 +1,23 @@
-# Rust source layout after #334
+# Rust source layout: merged changes and remaining proposals
 
-**Proposal only.** The baseline is [ecc82e8](https://github.com/vectorian-rs/hiko/tree/ecc82e8e8a12dd81486edde1b0393bb08ac6f2bf),
-where [#334](https://github.com/vectorian-rs/hiko/pull/334) merged. See the
-[system map](../architecture/system.md) for the implemented architecture.
+This note compares the plan after [#334](https://github.com/vectorian-rs/hiko/pull/334)
+with [main at db116d9](https://github.com/vectorian-rs/hiko/tree/db116d9ea3fa78b2cceac20090a60333dbe784df).
+See the [system map](../architecture/system.md) for the architecture and
+[tracker #339](https://github.com/vectorian-rs/hiko/issues/339) for progress and
+separate implementation plans. The next candidate is compiler extension handling,
+not another CLI or parser split.
 
-Keep the two workspaces and two standalone fuzz packages. The most useful
-splits are inside the CLI, compiler and VM. None requires a new crate.
-These are navigation problems, not known correctness defects. The smaller
-extractions below are optional, not prerequisites for the larger ones.
+**Merged** describes the baseline. **Proposed** paths are candidates, not a
+migration checklist. **Retain** means no split is recommended. Keep the two
+workspaces and two standalone fuzz packages. No new crate is needed.
 
-Trees are relative to each package. Braces list sibling files. A parent such
-as `parser.rs` keeps its entry points; the files under `parser/` take the named
-responsibilities from that parent. Unlisted files stay put. Keep public paths,
-feature gates and test targets; use private children, not new public APIs.
+Trees are relative to each package. Braces list sibling files. Unlisted files
+stay put. Keep public paths, feature gates and test targets; use private children,
+not new public APIs.
 
 ## Root workspace · crates/
 
-### hiko-cli — split command handling from policy resolution
+### hiko-cli — merged: command handling and artifact generation
 
 ```text
 src/
@@ -31,33 +32,42 @@ src/
   build_vm/{seal,providers,cargo,tests}.rs  sealed inputs, pins, manifest, tests
 ```
 
-Today `lib.rs` parses flags, resolves policy and scans bytecode for strict
-violations. Move those helpers to `args`, `policy` and `strict` respectively.
-Move `inspect_program_work` to the existing `inspect.rs`. Keep provider
-registration in `host.rs`; checking a source pin for a generated executable
-belongs in `build_vm/providers.rs`. Keep sealed entry diagnostics in
-`build_vm/seal.rs`, using the compiler’s `source_location` for line and column.
+[#343](https://github.com/vectorian-rs/hiko/pull/343) left dispatch in `lib.rs`
+and moved flag parsing, policy selection and strict checks into separate modules.
+`inspect_program_work` now lives in `inspect.rs`.
+[#345](https://github.com/vectorian-rs/hiko/pull/345) separated generated provider
+pin checks from host registration. Sealed entry diagnostics in `build_vm/seal.rs`
+use the compiler’s `source_location` for line and column.
 
-### hiko-compile — separate loading, inference and emission
+### hiko-compile — merged loader split; proposed compiler boundaries
+
+**Merged** in [#357](https://github.com/vectorian-rs/hiko/pull/357):
 
 ```text
 src/
   package.rs                    package identity, dependency checks, catalog
   compiler.rs                   Compiler, compile_with_ctx, pass order
-  compiler/{manifest,cache,extensions}.rs
-  compiler/imports.rs           source resolution, interfaces, import reuse
-  compiler/{bindings,functions}.rs  locals and upvalues, closure construction
-  compiler/{expr,patterns,emit}.rs  tail positions, match branches, byte encoding
-  compiler/tests.rs             shared private fixtures
-  compiler/tests/{imports,closures,patterns}.rs
+  compiler/manifest.rs          project paths, manifest and lock validation
+  compiler/cache.rs             cache paths and verified writes
+  compiler/tests.rs             shared private tests
   {captures,chunk,op,decode,disasm}.rs
 ```
 
-Move lock validation, verified cache I/O and extension binding out of
-`compiler.rs`. Keep the two passes visible together: inference must finish
-before emission. Imports use the existing catalog, not a second resolver.
+**Proposed** children of `src/compiler/`, in separate reviews:
 
-### hiko-vm — review each subtree separately
+```text
+extensions.rs                   extension validation, dependencies, native ownership
+imports.rs                      source resolution, interfaces, import reuse
+{bindings,functions}.rs         locals and upvalues, closure construction
+{expr,patterns,emit}.rs         tail positions, match branches, byte encoding
+```
+
+Start with [#358](https://github.com/vectorian-rs/hiko/issues/358). Cache reads
+and import resolution still live in `compiler.rs`. Preserve the existing resolver
+and keep pass order visible: inference must finish before emission. Split
+`tests.rs` by topic only if shared fixtures can stay private.
+
+### hiko-vm — proposed: review each subtree separately
 
 ```text
 src/
@@ -93,7 +103,7 @@ Move upload reservation, dispatch and settlement together. Keep the native
 job's slot with its cancellation and completion logic. Defer these moves if
 they require changing drop order, synchronization or ownership.
 
-### hiko-syntax — group grammar and lowering rules
+### hiko-syntax — merged: grammar and lowering rules
 
 ```text
 src/
@@ -104,25 +114,29 @@ src/
   {ast,lexer,token,span,intern,constfold,format,pretty}.rs
 ```
 
-Keep precedence and chain checks together. Separate structure renaming from
-signature assertions. Keep comment preservation in `format.rs`, not the parser.
+[#347](https://github.com/vectorian-rs/hiko/pull/347) grouped grammar rules on
+one `Parser`. [#349](https://github.com/vectorian-rs/hiko/pull/349) separated
+structure scope, renaming and signature assertions. Comment preservation stays
+in `format.rs`.
 
-### hiko-types — keep one inference context
+### hiko-types — merged: one inference context
 
 ```text
 src/
   infer.rs                      InferCtx and declaration inference
   infer/{unify,generalize,overload,expr,pattern,annotation}.rs
   infer/interface.rs            existing module interface boundary
-  infer/tests.rs                shared private fixtures
-  infer/tests/{generalization,records,overloads}.rs
+  infer/tests.rs                private inference tests
   {ty,exhaustive}.rs
 ```
 
-Split methods, not state. Preserve level changes, work charges and diagnostic
-spans. Pattern typing and exhaustiveness checking remain distinct.
+[#352](https://github.com/vectorian-rs/hiko/pull/352) grouped unification and
+generalization; [#355](https://github.com/vectorian-rs/hiko/pull/355) grouped
+expression, pattern, annotation and overload rules. These are methods on the
+same `InferCtx`, not separate owners of levels or work budgets. A test split by
+topic remains optional.
 
-### hiko-builtin-meta — keep one registry
+### hiko-builtin-meta — retain one registry
 
 ```text
 src/
@@ -135,7 +149,7 @@ src/
 Keep the domain tables flat. A second hierarchy mirroring VM implementations
 would obscure which crate owns names, capability paths and constructor tags.
 
-### hiko-std-native — isolate filesystem mechanisms
+### hiko-std-native — proposed: isolate filesystem mechanisms
 
 ```text
 src/
@@ -158,7 +172,7 @@ hiko-json/src/{lib,core,reader,owned,error}.rs
 **hiko-json** keeps one cursor implementation behind borrowed and owned readers.
 Do not combine it with the native JSON DOM decoder.
 
-### hiko-docgen — separate reading from rendering
+### hiko-docgen — merged: reading and rendering
 
 ```text
 src/
@@ -167,8 +181,8 @@ src/
   {pages,narrative}.rs          generated indexes and source pages vs HTML patches
 ```
 
-Extract from `main.rs`. Keep one highlighter for both output paths. Compare
-regenerated pages byte for byte.
+[#341](https://github.com/vectorian-rs/hiko/pull/341) separated package validation,
+syntax analysis and rendering. Both output paths share the highlighter.
 
 ### tree-sitter-hiko — retain the generator layout
 
@@ -193,7 +207,7 @@ tests/{distribution.rs,common/mod.rs}
 
 Keep provider feature selection here, not in the standalone CLI.
 
-### hiko-ext-aws — split authentication from services
+### hiko-ext-aws — proposed: split authentication from services
 
 ```text
 src/
@@ -209,7 +223,7 @@ tests/policy.rs
 Extract from `lib.rs`. Keep authorization before client use and alarm row
 conversion with CloudWatch, not credential handling.
 
-### hiko-ext-github — separate issue operations from the gh process
+### hiko-ext-github — proposed: separate issue operations from the gh process
 
 ```text
 src/
@@ -236,7 +250,7 @@ fixture-host/tests/driver.rs   end-to-end host checks
 
 Keep the producer and consumer separate so the driver tests a real crate boundary.
 
-## Standalone fuzz packages
+## Standalone fuzz packages — retain targets; proposed VM codec split
 
 ```text
 crates/hiko-syntax/fuzz/       hiko-syntax-fuzz
@@ -253,9 +267,11 @@ helper exports; the corpus codec is not the production bytecode decoder.
 
 ## Review order
 
-Start with docgen or CLI command extraction. Review parser, inference and
-compiler changes one crate at a time. Review provider moves with the host
-fixtures. Leave VM dispatch, budgets and cancellation-sensitive changes last.
+After the compiler work, assess native filesystem traversal, then the AWS and
+GitHub providers with their host fixtures. For the VM, review configuration and
+shape validation first. Defer dispatch, budgets and cancellation-sensitive moves
+unless a concrete maintenance problem justifies them. Assess the fuzz codec
+separately.
 
 For each move, compare test inventories, update path-sensitive tooling and
 check relative includes, macro paths and public re-exports. Keep private tests

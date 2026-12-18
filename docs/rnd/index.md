@@ -4,7 +4,7 @@ Experimental ideas and design sketches that are not necessarily implemented.
 
 | File | Status | Summary |
 |---|---|---|
-| [`rust-source-layout.md`](rust-source-layout.md) | Proposal, not implemented | Per-crate Rust module trees after the native Std and provider split in #334. |
+| [`rust-source-layout.md`](rust-source-layout.md) | Partially implemented | Merged Rust module splits and remaining proposals by crate (#339). |
 | [`type-syntax.md`](type-syntax.md) | Proposal, not implemented | Uppercase named types, bare type variables, prefix application, and a single repository-wide cutover (#287). |
 | [`agent-scripting.md`](agent-scripting.md) | R&D/design-only | Sketch for using Hiko as a typed, policy-limited scripting layer for coding agents. |
 | [`json-reader.md`](json-reader.md) | Experimental forward reader | Borrowed/owned jiter frontends and default-off `Std.JsonReader`; source-preserving value copies, explicit validation, native admission and one separate runtime grant (#264–#266). |
