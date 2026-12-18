@@ -5,8 +5,8 @@
 "and" @keyword
 "datatype" @keyword
 "type" @keyword
-"range" @keyword
-".." @punctuation.special
+(integer_range "Int" @type "range" @keyword ".." @punctuation.special)
+(integer_bound "Int" @type ["min" "max"] @number)
 (range_arm binder: (identifier) @variable)
 (range_fallback binder: (identifier) @variable)
 "local" @keyword
@@ -43,7 +43,7 @@
   "}" @punctuation.special)
 (char_literal) @string.special
 
-(integer_literal) @number
+[(integer_literal) (word_literal)] @number
 (float_literal) @number.float
 (boolean_literal) @constant.builtin.boolean
 

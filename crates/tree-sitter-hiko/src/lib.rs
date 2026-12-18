@@ -46,16 +46,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn type_grammar_matches_the_compiler() {
-        use hiko_syntax::{
-            lexer::Lexer,
-            parser::{Parser as HikoParser, RESERVED_LOWERCASE_TYPES},
-        };
+    fn parity_checker() -> impl FnMut(&str, bool) -> tree_sitter::Tree {
+        use hiko_syntax::{lexer::Lexer, parser::Parser as HikoParser};
 
         let mut editor = Parser::new();
         editor.set_language(&LANGUAGE.into()).unwrap();
-        let mut check = |src: &str, valid| {
+        move |src, valid| {
             let compiler = Lexer::new(src, 0)
                 .tokenize()
                 .is_ok_and(|tokens| HikoParser::new(tokens).parse_program().is_ok());
@@ -68,7 +64,15 @@ mod tests {
                 "editor: {src}: {}",
                 root.to_sexp()
             );
-        };
+            tree
+        }
+    }
+
+    #[test]
+    fn type_grammar_matches_the_compiler() {
+        use hiko_syntax::parser::RESERVED_LOWERCASE_TYPES;
+
+        let mut check = parity_checker();
         for (src, valid) in [
             (
                 "import Std.Result (type Result, Ok)\nval n : Result(Int, String) = Ok 42",
@@ -128,6 +132,118 @@ mod tests {
             check(&format!("type T = {name}"), false);
             check(&format!("type T({name}) = Int"), false);
             check(&format!("val {name} = {{{name} = 1}}"), true);
+        }
+    }
+
+    #[test]
+    fn range_binders_match_the_compiler() {
+        let mut check = parity_checker();
+        for name in [
+            "if",
+            "use",
+            "true",
+            "false",
+            "in",
+            "as",
+            "not",
+            "mod",
+            "structure",
+        ] {
+            check(
+                &format!("val x = case n of {name} in T => 1 | _ => 0"),
+                false,
+            );
+            check(
+                &format!("val x = case n of b in T => 1 | {name} => 0"),
+                false,
+            );
+        }
+        for name in ["_bad", "__", "_0", "_true", "range", "structure1"] {
+            check(
+                &format!("val _n = case 1 of {name} in Natural => {name} | {name} => {name}"),
+                true,
+            );
+        }
+        check("val _ = {_n = 0}", false);
+        check("val x = r._n", false);
+    }
+
+    #[test]
+    fn literal_tokens_span_the_entire_expression_and_pattern() {
+        let mut check = parity_checker();
+        for (literal, kind) in [
+            ("0w42", "word_literal"),
+            ("0wxFF", "word_literal"),
+            ("0wXff", "word_literal"),
+            ("1e-7", "float_literal"),
+            ("1.2E+4", "float_literal"),
+            ("1e7", "float_literal"),
+            (r##"#"a""##, "char_literal"),
+            (r##"#"λ""##, "char_literal"),
+            (r##"#"\x41""##, "char_literal"),
+            (r#""\n\t\r\0\\\"\x41""#, "string_literal"),
+        ] {
+            let src = format!("val {literal} = {literal}");
+            let tree = check(&src, true);
+            for (start, _) in src.match_indices(literal) {
+                let end = start + literal.len();
+                let node = tree
+                    .root_node()
+                    .named_descendant_for_byte_range(start, end)
+                    .unwrap();
+                assert_eq!(node.kind(), kind, "{src}");
+                assert_eq!(node.byte_range(), start..end, "{src}");
+            }
+        }
+        for bad in [
+            "0w",
+            "0wx",
+            "1e",
+            "1e+",
+            "1.2E-",
+            "'a'",
+            r##"#"ab""##,
+            r##"#"\q""##,
+            r#""\q""#,
+            r#""\x1""#,
+        ] {
+            check(&format!("val x = {bad}"), false);
+        }
+        for op in ["+.", "-.", "*.", "/.", "<.", ">.", "<=.", ">=."] {
+            check(&format!("val x = 1.2 {op} 3.4"), false);
+        }
+    }
+
+    #[test]
+    fn nested_comments_survive_incremental_edits() {
+        use tree_sitter::{InputEdit, Point};
+        let mut check = parity_checker();
+        let mut editor = Parser::new();
+        editor.set_language(&LANGUAGE.into()).unwrap();
+        for depth in [32, 64, 128] {
+            let mut src = format!("{}x{} val _ = 1", "(*".repeat(depth), "*)".repeat(depth));
+            let mut tree = check(&src, true);
+            assert_eq!(
+                tree.root_node().named_child(0).unwrap().byte_range(),
+                0..4 * depth + 1
+            );
+            let start = 2 * depth + 1;
+            for (old, new) in [("*)", ""), ("", "*)")] {
+                let old_end = start + old.len();
+                let new_end = start + new.len();
+                src.replace_range(start..old_end, new);
+                tree.edit(&InputEdit {
+                    start_byte: start,
+                    old_end_byte: old_end,
+                    new_end_byte: new_end,
+                    start_position: Point::new(0, start),
+                    old_end_position: Point::new(0, old_end),
+                    new_end_position: Point::new(0, new_end),
+                });
+                let fresh = check(&src, !new.is_empty());
+                tree = editor.parse(&src, Some(&tree)).unwrap();
+                assert_eq!(tree.root_node().to_sexp(), fresh.root_node().to_sexp());
+            }
         }
     }
 

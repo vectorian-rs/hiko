@@ -2,9 +2,11 @@
 #include <string.h>
 
 // Tree-sitter 0.24's contextual lexer will accept keywords as identifiers
-// when only an identifier is expected. Labels, template holes and type
-// variables forbid that fallback.
-enum Token { RECORD_LABEL, HOLE_OPEN, TYPE_VARIABLE, ERROR_SENTINEL };
+// when only an identifier is expected. Check restricted names here instead.
+enum Token {
+    RECORD_LABEL, HOLE_OPEN, TYPE_VARIABLE, BINDER, COMMENT_BODY,
+    INTEGER, FLOAT, WORD, ERROR_SENTINEL,
+};
 
 static const char *const keywords[] = {
     "val", "fun", "fn", "let", "in", "end", "if", "then", "else", "case",
@@ -20,10 +22,10 @@ static const char *const reserved_types[] = {
     "list", "pid", "option", "result", "natural", "positive",
 };
 
+static bool digit(int32_t c) { return c >= '0' && c <= '9'; }
 static bool lower(int32_t c) { return c >= 'a' && c <= 'z'; }
 static bool ident_continue(int32_t c) {
-    return lower(c) || (c >= 'A' && c <= 'Z') ||
-           (c >= '0' && c <= '9') || c == '_';
+    return lower(c) || (c >= 'A' && c <= 'Z') || digit(c) || c == '_';
 }
 
 void *tree_sitter_hiko_external_scanner_create(void) { return NULL; }
@@ -40,27 +42,90 @@ void tree_sitter_hiko_external_scanner_deserialize(void *payload, const char *bu
     (void)length;
 }
 
-// A lowercase name that is not a keyword; leaves the lexer after it.
-static bool scan_name(TSLexer *lexer, bool type_variable) {
-    if (!lower(lexer->lookahead)) return false;
+static bool scan_name(TSLexer *lexer, enum Token kind) {
+    if (!lower(lexer->lookahead) && !(kind == BINDER && lexer->lookahead == '_')) return false;
     char text[sizeof("structure")];
     size_t size = 0;
     do {
         if (size < sizeof(text)) text[size++] = (char)lexer->lookahead;
         lexer->advance(lexer, false);
     } while (ident_continue(lexer->lookahead));
+    if (size == 1 && text[0] == '_') return false; // wildcard
     if (size < sizeof(text)) {
         text[size] = '\0';
         for (size_t i = 0; i < sizeof(keywords) / sizeof(*keywords); i++) {
             if (strcmp(text, keywords[i]) == 0) return false;
         }
-        if (type_variable) {
+        if (kind == TYPE_VARIABLE) {
             for (size_t i = 0; i < sizeof(reserved_types) / sizeof(*reserved_types); i++) {
                 if (strcmp(text, reserved_types[i]) == 0) return false;
             }
         }
     }
     return true;
+}
+
+static bool scan_comment(TSLexer *lexer) {
+    lexer->advance(lexer, false); // (
+    if (lexer->lookahead != '*') return false;
+    lexer->advance(lexer, false);
+    lexer->result_symbol = COMMENT_BODY;
+    unsigned depth = 1;
+    while (!lexer->eof(lexer)) {
+        int32_t c = lexer->lookahead;
+        if (depth == 1 && c == '*') lexer->mark_end(lexer);
+        lexer->advance(lexer, false);
+        if (c == '(' && lexer->lookahead == '*') {
+            depth++;
+            lexer->advance(lexer, false);
+        } else if (c == '*' && lexer->lookahead == ')') {
+            if (--depth == 0) return true; // grammar consumes the outer close
+            lexer->advance(lexer, false);
+        }
+    }
+    lexer->mark_end(lexer); // unterminated: the parser reports a missing close
+    return true;
+}
+
+static bool scan_digits(TSLexer *lexer, bool hex) {
+    bool found = false;
+    for (;;) {
+        int32_t c = lexer->lookahead;
+        bool hex_letter = (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+        if (!digit(c) && !(hex && hex_letter)) return found;
+        found = true;
+        lexer->advance(lexer, false);
+    }
+}
+
+// Commit to a word or exponent prefix just as the compiler does. A regexp
+// alone would let incomplete 0wx or 1e fall back to integer application.
+static bool scan_number(TSLexer *lexer, const bool *valid) {
+    bool zero = lexer->lookahead == '0';
+    lexer->advance(lexer, false);
+    if (zero && lexer->lookahead == 'w') {
+        lexer->advance(lexer, false);
+        bool hex = lexer->lookahead == 'x' || lexer->lookahead == 'X';
+        if (hex) lexer->advance(lexer, false);
+        lexer->result_symbol = WORD;
+        return valid[WORD] && scan_digits(lexer, hex);
+    }
+    scan_digits(lexer, false);
+    lexer->result_symbol = INTEGER;
+    if (lexer->lookahead == '.') {
+        lexer->mark_end(lexer);
+        lexer->advance(lexer, false);
+        if (!scan_digits(lexer, false)) return valid[INTEGER]; // projection or ..
+        lexer->result_symbol = FLOAT;
+    }
+    if (lexer->lookahead == 'e' || lexer->lookahead == 'E') {
+        lexer->advance(lexer, false);
+        if (lexer->lookahead == '+' || lexer->lookahead == '-') lexer->advance(lexer, false);
+        if (!scan_digits(lexer, false)) return false;
+        lexer->result_symbol = FLOAT;
+    }
+    lexer->mark_end(lexer);
+    return valid[lexer->result_symbol];
 }
 
 bool tree_sitter_hiko_external_scanner_scan(void *payload, TSLexer *lexer,
@@ -75,18 +140,22 @@ bool tree_sitter_hiko_external_scanner_scan(void *payload, TSLexer *lexer,
         if (lexer->lookahead != '{') return false;
         lexer->advance(lexer, false);
         lexer->mark_end(lexer);
-        if (!scan_name(lexer, false) || lexer->lookahead != '}') return false;
+        if (!scan_name(lexer, HOLE_OPEN) || lexer->lookahead != '}') return false;
         lexer->result_symbol = HOLE_OPEN;
         return true;
     }
-    bool type_variable = valid_symbols[TYPE_VARIABLE];
-    if (!valid_symbols[RECORD_LABEL] && !type_variable) return false;
     while (lexer->lookahead == ' ' ||
            (lexer->lookahead >= '\t' && lexer->lookahead <= '\r')) {
         lexer->advance(lexer, true);
     }
-    if (!scan_name(lexer, type_variable)) return false;
-    lexer->mark_end(lexer);
-    lexer->result_symbol = type_variable ? TYPE_VARIABLE : RECORD_LABEL;
+    if (valid_symbols[COMMENT_BODY] && lexer->lookahead == '(') return scan_comment(lexer);
+    if (valid_symbols[INTEGER] && digit(lexer->lookahead)) return scan_number(lexer, valid_symbols);
+    enum Token kind;
+    if (valid_symbols[BINDER]) kind = BINDER;
+    else if (valid_symbols[TYPE_VARIABLE]) kind = TYPE_VARIABLE;
+    else if (valid_symbols[RECORD_LABEL]) kind = RECORD_LABEL;
+    else return false;
+    if (!scan_name(lexer, kind)) return false;
+    lexer->result_symbol = kind;
     return true;
 }

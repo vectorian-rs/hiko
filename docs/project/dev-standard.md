@@ -143,14 +143,17 @@ itself establish that the root process succeeded.
   - `crates/tree-sitter-hiko/src/grammar.json`
   - `crates/tree-sitter-hiko/src/node-types.json`
   - `crates/tree-sitter-hiko/src/parser.c`
-- Validate grammar changes with:
+- Install the locked Tree-sitter CLI with Bun. From the repository root:
 
 ```sh
-cd crates/tree-sitter-hiko
-npm test
-npm run generate
-cargo test -p tree-sitter-hiko
+bun install --cwd crates/tree-sitter-hiko --frozen-lockfile
+bun scripts/test-syntax.ts
 ```
+
+The syntax job runs this same check: regenerate in a temporary directory,
+compare the parser, JSON files and C headers, then run the corpus and Rust
+syntax/editor tests. To intentionally update generated files, run
+`npm run generate` in `crates/tree-sitter-hiko` and rerun the check.
 
 - `hiko fmt` must be deterministic and idempotent.
 - Formatter output should remain parseable by `tree-sitter-hiko`; for valid Hiko source, it should also remain compatible with the compiler parser unless explicitly documented.
