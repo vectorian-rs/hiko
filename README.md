@@ -511,6 +511,7 @@ hiko build-vm "$config"
 cargo build --release --manifest-path "hiko-vm-${1}/Cargo.toml"
 mkdir -p dist
 cp "hiko-vm-${1}/target/release/hiko-vm-${1}" "dist/${1}"
+cp "hiko-vm-${1}/LICENSE.pfds" dist/
 """
 
 [tasks.run]
@@ -570,4 +571,7 @@ Test coverage spans lexer, parser, type inference, exhaustiveness checking, byte
 
 ## License
 
-MIT
+MIT. The ordered dictionary adapts algorithms from pfds under BSD-3-Clause.
+Distribute the [complete notice](crates/hiko-dict/LICENSE.pfds) with binaries
+that include `builtin-dict` (including default builds). `build-vm` writes a
+copy to `LICENSE.pfds` in each generated crate; ship it with the runner.
