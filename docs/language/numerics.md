@@ -11,8 +11,20 @@ Positive at 1; both end at Int.max. Equal bounds denote equal ranges. At a known
 scalar target a literal must fit, and a range can widen only if the target
 contains its entire interval. A bound Int requires an explicit case to narrow.
 Arithmetic returns Int, not the operand range. These rules do not introduce
-variance for lists or functions. Type checking and execution follow the syntax
-work in [#315](https://github.com/vectorian-rs/hiko/issues/315).
+variance for lists or functions. The full interval is Int, not a narrowing
+target. A computed constant such as `2 + 1` is not a literal. Ranges use the
+signed Int representation, including in messages. The names Natural and
+Positive need no import.
+
+Import `Std.Natural` or `Std.Positive` for checked operations:
+
+- Each module defines `one`, its own `datatype Error = OutOfRange of Int` and
+  `of_int`, returning `Result.Ok` or `Result.Err (OutOfRange n)` with the original input.
+- `Positive.to_natural` widens explicitly. `Natural` also provides `zero` and `to_int`.
+- `Natural.add` and `mul` stop on Int overflow. `Natural.sub a b` returns
+  `Option.None` if `a < b`, otherwise `Option.Some` of `a - b`.
+- `Natural.div n p` and `rem n p` use a Positive divisor and return a Natural.
+  `Natural.eq`, `lt` and `le` compare two Naturals in argument order.
 
 ## Core Numeric Representations
 

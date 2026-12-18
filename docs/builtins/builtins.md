@@ -46,6 +46,15 @@ builtins and is not exhaustive.
 | `read_line` | `Unit -> Result.Result(Option.Option(String), Stdio.Error)` | Read a line from stdin |
 | `read_stdin` | `Unit -> Result.Result(String, Stdio.Error)` | Read all remaining stdin |
 
+## Integer domains
+
+`__Builtin.IntegerDomain` is always available and needs no capability. Its
+private bridges `natural_of_int`, `positive_of_int`, `natural_to_int` and
+`positive_to_natural` stop on an invalid argument. Use the [Std conversions](../language/numerics.md#integer-subranges)
+for recoverable errors. Core native results declared as either domain must be
+in-range integers, including for host overrides. Nested domain results and
+async domain producers are unsupported.
+
 ## Type Conversion
 
 | Builtin           | Type              | Description                                                             |

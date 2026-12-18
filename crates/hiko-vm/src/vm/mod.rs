@@ -238,8 +238,8 @@ pub(super) struct ResolvedExecPolicy {
 /// (output, processes, exec) or suspend for async I/O.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BuiltinKind {
-    Plain,
-    Native,
+    Plain(Option<hiko_builtin_meta::IntegerDomain>),
+    Native(Option<hiko_builtin_meta::IntegerDomain>),
     Print,
     Println,
     Eprint,
@@ -295,7 +295,7 @@ impl BuiltinKind {
             "http_msgpack" => Self::Http(HttpFormat::Msgpack),
             "http_bytes" => Self::Http(HttpFormat::Bytes),
             "read_file" => Self::ReadFile,
-            _ => Self::Plain,
+            _ => Self::Plain(hiko_builtin_meta::builtin_result_domain(name)),
         }
     }
 }

@@ -63,6 +63,33 @@ fn test_curried_calls() {
     );
 }
 
+#[cfg(all(
+    feature = "builtin-process",
+    feature = "builtin-convert",
+    feature = "builtin-testing"
+))]
+#[test]
+fn natural_positive_arithmetic_and_fiber_transfer() {
+    let compiled = common::compile_file_hermetic("../../tests/run/test_natural_positive.hml");
+    let mut runtime = hiko_vm::runtime::Runtime::new();
+    runtime.spawn_root(compiled);
+    runtime
+        .run_to_completion()
+        .expect("integer domain assertions");
+}
+
+#[test]
+fn natural_positive_arithmetic_stops_on_overflow() {
+    for (op, rhs, reason) in [("add", 1, "addition"), ("mul", 2, "multiplication")] {
+        let source = format!("import Std.Natural\nval _ = Natural.{op} 9223372036854775807 {rhs}");
+        let err = run_thin_source(&source, "").unwrap_err();
+        assert!(
+            err.contains(&format!("integer overflow ({reason})")),
+            "{err}"
+        );
+    }
+}
+
 #[test]
 fn test_closed_records() {
     let compiled = common::compile_file_hermetic("../../tests/run/test_records.hml");
@@ -239,7 +266,6 @@ fn compile_thin_source(source: &str) -> Result<hiko_compile::chunk::CompiledProg
     .map_err(|e| format!("{e:?}"))
 }
 
-#[cfg(any(feature = "builtin-convert", feature = "builtin-path"))]
 fn run_thin_source(source: &str, policy: &str) -> Result<(), String> {
     let program = compile_thin_source(source)?;
     let config = hiko_vm::config::RunConfig::from_toml(policy)?;

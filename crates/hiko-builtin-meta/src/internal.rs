@@ -379,6 +379,19 @@ macro_rules! module {
 }
 
 const MODULES: &[InternalBuiltinModule] = &[
+    InternalBuiltinModule {
+        leaf_name: "IntegerDomain",
+        import_name: "__Builtin.IntegerDomain",
+        feature_name: "always",
+        enabled: true,
+        source: r#"structure BuiltinIntegerDomain = struct
+  val natural_of_int = natural_of_int
+  val natural_to_int = natural_to_int
+  val positive_of_int = positive_of_int
+  val positive_to_natural = positive_to_natural
+end
+"#,
+    },
     module!("Filesystem", "builtin-filesystem", FILESYSTEM_SOURCE),
     module!("Path", "builtin-path", PATH_SOURCE),
     module!("Json", "builtin-json", JSON_SOURCE),
@@ -436,6 +449,7 @@ mod tests {
             "Exec",
             "System",
             "Time",
+            "IntegerDomain",
             "Numeric",
             "Date",
             "Int",

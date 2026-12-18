@@ -312,6 +312,67 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
         }
     }
 
+    #[test]
+    fn natural_positive_require_no_grants_and_format_idempotently() {
+        let project = Project::new(
+            "integer-domains",
+            &["Natural", "Positive", "Option", "Result"],
+            "import Std.Natural\nimport Std.Positive\ntype Octet=Int range 0..255\nval x:Natural=Positive.one\nval y=Natural.div x 1\nval z=case y of b in Octet => b + 1 | _ => 0\n",
+            "",
+        );
+        for args in [
+            &["fmt", "main.hml"][..],
+            &["fmt", "--check", "main.hml"],
+            &["check", "--strict", "main.hml"],
+            &["run", "main.hml"],
+            &[
+                "build-vm",
+                "policy.toml",
+                "--lock",
+                "hiko.lock.toml",
+                "--script",
+                "main.hml",
+                "--out",
+                "sealed",
+            ],
+        ] {
+            let output = project.hiko(args);
+            assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        }
+        let embedded = fs::read_to_string(project.0.join("sealed/src/embedded.rs")).unwrap();
+        for name in ["Natural", "Positive"] {
+            assert!(embedded.contains(&format!("Std.{name}")), "{name}");
+        }
+    }
+
+    #[test]
+    fn natural_positive_names_cannot_be_forged_or_narrowed_implicitly() {
+        for (src, diagnostic) in [
+            (
+                "val x = 1 val y : Positive = x",
+                "Int does not fit Positive",
+            ),
+            (
+                "import Std.Positive (type Positive)",
+                "does not export type",
+            ),
+            (
+                "signature S = sig type Natural end structure M :> S = struct type Natural = Int end",
+                "reserved for a primitive",
+            ),
+            ("val x = natural_of_int 1", "import Std.Natural"),
+            ("val x = positive_of_int 1", "import Std.Positive"),
+        ] {
+            let project = Project::new("integer-domain-negative", &["Positive", "Result"], src, "");
+            let output = project.hiko(&["check", "main.hml"]);
+            assert!(
+                !output.status.success() && stderr(&output).contains(diagnostic),
+                "{src}: {}",
+                stderr(&output)
+            );
+        }
+    }
+
     #[cfg(feature = "builtin-convert")]
     #[test]
     fn runtime_aliases_are_private_and_cannot_be_replaced_by_user_bindings() {

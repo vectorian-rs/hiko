@@ -11,12 +11,14 @@ use crate::heap::Heap;
 use crate::sendable::SendableValue;
 use crate::value::{HeapObject, HostHandleKind, Value};
 use crate::vm::{TAG_CONS, TAG_NIL};
+use hiko_builtin_meta::IntegerDomain;
 
 /// Lightweight type shape used for runtime verification.
 /// Covers only the types that appear in builtin return signatures.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
     Int,
+    Domain(IntegerDomain),
     Float,
     Bool,
     String,
@@ -165,6 +167,9 @@ impl ShapeParser {
             return Ok(Shape::Var);
         }
         let ident = self.read_ident()?;
+        if let Some(domain) = IntegerDomain::from_name(&ident) {
+            return Ok(Shape::Domain(domain));
+        }
         match ident.as_str() {
             "int" => Ok(Shape::Int),
             "float" => Ok(Shape::Float),
@@ -249,6 +254,14 @@ impl ShapeParser {
 pub fn check_shape(value: &SendableValue, shape: &Shape) -> Result<(), String> {
     match shape {
         Shape::Var => Ok(()), // type variables match anything
+        Shape::Domain(domain) => match value {
+            SendableValue::Int(n) if domain.contains(*n) => Ok(()),
+            SendableValue::Int(_) => Err(format!("integer outside the {domain:?} range")),
+            _ => Err(format!(
+                "expected {domain:?} integer, got {}",
+                value_kind(value)
+            )),
+        },
         Shape::Int => match value {
             SendableValue::Int(_) => Ok(()),
             _ => Err(format!("expected int, got {}", value_kind(value))),
@@ -408,6 +421,14 @@ fn data_payload_shape<'a>(
 pub fn check_value_shape(value: Value, heap: &Heap, shape: &Shape) -> Result<(), String> {
     match shape {
         Shape::Var => Ok(()),
+        Shape::Domain(domain) => match value {
+            Value::Int(n) if domain.contains(n) => Ok(()),
+            Value::Int(_) => Err(format!("integer outside the {domain:?} range")),
+            _ => Err(format!(
+                "expected {domain:?} integer, got {}",
+                vm_value_kind(value, heap)
+            )),
+        },
         Shape::Int => match value {
             Value::Int(_) => Ok(()),
             _ => Err(format!("expected int, got {}", vm_value_kind(value, heap))),
@@ -827,6 +848,45 @@ mod tests {
     }
 
     // --- Shape check tests ---
+
+    #[test]
+    fn natural_positive_shapes_check_both_representations() {
+        let heap = Heap::new();
+        for (ty, min) in [("natural", 0), ("positive", 1)] {
+            let shape = parse_return_type(ty).unwrap().shape;
+            for n in [-1, 0, 1, i64::MAX] {
+                assert_eq!(
+                    check_shape(&SendableValue::Int(n), &shape).is_ok(),
+                    n >= min
+                );
+                assert_eq!(
+                    check_value_shape(Value::Int(n), &heap, &shape).is_ok(),
+                    n >= min
+                );
+            }
+            let Shape::Domain(domain) = shape else {
+                panic!("expected domain")
+            };
+            let wrong_kind = format!("expected {domain:?} integer, got unit");
+            assert_eq!(
+                check_shape(&SendableValue::Unit, &shape).unwrap_err(),
+                wrong_kind
+            );
+            assert_eq!(
+                check_value_shape(Value::Unit, &heap, &shape).unwrap_err(),
+                wrong_kind
+            );
+            let out_of_range = format!("integer outside the {domain:?} range");
+            assert_eq!(
+                check_shape(&SendableValue::Int(-1), &shape).unwrap_err(),
+                out_of_range
+            );
+            assert_eq!(
+                check_value_shape(Value::Int(-1), &heap, &shape).unwrap_err(),
+                out_of_range
+            );
+        }
+    }
 
     #[test]
     fn check_int_matches() {
@@ -1297,6 +1357,22 @@ mod tests {
 
     fn sample_cases() -> Vec<BuiltinShapeCase> {
         vec![
+            BuiltinShapeCase {
+                name: "natural_of_int",
+                args: one_int,
+            },
+            BuiltinShapeCase {
+                name: "natural_to_int",
+                args: one_int,
+            },
+            BuiltinShapeCase {
+                name: "positive_of_int",
+                args: one_int,
+            },
+            BuiltinShapeCase {
+                name: "positive_to_natural",
+                args: one_int,
+            },
             BuiltinShapeCase {
                 name: "string_to_int",
                 args: |heap| vec![heap_string(heap, "x")],

@@ -29,12 +29,12 @@ impl VM {
         prepare: crate::extension::AsyncBuiltinFn,
     ) -> Result<(), String> {
         NativeBudgets::require(self.builtins.native.as_ref())?;
+        let name = name.into();
+        if hiko_builtin_meta::builtin_result_domain(&name).is_some() {
+            return Err("async integer domain results are unsupported".into());
+        }
         let idx = u16::try_from(self.builtins.async_fns.len()).map_err(|_| TOO_MANY_BUILTINS)?;
-        self.install(
-            name.into(),
-            async_builtin_placeholder,
-            BuiltinKind::Async(idx),
-        )?;
+        self.install(name, async_builtin_placeholder, BuiltinKind::Async(idx))?;
         Arc::make_mut(&mut self.builtins).async_fns.push(prepare);
         Ok(())
     }
@@ -46,7 +46,9 @@ impl VM {
         func: BuiltinFn,
     ) -> Result<(), String> {
         NativeBudgets::require(self.builtins.native.as_ref())?;
-        self.install(name.into(), func, BuiltinKind::Native)
+        let name = name.into();
+        let domain = hiko_builtin_meta::builtin_result_domain(&name);
+        self.install(name, func, BuiltinKind::Native(domain))
     }
 
     pub(crate) fn register_core_builtin(&mut self, name: &'static str, func: BuiltinFn) {
@@ -113,8 +115,8 @@ impl VM {
             });
         }
         let kind = self.builtins.kinds[builtin_id as usize];
-        if matches!(kind, BuiltinKind::Plain | BuiltinKind::Native) {
-            let _slot = if kind == BuiltinKind::Native {
+        if let BuiltinKind::Plain(domain) | BuiltinKind::Native(domain) = kind {
+            let _slot = if matches!(kind, BuiltinKind::Native(_)) {
                 Some(self.admit_native()?)
             } else {
                 None
@@ -122,6 +124,14 @@ impl VM {
             let func = self.builtins.entries[builtin_id as usize].func;
             let args = &self.stack[callee_pos + 1..callee_pos + 2];
             let result = func(args, &mut self.heap).map_err(|msg| RuntimeError { message: msg })?;
+            if let Some(domain) = domain
+                && !matches!(result, Value::Int(n) if domain.contains(n))
+            {
+                let name = &self.builtins.entries[builtin_id as usize].name;
+                return Err(RuntimeError {
+                    message: format!("{name} returned an invalid {domain:?}"),
+                });
+            }
             self.stack.truncate(callee_pos);
             return self.push(result);
         }

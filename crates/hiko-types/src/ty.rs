@@ -129,6 +129,13 @@ impl Type {
 
     /// Resolve a primitive type in the host signature dialect.
     pub fn primitive(surface_name: &str) -> Option<Type> {
+        use hiko_builtin_meta::IntegerDomain;
+        if let Some(domain) = IntegerDomain::from_name(surface_name) {
+            return Self::source_primitive(match domain {
+                IntegerDomain::Natural => "Natural",
+                IntegerDomain::Positive => "Positive",
+            });
+        }
         PRIMITIVE_TYPES
             .iter()
             .find(|(surface, _)| *surface == surface_name)
