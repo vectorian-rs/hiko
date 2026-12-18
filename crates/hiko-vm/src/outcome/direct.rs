@@ -38,6 +38,7 @@ pub(crate) fn alloc_with<E: NativeError>(
 
 #[cfg(any(
     feature = "builtin-env",
+    feature = "builtin-dict",
     feature = "builtin-json",
     feature = "builtin-bytes",
     feature = "builtin-stdio"

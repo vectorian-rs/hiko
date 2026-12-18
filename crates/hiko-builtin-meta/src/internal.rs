@@ -43,6 +43,7 @@ impl InternalBuiltinModule {
     pub fn owned_types(&self) -> &'static [(&'static str, usize)] {
         match self.leaf_name {
             "Fiber" => PROCESS_RUNTIME_TYPES,
+            "Dict" => &[("BuiltinDict.t", 1)],
             "Json" => &[("BuiltinJson.json", 0)],
             "JsonReader" => &[("BuiltinJsonReader.reader", 0)],
             _ => &[],
@@ -59,6 +60,7 @@ pub fn runtime_type_arities() -> impl Iterator<Item = (&'static str, usize)> {
 /// Hiko source spelling of a runtime type; Rust signatures keep the ABI key.
 pub fn runtime_source_type_name(key: &str) -> &str {
     match key {
+        "BuiltinDict.t" => "BuiltinDict.T",
         "BuiltinFiber.error" => "BuiltinFiber.Error",
         "BuiltinFiber.await_result" => "BuiltinFiber.AwaitResult",
         "BuiltinJson.json" => "BuiltinJson.Json",
@@ -157,6 +159,16 @@ const BYTES_SOURCE: &str = r#"structure BuiltinBytes = struct
   fun of_string value = string_to_bytes value
   fun get value = bytes_get value
   fun slice value = bytes_slice value
+end
+"#;
+
+const DICT_SOURCE: &str = r#"structure BuiltinDict = struct
+  fun empty () = dict_empty []
+  fun get x = dict_get x
+  fun insert x = dict_insert x
+  fun remove x = dict_remove x
+  fun size x = dict_size x
+  fun to_list x = dict_to_list x
 end
 "#;
 
@@ -397,6 +409,7 @@ end
     module!("Json", "builtin-json", JSON_SOURCE),
     module!("String", "builtin-string", STRING_SOURCE),
     module!("Bytes", "builtin-bytes", BYTES_SOURCE),
+    module!("Dict", "builtin-dict", DICT_SOURCE),
     module!("Random", "builtin-random", RANDOM_SOURCE),
     module!("Regex", "builtin-regex", REGEX_SOURCE),
     module!("Env", "builtin-env", ENV_SOURCE),
@@ -440,6 +453,7 @@ mod tests {
             "Json",
             "String",
             "Bytes",
+            "Dict",
             "Random",
             "Regex",
             "Env",

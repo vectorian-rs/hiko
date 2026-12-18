@@ -8,6 +8,22 @@ and user-facing descriptions, see [`builtins.md`](builtins.md). For execution
 latency and non-preemptive sections, see
 [`../architecture/execution-bounds.md`](../architecture/execution-bounds.md).
 
+## Std.Dict
+
+Immutable string keys compare by exact UTF-8 bytes, without normalization.
+`insert` replaces; `from_list` keeps the last value. Removing a missing key
+preserves the dictionary. `get` distinguishes absence from a stored option.
+`to_list` and `fold` visit keys in ascending byte order. The fold callback
+receives `(accumulator, (key, value))`, as in List.foldl.
+
+**Unmeasured:** the persistent AVL design targets logarithmic comparisons
+and path copies for point updates, cached size and linear traversal. Host
+work includes node visits, compared key bytes and node creation. Shared
+subtrees stay live while reachable from any version. Conversions and fold
+must budget for list and pair objects; fold materializes that list before
+its first callback. Fiber snapshots include all keys and values and must
+fit the existing transfer and receiving heap limits.
+
 ## Legend
 
 | Mark | Meaning |

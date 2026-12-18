@@ -57,6 +57,8 @@ mod bytes;
 mod convert;
 #[cfg(feature = "builtin-date")]
 pub(crate) mod date;
+#[cfg(feature = "builtin-dict")]
+mod dict;
 #[cfg(feature = "builtin-env")]
 mod env;
 #[cfg(feature = "builtin-exec")]
@@ -163,6 +165,10 @@ fn append_builtin_entries(_entries: &mut Vec<(&'static str, BuiltinFn)>) {
 
     #[cfg(feature = "builtin-json-reader")]
     _entries.extend(crate::vm::json_reader::entries());
+
+    #[cfg(feature = "builtin-dict")]
+    _entries.extend(dict::entries());
+
     _entries.extend_from_slice(integer_domain::ENTRIES);
 }
 

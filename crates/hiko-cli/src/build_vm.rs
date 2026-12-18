@@ -123,6 +123,11 @@ pub fn generate(
     let sealed = sealing
         .then(|| collect_sealed(options, &selected, host))
         .transpose()?;
+    // Generated runners use builtin-all even on reduced generator builds.
+    write(
+        &out_dir.join("LICENSE.pfds"),
+        include_str!("../LICENSE.pfds"),
+    )?;
     write(&out_dir.join("src/main.rs"), &main)?;
     if let Some(sealed) = &sealed {
         write_sealed(&out_dir, sealed)?;

@@ -138,6 +138,10 @@ fn sealed_script_artifact_embeds_modules_files_and_hashes() {
     };
     let out = generate(&options, &config(), &Host::default()).unwrap_or_else(|e| panic!("{e}"));
 
+    assert_eq!(
+        read(out.join("LICENSE.pfds")),
+        read(repo().join("crates/hiko-dict/LICENSE.pfds"))
+    );
     let main = read(out.join("src/main.rs"));
     assert!(main.contains("mod embedded;"));
     assert!(main.contains("takes no arguments"));
@@ -430,7 +434,8 @@ fn unknown_extensions_are_refused() {
 #[cfg(all(
     feature = "loader-integrity-blake3",
     feature = "loader-embedded",
-    feature = "builtin-stdio"
+    feature = "builtin-stdio",
+    feature = "builtin-dict"
 ))]
 /// Builds the generated crate with cargo (about a minute):
 /// `cargo test -p hiko-cli build_vm -- --ignored`.
@@ -463,8 +468,9 @@ val _ = Stdio.println "client""#,
 import Proj.Shared (type Ticket, get)
 import Std.Option (type Option)
 import Std.Stdio
+import Std.Dict
 val ticket : Ticket = Client.ticket
-val value : Option(Int) = Option.Some (get ticket)
+val value : Option(Int) = Dict.get "ticket" (Dict.insert "ticket" (get ticket) (Dict.empty ()))
 val _ = Stdio.println (if Option.is_some value then "sealed: some" else "sealed: none")"#;
     write(&script, source).unwrap();
     let program = Parser::new(Lexer::new(source, 0).tokenize().unwrap())

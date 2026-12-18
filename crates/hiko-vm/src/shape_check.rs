@@ -27,6 +27,8 @@ pub enum Shape {
     Bytes,
     Word,
     Pid,
+    #[cfg(feature = "builtin-dict")]
+    Dict,
     Rng,
     JsonReader,
     /// A type variable or nominal Hiko datatype, unconstrained by this shape checker.
@@ -113,6 +115,11 @@ impl ShapeParser {
         let mut ty = self.parse_atom()?;
         loop {
             self.skip_ws();
+            #[cfg(feature = "builtin-dict")]
+            if self.consume_word("BuiltinDict.t") {
+                ty = Shape::Dict;
+                continue;
+            }
             if self.consume_word("list") {
                 ty = Shape::List(Box::new(ty));
             } else if self.consume_word("pid") {
@@ -297,6 +304,11 @@ pub fn check_shape(value: &SendableValue, shape: &Shape) -> Result<(), String> {
         Shape::Pid => match value {
             SendableValue::Pid(_) => Ok(()),
             _ => Err(format!("expected pid, got {}", value_kind(value))),
+        },
+        #[cfg(feature = "builtin-dict")]
+        Shape::Dict => match value {
+            SendableValue::Dict(_) => Ok(()),
+            _ => Err("expected dictionary".into()),
         },
         Shape::Rng => Err("rng cannot cross process boundary".into()),
         Shape::JsonReader => Err("JSON reader cannot cross process boundary".into()),
@@ -496,6 +508,11 @@ pub fn check_value_shape(value: Value, heap: &Heap, shape: &Shape) -> Result<(),
                 Err("JSON reader is not in this build".into())
             }
         }
+        #[cfg(feature = "builtin-dict")]
+        Shape::Dict => match value {
+            Value::Heap(r) if matches!(heap.get(r), Ok(HeapObject::Dict(_))) => Ok(()),
+            _ => Err("expected dictionary".into()),
+        },
         Shape::Rng => match value {
             Value::Heap(r) => match heap.get(r).map_err(|e| e.to_string())? {
                 HeapObject::Rng { .. } => Ok(()),
@@ -633,6 +650,8 @@ fn vm_value_kind(value: Value, heap: &Heap) -> &'static str {
             Ok(HeapObject::Tuple(_)) => "tuple",
             Ok(HeapObject::Data { .. }) => "data",
             Ok(HeapObject::Closure { .. }) => "closure",
+            #[cfg(feature = "builtin-dict")]
+            Ok(HeapObject::Dict(_)) => "dictionary",
             Ok(HeapObject::Rng { .. }) => "rng",
             Ok(HeapObject::HostHandle { .. }) => "host-handle",
             Err(_) => "dangling-heap-ref",
@@ -648,6 +667,8 @@ fn value_kind(value: &SendableValue) -> &'static str {
         SendableValue::Float(_) => "float",
         SendableValue::Bool(_) => "bool",
         SendableValue::Char(_) => "char",
+        #[cfg(feature = "builtin-dict")]
+        SendableValue::Dict(_) => "dictionary",
         SendableValue::Unit => "unit",
         SendableValue::String(_) => "string",
         SendableValue::Bytes(_) => "bytes",
@@ -1355,6 +1376,24 @@ mod tests {
         vec![heap_string(heap, "1970-01-01T00:00:00Z")]
     }
 
+    #[cfg(feature = "builtin-dict")]
+    fn dict_args(heap: &mut Heap, name: &str) -> Vec<Value> {
+        let empty = Value::Heap(
+            heap.alloc(HeapObject::Dict(crate::value::DictRoot(None)))
+                .unwrap(),
+        );
+        if matches!(name, "size" | "to_list") {
+            return vec![empty];
+        }
+        let key = heap_string(heap, "k");
+        let mut fields = vec![key];
+        if name == "insert" {
+            fields.push(Value::Int(1))
+        }
+        fields.push(empty);
+        vec![heap_tuple(heap, fields)]
+    }
+
     fn sample_cases() -> Vec<BuiltinShapeCase> {
         vec![
             BuiltinShapeCase {
@@ -1907,6 +1946,35 @@ mod tests {
             BuiltinShapeCase {
                 name: "getenv",
                 args: |heap| vec![heap_string(heap, "=")],
+            },
+            BuiltinShapeCase {
+                name: "dict_empty",
+                args: |heap| vec![heap_list(heap, vec![])],
+            },
+            #[cfg(feature = "builtin-dict")]
+            BuiltinShapeCase {
+                name: "dict_get",
+                args: |heap| dict_args(heap, "get"),
+            },
+            #[cfg(feature = "builtin-dict")]
+            BuiltinShapeCase {
+                name: "dict_insert",
+                args: |heap| dict_args(heap, "insert"),
+            },
+            #[cfg(feature = "builtin-dict")]
+            BuiltinShapeCase {
+                name: "dict_remove",
+                args: |heap| dict_args(heap, "remove"),
+            },
+            #[cfg(feature = "builtin-dict")]
+            BuiltinShapeCase {
+                name: "dict_size",
+                args: |heap| dict_args(heap, "size"),
+            },
+            #[cfg(feature = "builtin-dict")]
+            BuiltinShapeCase {
+                name: "dict_to_list",
+                args: |heap| dict_args(heap, "to_list"),
             },
             BuiltinShapeCase {
                 name: "rng_seed",

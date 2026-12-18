@@ -1,0 +1,7 @@
+[package]
+name = "hiko-dict"
+version = "0.8.0"
+edition = "2024"
+license = "MIT AND BSD-3-Clause"
+description = "Persistent ordered dictionary algorithms for the Hiko VM"
+repository = "https://github.com/vectorian-rs/hiko"
