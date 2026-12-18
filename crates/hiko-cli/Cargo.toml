@@ -19,6 +19,7 @@ builtin-default = [
     "builtin-math",
     "builtin-bytes",
     "builtin-hash",
+    "builtin-dict",
     "builtin-random",
     "builtin-env",
     "builtin-time",
@@ -91,6 +92,7 @@ builtin-hash = [
     "hiko-compile/builtin-hash",
     "hiko-vm/builtin-hash",
 ]
+builtin-dict = ["hiko-builtin-meta/builtin-dict", "hiko-compile/builtin-dict", "hiko-vm/builtin-dict"]
 builtin-random = [
     "hiko-builtin-meta/builtin-random",
     "hiko-compile/builtin-random",

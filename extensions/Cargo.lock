@@ -1281,6 +1281,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hiko-dict"
+version = "0.8.0"
+
+[[package]]
 name = "hiko-distribution"
 version = "0.8.0"
 dependencies = [
@@ -1366,6 +1370,7 @@ dependencies = [
  "hiko-builtin-meta",
  "hiko-common",
  "hiko-compile",
+ "hiko-dict",
  "hiko-std-native",
  "hiko-syntax",
  "loom",

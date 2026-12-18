@@ -13,6 +13,12 @@ fn poly_a(ty: &'static str) -> Option<BuiltinTypeSignature> {
 
 pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
     let ty = match name {
+        "dict_empty" => return poly_a("'a list -> 'a BuiltinDict.t"),
+        "dict_get" => return poly_a("string * 'a BuiltinDict.t -> 'a Option.option"),
+        "dict_insert" => return poly_a("string * 'a * 'a BuiltinDict.t -> 'a BuiltinDict.t"),
+        "dict_remove" => return poly_a("string * 'a BuiltinDict.t -> 'a BuiltinDict.t"),
+        "dict_size" => return poly_a("'a BuiltinDict.t -> int"),
+        "dict_to_list" => return poly_a("'a BuiltinDict.t -> (string * 'a) list"),
         // I/O
         "print" | "println" | "eprint" | "eprintln" => {
             "string -> (unit, Stdio.error) Result.result"

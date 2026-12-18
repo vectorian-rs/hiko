@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/hiko-dict",
     "crates/hiko-docgen",
     "crates/hiko-common",
     "crates/hiko-builtin-meta",

@@ -1,0 +1,36 @@
+import Std.Option
+import Std.List
+import __Builtin.Dict
+
+(* Immutable dictionaries with String keys and values of one type.
+   Compare exact UTF-8 bytes without normalization. Every update returns a
+   dictionary; existing versions remain valid, including across Fiber sends. *)
+structure Dict = struct
+  type T(a) = BuiltinDict.T(a)
+
+  (* Start with no entries. *)
+  fun empty () = BuiltinDict.empty ()
+
+  (* None means absent. A stored None is returned as Some None. *)
+  fun get key dict = BuiltinDict.get (key, dict)
+
+  (* Add or replace one binding. *)
+  fun insert key value dict = BuiltinDict.insert (key, value, dict)
+
+  (* A missing key leaves the dictionary unchanged. *)
+  fun remove key dict = BuiltinDict.remove (key, dict)
+
+  (* Count distinct keys. *)
+  fun size dict = BuiltinDict.size dict
+
+  (* Duplicate keys keep the last value. *)
+  fun from_list pairs =
+    List.foldl (fn (dict, (key, value)) => insert key value dict) (empty ()) pairs
+
+  (* Ascending key order, independent of insertion history. *)
+  fun to_list dict = BuiltinDict.to_list dict
+
+  (* As List.foldl over to_list: f receives (accumulator, (key, value)).
+     The list is allocated before the first callback. *)
+  fun fold f init dict = List.foldl f init (to_list dict)
+end

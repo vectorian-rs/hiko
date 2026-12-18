@@ -34,13 +34,19 @@ pub const MAX_MESSAGE_DEPTH: usize = 100_000;
 pub(crate) const MESSAGE_NODE_BYTES: u64 = std::mem::size_of::<SendableValue>() as u64;
 
 pub fn host_work_for_sendable(value: &SendableValue) -> u64 {
-    (value.estimated_bytes() as u64)
+    let (bytes, nodes) = value.payload_and_dict_nodes();
+    (bytes as u64)
         .div_ceil(1024)
         .saturating_mul(SENDABLE_HOST_WORK_PER_KIB)
+        .saturating_add(nodes)
 }
 
-/// A value that can safely cross process boundaries via message passing.
-/// Contains no process-local heap references.
+/// Private alternating key/value sequence. Only an ordered VM walk can build it.
+#[cfg(feature = "builtin-dict")]
+#[derive(Debug)]
+pub struct DictSnapshot(Vec<SendableValue>);
+
+/// A value that can cross process boundaries without local heap references.
 #[derive(Debug)]
 pub enum SendableValue {
     Int(i64),
@@ -52,6 +58,8 @@ pub enum SendableValue {
     Unit,
     String(Arc<str>),
     Bytes(Arc<[u8]>),
+    #[cfg(feature = "builtin-dict")]
+    Dict(DictSnapshot),
     Tuple(Vec<SendableValue>),
     List(Vec<SendableValue>),
     Data {
@@ -68,6 +76,8 @@ pub enum SendableValue {
 
 /// How to rebuild a container from its already-converted children.
 enum Shape {
+    #[cfg(feature = "builtin-dict")]
+    Dict,
     Tuple,
     List,
     Data(u16),
@@ -77,6 +87,8 @@ enum Shape {
 impl SendableValue {
     fn children(&self) -> &[SendableValue] {
         match self {
+            #[cfg(feature = "builtin-dict")]
+            SendableValue::Dict(snapshot) => &snapshot.0,
             SendableValue::Tuple(fields)
             | SendableValue::List(fields)
             | SendableValue::Data { fields, .. }
@@ -89,6 +101,8 @@ impl SendableValue {
 
     fn children_mut(&mut self) -> Option<&mut Vec<SendableValue>> {
         match self {
+            #[cfg(feature = "builtin-dict")]
+            SendableValue::Dict(snapshot) => Some(&mut snapshot.0),
             SendableValue::Tuple(fields)
             | SendableValue::List(fields)
             | SendableValue::Data { fields, .. }
@@ -101,6 +115,8 @@ impl SendableValue {
 
     fn container(shape: Shape, fields: Vec<SendableValue>) -> Self {
         match shape {
+            #[cfg(feature = "builtin-dict")]
+            Shape::Dict => SendableValue::Dict(DictSnapshot(fields)),
             Shape::Tuple => SendableValue::Tuple(fields),
             Shape::List => SendableValue::List(fields),
             Shape::Data(tag) => SendableValue::Data { tag, fields },
@@ -114,6 +130,8 @@ impl SendableValue {
     /// Payload bytes of this node alone, not counting children.
     fn own_bytes(&self) -> usize {
         match self {
+            #[cfg(feature = "builtin-dict")]
+            SendableValue::Dict(_) => 0,
             SendableValue::Int(_)
             | SendableValue::Word(_)
             | SendableValue::Pid(_)
@@ -133,13 +151,25 @@ impl SendableValue {
 
     /// Approximate payload bytes represented by this value.
     pub fn estimated_bytes(&self) -> usize {
+        self.payload_and_dict_nodes().0
+    }
+
+    fn payload_and_dict_nodes(&self) -> (usize, u64) {
         let mut total = 0usize;
+        #[cfg(feature = "builtin-dict")]
+        let mut nodes = 0u64;
+        #[cfg(not(feature = "builtin-dict"))]
+        let nodes = 0u64;
         let mut stack = vec![self];
         while let Some(value) = stack.pop() {
             total = total.saturating_add(value.own_bytes());
+            #[cfg(feature = "builtin-dict")]
+            if let Self::Dict(snapshot) = value {
+                nodes = nodes.saturating_add((snapshot.0.len() / 2).max(1) as u64);
+            }
             stack.extend(value.children());
         }
-        total
+        (total, nodes)
     }
 
     /// Host memory this value occupies: its nodes plus the payload of its
@@ -178,6 +208,8 @@ impl SendableValue {
     /// Copy a leaf. Strings, bytes and host configs share their `Arc`.
     fn clone_leaf(&self) -> Self {
         match self {
+            #[cfg(feature = "builtin-dict")]
+            SendableValue::Dict(_) => unreachable!("dictionary is a container"),
             SendableValue::Int(n) => SendableValue::Int(*n),
             SendableValue::Word(w) => SendableValue::Word(*w),
             SendableValue::Pid(pid) => SendableValue::Pid(*pid),
@@ -199,6 +231,8 @@ impl SendableValue {
 
     fn shape(&self) -> Option<Shape> {
         match self {
+            #[cfg(feature = "builtin-dict")]
+            SendableValue::Dict(_) => Some(Shape::Dict),
             SendableValue::Tuple(_) => Some(Shape::Tuple),
             SendableValue::List(_) => Some(Shape::List),
             SendableValue::Data { tag, .. } => Some(Shape::Data(*tag)),
@@ -277,6 +311,18 @@ fn scalar_message_bytes(value: Value) -> u64 {
 fn message_children(r: GcRef, heap: &Heap) -> Result<Vec<Value>, String> {
     match heap.get(r).map_err(|e| e.to_string())? {
         HeapObject::String(_) | HeapObject::Bytes(_) => Ok(Vec::new()),
+        #[cfg(feature = "builtin-dict")]
+        HeapObject::Dict(root) => {
+            // Only the first two children are wire fields. Links are
+            // flattened when measuring depth and expanded snapshot size.
+            let mut fields = Vec::with_capacity(4);
+            if let Some(n) = root.0 {
+                fields.push(Value::Heap(n.key));
+                fields.push(n.value);
+                fields.extend(n.left.into_iter().chain(n.right).map(Value::Heap));
+            }
+            Ok(fields)
+        }
         HeapObject::Tuple(fields) => Ok(fields.to_vec()),
         HeapObject::Data { tag, fields } if is_list(*tag, fields) => list_items(r, heap),
         HeapObject::Data { fields, .. } => Ok(fields.to_vec()),
@@ -294,12 +340,12 @@ fn message_children(r: GcRef, heap: &Heap) -> Result<Vec<Value>, String> {
 /// Each distinct heap object is measured once and memoized, so this takes
 /// time proportional to the heap objects reachable from `value`, even when
 /// sharing makes the serialized tree exponentially larger.
-fn check_message_size(value: Value, heap: &Heap, max_bytes: u64) -> Result<(), String> {
+fn check_message_size(value: Value, heap: &Heap, max_bytes: u64) -> Result<u64, String> {
     let Value::Heap(root) = value else {
-        return Ok(());
+        return Ok(0);
     };
-    // Serialized size and depth of each measured object.
-    let mut measured: HashMap<GcRef, (u64, usize)> = HashMap::new();
+    // Serialized size, depth and expanded dictionary work of each measured object.
+    let mut measured: HashMap<GcRef, (u64, usize, u64)> = HashMap::new();
     // (object, its children once they have been pushed for measuring)
     let mut stack: Vec<(GcRef, Option<Vec<Value>>)> = vec![(root, None)];
     while let Some((r, pushed)) = stack.pop() {
@@ -319,18 +365,30 @@ fn check_message_size(value: Value, heap: &Heap, max_bytes: u64) -> Result<(), S
             stack.extend(unmeasured);
             continue;
         };
-        let payload = match heap.get(r).map_err(|e| e.to_string())? {
+        let object = heap.get(r)?;
+        let payload = match object {
             HeapObject::String(s) => s.len() as u64,
             HeapObject::Bytes(b) => b.len() as u64,
             _ => 0,
         };
         let mut bytes = MESSAGE_NODE_BYTES.saturating_add(payload);
         let mut depth = 0;
-        for child in children {
-            let (child_bytes, child_depth) = match child {
+        #[cfg(feature = "builtin-dict")]
+        let dict = matches!(object, HeapObject::Dict(_));
+        #[cfg(not(feature = "builtin-dict"))]
+        let dict = false;
+        let mut work = u64::from(dict);
+        for (index, child) in children.into_iter().enumerate() {
+            let (child_bytes, child_depth, child_work) = match child {
                 Value::Heap(c) => measured[&c],
-                scalar => (scalar_message_bytes(scalar), 0),
+                scalar => (scalar_message_bytes(scalar), 0, 0),
             };
+            work = work.saturating_add(child_work);
+            if dict && index >= 2 {
+                bytes = bytes.saturating_add(child_bytes - MESSAGE_NODE_BYTES);
+                depth = depth.max(child_depth);
+                continue;
+            }
             bytes = bytes.saturating_add(child_bytes);
             depth = depth.max(child_depth + 1);
         }
@@ -344,9 +402,9 @@ fn check_message_size(value: Value, heap: &Heap, max_bytes: u64) -> Result<(), S
                 "value is nested deeper than {MAX_MESSAGE_DEPTH} levels"
             ));
         }
-        measured.insert(r, (bytes, depth));
+        measured.insert(r, (bytes, depth, work));
     }
-    Ok(())
+    Ok(measured[&root].2)
 }
 
 /// Serialize a VM Value into a SendableValue.
@@ -354,11 +412,31 @@ fn check_message_size(value: Value, heap: &Heap, max_bytes: u64) -> Result<(), S
 /// (continuations, Rng, provider handles), is larger than the
 /// heap's `max_message_bytes`, or is nested deeper than [`MAX_MESSAGE_DEPTH`].
 pub fn serialize(value: Value, heap: &Heap) -> Result<SendableValue, String> {
+    check_message_size(value, heap, heap.max_message_bytes())?;
+    materialize(value, heap)
+}
+
+/// The outer error is terminal even for a global the child never reads.
+/// The inner error (for example a captured RNG) may be cached until use.
+pub(crate) fn prepare_transfer(
+    value: Value,
+    heap: &mut Heap,
+) -> Result<Result<SendableValue, String>, String> {
+    let work = match check_message_size(value, heap, heap.max_message_bytes()) {
+        Ok(work) => work,
+        Err(error) => return Ok(Err(error)),
+    };
+    if work > 0 {
+        heap.charge_host_work(work)?;
+    }
+    Ok(materialize(value, heap))
+}
+
+fn materialize(value: Value, heap: &Heap) -> Result<SendableValue, String> {
     enum Task {
         Visit(Value),
         Build(Shape, usize),
     }
-    check_message_size(value, heap, heap.max_message_bytes())?;
     let mut tasks = vec![Task::Visit(value)];
     let mut out = Vec::new();
     while let Some(task) = tasks.pop() {
@@ -381,6 +459,45 @@ pub fn serialize(value: Value, heap: &Heap) -> Result<SendableValue, String> {
                 let items = list_items(r, heap)?;
                 tasks.push(Task::Build(Shape::List, items.len()));
                 tasks.extend(items.into_iter().rev().map(Task::Visit));
+            }
+            #[cfg(feature = "builtin-dict")]
+            HeapObject::Dict(root) => {
+                let count = root
+                    .0
+                    .map_or(0, |n| n.size as usize)
+                    .checked_mul(2)
+                    .ok_or("dictionary snapshot too large")?;
+                tasks
+                    .try_reserve(
+                        count
+                            .checked_add(1)
+                            .ok_or("dictionary snapshot too large")?,
+                    )
+                    .map_err(|e| format!("dictionary snapshot: {e}"))?;
+                tasks.push(Task::Build(Shape::Dict, count));
+                // Only AVL links recurse (height bounded by the u32 count).
+                // Values, including nested dictionaries, stay on the task stack.
+                fn push_reverse(
+                    heap: &Heap,
+                    r: GcRef,
+                    tasks: &mut Vec<Task>,
+                ) -> Result<(), String> {
+                    let HeapObject::Dict(root) = heap.get(r)? else {
+                        return Err("invalid dictionary link".into());
+                    };
+                    if let Some(n) = root.0 {
+                        if let Some(right) = n.right {
+                            push_reverse(heap, right, tasks)?;
+                        }
+                        tasks.push(Task::Visit(n.value));
+                        tasks.push(Task::Visit(Value::Heap(n.key)));
+                        if let Some(left) = n.left {
+                            push_reverse(heap, left, tasks)?;
+                        }
+                    }
+                    Ok(())
+                }
+                push_reverse(heap, r, &mut tasks)?;
             }
             HeapObject::Tuple(fields) => {
                 tasks.push(Task::Build(Shape::Tuple, fields.len()));
@@ -420,7 +537,7 @@ pub fn serialize_shared(
     if let Some(sent) = heap.sent(r) {
         return Ok((sent, false));
     }
-    let sendable = Arc::new(serialize(value, heap)?);
+    let sendable = Arc::new(prepare_transfer(value, heap)??);
     heap.remember_sent(r, sendable.clone(), sendable.footprint());
     Ok((sendable, true))
 }
@@ -486,6 +603,13 @@ pub fn deserialize(msg: &SendableValue, heap: &mut Heap) -> Result<Value, HeapLi
                 }
                 None => out.push(deserialize_leaf(value, heap)?),
             },
+            #[cfg(feature = "builtin-dict")]
+            Task::Build(Shape::Dict, count) => {
+                let start = out.len() - count;
+                let root = rebuild_dict(&out[start..], heap)?;
+                out.truncate(start);
+                out.push(Value::Heap(root));
+            }
             Task::Build(Shape::List, count) => {
                 let items = take_last(&mut out, count);
                 let mut list = Value::Heap(heap.alloc(HeapObject::Data {
@@ -520,6 +644,41 @@ pub fn deserialize(msg: &SendableValue, heap: &mut Heap) -> Result<Value, HeapLi
     Ok(out.pop().expect("deserialize produces one value"))
 }
 
+#[cfg(feature = "builtin-dict")]
+fn rebuild_dict(fields: &[Value], heap: &mut Heap) -> Result<GcRef, HeapLimitExceeded> {
+    use crate::value::DictRoot;
+    if fields.is_empty() {
+        return heap.alloc(HeapObject::Dict(DictRoot(None)));
+    }
+    // DictSnapshot has a private constructor. Its keys were checked by
+    // insertion and cannot be changed by a recipient. Only tree height
+    // consumes Rust stack, not nesting of values.
+    let size = (fields.len() / 2) as u32;
+    let mid = (size as usize / 2) * 2;
+    let Value::Heap(key) = fields[mid] else {
+        unreachable!("private snapshot key")
+    };
+    let left = if mid == 0 {
+        None
+    } else {
+        Some(rebuild_dict(&fields[..mid], heap)?)
+    };
+    let right = if mid + 2 == fields.len() {
+        None
+    } else {
+        Some(rebuild_dict(&fields[mid + 2..], heap)?)
+    };
+    let height = (u32::BITS - size.leading_zeros()) as u8;
+    heap.alloc(HeapObject::Dict(DictRoot(Some(hiko_dict::Node {
+        key,
+        value: fields[mid + 1],
+        left,
+        right,
+        height,
+        size,
+    }))))
+}
+
 fn deserialize_leaf(value: &SendableValue, heap: &mut Heap) -> Result<Value, HeapLimitExceeded> {
     match value {
         SendableValue::Int(n) => Ok(Value::Int(*n)),
@@ -532,6 +691,8 @@ fn deserialize_leaf(value: &SendableValue, heap: &mut Heap) -> Result<Value, Hea
         SendableValue::Builtin(idx) => Ok(Value::Builtin(*idx)),
         SendableValue::String(s) => Ok(Value::Heap(heap.alloc(HeapObject::String(s.clone()))?)),
         SendableValue::Bytes(b) => Ok(Value::Heap(heap.alloc(HeapObject::Bytes(b.clone()))?)),
+        #[cfg(feature = "builtin-dict")]
+        SendableValue::Dict(_) => unreachable!("dictionary is a container"),
         SendableValue::Tuple(_)
         | SendableValue::List(_)
         | SendableValue::Data { .. }

@@ -16,6 +16,7 @@ builtin-default = [
     "builtin-math",
     "builtin-bytes",
     "builtin-hash",
+    "builtin-dict",
     "builtin-random",
     "builtin-env",
     "builtin-time",
@@ -46,6 +47,7 @@ builtin-json = ["hiko-builtin-meta/builtin-json"]
 builtin-math = ["hiko-builtin-meta/builtin-math"]
 builtin-bytes = ["hiko-builtin-meta/builtin-bytes"]
 builtin-hash = ["hiko-builtin-meta/builtin-hash"]
+builtin-dict = ["hiko-builtin-meta/builtin-dict"]
 builtin-random = ["hiko-builtin-meta/builtin-random"]
 builtin-env = ["hiko-builtin-meta/builtin-env"]
 builtin-time = ["hiko-builtin-meta/builtin-time"]

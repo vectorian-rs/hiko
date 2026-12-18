@@ -19,7 +19,7 @@
 //! globals, so a program binding of the same name wins as in the parent.
 
 use super::*;
-use crate::sendable::{SendableValue, deserialize, serialize};
+use crate::sendable::{SendableValue, deserialize, prepare_transfer};
 
 type SnapshotEntry = Arc<Result<SendableValue, String>>;
 
@@ -66,7 +66,8 @@ impl VM {
                     let Some(value) = self.globals[slot] else {
                         continue;
                     };
-                    let result = serialize(value, &self.heap);
+                    let result = prepare_transfer(value, &mut self.heap)
+                        .map_err(|message| RuntimeError { message })?;
                     if let Ok(sendable) = &result {
                         self.heap
                             .charge_host_work(crate::sendable::host_work_for_sendable(sendable))
