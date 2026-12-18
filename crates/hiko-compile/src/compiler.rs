@@ -163,6 +163,21 @@ impl ExtensionSurface {
     }
 }
 
+/// Script-owned sources, never library packages or provider modules.
+#[cfg(feature = "loader-embedded")]
+#[derive(Debug)]
+pub struct EmbeddedProject {
+    pub modules: &'static [EmbeddedProjectModule],
+}
+
+#[cfg(feature = "loader-embedded")]
+#[derive(Debug, Clone, Copy)]
+pub struct EmbeddedProjectModule {
+    pub import_name: &'static str,
+    pub source: &'static str,
+    pub blake3: &'static str,
+}
+
 /// Exact project bytes consumed by the compiler during script discovery.
 #[cfg(feature = "loader-embedded")]
 #[derive(Debug)]
@@ -1114,6 +1129,8 @@ enum ImportSourceKey {
     VerifiedFile(PathBuf),
     #[cfg(feature = "loader-integrity-blake3")]
     Bundled(String),
+    #[cfg(feature = "loader-embedded")]
+    Project(&'static str),
     Synthetic(&'static str),
 }
 
@@ -1296,6 +1313,8 @@ struct CodegenInterface {
 pub struct Compiler {
     #[cfg(feature = "loader-embedded")]
     project_inventory: Option<HashMap<PathBuf, ProjectSource>>,
+    #[cfg(feature = "loader-embedded")]
+    embedded_project: Option<HashMap<&'static str, &'static str>>,
     functions: Vec<FunctionProto>,
     func_stack: Vec<FuncCtx>,
     constructor_tags: HashMap<String, u16>,
@@ -1486,6 +1505,43 @@ impl Compiler {
         Ok(sources)
     }
 
+    /// Compile a sealed script with its own immutable project namespace.
+    #[cfg(feature = "loader-embedded")]
+    pub fn compile_embedded_script(
+        program: Program,
+        options: ModuleLoaderOptions,
+        project: &EmbeddedProject,
+    ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
+        if options.embedded.is_none() {
+            return Err(CompileError::codegen(
+                "sealed scripts require embedded libraries",
+            ));
+        }
+        let mut sources = HashMap::new();
+        for module in project.modules {
+            let name = module.import_name;
+            if !matches!(crate::package::import_path(name), Ok(("Proj", _))) {
+                return Err(CompileError::codegen(format!(
+                    "invalid embedded project name '{name}'; rebuild with build-vm --script"
+                )));
+            }
+            if sources.insert(name, module.source).is_some() {
+                return Err(CompileError::codegen(format!(
+                    "duplicate embedded project module '{name}'; rebuild with build-vm --script"
+                )));
+            }
+            verify_blake3(
+                module.source.as_bytes(),
+                module.blake3,
+                &format!("embedded project module '{name}' (rebuild with build-vm --script)"),
+            )?;
+        }
+        let (mut compiler, decls) = Self::prepare_entry(program, PathBuf::new(), None, options);
+        compiler.embedded_project = Some(sources);
+        compiler.compile_entry(&decls)?;
+        compiler.finish_entry()
+    }
+
     /// Compile a sealed artifact's entry without consulting project source files.
     pub fn compile_embedded(
         program: Program,
@@ -1530,6 +1586,8 @@ impl Compiler {
         let mut c = Compiler {
             #[cfg(feature = "loader-embedded")]
             project_inventory: None,
+            #[cfg(feature = "loader-embedded")]
+            embedded_project: None,
             functions: Vec::new(),
             reserved_builtin_names: None,
             func_stack: vec![FuncCtx::new(None, 0)],
@@ -2612,6 +2670,20 @@ impl Compiler {
             });
         }
         if owner.is_embedded_project() {
+            #[cfg(feature = "loader-embedded")]
+            if let Some(project) = &self.embedded_project {
+                let (&name, &source) = project.get_key_value(module_name).ok_or_else(|| {
+                    CompileError::codegen(format!("missing embedded project module '{module_name}'; rebuild with build-vm --script"))
+                })?;
+                return Ok(ResolvedImport::Embedded {
+                    key: ImportSourceKey::Project(name),
+                    owner,
+                    display_name: module_name.to_owned(),
+                    source,
+                    base_dir: PathBuf::new(),
+                    module: false,
+                });
+            }
             return Err(CompileError::codegen(format!(
                 "import {module_name}: this sealed artifact does not embed project modules; rebuild it from the project sources"
             )));

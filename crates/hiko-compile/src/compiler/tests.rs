@@ -544,6 +544,101 @@ name = 'p'",
 
 #[cfg(feature = "loader-embedded")]
 #[test]
+fn embedded_project_checks_names_pins_and_missing_sources_before_use() {
+    let good = project_record("Proj.Shared", GREET);
+    for (records, expected) in [
+        (vec![good, good], "duplicate embedded"),
+        (
+            vec![EmbeddedProjectModule {
+                import_name: "Pkg.Shared",
+                ..good
+            }],
+            "invalid embedded",
+        ),
+        (
+            vec![EmbeddedProjectModule {
+                import_name: "Proj...Shared",
+                ..good
+            }],
+            "invalid embedded",
+        ),
+        (
+            vec![EmbeddedProjectModule { source: "", ..good }],
+            "failed BLAKE3",
+        ),
+        (vec![], "missing embedded project module"),
+        (
+            vec![project_record("Proj.Shared", "import __Builtin.String")],
+            "cannot import",
+        ),
+    ] {
+        let err = replay("import Proj.Shared", records, GREET).unwrap_err();
+        assert!(format!("{err:?}").contains(expected), "{err:?}");
+    }
+}
+
+#[cfg(feature = "loader-embedded")]
+fn project_record(import_name: &'static str, source: &'static str) -> EmbeddedProjectModule {
+    EmbeddedProjectModule {
+        import_name,
+        source,
+        blake3: leak(blake3_hex(source.as_bytes())),
+    }
+}
+
+#[cfg(feature = "loader-embedded")]
+fn replay(
+    script: &str,
+    records: Vec<EmbeddedProjectModule>,
+    locked: &str,
+) -> Result<(), CompileError> {
+    Compiler::compile_embedded_script(
+        parse_program(script),
+        embedded(locked, None),
+        &EmbeddedProject {
+            modules: Box::leak(records.into_boxed_slice()),
+        },
+    )
+    .map(|_| ())
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
+fn embedded_project_shares_types_only_within_its_own_namespace() {
+    let shared = project_record(
+        "Proj.Shared",
+        "structure Shared = struct datatype Ticket = Ticket of Int end",
+    );
+    let client = project_record(
+        "Proj.Net.Client",
+        "import Proj.Shared
+structure Client = struct val ticket = Shared.Ticket 42 end",
+    );
+    replay(
+        "import Proj.Net.Client
+import Proj.Shared (type Ticket)
+val t : Ticket = Client.ticket",
+        vec![shared, client],
+        GREET,
+    )
+    .unwrap();
+    // Proj inside a locked source must refer to Pkg, never the script.
+    let err = replay("import Pkg.Greet", vec![shared], "import Proj.Shared").unwrap_err();
+    assert!(format!("{err:?}").contains("Pkg.Shared"), "{err:?}");
+    let same = "structure Greet = struct datatype T = Mk of Int val t = Mk 1 end";
+    let err = replay(
+        "import Proj.Greet (type T)
+import Pkg.Greet
+val t : T = Greet.t",
+        vec![project_record("Proj.Greet", same)],
+        same,
+    )
+    .unwrap_err();
+    assert!(matches!(err, CompileError::Type(_)), "{err:?}");
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
 fn embedded_program_cannot_reach_project_modules() {
     let program = parse_program("import Proj.Helper\nval y = 1");
     let err = Compiler::compile_embedded(program, embedded(GREET, None))
