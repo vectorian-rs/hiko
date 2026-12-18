@@ -29,6 +29,40 @@ plus local work; pass a path or range for a focused request.
 Depth doesn't change model settings. These commands neither install CI nor grant
 approval or merge authority.
 
+## Review map
+
+For committed changes in a trusted clone, install the tooling-only parser once
+with `bun install --cwd scripts/review-map --frozen-lockfile --ignore-scripts`.
+From the repository root, compare two **commit endpoints** (use the merge base
+as BASE for PRs). Local edits need separate review.
+
+```sh
+bun scripts/review-map.ts BASE HEAD
+bun scripts/review-map.ts BASE HEAD --packet pat_value_names
+bun scripts/review-map.ts BASE HEAD --packet fit_expr --expand
+```
+
+Start with the JSON inventory. Expand by symbol (qualify ambiguous names with
+`path:name`), not by line count. Use `--expand` for large items and generated
+content. Use `git diff --no-renames BASE HEAD` for the complete comparison.
+Review each hunk or file-only change under one primary responsibility. Share
+unchanged callers, tests and contracts across packets. Inspect unassigned work,
+unsupported syntax, changed attributes and moved items' new scopes directly.
+Verify generated outputs from their sources per the [standard](dev-standard.md);
+never hide scanner, grammar, query or binding changes behind a parser summary.
+
+Syntax edges and structural matches are leads, not proof of resolution, equivalent
+behavior or savings. Check order, effects, work charges and refusal paths. For
+example, compare ordered and unique binder collection before sharing a walk.
+For contextual literals check both entry and imported constant folding, not just
+inference tests. Use `--semantic` only with an installed rust-analyzer on a trusted,
+clean matching checkout. No compilation or dependency installation by the tool.
+
+Read-only reviewers can split frontend, compiler and runtime inspection, then
+trace cross-component behavior. Retain the full diff and all passes. One writer
+consolidates fixes and regenerates affected packets. Local cache hits can inform
+the next pass, never transfer a verdict, approval or evidence to a new head.
+
 ## Run or resume an issue
 
 Ask: “Use [issue-cycle.md](../prompts/issue-cycle.md) for issue #191. Resume its

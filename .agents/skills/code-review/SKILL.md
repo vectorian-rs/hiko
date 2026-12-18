@@ -38,6 +38,10 @@ Follow `AGENTS.md`; apply `CLAUDE.md` imports/rules when the active host loads
 them. Do not impose rules from unrelated directories or invent conventions.
 Summarize the change and intended behavior before looking for defects.
 
+Keep generated changes in scope. Review inputs and verify regeneration against
+tracked outputs instead of pasting generated tables. Check attribute changes
+and unexplained differences directly; packet summaries never replace the diff.
+
 ## Separate audits
 
 Launch four read-only reviewers in separate contexts when delegation is
