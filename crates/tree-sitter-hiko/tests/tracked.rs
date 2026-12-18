@@ -7,13 +7,9 @@ mod format;
 use std::{path::Path, process::Command};
 use tree_sitter::Parser;
 
-fn editor() -> Parser {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_hiko::LANGUAGE.into())
-        .unwrap();
-    parser
-}
+#[path = "common/mod.rs"]
+mod support;
+use support::editor;
 
 fn parse(parser: &mut Parser, name: &str, phase: &str, source: &str) -> Result<(), String> {
     let tree = parser

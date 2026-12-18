@@ -5,15 +5,10 @@ use hiko_syntax::{
 };
 use tree_sitter::{InputEdit, Node, Point};
 
-fn editor() -> tree_sitter::Parser {
-    let mut parser = tree_sitter::Parser::new();
-    parser
-        .set_language(&tree_sitter_hiko::LANGUAGE.into())
-        .unwrap();
-    parser
-}
+mod common;
+use common::editor;
 
-// Only precedence wrappers have one child in these comment-free fixtures.
+// Skip transparent precedence wrappers, but not a literal with an anonymous token.
 fn compare(source: &str, expr: &Expr, mut node: Node<'_>) {
     while node.child_count() == 1 && node.named_child_count() == 1 {
         node = node.child(0).unwrap();

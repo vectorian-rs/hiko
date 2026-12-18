@@ -152,7 +152,13 @@ bun scripts/test-syntax.ts
 
 The syntax job runs this same check: regenerate in a temporary directory,
 compare the parser, JSON files and C headers, then run the corpus and Rust
-syntax/editor tests. To intentionally update generated files, run
+syntax/editor tests. In a Git checkout it also checks every tracked `.hml`
+source and its in-memory formatter output with both parsers, preserving
+comments, normalized AST and formatter fixed point. List negative fixtures
+by path and exact compiler diagnostic in `crates/tree-sitter-hiko/tests/tracked.rs`;
+both parsers must reject them. An empty inventory fails.
+
+To intentionally update generated files, run
 `npm run generate` in `crates/tree-sitter-hiko` and rerun the check.
 
 - `hiko fmt` must be deterministic and idempotent.
