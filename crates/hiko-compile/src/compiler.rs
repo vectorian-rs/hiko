@@ -1310,11 +1310,15 @@ struct CodegenInterface {
     effects: HashMap<String, u16>,
 }
 
+#[cfg(feature = "loader-embedded")]
+enum ScriptProject {
+    Discover(HashMap<PathBuf, ProjectSource>),
+    Replay(HashMap<&'static str, &'static str>),
+}
+
 pub struct Compiler {
     #[cfg(feature = "loader-embedded")]
-    project_inventory: Option<HashMap<PathBuf, ProjectSource>>,
-    #[cfg(feature = "loader-embedded")]
-    embedded_project: Option<HashMap<&'static str, &'static str>>,
+    script_project: Option<ScriptProject>,
     functions: Vec<FunctionProto>,
     func_stack: Vec<FuncCtx>,
     constructor_tags: HashMap<String, u16>,
@@ -1494,13 +1498,12 @@ impl Compiler {
         let (mut compiler, decls) =
             Self::prepare_entry(program, PathBuf::new(), Some(entry), options);
         compiler.source_owner = owner;
-        compiler.project_inventory = Some(HashMap::new());
+        compiler.script_project = Some(ScriptProject::Discover(HashMap::new()));
         compiler.compile_entry(&decls)?;
-        let mut sources: Vec<_> = compiler
-            .project_inventory
-            .expect("discovery inventory")
-            .into_values()
-            .collect();
+        let Some(ScriptProject::Discover(records)) = compiler.script_project else {
+            unreachable!("compilation does not change the project mode")
+        };
+        let mut sources: Vec<_> = records.into_values().collect();
         sources.sort_by(|a, b| a.import_name.cmp(&b.import_name));
         Ok(sources)
     }
@@ -1537,7 +1540,7 @@ impl Compiler {
             )?;
         }
         let (mut compiler, decls) = Self::prepare_entry(program, PathBuf::new(), None, options);
-        compiler.embedded_project = Some(sources);
+        compiler.script_project = Some(ScriptProject::Replay(sources));
         compiler.compile_entry(&decls)?;
         compiler.finish_entry()
     }
@@ -1585,9 +1588,7 @@ impl Compiler {
             entry_package_owner(entry_file.as_deref(), loader_options.embedded.is_some());
         let mut c = Compiler {
             #[cfg(feature = "loader-embedded")]
-            project_inventory: None,
-            #[cfg(feature = "loader-embedded")]
-            embedded_project: None,
+            script_project: None,
             functions: Vec::new(),
             reserved_builtin_names: None,
             func_stack: vec![FuncCtx::new(None, 0)],
@@ -1659,48 +1660,46 @@ impl Compiler {
     }
 
     fn compile_entry(&mut self, desugared: &[Decl]) -> Result<(), CompileError> {
-        let c = self;
-        if let Some(entry) = &c.entry_file {
-            c.loading_imports.insert(ImportKey {
-                owner: c.source_owner.clone(),
+        if let Some(entry) = &self.entry_file {
+            self.loading_imports.insert(ImportKey {
+                owner: self.source_owner.clone(),
                 source: ImportSourceKey::File(entry.clone()),
             });
         }
-        c.validate_package_metadata()?;
-        c.loader_options
+        self.validate_package_metadata()?;
+        self.loader_options
             .extensions
-            .bind_basis(&mut c.infer_ctx)
+            .bind_basis(&mut self.infer_ctx)
             .map_err(CompileError::Codegen)?;
 
         // Pass 1: type inference (all type errors reported before any codegen)
         for decl in desugared {
-            c.infer_decl_pass(decl)?;
+            self.infer_decl_pass(decl)?;
         }
 
         // Sync interner back after inference (imports may have added symbols)
-        c.interner = c.infer_ctx.interner.clone();
+        self.interner = self.infer_ctx.interner.clone();
 
         // Pass 2: codegen
         for decl in desugared {
-            c.compile_decl(decl)?;
+            self.compile_decl(decl)?;
         }
-        c.emit(Op::Halt);
+        self.emit(Op::Halt);
         Ok(())
     }
 
     fn finish_entry(
-        self,
+        mut self,
     ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
-        let mut c = self;
-        let main = c.func_stack.pop().unwrap();
-        let warnings = c.infer_ctx.warnings;
-        let visible_effect_tags: HashSet<_> = c.entry_effect_tags.values().copied().collect();
-        let effects = c
+        let main = self.func_stack.pop().unwrap();
+        let warnings = self.infer_ctx.warnings;
+        let visible_effect_tags: HashSet<_> = self.entry_effect_tags.values().copied().collect();
+        let effects = self
             .entry_effect_tags
             .into_iter()
             .map(|(name, tag)| crate::chunk::EffectMeta { name, tag })
             .chain(
-                c.effect_metadata
+                self.effect_metadata
                     .into_iter()
                     .filter(|meta| !visible_effect_tags.contains(&meta.tag))
                     .map(|meta| crate::chunk::EffectMeta {
@@ -1713,9 +1712,9 @@ impl Compiler {
             CompiledProgram {
                 main: Arc::new(main.chunk),
                 main_n_locals: checked_u16(main.max_locals, "local slots")?,
-                functions: Arc::<[FunctionProto]>::from(c.functions),
+                functions: Arc::<[FunctionProto]>::from(self.functions),
                 effects: Arc::from(effects),
-                globals: Arc::from(c.global_names),
+                globals: Arc::from(self.global_names),
             },
             warnings,
         ))
@@ -2671,7 +2670,7 @@ impl Compiler {
         }
         if owner.is_embedded_project() {
             #[cfg(feature = "loader-embedded")]
-            if let Some(project) = &self.embedded_project {
+            if let Some(ScriptProject::Replay(project)) = &self.script_project {
                 let (&name, &source) = project.get_key_value(module_name).ok_or_else(|| {
                     CompileError::codegen(format!("missing embedded project module '{module_name}'; rebuild with build-vm --script"))
                 })?;
@@ -3275,7 +3274,7 @@ impl Compiler {
         }
 
         #[cfg(feature = "loader-embedded")]
-        if let Some(inventory) = &self.project_inventory
+        if let Some(ScriptProject::Discover(inventory)) = &self.script_project
             && let ResolvedImport::File { canonical, .. } = &import
             && let Some(previous) = inventory.get(canonical)
             && previous.import_name != display_name
@@ -3290,8 +3289,11 @@ impl Compiler {
         }
 
         let (source, imported_base_dir) = import.load_source()?;
+        let tokens = Lexer::new(&source, 0).tokenize().map_err(|e| {
+            CompileError::codegen(format!("lex error in '{display_name}': {}", e.message))
+        })?;
         #[cfg(feature = "loader-embedded")]
-        if let Some(inventory) = &mut self.project_inventory
+        if let Some(ScriptProject::Discover(inventory)) = &mut self.script_project
             && let ResolvedImport::File { canonical, .. } = &import
         {
             inventory.insert(
@@ -3299,13 +3301,10 @@ impl Compiler {
                 ProjectSource {
                     import_name: display_name.clone(),
                     blake3: blake3_hex(source.as_bytes()),
-                    source: source.to_string(),
+                    source: source.into_owned(),
                 },
             );
         }
-        let tokens = Lexer::new(&source, 0).tokenize().map_err(|e| {
-            CompileError::codegen(format!("lex error in '{display_name}': {}", e.message))
-        })?;
         // Check every pinned source before parsing or reusing inference. A
         // token scan reaches nested declarations even when inference does not.
         if is_remote && let Some(path) = first_use_path(&tokens) {

@@ -517,6 +517,32 @@ structure Client = struct val n = Shared.n end",
 
 #[cfg(feature = "loader-embedded")]
 #[test]
+fn project_inventory_counts_distinct_sources_not_edges_or_digests() {
+    let root = unique_temp_dir("inventory-counts");
+    write_file(&root.join("hiko.toml"), "[project]\nname = 'app'");
+    let entry = root.join("main.hml");
+    let source = "val _ = 1";
+    for count in [1, 2, 4] {
+        let mut script = String::new();
+        for i in 0..count {
+            write_file(&root.join(format!("src/Item{i}.hml")), source);
+            script.push_str(&format!("import Proj.Item{i}\nimport Proj.Item{i}\n"));
+        }
+        write_file(&entry, &script);
+        let records =
+            Compiler::project_inventory(parse_program(&script), &entry, embedded(GREET, None))
+                .unwrap();
+        assert_eq!(records.len(), count);
+        assert_eq!(
+            records.iter().map(|m| m.source.len()).sum::<usize>(),
+            count * source.len()
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "loader-embedded")]
+#[test]
 fn project_inventory_preserves_entry_and_path_checks() {
     let root = unique_temp_dir("inventory-cycle");
     let entry = root.join("src/Main.hml");

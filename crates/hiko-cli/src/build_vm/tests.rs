@@ -427,23 +427,75 @@ fn unknown_extensions_are_refused() {
     );
 }
 
-#[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
+#[cfg(all(
+    feature = "loader-integrity-blake3",
+    feature = "loader-embedded",
+    feature = "builtin-stdio"
+))]
 /// Builds the generated crate with cargo (about a minute):
 /// `cargo test -p hiko-cli build_vm -- --ignored`.
 #[test]
 #[ignore]
 fn sealed_artifact_builds_runs_and_refuses_tampering() {
+    use hiko_compile::compiler::{Compiler, ModuleLoaderOptions};
+    use hiko_syntax::{lexer::Lexer, parser::Parser};
     let dir = temp_dir("e2e");
+    let app = dir.join("app");
+    let script = app.join("main.hml");
+    write(&app.join("hiko.toml"), "[project]\nname = 'app'").unwrap();
+    fs::copy(repo().join("hiko.lock.toml"), app.join("hiko.lock.toml")).unwrap();
+    write(
+        &app.join("src/Shared.hml"),
+        r#"import Std.Stdio
+structure Shared = struct datatype Ticket = Ticket of Int fun get (Ticket n) = n end
+val _ = Stdio.println "shared""#,
+    )
+    .unwrap();
+    write(
+        &app.join("src/Net/Client.hml"),
+        r#"import Proj.Shared
+import Std.Stdio
+structure Client = struct val ticket = Shared.Ticket 42 end
+val _ = Stdio.println "client""#,
+    )
+    .unwrap();
+    let source = r#"import Proj.Net.Client
+import Proj.Shared (type Ticket, get)
+import Std.Option (type Option)
+import Std.Stdio
+val ticket : Ticket = Client.ticket
+val value : Option(Int) = Option.Some (get ticket)
+val _ = Stdio.println (if Option.is_some value then "sealed: some" else "sealed: none")"#;
+    write(&script, source).unwrap();
+    let program = Parser::new(Lexer::new(source, 0).tokenize().unwrap())
+        .parse_program()
+        .unwrap();
+    let (direct, _) = Compiler::compile_file_with_options(
+        program,
+        &script,
+        ModuleLoaderOptions {
+            local_package_root: Some(repo().join("libraries")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut vm = hiko_vm::vm::VM::new(direct);
+    vm.set_fuel(1_000_000);
+    vm.enable_output_capture();
+    vm.run().unwrap();
+    let expected = vm.get_output().concat();
+    assert_eq!(expected, "shared\nclient\nsealed: some\n");
     let options = BuildVmOptions {
         config_path: "run.toml".into(),
         lock: Some(repo().join("hiko.lock.toml")),
-        script: Some(script_project(&dir)),
+        script: Some(script),
         hiko_path: Some(repo()),
         out_dir: Some(dir.join("hiko-vm-e2e")),
         local_package_root: Some(repo().join("libraries")),
         cache_dir: Some(temp_dir("cache")),
     };
     let out = generate(&options, &config(), &Host::default()).unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_dir_all(&app).unwrap();
     let cargo = || {
         std::process::Command::new(env!("CARGO"))
             .args(["build", "--offline", "--release", "--quiet"])
@@ -458,9 +510,13 @@ fn sealed_artifact_builds_runs_and_refuses_tampering() {
     let verifier = read(build.clone());
     let module = module_file(&out, "Std.Option");
     let source = read(module.clone());
+    let shared = out.join("sealed/project/1.hml");
+    let shared_source = read(shared.clone());
+    assert!(shared_source.contains("structure Shared"));
     let race = format!(
         r#"{}
             std::fs::write("sealed/main.hml", "val _ = ()").unwrap();
+            std::fs::write("sealed/project/1.hml", "val _ = ()").unwrap();
             std::fs::write({:?}, "val _ = ()").unwrap(); }}"#,
         verifier.trim_end().strip_suffix('}').unwrap(),
         module
@@ -470,23 +526,41 @@ fn sealed_artifact_builds_runs_and_refuses_tampering() {
     assert!(built.status.success(), "{built:?}");
     assert_eq!(read(entry.clone()), "val _ = ()");
     assert_eq!(read(module.clone()), "val _ = ()");
+    assert_eq!(read(shared.clone()), "val _ = ()");
+    fs::write(&shared, &shared_source).unwrap();
     fs::write(module, source).unwrap();
     fs::write(entry, original).unwrap();
     fs::write(build, verifier).unwrap();
     let binary = out.join("target/release/hiko-vm-e2e");
     // An empty HOME: no module cache to fall back on.
-    let run = std::process::Command::new(&binary)
-        .env("HOME", dir.join("empty-home"))
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "sealed: some\n");
+    let home = dir.join("empty-home");
+    fs::create_dir(&home).unwrap();
+    let run = || {
+        let output = std::process::Command::new(&binary)
+            .current_dir(&dir)
+            .env("HOME", &home)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    };
+    run();
+    for root in [&dir, &app, &home.join(".hiko/lib-cache")] {
+        write(&root.join("hiko.toml"), "[project]\nname = 'poison'").unwrap();
+        write(&root.join("src/Shared.hml"), "not valid Hiko!").unwrap();
+    }
+    run();
     let refused = std::process::Command::new(&binary)
         .arg("x.hml")
         .output()
         .unwrap();
     assert_eq!(refused.status.code(), Some(2));
 
-    for file in [out.join("sealed/main.hml"), module_file(&out, "Std.Option")] {
+    for file in [
+        shared,
+        out.join("sealed/main.hml"),
+        module_file(&out, "Std.Option"),
+    ] {
         let original = read(file.clone());
         fs::write(&file, format!("{original}(* tampered *)\n")).unwrap();
         let refused = cargo();
@@ -503,4 +577,27 @@ fn sealed_artifact_builds_runs_and_refuses_tampering() {
         );
         fs::write(file, original).unwrap();
     }
+
+    // Even valid replacements on disk cannot fill a missing table entry.
+    write(&dir.join("src/Shared.hml"), &shared_source).unwrap();
+    let table = out.join("src/embedded.rs");
+    let metadata = read(table.clone()).replace("Proj.Shared", "Proj.Absent");
+    write(&table, &metadata).unwrap();
+    let built = cargo();
+    assert!(built.status.success(), "{built:?}");
+    let missing = std::process::Command::new(&binary)
+        .current_dir(&dir)
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert!(
+        !missing.status.success() && missing.stdout.is_empty(),
+        "{missing:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&missing.stderr)
+            .contains("missing embedded project module 'Proj.Shared'"),
+        "{missing:?}"
+    );
+    fs::remove_dir_all(dir).unwrap();
 }
