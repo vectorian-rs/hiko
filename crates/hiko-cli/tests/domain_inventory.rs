@@ -1,0 +1,75 @@
+//! Guard both sides of the public/native boundary. Calls with literals alone
+//! cannot distinguish an Int parameter from a constrained one.
+#![cfg(all(feature = "builtin-all", feature = "loader-integrity-blake3"))]
+
+use hiko_builtin_meta::{NativeType, builtin_type_signatures};
+use hiko_compile::compiler::{Compiler, ModuleLoaderOptions};
+use hiko_syntax::{lexer::Lexer, parser::Parser};
+use std::path::Path;
+
+fn has_integer(ty: &NativeType<'_>) -> bool {
+    match ty {
+        NativeType::Named(name) => matches!(*name, "int" | "natural" | "positive"),
+        NativeType::Var(_) => false,
+        NativeType::Tuple(fields) | NativeType::App(_, fields) => fields.iter().any(has_integer),
+        NativeType::Arrow(input, output) => has_integer(input) || has_integer(output),
+    }
+}
+
+#[test]
+fn domain_inventory_native() {
+    let mut signatures = Vec::new();
+    for (name, signature) in builtin_type_signatures() {
+        let ty = NativeType::parse(signature.ty).unwrap_or_else(|e| panic!("{name}: {e}"));
+        if has_integer(&ty) {
+            signatures.push(format!("{name}: {}", signature.ty));
+        }
+    }
+    signatures.sort_unstable();
+    let actual = signatures.join("\n");
+    assert_eq!(actual, include_str!("fixtures/integer_domains.txt").trim());
+}
+
+#[test]
+fn domain_inventory_facades() {
+    let source = r#"
+import Std.List
+import Std.Dict
+import Std.String
+import Std.Bytes
+import Std.Json
+import Std.Natural
+import Std.Positive
+import Std.Result (type Result)
+import Std.Option (type Option)
+import Sre.Health
+val _ : List(Int) -> Int = List.length
+val _ : Int -> List(Int) -> Option(Int) = List.nth
+val _ : Int -> List(Int) -> Result(List(Int), List.Error) = List.take
+val _ : Int -> List(Int) -> Result(List(Int), List.Error) = List.drop
+val _ : Dict.T(String) -> Int = Dict.size
+val _ : String -> Int = String.length
+val _ : String -> Int = String.byte_length
+val _ : Bytes -> Int = Bytes.length
+val _ : Json.Json -> Result(Int, Json.Error) = Json.length
+val _ : Health.Status -> List(Health.Check) -> Int = Health.count
+val _ : Natural -> Positive -> Natural = Natural.div
+val _ : Int -> Result(Positive, Positive.Error) = Positive.of_int
+"#;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let program = Parser::new(Lexer::new(source, 0).tokenize().unwrap())
+        .parse_program()
+        .unwrap();
+    Compiler::compile_file_with_options(
+        program,
+        &root.join("domain_inventory.hml"),
+        ModuleLoaderOptions {
+            local_package_root: Some(root.join("../../libraries")),
+            cache_dir: Some(
+                std::env::temp_dir().join(format!("hiko-domains-{}", std::process::id())),
+            ),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}

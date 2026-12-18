@@ -55,6 +55,12 @@ for recoverable errors. Core native results declared as either domain must be
 in-range integers, including for host overrides. Nested domain results and
 async domain producers are unsupported.
 
+When changing an integer domain, check the [public contract](../language/numerics.md#standard-library-domain-policy),
+internal wrapper and native signature together. A range annotation is a
+promise about every producer, including overrides. Validate the returned
+value before exposing it to Hiko; checking only the outer Result tag cannot
+establish a property of a nested payload.
+
 ## Type Conversion
 
 | Builtin           | Type              | Description                                                             |

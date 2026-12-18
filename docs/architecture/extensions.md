@@ -209,6 +209,18 @@ This is not a CPU or memory sandbox. Configuration runs outside the call
 budgets. The per-call debit does not measure arbitrary Rust CPU time, SDK
 work, internal allocations, transient memory or RSS. Trust only reviewed code.
 
+### Provider error contracts
+
+Use the shared Std.Result for recoverable provider failures. Preserve the
+operation and a typed cause before rendering a message. Keep successful empty
+listings distinct from failures, and use Std.Option for missing fields rather
+than inventing an empty string. A caller that adds context should map the
+error, not turn it into text. See [error handling](../language/error-handling.md).
+
+A host refusal is not a service error. For example, an AWS service can reject
+an authorized request; a denied Hiko capability must prevent dispatch. Do not
+infer a service failure class from a subprocess's diagnostic text.
+
 ## Library modules an extension needs
 
 The project lock determines library identity. The AWS distribution embeds

@@ -1,0 +1,61 @@
+abs_int: int -> (int, Int.error) Result.result
+bytes_get: bytes * int -> int Option.option
+bytes_length: bytes -> int
+bytes_slice: bytes * int * int -> (bytes, Bytes.error) Result.result
+ceil: float -> (int, Float.error) Result.result
+char_to_int: char -> int
+date_day: string -> int
+date_fixed_offset: int -> (string, Date.error) Result.result
+date_from_instant: int * string -> (string, Date.error) Result.result
+date_hour: string -> int
+date_millisecond: string -> int
+date_minute: string -> int
+date_month: string -> int
+date_second: string -> int
+date_to_epoch_ms: string -> (int, Date.error) Result.result
+date_weekday: string -> int
+date_year: string -> int
+dict_size: 'a BuiltinDict.t -> int
+epoch: unit -> int
+epoch_ms: unit -> (int, Time.error) Result.result
+exit: int -> unit
+floor: float -> (int, Float.error) Result.result
+http: string * string * (string * string) list * string -> (int * (string * bytes) list * string, Client.error) Result.result
+http_bytes: string * string * (string * string) list * string -> (int * (string * bytes) list * bytes, Client.error) Result.result
+http_get: string -> (int * (string * bytes) list * string, Client.error) Result.result
+http_json: string * string * (string * string) list * string -> (int * (string * bytes) list * BuiltinJson.json, Client.error) Result.result
+http_msgpack: string * string * (string * string) list * string -> (int * (string * bytes) list * BuiltinJson.json, Client.error) Result.result
+int_to_char: int -> (char, Char.error) Result.result
+int_to_float: int -> float
+int_to_string: int -> string
+int_to_word: int -> (word, Word.error) Result.result
+json_length: BuiltinJson.json -> (int, Json.error) Result.result
+json_reader_read_int: BuiltinJsonReader.reader -> (int, JsonReader.error) Result.result
+monotonic_ms: unit -> int
+natural_of_int: int -> natural
+natural_to_int: natural -> int
+numeric_int32_add: int * int -> (int, Int32Error.error) Result.result
+numeric_int32_div: int * int -> (int, Int32Error.error) Result.result
+numeric_int32_max_value: unit -> int
+numeric_int32_min_value: unit -> int
+numeric_int32_mul: int * int -> (int, Int32Error.error) Result.result
+numeric_int32_neg: int -> (int, Int32Error.error) Result.result
+numeric_int32_of_int: int -> (int, Int32Error.error) Result.result
+numeric_int32_rem: int * int -> (int, Int32Error.error) Result.result
+numeric_int32_saturating_add: int * int -> int
+numeric_int32_sub: int * int -> (int, Int32Error.error) Result.result
+numeric_int32_to_int: int -> int
+numeric_int32_wrapping_add: int * int -> int
+numeric_word32_of_int: int -> (word, Word32Error.error) Result.result
+numeric_word32_to_int: word -> int
+positive_of_int: int -> positive
+positive_to_natural: positive -> natural
+random_bytes: int -> (bytes, RandomError.error) Result.result
+rng_bytes: rng * int -> (bytes * rng, RandomError.error) Result.result
+rng_int: rng * int -> (int * rng, RandomError.error) Result.result
+sleep: int -> (unit, Time.error) Result.result
+string_byte_length: string -> int
+string_length: string -> int
+string_to_int: string -> (int, Int.error) Result.result
+substring: string * int * int -> (string, String.error) Result.result
+word_to_int: word -> (int, Word.error) Result.result

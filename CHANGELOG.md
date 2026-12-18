@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Standard library domain policy (#316)
+
+- Document how to choose between signed integers, counts and positive bounds,
+  including where to validate dynamic input. See the [numeric policy](docs/language/numerics.md#standard-library-domain-policy).
+
 ### Integer subranges (#315)
 
 - Add nullary aliases such as `type Octet = Int range 0 .. 255` and two-arm
