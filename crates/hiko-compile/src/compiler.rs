@@ -1576,11 +1576,12 @@ impl Compiler {
         &mut self,
         slot: u16,
         value: Constant,
+        jump: Op,
         fail_jumps: &mut Vec<(usize, usize)>,
     ) -> Result<(), CompileError> {
         self.emit_get_local(slot);
         self.emit_constant(value)?;
-        let jmp = self.emit_jump(Op::JumpIfNotEq);
+        let jmp = self.emit_jump(jump);
         fail_jumps.push((jmp, self.ctx().locals.len()));
         Ok(())
     }
@@ -2855,14 +2856,24 @@ impl Compiler {
         match &pat.kind {
             PatKind::Wildcard | PatKind::Var(_) | PatKind::Unit => {} // always match
 
+            PatKind::InRange(_, _) => {
+                let &(lower, upper) = self
+                    .infer_ctx
+                    .codegen
+                    .range_checks
+                    .get(&pat.span)
+                    .ok_or_else(|| CompileError::codegen("missing inferred range bounds"))?;
+                self.emit_scalar_check(slot, Constant::Int(lower), Op::JumpIfNotGeInt, fail_jumps)?;
+                self.emit_scalar_check(slot, Constant::Int(upper), Op::JumpIfNotLeInt, fail_jumps)?;
+            }
             PatKind::IntLit(n) => {
-                self.emit_scalar_check(slot, Constant::Int(*n), fail_jumps)?;
+                self.emit_scalar_check(slot, Constant::Int(*n), Op::JumpIfNotEq, fail_jumps)?;
             }
             PatKind::FloatLit(f) => {
-                self.emit_scalar_check(slot, Constant::Float(*f), fail_jumps)?;
+                self.emit_scalar_check(slot, Constant::Float(*f), Op::JumpIfNotEq, fail_jumps)?;
             }
             PatKind::WordLit(w) => {
-                self.emit_scalar_check(slot, Constant::Word(*w), fail_jumps)?;
+                self.emit_scalar_check(slot, Constant::Word(*w), Op::JumpIfNotEq, fail_jumps)?;
             }
             PatKind::BoolLit(b) => {
                 // The scrutinee is already a bool: branch on it directly
@@ -2875,10 +2886,15 @@ impl Compiler {
                 fail_jumps.push((jmp, self.ctx().locals.len()));
             }
             PatKind::StringLit(s) => {
-                self.emit_scalar_check(slot, Constant::String(s.clone()), fail_jumps)?;
+                self.emit_scalar_check(
+                    slot,
+                    Constant::String(s.clone()),
+                    Op::JumpIfNotEq,
+                    fail_jumps,
+                )?;
             }
             PatKind::CharLit(c) => {
-                self.emit_scalar_check(slot, Constant::Char(*c), fail_jumps)?;
+                self.emit_scalar_check(slot, Constant::Char(*c), Op::JumpIfNotEq, fail_jumps)?;
             }
 
             PatKind::Constructor(sym, payload) => {
@@ -2949,7 +2965,7 @@ impl Compiler {
     fn compile_pattern_bind(&mut self, slot: u16, pat: &Pat) -> Result<(), CompileError> {
         match &pat.kind {
             PatKind::Wildcard | PatKind::Unit => {}
-            PatKind::Var(sym) => {
+            PatKind::Var(sym) | PatKind::InRange(sym, _) => {
                 let name = self.interner.resolve(*sym).to_string();
                 self.emit_get_local(slot);
                 self.add_local(name);
@@ -3257,7 +3273,9 @@ impl Compiler {
     fn compile_expr_inner(&mut self, expr: &Expr, tail: bool) -> Result<(), CompileError> {
         self.emit_span(expr.span);
         match &expr.kind {
-            ExprKind::IntLit(n) => self.emit_constant(Constant::Int(*n))?,
+            ExprKind::IntLit(n) | ExprKind::FoldedInt(n) => {
+                self.emit_constant(Constant::Int(*n))?
+            }
             ExprKind::FloatLit(f) => self.emit_constant(Constant::Float(*f))?,
             ExprKind::WordLit(w) => self.emit_constant(Constant::Word(*w))?,
             ExprKind::StringLit(s) => self.emit_constant(Constant::String(s.clone()))?,

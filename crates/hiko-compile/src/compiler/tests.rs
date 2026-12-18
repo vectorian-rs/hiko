@@ -1333,6 +1333,42 @@ fn compile_bool_pattern_branches_without_generic_eq() {
 }
 
 #[test]
+fn range_literals_exclude_folded_arithmetic_in_entry_and_imports() {
+    let prefix = "type Octet = Int range 0 .. 255 val x : Octet = ";
+    for expr in ["2 + 1", "~ ~3", "~ (1 - 4)", "1 + 1 + 1"] {
+        assert_eq!(
+            compile_error(&format!("{prefix}{expr}")),
+            "Int does not fit Octet (0 .. 255)"
+        );
+    }
+    Compiler::compile(parse_program("type T = Int range ~3 .. ~1 val x : T = ~3")).unwrap();
+    let dir = unique_temp_dir("proj-range-literals");
+    write_file(&dir.join("hiko.toml"), "[project]\nname = 'ranges'\n");
+    let entry = dir.join("main.hml");
+    write_file(&entry, "import Proj.M val y = M.checked 255");
+    let module = dir.join("src/M.hml");
+    write_file(&module, &format!("structure M = struct {prefix}2 + 1 end"));
+    let CompileError::Type(err) = compile_path(&entry).unwrap_err() else {
+        panic!("expected a range error in the imported module");
+    };
+    assert_eq!(err.message, "Int does not fit M.Octet (0 .. 255)");
+    let source = std::fs::read_to_string(&module).unwrap();
+    assert_eq!(
+        &source[err.span.start as usize..err.span.end as usize],
+        "2 + 1"
+    );
+    write_file(
+        &module,
+        &format!(
+            "structure M = struct {prefix}3
+        fun checked n = case n of b in Octet => b | _ => x end"
+        ),
+    );
+    compile_path(&entry).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn compile_range_pattern_checks_both_bounds_on_one_scrutinee() {
     let (compiled, _) = Compiler::compile(parse_program(
         "type Window = Int range ~3 .. 5

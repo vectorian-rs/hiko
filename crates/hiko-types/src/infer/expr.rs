@@ -47,7 +47,7 @@ impl InferCtx {
 
     pub(super) fn infer_expr(&mut self, expr: &Expr) -> Result<Type, TypeError> {
         match &expr.kind {
-            ExprKind::IntLit(_) => Ok(Type::int()),
+            ExprKind::IntLit(_) | ExprKind::FoldedInt(_) => Ok(Type::int()),
             ExprKind::FloatLit(_) => Ok(Type::float()),
             ExprKind::WordLit(_) => Ok(Type::word()),
             ExprKind::StringLit(_) => Ok(Type::string()),

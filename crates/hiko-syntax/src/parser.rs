@@ -502,6 +502,7 @@ fn check_expr_nesting(expr: &Expr, depth: u32) -> Result<(), ParseError> {
     let inner = enter(depth, expr.span)?;
     match &expr.kind {
         ExprKind::IntLit(_)
+        | ExprKind::FoldedInt(_)
         | ExprKind::FloatLit(_)
         | ExprKind::WordLit(_)
         | ExprKind::StringLit(_)

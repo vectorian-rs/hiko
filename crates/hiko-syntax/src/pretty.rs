@@ -510,7 +510,7 @@ fn pretty_record<T>(
 
 fn pretty_expr(buf: &mut String, expr: &Expr, indent: usize, interner: &StringInterner) {
     match &expr.kind {
-        ExprKind::IntLit(n) => write!(buf, "{n}").unwrap(),
+        ExprKind::IntLit(n) | ExprKind::FoldedInt(n) => write!(buf, "{n}").unwrap(),
         ExprKind::FloatLit(f) => pretty_float(buf, *f),
         ExprKind::WordLit(w) => write!(buf, "0w{w}").unwrap(),
         ExprKind::StringLit(s) => write_escaped_string(buf, s),
@@ -809,6 +809,7 @@ fn needs_parens_as_atom(expr: &Expr) -> bool {
     !matches!(
         &expr.kind,
         ExprKind::IntLit(_)
+            | ExprKind::FoldedInt(_)
             | ExprKind::FloatLit(_)
             | ExprKind::WordLit(_)
             | ExprKind::StringLit(_)

@@ -123,6 +123,7 @@ impl<'a> PrivateCaptures<'a> {
                     })
             }
             ExprKind::IntLit(_)
+            | ExprKind::FoldedInt(_)
             | ExprKind::FloatLit(_)
             | ExprKind::WordLit(_)
             | ExprKind::StringLit(_)

@@ -71,10 +71,13 @@ fn fold_expr(expr: Expr) -> Expr {
 
         // Constant fold: negation
         ExprKind::UnaryNeg(e) => {
+            // Only a single negation directly on a source literal can narrow.
+            let literal = matches!(e.kind, ExprKind::IntLit(_));
             let e = fold_expr(*e);
             match &e.kind {
-                ExprKind::IntLit(n) => match n.checked_neg() {
-                    Some(neg) => ExprKind::IntLit(neg),
+                ExprKind::IntLit(n) | ExprKind::FoldedInt(n) => match n.checked_neg() {
+                    Some(neg) if literal => ExprKind::IntLit(neg),
+                    Some(neg) => ExprKind::FoldedInt(neg),
                     None => ExprKind::UnaryNeg(Box::new(e)),
                 },
                 ExprKind::FloatLit(f) => ExprKind::FloatLit(-f),
@@ -134,13 +137,27 @@ fn fold_expr(expr: Expr) -> Expr {
 }
 
 fn try_fold_binop(op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<ExprKind> {
+    use ExprKind::{BoolLit, FoldedInt, IntLit};
+    if let (IntLit(a) | FoldedInt(a), IntLit(b) | FoldedInt(b)) = (&lhs.kind, &rhs.kind) {
+        return match op {
+            BinOp::Add => a.checked_add(*b).map(FoldedInt),
+            BinOp::Sub => a.checked_sub(*b).map(FoldedInt),
+            BinOp::Mul => a.checked_mul(*b).map(FoldedInt),
+            BinOp::Div => a.checked_div(*b).map(FoldedInt),
+            BinOp::Mod => a.checked_rem(*b).map(FoldedInt),
+            BinOp::Eq => Some(BoolLit(a == b)),
+            BinOp::Ne => Some(BoolLit(a != b)),
+            BinOp::Lt => Some(BoolLit(a < b)),
+            BinOp::Gt => Some(BoolLit(a > b)),
+            BinOp::Le => Some(BoolLit(a <= b)),
+            BinOp::Ge => Some(BoolLit(a >= b)),
+            _ => None,
+        };
+    }
     match (op, &lhs.kind, &rhs.kind) {
         (BinOp::Pipe, _, _) => None,
 
         // Generic Add: int + int, float + float, word + word
-        (BinOp::Add, ExprKind::IntLit(a), ExprKind::IntLit(b)) => {
-            a.checked_add(*b).map(ExprKind::IntLit)
-        }
         (BinOp::Add, ExprKind::FloatLit(a), ExprKind::FloatLit(b)) => {
             Some(ExprKind::FloatLit(a + b))
         }
@@ -149,9 +166,6 @@ fn try_fold_binop(op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<ExprKind> {
         }
 
         // Generic Sub
-        (BinOp::Sub, ExprKind::IntLit(a), ExprKind::IntLit(b)) => {
-            a.checked_sub(*b).map(ExprKind::IntLit)
-        }
         (BinOp::Sub, ExprKind::FloatLit(a), ExprKind::FloatLit(b)) => {
             Some(ExprKind::FloatLit(a - b))
         }
@@ -160,9 +174,6 @@ fn try_fold_binop(op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<ExprKind> {
         }
 
         // Generic Mul
-        (BinOp::Mul, ExprKind::IntLit(a), ExprKind::IntLit(b)) => {
-            a.checked_mul(*b).map(ExprKind::IntLit)
-        }
         (BinOp::Mul, ExprKind::FloatLit(a), ExprKind::FloatLit(b)) => {
             Some(ExprKind::FloatLit(a * b))
         }
@@ -171,9 +182,6 @@ fn try_fold_binop(op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<ExprKind> {
         }
 
         // Generic Div
-        (BinOp::Div, ExprKind::IntLit(a), ExprKind::IntLit(b)) if *b != 0 => {
-            a.checked_div(*b).map(ExprKind::IntLit)
-        }
         (BinOp::Div, ExprKind::FloatLit(a), ExprKind::FloatLit(b)) => {
             Some(ExprKind::FloatLit(a / b))
         }
@@ -182,9 +190,6 @@ fn try_fold_binop(op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<ExprKind> {
         }
 
         // Generic Mod
-        (BinOp::Mod, ExprKind::IntLit(a), ExprKind::IntLit(b)) if *b != 0 => {
-            a.checked_rem(*b).map(ExprKind::IntLit)
-        }
         (BinOp::Mod, ExprKind::WordLit(a), ExprKind::WordLit(b)) if *b != 0 => {
             Some(ExprKind::WordLit(a % b))
         }
@@ -197,16 +202,8 @@ fn try_fold_binop(op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<ExprKind> {
         }
 
         // Equality
-        (BinOp::Eq, ExprKind::IntLit(a), ExprKind::IntLit(b)) => Some(ExprKind::BoolLit(a == b)),
-        (BinOp::Ne, ExprKind::IntLit(a), ExprKind::IntLit(b)) => Some(ExprKind::BoolLit(a != b)),
         (BinOp::Eq, ExprKind::WordLit(a), ExprKind::WordLit(b)) => Some(ExprKind::BoolLit(a == b)),
         (BinOp::Ne, ExprKind::WordLit(a), ExprKind::WordLit(b)) => Some(ExprKind::BoolLit(a != b)),
-
-        // Generic comparison: int
-        (BinOp::Lt, ExprKind::IntLit(a), ExprKind::IntLit(b)) => Some(ExprKind::BoolLit(a < b)),
-        (BinOp::Gt, ExprKind::IntLit(a), ExprKind::IntLit(b)) => Some(ExprKind::BoolLit(a > b)),
-        (BinOp::Le, ExprKind::IntLit(a), ExprKind::IntLit(b)) => Some(ExprKind::BoolLit(a <= b)),
-        (BinOp::Ge, ExprKind::IntLit(a), ExprKind::IntLit(b)) => Some(ExprKind::BoolLit(a >= b)),
 
         // Generic comparison: float
         (BinOp::Lt, ExprKind::FloatLit(a), ExprKind::FloatLit(b)) => Some(ExprKind::BoolLit(a < b)),
@@ -262,6 +259,6 @@ mod tests {
             panic!("expected if, got {kind:?}");
         };
         assert_eq!(cond.kind, ExprKind::BoolLit(true));
-        assert_eq!(then_br.kind, ExprKind::IntLit(3));
+        assert_eq!(then_br.kind, ExprKind::FoldedInt(3));
     }
 }

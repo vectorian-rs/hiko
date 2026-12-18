@@ -1468,6 +1468,7 @@ fn mentions_rigid_var(ty: &Type) -> bool {
 fn is_syntactic_value(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::IntLit(_)
+        | ExprKind::FoldedInt(_)
         | ExprKind::FloatLit(_)
         | ExprKind::WordLit(_)
         | ExprKind::StringLit(_)

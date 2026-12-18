@@ -37,6 +37,8 @@ pub struct Expr {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     IntLit(i64),
+    /// A computed constant, not a source literal eligible for range checking.
+    FoldedInt(i64),
     FloatLit(f64),
     WordLit(u64),
     StringLit(String),
