@@ -351,6 +351,11 @@ theorem update_valid {t : Tree V} (ok : Valid t) (k : Nat) (v : V) :
   · rw [remove_spec k ok.1 ok.2]
     exact List.Pairwise.sublist List.filter_sublist ok.2
 
+-- Non-vacuity: start from an actual valid root, then use preservation.
+example (k : Nat) (v : V) : Valid (insert k v nil) := by
+  have empty : Valid (nil : Tree V) := by simp [Valid, Good, Ordered, entries]
+  exact (update_valid empty k v).1
+
 def comparisons (k : Nat) : Tree V → Nat
   | nil => 0
   | node l p r _ _ => 1 + (if k < p.1 then comparisons k l else
@@ -367,7 +372,7 @@ theorem lookup_cost (k : Nat) {t : Tree V} (ok : Good t) : comparisons k t ≤ h
     split <;> try split
     all_goals omega
 
--- Adjacent minimum sizes, computed together so kernel reduction stays linear.
+-- Compute adjacent minimum sizes together; no external arithmetic oracle.
 def mins : Nat → Nat × Nat
   | 0 => (0,1)
   | n+1 => let (a,b) := mins n; (b, a+b+1)

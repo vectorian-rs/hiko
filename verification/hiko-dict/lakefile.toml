@@ -1,5 +1,8 @@
 name = "dictproof"
 defaultTargets = ["Dict"]
 
+[leanOptions]
+warningAsError = true
+
 [[lean_lib]]
 name = "Dict"

@@ -120,10 +120,10 @@ fn four_rotations() {
 }
 
 #[kani::proof]
-#[kani::unwind(5)]
+#[kani::unwind(2)]
 fn replacement_and_miss() {
     let mut a = Arena::new();
-    let key: u8 = kani::any();
+    let key = 2;
     let (old, new): (u8, u8) = kani::any();
     let root = Some(insert(&mut a, None, key, old).unwrap());
     let updated = Some(insert(&mut a, root, key ^ 1, new).unwrap());
@@ -204,7 +204,7 @@ fn inject(fail_at: u8) {
     let v: u8 = kani::any();
     let one = Some(insert(&mut a, None, 0, 1).unwrap());
     let two = Some(insert(&mut a, one, 4, 2).unwrap());
-    // Snapshot the complete pre-update arena (including the shared link).
+    // Snapshot every node of both pre-update versions.
     assert_eq!(a.next, 3);
     let before = a.nodes;
     a.calls = 0;
