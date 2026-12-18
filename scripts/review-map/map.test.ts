@@ -3,6 +3,7 @@ import { chmod, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changes, commit, git, snapshot } from "./git";
+import { assign, packet } from "./packet";
 import { index, moves } from "./index";
 
 test("two immutable trees: syntax edges, ambiguous copies, policy, opaque paths and file-only changes", async () => {
@@ -21,6 +22,7 @@ test("two immutable trees: syntax edges, ambiguous copies, policy, opaque paths 
     await write("src/lib.rs", "mod inner; enum E { A } fn helper() {} fn caller() { helper() }\n");
     await write("unchanged.c", "opaque");
     await write("mode", "same");
+    await write("link.rs", "// regular");
     const base = await save();
     await rm(join(cwd, path));
     await write("new name.rs", "fn moved() { helper() }\nfn copied() {}\nfn same() {}\n");
@@ -28,6 +30,7 @@ test("two immutable trees: syntax edges, ambiguous copies, policy, opaque paths 
     await write(".gitattributes", "*.c linguist-generated=true\n");
     await write("generated.c", "generated\n");
     await write("opaque", "x\0y");
+    await rm(join(cwd, "link.rs"));
     await symlink("src/lib.rs", join(cwd, "link.rs"));
     await chmod(join(cwd, "mode"), 0o755);
     const head = await save();
@@ -43,7 +46,14 @@ test("two immutable trees: syntax edges, ambiguous copies, policy, opaque paths 
     expect(diff.files.find(file => file.path === path)?.kind).toBe("deleted");
     expect(diff.files.find(file => file.path === "generated.c")?.units[0].owner).toBe("verify-generated");
     expect(diff.files.filter(f => !f.units[0].header).map(f => f.path)).toEqual(["mode", "opaque"]);
-    expect(diff.files.flatMap(file => file.units)).toHaveLength(8);
+    const units = diff.files.flatMap(file => file.units);
+    expect(units).toHaveLength(9);
     expect(await changes(base.tree, head.tree, cwd)).toEqual(diff);
+    const rule = units[0].id + "=policy";
+    expect(assign(diff, [rule])).toEqual({ assigned: 1, remaining: 8, complete: false });
+    expect(() => assign(diff, [rule, rule])).toThrow("conflicting");
+    const get = (expand: boolean) => packet(base, head, [], ["generated.c"], expand, cwd);
+    expect((await get(false)).sources[0]).toHaveProperty("omitted");
+    expect((await get(true)).sources[0]).toHaveProperty("source", "generated\n");
   } finally { await rm(cwd, { force: true, recursive: true }); }
 });

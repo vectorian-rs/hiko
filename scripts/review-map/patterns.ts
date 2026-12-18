@@ -1,11 +1,13 @@
 import type { Node } from "web-tree-sitter";
 import { hash } from "./git";
-import { location, type Item } from "./index";
+import type { Item } from "./index";
+
+export const location = ({ path, line, end, scope, name }: Item) => ({ path, line, end, scope, name });
 
 // A match is a question for a reviewer. In particular, identical text says
 // nothing about mutability, side effects, or the cost of a call.
 export type Signal = { family: string; key: string; line: number; end: number };
-export function signals(node: Node, body: Node | null): Signal[] {
+export function signals(node: Node, body: Node | null, calls: Node[]): Signal[] {
   const result: Signal[] = [];
   function add(family: string, key: string, at: Node) {
     result.push({ family, key: hash(key), line: at.startPosition.row + 1, end: at.endPosition.row + 1 });
@@ -40,7 +42,6 @@ export function signals(node: Node, body: Node | null): Signal[] {
     return JSON.stringify(tokens);
   };
   if (locals.size && body.text.length >= 12) add("same structure after local renaming", normal(body), node);
-  const calls = body.descendantsOfType("call_expression") as Node[];
   const name = node.childForFieldName("name")!.text;
   if (calls.some(call => call.childForFieldName("function")?.text === name)) {
     const variants = new Map<string, Set<string>>();
@@ -88,10 +89,13 @@ export function candidates(items: Item[]) {
       const id = `${family}:${key}`;
       const here = { ...location(item), line, end };
       const single = ["forwarding helper", "conversion or collection chain", "adjacent repeated call"].includes(family);
+      if (single) {
+        singles.push({ family, spans: [here] });
+        continue;
+      }
       if (!groups.has(id)) groups.set(id, []);
       const group = groups.get(id)!;
-      if (single) singles.push({ family, spans: [here] });
-      else if (group.length < 20) group.push(here);
+      if (group.length < 20) group.push(here);
       else omitted++;
     }
   }

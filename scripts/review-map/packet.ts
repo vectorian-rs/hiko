@@ -1,5 +1,6 @@
 import { load, type changes } from "./git";
-import { location, type Index, type Item } from "./index";
+import type { Index, Item } from "./index";
+import { location } from "./patterns";
 
 type Diff = Awaited<ReturnType<typeof changes>>;
 export function select(map: Index, query: string) {
@@ -23,7 +24,7 @@ export function assign(diff: Diff, rules: string[]) {
     assigned.add(id);
   }
   return { assigned: assigned.size, remaining: units.size - assigned.size,
-    complete: units.size === assigned.size && [...units.values()].every(unit => unit.status !== "unreviewed") };
+    complete: false }; // The tool cannot attest that a human or reviewer completed a pass.
 }
 
 export async function packet(base: Index, head: Index, queries: string[], paths: string[], expand: boolean, cwd: string) {
@@ -62,7 +63,8 @@ export async function packet(base: Index, head: Index, queries: string[], paths:
       return { ...location(found), test: found.test, digest: found.digest, ...content(source.slice(found.start, found.stop)) };
     };
     const before = describe(base), after = describe(head);
-    return { reason, before: before?.digest && before.digest === after?.digest ? { sameAsAfter: true, line: before.line } : before,
+    return { reason, before: before && after && "digest" in before && "digest" in after && before.digest === after.digest
+      ? { sameAsAfter: true, line: before.line } : before,
       after, syntaxHints: item.hints };
   });
   const sources = [];

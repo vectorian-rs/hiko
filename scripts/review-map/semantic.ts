@@ -89,10 +89,11 @@ export async function semantic(map: Index, item: Item, cwd: string) {
     const references = await request("textDocument/references", { ...at, context: { includeDeclaration: false } });
     const hover = await request("textDocument/hover", at);
     const implementations = await request("textDocument/implementation", at);
-    const types = await request("textDocument/typeDefinition", at);
+    const typeAt = item.parameter ?? at.position;
+    const types = await request("textDocument/typeDefinition", { ...at, position: typeAt });
     if (!hover || !references) throw Error("Unresolved Rust symbol; check the library project model and feature flags");
     return { server: init.serverInfo, scope: "local libraries only, no cfg features or macros",
-      references, hover, implementations: implementations ?? "unresolved", types: types ?? "unresolved" };
+      references, hover, typeAt, implementations: implementations ?? "unresolved", types: types ?? "unresolved" };
   } finally {
     clearTimeout(timer);
     server.kill();

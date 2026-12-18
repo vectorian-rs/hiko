@@ -89,20 +89,25 @@ export async function changes(base: Snapshot, head: Snapshot, cwd: string) {
   if (bytes.length && split < 0) throw Error("Missing Git patch; check diff settings");
   const stats = bytes.length ? utf8.decode(bytes.subarray(0, split)).split("\0") : [];
   const patches = bytes.toString("utf8", split + 2).split(/^diff --git /m).filter(Boolean);
-  if (stats.length !== patches.length) throw Error("Patch inventory mismatch; inspect git diff --no-renames");
-  const files = stats.map((stat, i) => {
+  let cursor = 0;
+  const files = stats.map(stat => {
     const [added, deleted, ...rest] = stat.split("\t");
     const path = rest.join("\t"), before = base.files.get(path), after = head.files.get(path);
     const kind = !before ? "added" : !after ? "deleted" : "modified";
     const generated = (after ?? before)!.generated;
-    const parts = patches[i].split(/^@@ /m).slice(1);
-    const units = (parts.length ? parts : [patches[i]]).map(part => {
+    // A type change (e.g. file to symlink) has one stat but two patches.
+    const count = before && after && before.mode.slice(0, 3) !== after.mode.slice(0, 3) ? 2 : 1;
+    const patch = patches.slice(cursor, cursor + count).join("");
+    cursor += count;
+    const parts = patch.split(/^@@ /m).slice(1);
+    const units = (parts.length ? parts : [patch]).map(part => {
       const header = parts.length ? part.split("\n", 1)[0] : null;
       const id = hash(JSON.stringify([base.rev, head.rev, path, part]));
       return { id, header, owner: generated ? "verify-generated" : path, status: "unreviewed" };
     });
     return { path, kind, before, after, added, deleted, units };
   });
+  if (cursor !== patches.length) throw Error("Patch inventory mismatch; inspect git diff --no-renames");
   const attributes = [...base.files].flatMap(([path, old]) => {
     const next = head.files.get(path);
     return next && next.generated !== old.generated ? [{ path, before: old.generated, after: next.generated }] : [];
