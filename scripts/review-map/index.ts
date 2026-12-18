@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import { Language, Parser, type Node } from "web-tree-sitter";
+import { signals, type Signal } from "./patterns";
 import { hash, type Snapshot } from "./git";
 
 const kinds = ["function_item", "function_signature_item", "enum_item", "enum_variant", "struct_item",
@@ -7,7 +8,7 @@ const kinds = ["function_item", "function_signature_item", "enum_item", "enum_va
 export type Item = {
   path: string; name: string; kind: string; line: number; end: number; column: number;
   start: number; stop: number; lineName: number; test: boolean; scope: string;
-  digest: string; body?: string; hints: string[];
+  signals: Signal[]; digest: string; body?: string; hints: string[]; calls: string[];
 };
 
 export function group<T>(items: T[], key: (item: T) => string | undefined) {
@@ -22,7 +23,7 @@ export function group<T>(items: T[], key: (item: T) => string | undefined) {
 }
 
 // Keep ambiguous references as names. Never select one of several definitions by accident.
-function symbol(path: string, source: string, node: Node): Item | undefined {
+function symbol(path: string, source: string, node: Node, structural: boolean): Item | undefined {
   const name = node.childForFieldName("name");
   if (!name) return;
   let first = node;
@@ -35,6 +36,12 @@ function symbol(path: string, source: string, node: Node): Item | undefined {
   const body = node.childForFieldName("body");
   const identifiers = node.descendantsOfType(["identifier", "field_identifier", "type_identifier"]);
   const hints = new Set(identifiers.flatMap(ref => ref && ref.id !== name.id ? [ref.text] : []));
+  const calls = new Set<string>();
+  for (const call of node.descendantsOfType("call_expression")) {
+    const fn = call!.childForFieldName("function");
+    const target = fn?.childForFieldName("field") ?? fn?.childForFieldName("name") ?? fn;
+    if (target) calls.add(target.text);
+  }
   const attrs = source.slice(first.startIndex, node.startIndex);
   return {
     path, name: name.text, scope: scopes.join("::"), kind: node.type,
@@ -42,9 +49,10 @@ function symbol(path: string, source: string, node: Node): Item | undefined {
     column: name.startPosition.column, end: node.endPosition.row + 1,
     start: first.startIndex, stop: node.endIndex,
     test: /#\[(?:\w+::)?test\b/.test(attrs) || /(^|\/)tests[./]/.test(path),
+    signals: structural ? signals(node, body) : [],
     digest: hash(source.slice(first.startIndex, node.endIndex)),
     body: body && node.type === "function_item" ? hash(body.text) : undefined,
-    hints: [...hints],
+    hints: [...hints], calls: [...calls],
   };
 }
 
@@ -64,7 +72,7 @@ function manifests(tree: Snapshot) {
   return crates;
 }
 
-export async function index(tree: Snapshot) {
+export async function index(tree: Snapshot, structural = false) {
   await Parser.init();
   const parser = new Parser();
   const items: Item[] = [];
@@ -78,7 +86,7 @@ export async function index(tree: Snapshot) {
       try {
         if (syntax.rootNode.hasError) tree.omissions.push(`${path}: incomplete Rust parse; inspect source`);
         for (const node of syntax.rootNode.descendantsOfType(kinds)) {
-          const item = node && symbol(path, source, node);
+          const item = node && symbol(path, source, node, structural);
           if (item) items.push(item);
         }
       } finally { syntax.delete(); }

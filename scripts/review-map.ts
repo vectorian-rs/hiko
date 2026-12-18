@@ -1,3 +1,7 @@
+import { parseArgs } from "node:util";
+import { assign, packet, select } from "./review-map/packet";
+import { candidates } from "./review-map/patterns";
+import { semantic } from "./review-map/semantic";
 import { main, root } from "./common";
 import { changes, commit, snapshot } from "./review-map/git";
 import { group, index, location, moves, type Index } from "./review-map/index";
@@ -9,22 +13,35 @@ function overview(map: Index) {
 }
 
 await main(async () => {
-  const [from, to, ...args] = process.argv.slice(2);
-  if (!from || !to || args.some(arg => !["--inventory", "--symbols"].includes(arg))) {
-    throw Error("Usage: bun scripts/review-map.ts BASE HEAD [--inventory] [--symbols]");
+  const list = { type: "string", multiple: true, default: [] } as const;
+  const flag = { type: "boolean" } as const;
+  const { positionals, values } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: {
+    inventory: flag, symbols: flag, duplicates: flag, expand: flag, semantic: flag,
+    packet: list, source: list, own: list,
+  } });
+  const [from, to] = positionals;
+  if (positionals.length !== 2 || (values.semantic && !values.packet.length)) {
+    throw Error("Usage: bun scripts/review-map.ts BASE HEAD [--inventory] [--symbols] [--duplicates] [--packet NAME [--semantic]] [--source PATH] [--expand]");
   }
   const a = await commit(from, root), b = await commit(to, root);
-  const base = await index(await snapshot(a, root));
-  const head = a === b ? base : await index(await snapshot(b, root));
+  const base = await index(await snapshot(a, root), a === b && values.duplicates);
+  const head = a === b ? base : await index(await snapshot(b, root), values.duplicates);
   const diff = await changes(base.tree, head.tree, root);
-  const candidates = moves(base, head);
+  const moved = moves(base, head);
+  const coverage = assign(diff, values.own);
+  const target = values.semantic && select(head, values.packet[0]);
+  if (values.semantic && !target) throw Error("--semantic requires a symbol present at HEAD");
+  const context = values.packet.length || values.source.length
+    ? await packet(base, head, values.packet, values.source, !!values.expand, root) : undefined;
   const report = {
+    coverage, context, semantic: target ? await semantic(head, target, root) : undefined,
+    structuralCandidates: values.duplicates ? candidates(head.items) : undefined,
     schema: 1, base: overview(base), head: overview(head), paths: diff.files.length,
     units: diff.files.reduce((sum, file) => sum + file.units.length, 0),
-    review: "unverified", attributes: diff.attributes, moveCandidates: candidates.length,
-    identicalItems: candidates.filter(move => move.identicalItem).length,
-    inventory: args.includes("--inventory") ? { files: diff.files, candidates } : undefined,
-    symbols: args.includes("--symbols") ? [...group(head.items, item => item.path)].map(([path, items]) => ({
+    review: "unverified", attributes: diff.attributes, moveCandidates: moved.length,
+    identicalItems: moved.filter(move => move.identicalItem).length,
+    inventory: values.inventory ? { files: diff.files, candidates: moved } : undefined,
+    symbols: values.symbols ? [...group(head.items, item => item.path)].map(([path, items]) => ({
       path, items: items.map(item => ({ ...location(item), kind: item.kind, syntaxHints: item.hints })),
     })) : undefined,
   };
