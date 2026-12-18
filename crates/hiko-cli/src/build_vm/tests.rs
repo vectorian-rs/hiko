@@ -20,13 +20,14 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
-/// A script that imports a locked module and uses a local file.
+/// Metadata tests need only a locked module; Stdio is optional on the generator.
 fn script_project(dir: &Path) -> PathBuf {
-    write(
-            &dir.join("main.hml"),
-            "import Std.Option (type Option)\nimport Std.Stdio\nval value : Option(Int) = Option.Some 1\nval _ = Stdio.println (if Option.is_some value then \"sealed: some\" else \"sealed: none\")\n",
-        )
-        .unwrap();
+    let source = if cfg!(feature = "builtin-stdio") {
+        "import Std.Option (type Option)\nimport Std.Stdio\nval value : Option(Int) = Option.Some 1\nval _ = Stdio.println (if Option.is_some value then \"sealed: some\" else \"sealed: none\")\n"
+    } else {
+        "import Std.Option (type Option)\nval value : Option(Int) = Option.Some 1\n"
+    };
+    write(&dir.join("main.hml"), source).unwrap();
     dir.join("main.hml")
 }
 
@@ -140,7 +141,9 @@ fn sealed_script_artifact_embeds_modules_files_and_hashes() {
     let main = read(out.join("src/main.rs"));
     assert!(main.contains("mod embedded;"));
     assert!(main.contains("takes no arguments"));
-    assert!(main.contains("Compiler::compile_embedded(program, options)"));
+    assert!(
+        main.contains("Compiler::compile_embedded_script(program, options, &embedded::PROJECT)")
+    );
     assert!(
         !main.contains("read_to_string"),
         "the program is not read from disk"
@@ -241,6 +244,50 @@ fn sealing_keeps_package_identity_and_dependencies() {
         read(repo().join("libraries/Std-v0.1.0/modules/Option.hml"))
     );
     assert!(!options.cache_dir.unwrap().exists());
+}
+
+#[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
+#[test]
+fn script_only_seals_reached_modules_and_refuses_stale_output() {
+    let dir = temp_dir("project-only");
+    let entry = dir.join("main.hml");
+    let out = dir.join("out");
+    let options = BuildVmOptions {
+        config_path: "run.toml".into(),
+        script: Some(entry.clone()),
+        out_dir: Some(out.clone()),
+        hiko_path: Some(repo()),
+        ..BuildVmOptions::default()
+    };
+    write(&entry, "import Proj.Net.Client").unwrap();
+    write(&dir.join("hiko.toml"), "[project]\nname = 'app'").unwrap();
+    write(&dir.join("src/Unused.hml"), "unexpected secret").unwrap();
+    let module = dir.join("src/Net/Client.hml");
+    let generate = || generate(&options, &config(), &Host::default());
+    for (bad, expected) in [
+        ("val x =", "parse error"),
+        ("val x = 1 + true", "type mismatch"),
+        ("import __Builtin.String", "cannot import"),
+        ("import Std.Option", "not embedded"),
+    ] {
+        write(&module, bad).unwrap();
+        let error = generate().unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert!(!out.exists());
+    }
+    let source = "structure Client = struct val n = 1 end";
+    write(&module, source).unwrap();
+    generate().unwrap();
+    assert_eq!(read(out.join("sealed/project/0.hml")), source);
+    assert_eq!(fs::read_dir(out.join("sealed/project")).unwrap().count(), 1);
+    let metadata = read(out.join("src/embedded.rs"));
+    assert!(metadata.contains("Proj.Net.Client"));
+    assert!(!metadata.contains(&*dir.to_string_lossy()));
+    assert!(!metadata.contains("Unused"));
+    write(&out.join("src/main.rs"), "preserve me").unwrap();
+    assert!(generate().unwrap_err().contains("fresh output directory"));
+    assert_eq!(read(out.join("src/main.rs")), "preserve me");
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(all(feature = "loader-integrity-blake3", feature = "loader-embedded"))]
