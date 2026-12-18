@@ -1,6 +1,6 @@
 # Constrained integers: design and implications
 
-**Approved phase 1 design, not yet shipped.** [#315 rev 2](https://github.com/vectorian-rs/hiko/issues/315)
+**Phase 1 is implemented.** [#315 rev 2](https://github.com/vectorian-rs/hiko/issues/315)
 defines phase 1. Phases 2 and 3 are research questions, not commitments. The
 [earlier design](natural-positive.md) and [draft #319](https://github.com/vectorian-rs/hiko/pull/319)
 use two distinct primitives instead. See [numeric policy](../language/numerics.md) for what ships.
@@ -23,7 +23,7 @@ These are design comparisons, not claims about which language invented a feature
 | [Rust](https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html) | Explicit recoverable errors | Keep [Hiko's Result policy](../language/error-handling.md). The caller decides how to handle bad input. |
 | [SPARK](https://docs.adacore.com/spark2014-docs/html/ug/en/source/proof_checks_table.html) | Prove range and overflow obligations when possible | No external prover required for ordinary scripts. |
 
-## Core semantics proposed for phase 1
+## Phase 1 semantics
 
 | Feature | Rule |
 |---|---|
@@ -40,13 +40,13 @@ These are design comparisons, not claims about which language invented a feature
 | General subtyping | None. No implicit lifting through containers, callbacks, polymorphic schemes or module signatures. |
 | Narrowing failures | Out-of-range literals are static errors. Dynamic narrowing has a fallback, not an implicit exception. |
 
-This would qualify the [whitepaper's non-goal of implicit conversions](../project/whitepaper.md#non-goals):
+This qualifies the [whitepaper's non-goal of implicit conversions](../project/whitepaper.md#non-goals):
 only the guarantee changes, not the underlying Int value. Do not guess between representations.
 
 ## A fixed hierarchy we can verify
 
 Keep the predefined chain closed: `Positive ⊆ Natural ⊆ Int`. Users cannot register a widening,
-override an operator or assert a subtype edge. The proposed extension allows new *bounds*, not
+override an operator or assert a subtype edge. Aliases introduce new *bounds*, not
 new rules. For source S and target T the scalar containment test is:
 
 ```text
@@ -85,19 +85,15 @@ establish that annotations, generated code or host values respect the rule.
 
 ### Phase 1 — Constrained integers
 
-Proposed syntax, **not executable today**. The first two lines describe predefined types; users
-would not redeclare them. `Int.min` and `Int.max` here are bound syntax, not new Std.Int values.
-
-```sml
-type Natural = Int range 0 .. Int.max
-type Positive = Int range 1 .. Int.max
-type Octet = Int range 0 .. 255
-type Prefix4 = Int range 0 .. 32
-type OffsetMinutes = Int range ~840 .. 840
-```
+`Natural` and `Positive` are predefined, so do not redeclare them. `Int.min` and `Int.max`
+are bound syntax, not new Std.Int values.
 
 ```sml
 import Std.Result (Ok, Err)
+
+type Octet = Int range 0 .. 255
+type Prefix4 = Int range 0 .. 32
+type OffsetMinutes = Int range ~840 .. 840
 
 val p : Positive = 3
 val n : Natural = p

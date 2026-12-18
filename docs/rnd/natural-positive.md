@@ -1,8 +1,8 @@
 # Natural and Positive
 
 **Earlier proposal, not current behavior.** This design adds two distinct builtin types without
-new syntax. Compare the [constrained integer proposal](integer-ranges.md) under review in
-[#315 rev 2](https://github.com/vectorian-rs/hiko/issues/315) before using this note for planning.
+new syntax. See [integer subranges](../language/numerics.md#integer-subranges) for the implemented
+rules and [the design note](integer-ranges.md) for the rationale.
 
 ## Rule
 

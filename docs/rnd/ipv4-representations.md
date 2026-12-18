@@ -1,7 +1,7 @@
 # IPv4 in Hiko: constructor, module or packed value?
 
 **Experiment on `7440ed8`, not a networking API proposal.** [Integer ranges](integer-ranges.md)
-would constrain the inputs. They would not choose the syntax, in-memory representation or wire
+constrain the inputs. They do not choose the syntax, in-memory representation or wire
 encoding of an address.
 
 ## What the syntax means
@@ -19,9 +19,9 @@ val server : Endpoint = {address = Ipv4 (192, 168, 1, 10), port = 443}
 `Ipv4` is a user-defined constructor applied to a four-tuple, not a special IP literal. The
 constructor distinguishes an address from `Rgba` with the same payload. The alias `Octet = Int`
 does **not** prevent `Ipv4 (192, 168, 1, 256)`. Both versions passed `hiko-cli run --strict
---policy core` on this revision. Today, hide construction and validate inputs for a public API.
-Under the range proposal, replacing the alias with `type Octet = Int range 0 .. 255` would reject
-256 at the literal. Parsed integers would still need validation.
+--policy core` on that revision. With [integer subranges](../language/numerics.md#integer-subranges),
+replacing the alias with `type Octet = Int range 0 .. 255` rejects 256 at the literal. Parsed
+integers still need validation.
 
 ### Related idioms
 
@@ -40,7 +40,7 @@ Prefer a checked constructor for raw Ints, or a total constructor for already va
 Expose component accessors if clients need them. Hiding the representation gives up direct
 constructor patterns but permits changing the implementation without rewriting client patterns.
 
-## A membership probe on current Hiko
+## A membership probe on `7440ed8`
 
 Count matches in `192.168.1.0/24` among `192.168.(i mod 4).(i mod 256)` for `i = n` down to 1.
 The stream loop constructs and tests each address. The scan loop traverses a list built during
