@@ -150,7 +150,7 @@ when a successful list has no match, and leaves an `Err` unchanged.
 
 ## Ranges, formatting and JSON
 
-`Bytes.get` returns an Option. `Bytes.slice` and `String.substring` require the
+`Bytes.get` takes a Natural index and returns an Option. Slices take a Natural start and count. `Bytes.slice` and `String.substring` require the
 entire range to fit and return `Err (InvalidRange {start=..., count=...})`
 from their own module. Count bytes for Bytes and Unicode scalars for String.
 An empty range at the end is valid. A byte slice can split a UTF-8 scalar.
@@ -159,7 +159,7 @@ An empty range at the end is valid. A byte slice can split a UTF-8 scalar.
 regex operations report `InvalidPattern` for bad syntax. `Format.format`
 reports the scalar index of the percent sign for an unknown specifier,
 missing item or wrong item kind. It reports the number of excess items as
-`ExtraItems`. `Format.row_with_widths` needs one width per cell.
+`ExtraItems`. Indices, counts and widths are Natural. `Format.row_with_widths` needs one width per cell.
 
 `Json.parse` reports `Json.InvalidSyntax {line=..., column=...}` and
 `Json.to_string` rejects nonfinite numbers. Query parsed values directly:
@@ -172,10 +172,9 @@ val selected = Result.bind (Json.get [Json.Key "a.b", Json.Index 0])
 ```
 
 This returns `Ok (Some Json.JNull)`. Missing fields and out-of-bounds indices
-return `Ok None`. A key is literal; the last duplicate wins. A negative index
-is invalid. The wrong container gives `WrongKind`, as do `Json.keys` on a
+return `Ok None`. A key is literal; the last duplicate wins. `Json.Index` takes a Natural. The wrong container gives `WrongKind`, as do `Json.keys` on a
 non-object and `Json.length` on a scalar other than a string. String length
-here counts UTF-8 bytes. Opening a 128th nested container stops the script.
+here counts UTF-8 bytes. Successful lengths are Natural. Opening a 128th nested container stops the script.
 
 `JsonReader.of_string` creates a shared cursor without validating the whole
 input. All operations except creation and idempotent `close` return Results.
@@ -186,8 +185,9 @@ discards it. Further reads return `Err JsonReader.Closed`.
 
 ## Durations and clocks
 
-`Time.from_ms` and `Time.from_s` reject negative durations before doing arithmetic.
-The duration constructor is private. Construction, addition and shifting return
+`Time.from_ms` takes a Natural and returns a duration directly. `Time.to_ms`
+and `Time.to_s` return Natural. The duration constructor is private. Conversion
+from Natural seconds with `Time.from_s`, addition and shifting return
 `Time.Overflow` rather than wrapping. `Time.diff (later, earlier)`,
 `Time.elapsed (earlier, later)` and `Time.sub_duration (later, earlier)` return
 `Ok None` for reversed arguments, even if subtraction would overflow. Otherwise
@@ -241,11 +241,11 @@ be represented as Unicode gives `Err Env.InvalidUnicode` without echoing it.
 value that does not name a level gives `Log.InvalidLevel`; callers choose
 whether to supply a default for missing configuration.
 
-`Random.seed` still accepts any bytes. `Random.bytes` and `Random.entropy`
-reject negative counts with `RandomError.InvalidCount`. `Random.int_between`
-rejects nonpositive bounds with `RandomError.InvalidBound`. A successful
-seeded draw returns `Ok (value, next_rng)`; a rejected draw does not advance
-the input generator. Entropy failure gives `RandomError.EntropyUnavailable`;
+`Random.seed` accepts any bytes. `Random.bytes` and `Random.entropy` take
+Natural counts. `Random.int_between` takes a Positive exclusive upper bound;
+a bound of one yields zero and advances the state. Seeded draws return
+`(value, next_rng)` directly. Only entropy returns a Result: an unavailable
+entropy source gives `RandomError.EntropyUnavailable`;
 allocation and work limits still stop the script.
 
 ## Text from outside the program

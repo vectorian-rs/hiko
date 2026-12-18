@@ -137,7 +137,7 @@ fn lookup(
             (1, [Value::Int(n)]) => {
                 let mut n = *n;
                 if n < 0 {
-                    return Ok(Err(JsonError::InvalidIndex(n)));
+                    return Err("json_get: invalid Natural index".into());
                 }
                 let (TAG_JARRAY, [items]) = data(heap, value)? else {
                     return Ok(Err(JsonError::WrongKind));
@@ -201,7 +201,7 @@ pub(super) fn json_length(args: &[Value], heap: &mut Heap) -> Result<Value, Stri
         }
         _ => return outcome::alloc(heap, Err(JsonError::WrongKind)),
     };
-    outcome::alloc(heap, Ok::<_, JsonError>(Value::Int(len as i64)))
+    outcome::alloc(heap, Ok::<_, JsonError>(super::natural_length(len)?))
 }
 
 #[cfg(test)]

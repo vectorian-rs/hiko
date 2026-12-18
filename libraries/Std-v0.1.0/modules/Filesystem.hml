@@ -7,7 +7,7 @@ structure Filesystem = struct
      the script. *)
   datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other
 
-  datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern
+  datatype Error = Io of IoKind | InvalidUtf8 of Natural | InvalidPathEncoding | InvalidPattern
 
   effect ReadText of String
 

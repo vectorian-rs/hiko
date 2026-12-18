@@ -10,11 +10,6 @@ fun overflow result =
       Result.Err Time.Overflow => ()
     | _ => Testing.fail "expected overflow"
 
-fun negative result =
-  case result of
-      Result.Err Time.NegativeDuration => ()
-    | _ => Testing.fail "expected negative duration"
-
 fun difference result expected =
   case expect result of
       Option.Some duration => Testing.equal (Time.to_ms duration) expected "incorrect difference"
@@ -22,14 +17,12 @@ fun difference result expected =
 
 fun reversed result = Testing.check (not (Option.is_some (expect result))) "expected reversed difference"
 
-val maximum = 9223372036854775807
+val maximum : Natural = 9223372036854775807
 val minimum = ~9223372036854775807 - 1
 val first = Time.Instant minimum
 val last = Time.of_epoch_ms maximum
-val one : Time.Duration = expect (Time.from_ms 1)
-val largest = expect (Time.from_ms maximum)
-val _ = negative (Time.from_ms (~1))
-val _ = negative (Time.from_s minimum)
+val one : Time.Duration = Time.from_ms 1
+val largest = Time.from_ms maximum
 val _ = overflow (Time.from_s 9223372036854776)
 val _ = Testing.equal (Time.to_ms (expect (Time.from_s 9223372036854775))) 9223372036854775000 "seconds boundary"
 val _ = overflow (Time.shift (last, one))
@@ -43,6 +36,6 @@ val _ = reversed (Time.elapsed (Time.Monotonic maximum, Time.Monotonic minimum))
 val _ = overflow (Time.elapsed (Time.Monotonic minimum, Time.Monotonic maximum))
 val _ = difference (Time.elapsed (Time.Monotonic 7, Time.Monotonic 17)) 10
 val _ = reversed (Time.sub_duration (one, largest))
-val _ = difference (Time.sub_duration (largest, one)) (maximum - 1)
+val _ = difference (Time.sub_duration (largest, one)) 9223372036854775806
 val _ = expect (Time.now ())
-val _ = expect (Time.sleep (expect (Time.from_ms 0)))
+val _ = expect (Time.sleep (Time.from_ms 0))

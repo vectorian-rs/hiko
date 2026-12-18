@@ -23,9 +23,10 @@ pub enum AbiPayload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbiPrimitive {
     Int,
+    Natural,
     String,
-    /// A closed record of two integers, in lexical field order.
-    IntRecord([&'static str; 2]),
+    /// A closed record of two Natural values, in lexical field order.
+    NaturalRecord([&'static str; 2]),
     OptionalInt,
     OffsetEnum(&'static str, &'static DatatypeAbi),
     Enum(&'static DatatypeAbi),
@@ -124,7 +125,7 @@ macro_rules! native_error {
     (
         $(#[$meta:meta])*
         pub enum $name:ident for $module:literal $structure:ident . $ty:ident as $type_name:literal {
-            $( $(#[$vmeta:meta])* $variant:ident $(($payload:ty))? ),+ $(,)?
+            $( $(#[$vmeta:meta])* $variant:ident $(($payload:ty) $(as $domain:ident)?)? ),+ $(,)?
         }
     ) => {
         $(#[$meta])*
@@ -143,7 +144,7 @@ macro_rules! native_error {
                 constructors: &[$(
                     $crate::AbiConstructor {
                         name: concat!(stringify!($structure), ".", stringify!($variant)),
-                        payload: $crate::native_error!(@payload $($payload)?),
+                        payload: $crate::native_error!(@payload $($payload $(as $domain)?)?),
                     }
                 ),+],
             };
@@ -162,6 +163,7 @@ macro_rules! native_error {
         }
     };
     (@payload) => { $crate::AbiPayload::None };
+    (@payload $payload:ty as Natural) => { $crate::AbiPayload::Primitive($crate::AbiPrimitive::Natural) };
     (@payload $payload:ty) => {
         $crate::AbiPayload::Primitive(<$payload as $crate::AbiValue>::PRIMITIVE)
     };
@@ -178,7 +180,7 @@ pub struct InvalidRange {
 }
 
 impl AbiValue for InvalidRange {
-    const PRIMITIVE: AbiPrimitive = AbiPrimitive::IntRecord(["count", "start"]);
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::NaturalRecord(["count", "start"]);
     fn into_scalar(self) -> AbiScalar {
         AbiScalar::IntRecord([self.count, self.start])
     }
@@ -198,13 +200,13 @@ native_error! {
 
 native_error! {
     pub enum RandomError for "Std.Random" RandomError.Error as "RandomError.error" {
-        InvalidCount(i64), InvalidBound(i64), EntropyUnavailable
+        EntropyUnavailable
     }
 }
 
 native_error! {
     pub enum BytesError for "Std.Bytes" Bytes.Error as "Bytes.error" {
-        InvalidUtf8(i64), InvalidRange(InvalidRange)
+        InvalidUtf8(i64) as Natural, InvalidRange(InvalidRange)
     }
 }
 
@@ -270,7 +272,7 @@ pub struct JsonPosition {
 }
 
 impl AbiValue for JsonPosition {
-    const PRIMITIVE: AbiPrimitive = AbiPrimitive::IntRecord(["column", "line"]);
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::NaturalRecord(["column", "line"]);
     fn into_scalar(self) -> AbiScalar {
         AbiScalar::IntRecord([self.column, self.line])
     }
@@ -278,7 +280,7 @@ impl AbiValue for JsonPosition {
 
 native_error! {
     pub enum JsonError for "Std.Json" Json.Error as "Json.error" {
-        InvalidSyntax(JsonPosition), NonFinite, WrongKind, InvalidIndex(i64)
+        InvalidSyntax(JsonPosition), NonFinite, WrongKind
     }
 }
 
@@ -299,14 +301,14 @@ pub struct HeaderPosition {
     pub byte_offset: i64,
 }
 impl AbiValue for HeaderPosition {
-    const PRIMITIVE: AbiPrimitive = AbiPrimitive::IntRecord(["byte_offset", "value_index"]);
+    const PRIMITIVE: AbiPrimitive = AbiPrimitive::NaturalRecord(["byte_offset", "value_index"]);
     fn into_scalar(self) -> AbiScalar {
         AbiScalar::IntRecord([self.byte_offset, self.value_index])
     }
 }
 native_error! {
     pub enum ClientError for "Http.Client" Client.Error as "Client.error" {
-        InvalidRequest, Transport(TransportCause), InvalidUtf8(i64), InvalidHeader,
+        InvalidRequest, Transport(TransportCause), InvalidUtf8(i64) as Natural, InvalidHeader,
         JsonDecode(JsonPosition), MessagePackDecode, HeaderInvalidUtf8(HeaderPosition)
     }
 }
@@ -324,7 +326,7 @@ const JSON_PATH_ABI: DatatypeAbi = DatatypeAbi {
         },
         AbiConstructor {
             name: "Json.Index",
-            payload: AbiPayload::Primitive(AbiPrimitive::Int),
+            payload: AbiPayload::Primitive(AbiPrimitive::Natural),
         },
     ],
 };
@@ -352,8 +354,8 @@ impl AbiValue for ReaderSyntax {
 
 native_error! {
     pub enum JsonReaderError for "Std.JsonReader" JsonReader.Error as "JsonReader.error" {
-        Syntax(ReaderSyntax), WrongKind(i64), NumberRange(i64), IntegerTokenRequired(i64),
-        NonFinite(i64), Underflow(i64), Consumed(i64), UnconsumedChild(i64), Closed
+        Syntax(ReaderSyntax), WrongKind(i64) as Natural, NumberRange(i64) as Natural, IntegerTokenRequired(i64) as Natural,
+        NonFinite(i64) as Natural, Underflow(i64) as Natural, Consumed(i64) as Natural, UnconsumedChild(i64) as Natural, Closed
     }
 }
 
@@ -428,12 +430,12 @@ io_kind!(TimeIoKind, "Std.Time", Time, "Time.io_kind");
 io_kind!(StdioIoKind, "Std.Stdio", Stdio, "Stdio.io_kind");
 native_error! {
     pub enum TimeError for "Std.Time" Time.Error as "Time.error" {
-        NegativeDuration, Overflow, ClockUnavailable, Timer(TimeIoKind)
+        Overflow, ClockUnavailable, Timer(TimeIoKind)
     }
 }
 native_error! {
     pub enum StdioError for "Std.Stdio" Stdio.Error as "Stdio.error" {
-        Io(StdioIoKind), InvalidUtf8(i64)
+        Io(StdioIoKind), InvalidUtf8(i64) as Natural
     }
 }
 
@@ -550,7 +552,7 @@ mod tests {
         }
         assert_eq!(
             abi.constructors[1].payload,
-            AbiPayload::Primitive(AbiPrimitive::Int)
+            AbiPayload::Primitive(AbiPrimitive::Natural)
         );
     }
 

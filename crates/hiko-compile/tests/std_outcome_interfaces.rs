@@ -61,15 +61,15 @@ val _ : Float -> Result(Int, Float.Error) = Float.floor
 val _ : List(Float -> Float) = [Float.abs, Float.sqrt]
 val _ : Int -> Float = Float.of_int
 val _ : Bytes -> Random.T = Random.seed
-val _ : List(Int -> String -> String) = [Format.clip, Format.column, Format.pad_left, Format.pad_right]
+val _ : List(Natural -> String -> String) = [Format.clip, Format.column, Format.pad_left, Format.pad_right]
 val _ : Unit -> Time.Monotonic = Time.monotonic_now
 val _ : Int -> Time.Instant = Time.of_epoch_ms
 val _ : Time.Instant -> Int = Time.to_epoch_ms
-val _ : List(Time.Duration -> Int) = [Time.to_ms, Time.to_s]
+val _ : List(Time.Duration -> Natural) = [Time.to_ms, Time.to_s]
 val _ : Fiber.Error -> String = Fiber.render_error
 val _ : Fiber.ChildError -> Fiber.Error = Fiber.Child
 val _ : String -> Fiber.ChildError = Fiber.RuntimeError
-val _ : Int * Int -> Fiber.ChildError = Fiber.HeapObjectLimitExceeded
+val _ : Natural * Natural -> Fiber.ChildError = Fiber.HeapObjectLimitExceeded
 val _ : List(Fiber.ChildError) = [Fiber.Cancelled, Fiber.AlreadyJoined, Fiber.FuelExhausted]
 val _ : Int32.T -> Int32.T -> Int32.T = Int32.wrapping_add
 val _ : Word32.T -> Word32.T -> Word32.T = Word32.saturating_add
@@ -80,17 +80,18 @@ val _ : Int32.T -> Result(Int32.T, Int32Error.Error) = Int32.neg
 val _ : List(Int32.T -> Int32.T -> Result(Int32.T, Int32Error.Error)) = [Int32.add, Int32.sub, Int32.mul, Int32.div, Int32.rem]
 val _ : List(Word32.T -> Word32.T -> Result(Word32.T, Word32Error.Error)) = [Word32.add, Word32.sub, Word32.mul, Word32.div, Word32.rem]
 val _ : Bytes -> Result(String, Bytes.Error) = Bytes.to_string
-val _ : Int -> Bytes -> Option(Int) = Bytes.get
-val _ : Int -> Int -> Bytes -> Result(Bytes, Bytes.Error) = Bytes.slice
-val _ : Int -> Int -> String -> Result(String, String.Error) = String.substring
+val _ : Natural -> Bytes -> Option(Int) = Bytes.get
+val _ : Natural -> Natural -> Bytes -> Result(Bytes, Bytes.Error) = Bytes.slice
+val _ : Natural -> Natural -> String -> Result(String, String.Error) = String.substring
 val _ : String -> List(Format.FmtItem) -> Result(String, Format.Error) = Format.format
-val _ : List(Int) -> List(String) -> Result(List(String), Format.Error) = Format.row_with_widths
+val _ : List(Natural) -> List(String) -> Result(List(String), Format.Error) = Format.row_with_widths
 val _ : String -> Result(Option(String), Env.Error) = Env.get
-val _ : Int -> Result(Bytes, RandomError.Error) = Random.entropy
-val _ : Int -> Random.T -> Result(Bytes * Random.T, RandomError.Error) = Random.bytes
-val _ : Int -> Random.T -> Result(Int * Random.T, RandomError.Error) = Random.int_between
+val _ : Natural -> Result(Bytes, RandomError.Error) = Random.entropy
+val _ : Natural -> Random.T -> Bytes * Random.T = Random.bytes
+val _ : Positive -> Random.T -> Natural * Random.T = Random.int_between
 val _ : Unit -> Result(Time.Instant, Time.Error) = Time.now
-val _ : List(Int -> Result(Time.Duration, Time.Error)) = [Time.from_ms, Time.from_s]
+val _ : Natural -> Time.Duration = Time.from_ms
+val _ : Natural -> Result(Time.Duration, Time.Error) = Time.from_s
 val _ : Time.Instant * Time.Instant -> Result(Option(Time.Duration), Time.Error) = Time.diff
 val _ : Time.Monotonic * Time.Monotonic -> Result(Option(Time.Duration), Time.Error) = Time.elapsed
 val _ : Time.Duration * Time.Duration -> Result(Option(Time.Duration), Time.Error) = Time.sub_duration
@@ -160,7 +161,7 @@ val _ : String -> Result(Json.Json, Json.Error) = Json.parse
 val _ : Json.Json -> Result(String, Json.Error) = Json.to_string
 val _ : List(Json.PathPart) -> Json.Json -> Result(Option(Json.Json), Json.Error) = Json.get
 val _ : Json.Json -> Result(List(String), Json.Error) = Json.keys
-val _ : Json.Json -> Result(Int, Json.Error) = Json.length
+val _ : Json.Json -> Result(Natural, Json.Error) = Json.length
 type Reader = JsonReader.Reader
 val _ : String -> Reader = JsonReader.of_string
 val _ : Reader -> Unit = JsonReader.close
@@ -238,7 +239,7 @@ fn changed_filesystem_exports_have_canonical_types() {
         ("Filesystem.NotFound", "Filesystem.IoKind"),
         ("Filesystem.Io", "Filesystem.IoKind -> Filesystem.Error"),
         ("Filesystem.PermissionDenied", "Filesystem.IoKind"),
-        ("Filesystem.InvalidUtf8", "Int -> Filesystem.Error"),
+        ("Filesystem.InvalidUtf8", "Natural -> Filesystem.Error"),
     ] {
         assert_eq!(type_of("import Std.Filesystem", expr), ty, "{expr}");
     }

@@ -52,6 +52,58 @@ fn collection_length_overrides_cannot_publish_invalid_results() {
     }
 }
 
+#[cfg(feature = "builtin-json")]
+#[test]
+fn malformed_json_length_never_reaches_a_natural_binding() {
+    use hiko_vm::value::{BuiltinFn, HeapObject};
+    let program = common::compile_source_hermetic(
+        "import Std.Json\nval length = Json.length (Json.JArray [])",
+    );
+    let negative: BuiltinFn = |_, heap| {
+        Ok(Value::Heap(
+            heap.alloc(HeapObject::Data {
+                tag: hiko_builtin_meta::RESULT_OK_TAG,
+                fields: smallvec::smallvec![Value::Int(-1)],
+            })
+            .unwrap(),
+        ))
+    };
+    for invalid in [
+        negative,
+        |_, heap| {
+            Ok(Value::Heap(
+                heap.alloc(HeapObject::Data {
+                    tag: hiko_builtin_meta::RESULT_OK_TAG,
+                    fields: Default::default(),
+                })
+                .unwrap(),
+            ))
+        },
+        |_, heap| {
+            Ok(Value::Heap(
+                heap.alloc(HeapObject::Data {
+                    tag: 42,
+                    fields: smallvec::smallvec![Value::Int(0)],
+                })
+                .unwrap(),
+            ))
+        },
+    ] {
+        let mut vm = hiko_vm::builder::VMBuilder::new_with_host(
+            program.clone(),
+            hiko_vm::extension::NativeHost::Trusted {
+                max_live_calls: 1,
+                max_calls: 4,
+            },
+        )
+        .with_all()
+        .build();
+        vm.register_builtin("json_length", invalid).unwrap();
+        let error = vm.run().unwrap_err();
+        assert!(error.message.contains("json_length:"), "{error:?}");
+    }
+}
+
 #[test]
 fn natural_positive_overrides_cannot_publish_invalid_results() {
     use hiko_vm::value::BuiltinFn;

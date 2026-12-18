@@ -1,7 +1,7 @@
 abs_int: int -> (int, Int.error) Result.result
-bytes_get: bytes * int -> int Option.option
+bytes_get: bytes * natural -> int Option.option
 bytes_length: bytes -> natural
-bytes_slice: bytes * int * int -> (bytes, Bytes.error) Result.result
+bytes_slice: bytes * natural * natural -> (bytes, Bytes.error) Result.result
 ceil: float -> (int, Float.error) Result.result
 char_to_int: char -> int
 date_day: string -> int
@@ -29,7 +29,7 @@ int_to_char: int -> (char, Char.error) Result.result
 int_to_float: int -> float
 int_to_string: int -> string
 int_to_word: int -> (word, Word.error) Result.result
-json_length: BuiltinJson.json -> (int, Json.error) Result.result
+json_length: BuiltinJson.json -> (natural, Json.error) Result.result
 json_reader_read_int: BuiltinJsonReader.reader -> (int, JsonReader.error) Result.result
 monotonic_ms: unit -> int
 natural_of_int: int -> natural
@@ -50,12 +50,12 @@ numeric_word32_of_int: int -> (word, Word32Error.error) Result.result
 numeric_word32_to_int: word -> int
 positive_of_int: int -> positive
 positive_to_natural: positive -> natural
-random_bytes: int -> (bytes, RandomError.error) Result.result
-rng_bytes: rng * int -> (bytes * rng, RandomError.error) Result.result
-rng_int: rng * int -> (int * rng, RandomError.error) Result.result
-sleep: int -> (unit, Time.error) Result.result
+random_bytes: natural -> (bytes, RandomError.error) Result.result
+rng_bytes: rng * natural -> bytes * rng
+rng_int: rng * positive -> natural * rng
+sleep: natural -> (unit, Time.error) Result.result
 string_byte_length: string -> natural
 string_length: string -> natural
 string_to_int: string -> (int, Int.error) Result.result
-substring: string * int * int -> (string, String.error) Result.result
+substring: string * natural * natural -> (string, String.error) Result.result
 word_to_int: word -> (int, Word.error) Result.result

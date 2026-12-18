@@ -10,6 +10,39 @@ fn run_hiko_file(path: &str) -> Vec<String> {
     vm.get_output().to_vec()
 }
 
+#[cfg(all(
+    feature = "builtin-json",
+    feature = "builtin-bytes",
+    feature = "builtin-string",
+    feature = "builtin-random",
+    feature = "builtin-time",
+    feature = "builtin-convert"
+))]
+#[test]
+fn constrained_arguments_reject_signed_values_before_execution() {
+    for (module, call) in [
+        ("Json", "Json.Index"),
+        ("Bytes", "Bytes.get"),
+        ("Bytes", "Bytes.slice 0"),
+        ("String", "String.substring"),
+        ("Random", "Random.bytes"),
+        ("Random", "Random.entropy"),
+        ("Format", "Format.clip"),
+        ("Time", "Time.from_ms"),
+        ("Time", "Time.from_s"),
+        ("Random", "Random.int_between"),
+    ] {
+        let source = |n: &str| format!("import Std.{module}\nval i : Int = 1\nval _ = {call} {n}");
+        compile_thin_source(&source("1")).unwrap();
+        let positive = call == "Random.int_between";
+        for n in [if positive { "0" } else { "(~1)" }, "i"] {
+            let error = compile_thin_source(&source(n)).unwrap_err();
+            let expected = if positive { "Positive" } else { "Natural" };
+            assert!(error.contains(expected), "{call}: {error}");
+        }
+    }
+}
+
 #[test]
 fn list_counts_require_naturals() {
     for op in ["nth", "take", "drop"] {

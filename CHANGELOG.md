@@ -8,6 +8,12 @@
   Natural. List.nth, take and drop take Natural. Use Natural.of_int for dynamic
   counts. Take and drop return lists directly; remove matches on List.InvalidCount.
 - Add Std.Set for immutable sets of strings with ordered enumeration.
+- Breaking: use Natural for slice coordinates, JSON indices and lengths,
+  formatting widths, byte offsets and duration magnitudes. Time.from_ms is
+  direct; Time.from_s still reports overflow. Signed instants are unchanged.
+- Random.int_between takes a Positive exclusive bound. Random.bytes and
+  Random.int_between now return the value and next state directly. Entropy
+  remains fallible. Recompile callers against the new native error layouts.
 
 - Document how to choose between signed integers, counts and positive bounds,
   including where to validate dynamic input. See the [numeric policy](docs/language/numerics.md#standard-library-domain-policy).

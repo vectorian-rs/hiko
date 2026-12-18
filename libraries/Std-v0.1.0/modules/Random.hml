@@ -2,15 +2,15 @@ import __Builtin.Random
 import Std.Result (type Result)
 
 structure RandomError = struct
-  datatype Error = InvalidCount of Int | InvalidBound of Int | EntropyUnavailable
+  datatype Error = EntropyUnavailable
 end
 
 signature RANDOM = sig
   type T
-  val entropy : Int -> Result(Bytes, RandomError.Error)
+  val entropy : Natural -> Result(Bytes, RandomError.Error)
   val seed : Bytes -> T
-  val bytes : Int -> T -> Result(Bytes * T, RandomError.Error)
-  val int_between : Int -> T -> Result(Int * T, RandomError.Error)
+  val bytes : Natural -> T -> Bytes * T
+  val int_between : Positive -> T -> Natural * T
 end
 
 structure Random :> RANDOM = struct

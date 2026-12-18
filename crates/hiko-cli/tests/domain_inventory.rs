@@ -39,6 +39,8 @@ import Std.Set
 import Std.String
 import Std.Bytes
 import Std.Json
+import Std.Format
+import Std.Random
 import Std.Natural
 import Std.Positive
 import Std.Result (type Result)
@@ -53,7 +55,15 @@ val _ : Set.Set -> Natural = Set.size
 val _ : String -> Natural = String.length
 val _ : String -> Natural = String.byte_length
 val _ : Bytes -> Natural = Bytes.length
-val _ : Json.Json -> Result(Int, Json.Error) = Json.length
+val _ : Natural -> Bytes -> Option(Int) = Bytes.get
+val _ : Natural -> Natural -> Bytes -> Result(Bytes, Bytes.Error) = Bytes.slice
+val _ : Natural -> Natural -> String -> Result(String, String.Error) = String.substring
+val _ : Natural -> Json.PathPart = Json.Index
+val _ : Natural -> String -> String = Format.clip
+val _ : Natural -> Result(Bytes, RandomError.Error) = Random.entropy
+val _ : Natural -> Random.T -> Bytes * Random.T = Random.bytes
+val _ : Positive -> Random.T -> Natural * Random.T = Random.int_between
+val _ : Json.Json -> Result(Natural, Json.Error) = Json.length
 val _ : Health.Status -> List(Health.Check) -> Natural = Health.count
 val _ : Natural -> Positive -> Natural = Natural.div
 val _ : Int -> Result(Positive, Positive.Error) = Positive.of_int

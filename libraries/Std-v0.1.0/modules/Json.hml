@@ -4,8 +4,8 @@ import Std.Option
 
 structure Json = struct
   (* JSON values share the runtime-owned type and constructor layout. *)
-  datatype Error = InvalidSyntax of {line: Int, column: Int} | NonFinite | WrongKind | InvalidIndex of Int
-  datatype PathPart = Key of String | Index of Int
+  datatype Error = InvalidSyntax of {line: Natural, column: Natural} | NonFinite | WrongKind
+  datatype PathPart = Key of String | Index of Natural
 
   type Json = BuiltinJson.Json
   val JNull = BuiltinJson.JNull

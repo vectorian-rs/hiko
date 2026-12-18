@@ -16,7 +16,11 @@ mod json_value;
 ))]
 pub(crate) use support::alloc_list;
 
-#[cfg(any(feature = "builtin-string", feature = "builtin-bytes"))]
+#[cfg(any(
+    feature = "builtin-string",
+    feature = "builtin-bytes",
+    feature = "builtin-json"
+))]
 fn natural_length(length: usize) -> Result<Value, String> {
     i64::try_from(length)
         .map(Value::Int)

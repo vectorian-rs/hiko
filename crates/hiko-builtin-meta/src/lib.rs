@@ -196,6 +196,11 @@ pub fn builtin_result_domain(name: &str) -> Option<IntegerDomain> {
     }
 }
 
+/// Composite returns with constrained fields require the complete native shape.
+pub fn nested_result_guard(name: &str) -> bool {
+    matches!(name, "json_length" | "rng_int")
+}
+
 const BUILTIN_FAMILIES: &[&[BuiltinMeta]] = &[
     #[cfg(feature = "builtin-stdio")]
     stdio::BUILTINS,

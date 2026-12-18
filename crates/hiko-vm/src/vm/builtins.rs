@@ -30,7 +30,9 @@ impl VM {
     ) -> Result<(), String> {
         NativeBudgets::require(self.builtins.native.as_ref())?;
         let name = name.into();
-        if hiko_builtin_meta::builtin_result_domain(&name).is_some() {
+        if hiko_builtin_meta::builtin_result_domain(&name).is_some()
+            || hiko_builtin_meta::nested_result_guard(&name)
+        {
             return Err("async integer domain results are unsupported".into());
         }
         let idx = u16::try_from(self.builtins.async_fns.len()).map_err(|_| TOO_MANY_BUILTINS)?;
@@ -141,10 +143,34 @@ impl VM {
         domain: Option<hiko_builtin_meta::IntegerDomain>,
     ) -> Result<(), RuntimeError> {
         let result = self.invoke_builtin(builtin_id, callee_pos)?;
+        let name = &self.builtins.entries[builtin_id as usize].name;
+        if hiko_builtin_meta::nested_result_guard(name) {
+            static SHAPES: std::sync::LazyLock<
+                std::collections::HashMap<&'static str, crate::shape_check::ReturnType>,
+            > = std::sync::LazyLock::new(|| {
+                hiko_builtin_meta::builtin_type_signatures()
+                    .filter(|(name, _)| hiko_builtin_meta::nested_result_guard(name))
+                    .map(|(name, sig)| {
+                        (
+                            name,
+                            crate::shape_check::parse_return_type(sig.ty)
+                                .expect("validated core signature"),
+                        )
+                    })
+                    .collect()
+            });
+            let ty = SHAPES.get(name.as_ref()).ok_or_else(|| RuntimeError {
+                message: format!("{name}: unavailable result schema"),
+            })?;
+            crate::shape_check::check_value_shape(result, &self.heap, &ty.shape).map_err(
+                |message| RuntimeError {
+                    message: format!("{name}: {message}"),
+                },
+            )?;
+        }
         if let Some(domain) = domain
             && !matches!(result, Value::Int(n) if domain.contains(n))
         {
-            let name = &self.builtins.entries[builtin_id as usize].name;
             return Err(RuntimeError {
                 message: format!("{name} returned an invalid {domain:?}"),
             });
@@ -163,6 +189,9 @@ impl VM {
             BuiltinKind::Native(domain) => {
                 let _slot = self.admit_native()?;
                 return self.call_guarded_builtin(builtin_id, callee_pos, domain);
+            }
+            BuiltinKind::Composite => {
+                return self.call_guarded_builtin(builtin_id, callee_pos, None);
             }
             BuiltinKind::Checked(domain) => {
                 return self.call_guarded_builtin(builtin_id, callee_pos, Some(domain));

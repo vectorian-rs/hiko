@@ -50,7 +50,6 @@ val _ = Testing.equal (Result.map Bytes.length (Bytes.slice 1 2 bytes)) (Result.
 val utf8 = Bytes.of_string "éx"
 val _ = Testing.equal (Bytes.get 0 utf8) (Option.Some 195) "byte not scalar"
 val _ = Testing.equal (Bytes.get 2 utf8) (Option.Some 120) "last byte"
-val _ = Testing.equal (Bytes.get (~1) utf8) Option.None "negative index"
 val _ = Testing.equal (Bytes.get 9223372036854775807 utf8) Option.None "huge index"
 val _ = Testing.equal (Result.bind Bytes.to_string (Bytes.slice 0 1 utf8)) (Result.Err (Bytes.InvalidUtf8 0)) "partial scalar"
 val _ = Testing.equal (Result.map Bytes.length (Bytes.slice 3 0 utf8)) (Result.Ok Natural.zero) "byte end"
@@ -59,8 +58,6 @@ val _ = Testing.equal (String.substring 2 0 "éx") (Result.Ok "") "scalar end"
 fun bad_range i n = let
   val _ = Testing.equal (Bytes.slice i n utf8) (Result.Err (Bytes.InvalidRange {start=i,count=n})) "invalid byte range"
  in Testing.equal (String.substring i n "éx") (Result.Err (String.InvalidRange {start=i,count=n})) "invalid scalar range" end
-val _ = bad_range (~1) 1
-val _ = bad_range 1 (~1)
 val _ = bad_range 2 2
 val _ = bad_range 4 0
 val _ = bad_range 1 9223372036854775807
@@ -75,40 +72,35 @@ val _ = Testing.equal (Format.format "%d%% %s %b %f" [Format.INT 7, Format.STR "
 val _ = Testing.equal (Format.clip 2 "éß🙃") "éß" "clip narrow Unicode"
 val _ = Testing.equal (Format.clip 4 "🙃abcd") "🙃..." "clip with ellipsis"
 val _ = Testing.equal (Format.column 2 "éß") "éß" "exact column"
-val _ = Testing.equal (Format.column (~1) "text") "" "negative column"
 val _ = Testing.equal (Format.pad_left 3 "é") "  é" "left padding"
-val _ = Testing.equal (Format.row_with_widths [2] []) (Result.Err Format.WidthCountMismatch) "missing column"
-val _ = Testing.equal (Format.row_with_widths [0,2] ["x","é"]) (Result.Ok ["","é "]) "widths"
+val _ = Testing.equal (Format.row_with_widths [two] []) (Result.Err Format.WidthCountMismatch) "missing column"
+val _ = Testing.equal (Format.row_with_widths [Natural.zero,two] ["x","é"]) (Result.Ok ["","é "]) "widths"
 
 fun draw result = Result.unwrap_or_else (fn _ => System.panic "unexpected random error") result
 
 val entropy = draw (Random.entropy 4)
 val _ = Testing.equal (Result.map Bytes.length (Random.entropy 0)) (Result.Ok Natural.zero) "empty entropy"
-val _ = Testing.equal (Random.entropy ~1) (Result.Err (RandomError.InvalidCount ~1)) "negative entropy"
 
 val _ = Testing.equal (Bytes.length entropy) 4 "Random.entropy"
 
 val rng0 = Random.seed (Bytes.of_string "seed")
 
-val _ = case Random.bytes ~1 rng0 of
-    Result.Err (RandomError.InvalidCount n) => Testing.equal n ~1 "negative count"
-  | _ => Testing.check false "invalid count accepted"
-fun invalid_bound n = case Random.int_between n rng0 of
-    Result.Err (RandomError.InvalidBound b) => Testing.equal b n "invalid bound"
-  | _ => Testing.check false "invalid bound accepted"
-val _ = invalid_bound 0
-val _ = invalid_bound ~1
-val (empty_draw, unchanged) = draw (Random.bytes 0 rng0)
+val (zero, advanced) = Random.int_between 1 rng0
+val _ = Testing.equal zero Natural.zero "exclusive bound one"
+val (empty_draw, unchanged) = Random.bytes 0 rng0
 val _ = Testing.equal (Bytes.length empty_draw) 0 "zero bytes"
-val (n1, rng1) = draw (Random.int_between 100 rng0)
-val (control, _) = draw (Random.int_between 100 unchanged)
+val (n1, rng1) = Random.int_between 100 rng0
+val (control, _) = Random.int_between 100 unchanged
+val (next, _) = Random.int_between 100 advanced
+val (expected, _) = Random.int_between 100 rng1
+val _ = Testing.equal next expected "bound one advances state"
 val _ = Testing.equal n1 control "zero bytes preserves RNG state"
 
 val _ = Testing.check (n1 >= 0) "Random.int lower bound"
 
 val _ = Testing.check (n1 < 100) "Random.int upper bound"
 
-val (random_bytes, _) = draw (Random.bytes 5 rng1)
+val (random_bytes, _) = Random.bytes 5 rng1
 
 val _ = Testing.equal (Bytes.length random_bytes) 5 "Random.bytes"
 
@@ -127,7 +119,7 @@ val parsed = Json.parse "{\"name\":\"hiko\",\"xs\":[1,2]}"
 
 val _ = Testing.equal (Result.bind (Json.get [Json.Key "name"]) parsed) (Result.Ok (Option.Some (Json.JStr "hiko"))) "Json.get"
 
-val _ = Testing.equal (Result.bind Json.length (Json.parse "[1,2,3]")) (Result.Ok 3) "Json.length"
+val _ = Testing.equal (Result.bind Json.length (Json.parse "[1,2,3]")) (Result.Ok (Natural.add two 1)) "Json.length"
 
 val _ = Testing.equal (Result.map List.length (Result.bind Json.keys parsed)) (Result.Ok two) "Json.keys"
 
@@ -141,9 +133,8 @@ val _ = Testing.equal (get [Json.Key ""] obj) (Result.Ok (Option.Some (Json.JStr
 val _ = Testing.equal (get [Json.Key "0"] obj) (Result.Ok (Option.Some (Json.JInt 2))) "last duplicate"
 val _ = Testing.equal (get [Json.Key "missing"] obj) (Result.Ok Option.None) "absent"
 val _ = Testing.equal (get [Json.Index 0] obj) (Result.Err Json.WrongKind) "wrong container"
-val _ = Testing.equal (get [Json.Index (~1)] (Json.JArray [])) (Result.Err (Json.InvalidIndex (~1))) "negative index"
 val _ = Testing.equal (get [Json.Index 0] (Json.JArray [])) (Result.Ok Option.None) "array end"
 val _ = Testing.equal (Json.keys Json.JNull) (Result.Err Json.WrongKind) "scalar keys"
 val _ = Testing.equal (Json.length Json.JNull) (Result.Err Json.WrongKind) "scalar length"
-val _ = Testing.equal (Json.length (Json.JStr "é")) (Result.Ok 2) "UTF-8 length"
+val _ = Testing.equal (Json.length (Json.JStr "é")) (Result.Ok two) "UTF-8 length"
 val _ = Stdio.println "std wrapper tests passed"

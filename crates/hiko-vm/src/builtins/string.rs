@@ -83,6 +83,9 @@ pub(super) fn substring(args: &[Value], heap: &mut Heap) -> Result<Value, String
         (Value::Int(start), Value::Int(len)) => {
             use crate::outcome::alloc;
             use hiko_builtin_meta::{InvalidRange, StringError};
+            if start < 0 || len < 0 {
+                return Err("substring: invalid Natural range".into());
+            }
             let invalid = StringError::InvalidRange(InvalidRange { start, count: len });
             let (Ok(start), Ok(len)) = (usize::try_from(start), usize::try_from(len)) else {
                 return alloc(heap, Err(invalid));
@@ -505,7 +508,11 @@ mod tests {
         let mut heap = Heap::new();
         let s = string_arg(&mut heap, "hello");
         let arg = tuple3(&mut heap, s, Value::Int(-1), Value::Int(2));
-        failure(substring(&[arg], &mut heap).unwrap(), &heap, 0);
+        assert!(
+            substring(&[arg], &mut heap)
+                .unwrap_err()
+                .contains("Natural")
+        );
     }
 
     #[test]

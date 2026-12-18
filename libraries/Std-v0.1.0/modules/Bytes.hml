@@ -3,7 +3,7 @@ import Std.Option
 import Std.Result
 
 structure Bytes = struct
-  datatype Error = InvalidUtf8 of Int | InvalidRange of {start: Int, count: Int}
+  datatype Error = InvalidUtf8 of Natural | InvalidRange of {start: Natural, count: Natural}
 
   type T = Bytes
 
