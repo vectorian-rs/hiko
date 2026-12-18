@@ -75,6 +75,32 @@ mod tests {
     use super::highlight_source;
 
     #[test]
+    fn highlights_ranges_and_whole_literals() {
+        let html = highlight_source(
+            r#"type All = Int range Int.min .. Int.max
+val range = case 1 of _n in Natural => _n | bad => bad
+val xs = (0wxFF, 1.2E+4, #"a")"#,
+        )
+        .unwrap();
+        for (class, text, count) in [
+            ("type", "Int", 3),
+            ("keyword", "range", 1),
+            ("punctuation-special", "..", 1),
+            ("number", "min", 1),
+            ("number", "max", 1),
+            ("variable", "range", 1),
+            ("variable", "_n", 2),
+            ("variable", "bad", 2),
+            ("number", "0wxFF", 1),
+            ("number-float", "1.2E+4", 1),
+            ("string-special", "#&quot;a&quot;", 1),
+        ] {
+            let span = format!(r#"<span class="tok-{class}">{text}</span>"#);
+            assert_eq!(html.matches(&span).count(), count, "{span} in {html}");
+        }
+    }
+
+    #[test]
     fn highlight_source_emits_token_classes() {
         let html = highlight_source("structure Option = struct val x = 1 end").unwrap();
         assert!(html.contains("tok-keyword"));
