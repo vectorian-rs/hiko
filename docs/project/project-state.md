@@ -251,6 +251,15 @@ acceptance gaps or historical evidence.
   conformance or a physical-memory/RSS bound. Comparative measurement and
   rollout acceptance remain outstanding; timing needs fresh bounded approval.
 
+## Immutable dictionaries (2026-12-18)
+
+[PR #367](https://github.com/vectorian-rs/hiko/pull/367) merged at `456e795`,
+completing [#302](https://github.com/vectorian-rs/hiko/issues/302) on main.
+[Std.Dict](../../libraries/Std-v0.1.0/modules/Dict.hml) provides persistent
+String-keyed dictionaries with ascending UTF-8 byte traversal. See the
+[verification scope](../../verification/hiko-dict/README.md) for what the
+model and bounded Rust checks establish.
+
 ## Focus
 
 Hiko is being refocused on three things:
