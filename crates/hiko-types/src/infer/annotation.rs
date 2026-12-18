@@ -137,10 +137,13 @@ impl InferCtx {
         strict_tyvars: bool,
     ) -> Result<Type, TypeError> {
         match &ty_expr.kind {
+            TypeExprKind::IntRange(_) => {
+                Err(self.err("integer range requires a type alias", ty_expr.span))
+            }
             TypeExprKind::Named(sym) => {
                 let name = self.interner.resolve(*sym);
-                if Type::is_source_primitive(name) {
-                    return Ok(Type::Con(name.to_owned()));
+                if let Some(primitive) = Type::source_primitive(name) {
+                    return Ok(primitive);
                 }
                 // Check type aliases (0-arg)
                 if let Some((params, row, body)) = self.alias_definition(name, ty_expr.span) {

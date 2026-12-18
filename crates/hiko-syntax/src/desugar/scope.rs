@@ -24,7 +24,7 @@ pub(super) fn bound_value_names(decl: &Decl, out: &mut Vec<Symbol>) {
 
 fn pat_value_names(pat: &Pat, out: &mut Vec<Symbol>) {
     match &pat.kind {
-        PatKind::Var(name) => out.push(*name),
+        PatKind::Var(name) | PatKind::InRange(name, _) => out.push(*name),
         PatKind::As(name, inner) => {
             out.push(*name);
             pat_value_names(inner, out);
@@ -163,7 +163,7 @@ pub(super) fn pat_bound_names(pat: &Pat) -> HashSet<Symbol> {
 
 fn collect_pat_bound_names(pat: &Pat, out: &mut HashSet<Symbol>) {
     match &pat.kind {
-        PatKind::Var(sym) => {
+        PatKind::Var(sym) | PatKind::InRange(sym, _) => {
             out.insert(*sym);
         }
         PatKind::Record(fields) => fields

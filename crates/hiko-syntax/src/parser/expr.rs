@@ -574,14 +574,43 @@ impl Parser {
         let scrutinee = self.parse_expr()?;
         self.expect(&TokenKind::Of, "of")?;
         self.eat(&TokenKind::Bar); // optional leading |
+        let mut pat = self.parse_pat()?;
+        let range_case = self.eat(&TokenKind::In).is_some();
+        if range_case {
+            let PatKind::Var(binder) = pat.kind else {
+                return Err(ParseError {
+                    message: "expected a variable before 'in' in a range case".into(),
+                    span: pat.span,
+                });
+            };
+            let (name, span) = self.parse_type_path()?;
+            pat.kind = PatKind::InRange(
+                binder,
+                TypeExpr {
+                    kind: TypeExprKind::Named(name),
+                    span,
+                },
+            );
+            pat.span = pat.span.merge(span);
+        }
         let mut branches = Vec::new();
         loop {
-            let pat = self.parse_pat()?;
             self.expect(&TokenKind::Arrow, "=>")?;
-            let body = self.parse_expr()?;
-            branches.push((pat, body));
-            if self.eat(&TokenKind::Bar).is_none() {
+            branches.push((pat, self.parse_expr()?));
+            if range_case {
+                if branches.len() == 2 {
+                    break;
+                }
+                self.expect(&TokenKind::Bar, "'|' and a range fallback")?;
+            } else if self.eat(&TokenKind::Bar).is_none() {
                 break;
+            }
+            pat = self.parse_pat()?;
+            if range_case && !matches!(pat.kind, PatKind::Var(_) | PatKind::Wildcard) {
+                return Err(ParseError {
+                    message: "expected a fallback variable or '_'".into(),
+                    span: pat.span,
+                });
             }
         }
         let last_span = branches.last().unwrap().1.span;

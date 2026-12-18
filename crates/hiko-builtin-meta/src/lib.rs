@@ -149,7 +149,7 @@ pub use internal::{
     internal_builtin_module, is_internal_builtin_package, runtime_source_type_name,
     runtime_type_arities, runtime_type_owner,
 };
-pub use native_type::{NativeHost, NativeType};
+pub use native_type::{IntegerDomain, NativeHost, NativeType};
 pub use signatures::{
     BuiltinTypeSignature, PROCESS_AWAIT_RESULT_CONSTRUCTORS, PROCESS_AWAIT_RESULT_ERR_TAG,
     PROCESS_AWAIT_RESULT_OK_TAG, PROCESS_JOIN_ERROR_ALREADY_JOINED_TAG,
@@ -157,6 +157,39 @@ pub use signatures::{
     PROCESS_JOIN_ERROR_FUEL_EXHAUSTED_TAG, PROCESS_JOIN_ERROR_HEAP_LIMIT_TAG,
     PROCESS_JOIN_ERROR_RUNTIME_ERROR_TAG, builtin_type_signature, builtin_type_signatures,
 };
+
+const INTEGER_DOMAINS: &[BuiltinMeta] = &[
+    BuiltinMeta::runtime_alias(
+        "natural_of_int",
+        "__Builtin.IntegerDomain",
+        "Std.Natural.of_int",
+    ),
+    BuiltinMeta::runtime_alias(
+        "natural_to_int",
+        "__Builtin.IntegerDomain",
+        "Std.Natural.to_int",
+    ),
+    BuiltinMeta::runtime_alias(
+        "positive_of_int",
+        "__Builtin.IntegerDomain",
+        "Std.Positive.of_int",
+    ),
+    BuiltinMeta::runtime_alias(
+        "positive_to_natural",
+        "__Builtin.IntegerDomain",
+        "Std.Positive.to_natural",
+    ),
+];
+
+/// Guard core results even when a host replaces the implementation. The
+/// registry test checks this dispatch table against every native signature.
+pub fn builtin_result_domain(name: &str) -> Option<IntegerDomain> {
+    match name {
+        "natural_of_int" | "positive_to_natural" => Some(IntegerDomain::Natural),
+        "positive_of_int" => Some(IntegerDomain::Positive),
+        _ => None,
+    }
+}
 
 const BUILTIN_FAMILIES: &[&[BuiltinMeta]] = &[
     #[cfg(feature = "builtin-stdio")]
@@ -201,11 +234,12 @@ const BUILTIN_FAMILIES: &[&[BuiltinMeta]] = &[
     json_reader::BUILTINS,
     #[cfg(feature = "builtin-dict")]
     dict::BUILTINS,
+    INTEGER_DOMAINS,
 ];
 
-/// Every builtin family with the Cargo feature that compiles it in, whether
-/// or not this build enables that feature.
+/// All builtin families, keyed by Cargo feature or `always` for core bridges.
 const ALL_FAMILIES: &[(&str, &[BuiltinMeta])] = &[
+    ("always", INTEGER_DOMAINS),
     ("builtin-stdio", stdio::BUILTINS),
     ("builtin-convert", convert::BUILTINS),
     ("builtin-string", string::BUILTINS),

@@ -127,6 +127,10 @@ Features are unchanged; availability never implies runtime permission.
 | json_reader_read_json_text | builtin-json-reader | capabilities.json_reader | Std.JsonReader.read_json_text | capabilities.json_reader | primitive: source-preserving validated value copy |
 | list_dir | builtin-filesystem | capabilities.filesystem.list_entries | Std.Filesystem.list_entries | capabilities.filesystem.list_entries | primitive: host I/O; effect wrapper composes handling |
 | monotonic_ms | builtin-time | capabilities.time.monotonic_now | Std.Time.monotonic_now | capabilities.time.monotonic_now | primitive: host clock/scheduler boundary |
+| natural_of_int | always | - | Std.Natural.of_int | - | primitive: checked integer domain bridge |
+| natural_to_int | always | - | Std.Natural.to_int | - | primitive: checked integer domain bridge |
+| positive_of_int | always | - | Std.Positive.of_int | - | primitive: checked integer domain bridge |
+| positive_to_natural | always | - | Std.Positive.to_natural | - | primitive: checked integer domain bridge |
 | numeric_float32_add | builtin-convert | - | Std.Float32.add | - | primitive: checked/width-specific representation |
 | numeric_float32_div | builtin-convert | - | Std.Float32.div | - | primitive: checked/width-specific representation |
 | numeric_float32_mul | builtin-convert | - | Std.Float32.mul | - | primitive: checked/width-specific representation |

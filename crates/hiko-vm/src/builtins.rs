@@ -94,6 +94,8 @@ mod testing;
 #[cfg(feature = "builtin-time")]
 pub(crate) mod time;
 
+mod integer_domain;
+
 pub(crate) fn builtin_entries() -> Vec<(&'static str, BuiltinFn)> {
     let mut entries = Vec::new();
     append_builtin_entries(&mut entries);
@@ -166,6 +168,8 @@ fn append_builtin_entries(_entries: &mut Vec<(&'static str, BuiltinFn)>) {
 
     #[cfg(feature = "builtin-dict")]
     _entries.extend(dict::entries());
+
+    _entries.extend_from_slice(integer_domain::ENTRIES);
 }
 
 #[cfg(test)]

@@ -19,7 +19,7 @@ const IMPORT_POSITION: &str =
 /// Editor grammars must reject these without reserving them as value names.
 pub const RESERVED_LOWERCASE_TYPES: &[&str] = &[
     "int", "float", "word", "bool", "string", "char", "unit", "bytes", "rng", "list", "pid",
-    "option", "result",
+    "option", "result", "natural", "positive",
 ];
 
 #[derive(Debug, Clone)]
@@ -502,6 +502,7 @@ fn check_expr_nesting(expr: &Expr, depth: u32) -> Result<(), ParseError> {
     let inner = enter(depth, expr.span)?;
     match &expr.kind {
         ExprKind::IntLit(_)
+        | ExprKind::FoldedInt(_)
         | ExprKind::FloatLit(_)
         | ExprKind::WordLit(_)
         | ExprKind::StringLit(_)
@@ -601,6 +602,7 @@ fn check_pat_nesting(pat: &Pat, depth: u32) -> Result<(), ParseError> {
         PatKind::Constructor(_, Some(p)) | PatKind::As(_, p) | PatKind::Paren(p) => {
             check_pat_nesting(p, inner)
         }
+        PatKind::InRange(_, ty) => check_type_nesting(ty, inner),
         PatKind::Ann(p, ty) => {
             check_pat_nesting(p, inner)?;
             check_type_nesting(ty, inner)
@@ -611,7 +613,7 @@ fn check_pat_nesting(pat: &Pat, depth: u32) -> Result<(), ParseError> {
 fn check_type_nesting(ty: &TypeExpr, depth: u32) -> Result<(), ParseError> {
     let inner = enter(depth, ty.span)?;
     match &ty.kind {
-        TypeExprKind::Named(_) | TypeExprKind::Var(_) => Ok(()),
+        TypeExprKind::IntRange(_) | TypeExprKind::Named(_) | TypeExprKind::Var(_) => Ok(()),
         TypeExprKind::App(_, args) | TypeExprKind::Tuple(args) => args
             .iter()
             .try_for_each(|arg| check_type_nesting(arg, inner)),

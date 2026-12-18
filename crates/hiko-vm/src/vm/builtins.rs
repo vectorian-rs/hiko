@@ -29,12 +29,12 @@ impl VM {
         prepare: crate::extension::AsyncBuiltinFn,
     ) -> Result<(), String> {
         NativeBudgets::require(self.builtins.native.as_ref())?;
+        let name = name.into();
+        if hiko_builtin_meta::builtin_result_domain(&name).is_some() {
+            return Err("async integer domain results are unsupported".into());
+        }
         let idx = u16::try_from(self.builtins.async_fns.len()).map_err(|_| TOO_MANY_BUILTINS)?;
-        self.install(
-            name.into(),
-            async_builtin_placeholder,
-            BuiltinKind::Async(idx),
-        )?;
+        self.install(name, async_builtin_placeholder, BuiltinKind::Async(idx))?;
         Arc::make_mut(&mut self.builtins).async_fns.push(prepare);
         Ok(())
     }
@@ -46,7 +46,9 @@ impl VM {
         func: BuiltinFn,
     ) -> Result<(), String> {
         NativeBudgets::require(self.builtins.native.as_ref())?;
-        self.install(name.into(), func, BuiltinKind::Native)
+        let name = name.into();
+        let domain = hiko_builtin_meta::builtin_result_domain(&name);
+        self.install(name, func, BuiltinKind::Native(domain))
     }
 
     pub(crate) fn register_core_builtin(&mut self, name: &'static str, func: BuiltinFn) {
@@ -113,17 +115,59 @@ impl VM {
             });
         }
         let kind = self.builtins.kinds[builtin_id as usize];
-        if matches!(kind, BuiltinKind::Plain | BuiltinKind::Native) {
-            let _slot = if kind == BuiltinKind::Native {
-                Some(self.admit_native()?)
-            } else {
-                None
-            };
-            let func = self.builtins.entries[builtin_id as usize].func;
-            let args = &self.stack[callee_pos + 1..callee_pos + 2];
-            let result = func(args, &mut self.heap).map_err(|msg| RuntimeError { message: msg })?;
-            self.stack.truncate(callee_pos);
-            return self.push(result);
+        // Plain calls need neither native admission nor a result guard.
+        if kind != BuiltinKind::Plain {
+            return self.call_special_builtin(kind, builtin_id, callee_pos);
+        }
+        let result = self.invoke_builtin(builtin_id, callee_pos)?;
+        self.stack.truncate(callee_pos);
+        self.push(result)
+    }
+
+    fn invoke_builtin(
+        &mut self,
+        builtin_id: u16,
+        callee_pos: usize,
+    ) -> Result<Value, RuntimeError> {
+        let func = self.builtins.entries[builtin_id as usize].func;
+        let args = &self.stack[callee_pos + 1..callee_pos + 2];
+        func(args, &mut self.heap).map_err(|message| RuntimeError { message })
+    }
+
+    fn call_guarded_builtin(
+        &mut self,
+        builtin_id: u16,
+        callee_pos: usize,
+        domain: Option<hiko_builtin_meta::IntegerDomain>,
+    ) -> Result<(), RuntimeError> {
+        let result = self.invoke_builtin(builtin_id, callee_pos)?;
+        if let Some(domain) = domain
+            && !matches!(result, Value::Int(n) if domain.contains(n))
+        {
+            let name = &self.builtins.entries[builtin_id as usize].name;
+            return Err(RuntimeError {
+                message: format!("{name} returned an invalid {domain:?}"),
+            });
+        }
+        self.stack.truncate(callee_pos);
+        self.push(result)
+    }
+
+    fn call_special_builtin(
+        &mut self,
+        kind: BuiltinKind,
+        builtin_id: u16,
+        callee_pos: usize,
+    ) -> Result<(), RuntimeError> {
+        match kind {
+            BuiltinKind::Native(domain) => {
+                let _slot = self.admit_native()?;
+                return self.call_guarded_builtin(builtin_id, callee_pos, domain);
+            }
+            BuiltinKind::Checked(domain) => {
+                return self.call_guarded_builtin(builtin_id, callee_pos, Some(domain));
+            }
+            _ => {}
         }
         #[cfg(feature = "builtin-json-reader")]
         if let BuiltinKind::JsonReader(op) = kind {
@@ -251,7 +295,7 @@ impl VM {
 
         if kind == BuiltinKind::WaitAny {
             let pids = crate::builtins::extract_pid_list_arg(
-                &self.stack[callee_pos + 1..callee_pos + 1 + arity],
+                &self.stack[callee_pos + 1..callee_pos + 2],
                 &self.heap,
                 "wait_any",
             )
@@ -263,7 +307,7 @@ impl VM {
         if self.async_io
             && let Some(format) = http_format(kind)
         {
-            let args = &self.stack[callee_pos + 1..callee_pos + 1 + arity];
+            let args = &self.stack[callee_pos + 1..callee_pos + 2];
             let name = self.builtins.entries[builtin_id as usize].name.as_ref();
             match crate::builtins::prepare(args, &mut self.heap, name, format)
                 .map_err(|message| RuntimeError { message })?
@@ -291,7 +335,7 @@ impl VM {
                 }
             } else if kind == BuiltinKind::ReadFile {
                 let path = crate::builtins::extract_string_arg(
-                    &self.stack[callee_pos + 1..callee_pos + 1 + arity],
+                    &self.stack[callee_pos + 1..callee_pos + 2],
                     &self.heap,
                     "read_file",
                 )
@@ -366,9 +410,7 @@ impl VM {
             return Ok(());
         }
 
-        let func = self.builtins.entries[builtin_id as usize].func;
-        let args = &self.stack[callee_pos + 1..callee_pos + 1 + arity];
-        let result = func(args, &mut self.heap).map_err(|msg| RuntimeError { message: msg })?;
+        let result = self.invoke_builtin(builtin_id, callee_pos)?;
         self.stack.truncate(callee_pos);
         let (newline, to_stderr) = match kind {
             BuiltinKind::Print => (false, false),

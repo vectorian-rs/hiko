@@ -1,5 +1,7 @@
 use super::{ParseError, Parser};
 use crate::ast::*;
+use crate::intern::Symbol;
+use crate::span::Span;
 use crate::token::TokenKind;
 
 impl Parser {
@@ -54,6 +56,22 @@ impl Parser {
         Ok(args)
     }
 
+    pub(super) fn parse_type_path(&mut self) -> Result<(Symbol, Span), ParseError> {
+        let (first, start) = self.expect_type_name()?;
+        if !self.at(&TokenKind::Dot) {
+            return Ok((first, start));
+        }
+        let mut path = self.interner.resolve(first).to_owned();
+        let mut end = start;
+        while self.eat(&TokenKind::Dot).is_some() {
+            let (part, span) = self.expect_type_name()?;
+            path.push('.');
+            path.push_str(self.interner.resolve(part));
+            end = span;
+        }
+        Ok((self.interner.intern(&path), start.merge(end)))
+    }
+
     fn parse_atom_type(&mut self) -> Result<TypeExpr, ParseError> {
         let start = self.span();
         match self.peek() {
@@ -65,19 +83,7 @@ impl Parser {
                 })
             }
             TokenKind::UpperIdent(_) => {
-                let (first, mut end) = self.expect_type_name()?;
-                let name = if self.at(&TokenKind::Dot) {
-                    let mut path = self.interner.resolve(first).to_owned();
-                    while self.eat(&TokenKind::Dot).is_some() {
-                        let (part, span) = self.expect_type_name()?;
-                        path.push('.');
-                        path.push_str(self.interner.resolve(part));
-                        end = span;
-                    }
-                    self.interner.intern(&path)
-                } else {
-                    first
-                };
+                let (name, mut end) = self.parse_type_path()?;
                 let kind = if self.eat(&TokenKind::LParen).is_some() {
                     let args = self.parse_type_args()?;
                     end = self.expect(&TokenKind::RParen, ")")?;

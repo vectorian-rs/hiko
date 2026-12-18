@@ -123,6 +123,7 @@ impl<'a> PrivateCaptures<'a> {
                     })
             }
             ExprKind::IntLit(_)
+            | ExprKind::FoldedInt(_)
             | ExprKind::FloatLit(_)
             | ExprKind::WordLit(_)
             | ExprKind::StringLit(_)
@@ -210,7 +211,7 @@ impl<'a> PrivateCaptures<'a> {
 
 fn pattern_names(pat: &Pat, names: &mut Vec<Symbol>) {
     match &pat.kind {
-        PatKind::Var(name) => names.push(*name),
+        PatKind::Var(name) | PatKind::InRange(name, _) => names.push(*name),
         PatKind::As(name, inner) => {
             names.push(*name);
             pattern_names(inner, names);

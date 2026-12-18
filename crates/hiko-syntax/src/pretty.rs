@@ -510,7 +510,7 @@ fn pretty_record<T>(
 
 fn pretty_expr(buf: &mut String, expr: &Expr, indent: usize, interner: &StringInterner) {
     match &expr.kind {
-        ExprKind::IntLit(n) => write!(buf, "{n}").unwrap(),
+        ExprKind::IntLit(n) | ExprKind::FoldedInt(n) => write!(buf, "{n}").unwrap(),
         ExprKind::FloatLit(f) => pretty_float(buf, *f),
         ExprKind::WordLit(w) => write!(buf, "0w{w}").unwrap(),
         ExprKind::StringLit(s) => write_escaped_string(buf, s),
@@ -809,6 +809,7 @@ fn needs_parens_as_atom(expr: &Expr) -> bool {
     !matches!(
         &expr.kind,
         ExprKind::IntLit(_)
+            | ExprKind::FoldedInt(_)
             | ExprKind::FloatLit(_)
             | ExprKind::WordLit(_)
             | ExprKind::StringLit(_)
@@ -924,6 +925,11 @@ fn pretty_pat(buf: &mut String, pat: &Pat, interner: &StringInterner) {
     match &pat.kind {
         PatKind::Wildcard => buf.push('_'),
         PatKind::Var(sym) => buf.push_str(interner.resolve(*sym)),
+        PatKind::InRange(sym, ty) => {
+            buf.push_str(interner.resolve(*sym));
+            buf.push_str(" in ");
+            pretty_type(buf, ty, interner);
+        }
         PatKind::IntLit(n) => {
             if *n < 0 {
                 write!(buf, "~{}", -n).unwrap();
@@ -1021,6 +1027,20 @@ fn pretty_atom_pat(buf: &mut String, pat: &Pat, interner: &StringInterner) {
 
 fn pretty_type(buf: &mut String, ty: &TypeExpr, interner: &StringInterner) {
     match &ty.kind {
+        TypeExprKind::IntRange(bounds) => {
+            buf.push_str("Int range ");
+            for (i, bound) in bounds.iter().enumerate() {
+                if i != 0 {
+                    buf.push_str(" .. ");
+                }
+                match bound.value {
+                    i64::MIN => buf.push_str("Int.min"),
+                    i64::MAX => buf.push_str("Int.max"),
+                    n if n < 0 => write!(buf, "~{}", -n).unwrap(),
+                    n => write!(buf, "{n}").unwrap(),
+                }
+            }
+        }
         TypeExprKind::Named(sym) => buf.push_str(interner.resolve(*sym)),
         TypeExprKind::Var(sym) => buf.push_str(interner.resolve(*sym)),
         TypeExprKind::App(sym, args) => {

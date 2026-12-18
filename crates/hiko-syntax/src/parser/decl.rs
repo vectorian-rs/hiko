@@ -211,7 +211,31 @@ impl Parser {
         self.advance(); // consume `type`
         let (name, tyvars, _) = self.parse_type_head()?;
         self.expect(&TokenKind::Eq, "=")?;
-        let ty = self.parse_type_expr()?;
+        let mut ty = self.parse_type_expr()?;
+        if matches!(self.peek(), TokenKind::Ident(s) if s == "range") {
+            if !tyvars.is_empty()
+                || !matches!(ty.kind, TypeExprKind::Named(n) if self.interner.resolve(n) == "Int")
+            {
+                return Err(self
+                    .err("expected a nullary alias of the form 'type Name = Int range lo .. hi'"));
+            }
+            self.advance();
+            let lo = self.parse_int_bound()?;
+            let dot = self.expect(&TokenKind::Dot, "'..'")?;
+            if dot.end != self.span().start {
+                return Err(self.err("expected contiguous '..' between range bounds"));
+            }
+            self.expect(&TokenKind::Dot, "second '.' in '..'")?;
+            let hi = self.parse_int_bound()?;
+            if lo.value > hi.value {
+                return Err(ParseError {
+                    message: "upper bound must be at least the lower bound".into(),
+                    span: hi.span,
+                });
+            }
+            ty.span = ty.span.merge(hi.span);
+            ty.kind = TypeExprKind::IntRange(Box::new([lo, hi]));
+        }
         let span = start.merge(ty.span);
         Ok(Decl {
             kind: DeclKind::TypeAlias(TypeAliasDecl {
@@ -222,6 +246,28 @@ impl Parser {
             }),
             span,
         })
+    }
+
+    fn parse_int_bound(&mut self) -> Result<IntBound, ParseError> {
+        let start = self.span();
+        let value = if matches!(self.peek(), TokenKind::UpperIdent(s) if s == "Int") {
+            self.advance();
+            self.expect(&TokenKind::Dot, "'.'")?;
+            match self.peek() {
+                TokenKind::Ident(s) if s == "min" => i64::MIN,
+                TokenKind::Ident(s) if s == "max" => i64::MAX,
+                _ => return Err(self.err("expected Int.min or Int.max")),
+            }
+        } else {
+            let negative = self.eat(&TokenKind::Tilde).is_some();
+            let TokenKind::IntLit(n) = *self.peek() else {
+                return Err(self.err("expected an integer bound, Int.min or Int.max"));
+            };
+            if negative { -n } else { n }
+        };
+        let span = start.merge(self.span());
+        self.advance();
+        Ok(IntBound { value, span })
     }
 
     fn parse_local_decl(&mut self) -> Result<Decl, ParseError> {

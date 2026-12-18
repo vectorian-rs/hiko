@@ -73,6 +73,26 @@ enum RecordMismatch {
 }
 
 impl InferCtx {
+    /// Look through links without expanding a product or a polymorphic scheme.
+    pub(super) fn type_head<'a>(
+        &'a self,
+        mut ty: &'a Type,
+        span: Span,
+    ) -> Result<&'a Type, TypeError> {
+        let context = WorkContext {
+            construct: WorkConstruct::Inference,
+            span,
+        };
+        while let Type::Var(id) = ty {
+            self.charge_at(context, 1)?;
+            let Some(next) = self.subst.get(id) else {
+                break;
+            };
+            ty = next;
+        }
+        Ok(ty)
+    }
+
     /// Bind the unbound variable `v` to `ty`, whose variables are unbound
     /// too. They now occur wherever `v` does, so none may stay above `v`'s
     /// level.
@@ -89,6 +109,9 @@ impl InferCtx {
     fn link_vars(&mut self, a: u32, b: u32) {
         let key = |v: u32| (self.levels[v as usize], v);
         let (newer, older) = if key(a) > key(b) { (a, b) } else { (b, a) };
+        if self.arithmetic_links.contains_key(&newer) {
+            self.link_arithmetic(newer, older);
+        }
         self.bind_var(newer, Type::Var(older));
     }
 
@@ -127,7 +150,12 @@ impl InferCtx {
                 Type::Record(result)
             }
             Type::App(n, args) => Type::App(n.clone(), args.iter().map(apply).collect()),
-            Type::Con(_) => ty.clone(),
+            // Even a shared descriptor can contribute its full spelling to a
+            // diagnostic once per occurrence in an expanded product.
+            Type::Range(range) if charge && !self.charge_amount(range.name().len() as u64) => {
+                Type::unit()
+            }
+            Type::Con(_) | Type::Range(_) => ty.clone(),
         }
     }
 
@@ -162,7 +190,7 @@ impl InferCtx {
                 }
                 extend_row(labels, tail)
             }
-            Type::Row(_, None) | Type::Con(_) => self.copy_type(ty, context)?,
+            Type::Row(_, None) | Type::Con(_) | Type::Range(_) => self.copy_type(ty, context)?,
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(substitute).collect::<Result<_, _>>()?),
             Type::Record(fields) => Self::map_record(fields, |label, ty| {
                 self.charge_at(context, 1 + label.len())?;
@@ -293,16 +321,17 @@ impl InferCtx {
                     return Err(self.err("infinite type (occurs check failed)", span));
                 }
                 self.bind_var(*v, t2);
-                Ok(())
+                self.decide_arithmetic(*v, span)
             }
             (_, Type::Var(v)) => {
                 if self.occurs(*v, &t1) {
                     return Err(self.err("infinite type (occurs check failed)", span));
                 }
                 self.bind_var(*v, t1);
-                Ok(())
+                self.decide_arithmetic(*v, span)
             }
             (Type::Con(a), Type::Con(b)) if a == b => Ok(()),
+            (Type::Range(a), Type::Range(b)) if a == b => Ok(()),
             (Type::Arrow(a1, b1, r1), Type::Arrow(a2, b2, r2)) => {
                 self.unify(a1, a2, span)?;
                 self.unify(b1, b2, span)?;
@@ -447,7 +476,7 @@ impl InferCtx {
             Type::Row(_, tail) => tail.as_ref().is_some_and(|tail| self.occurs(v, tail)),
             Type::Tuple(ts) | Type::App(_, ts) => ts.iter().any(|t| self.occurs(v, t)),
             Type::Record(fields) => fields.iter().any(|(_, t)| self.occurs(v, t)),
-            Type::Con(_) => false,
+            Type::Con(_) | Type::Range(_) => false,
         }
     }
 }

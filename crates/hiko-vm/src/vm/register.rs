@@ -901,6 +901,32 @@ mod tests {
     }
 
     #[test]
+    fn checked_ranges_translate_and_agree() {
+        let src = "type Window = Int range ~3 .. 5
+            fun classify n = case n of b in Window => b + 100 | bad => bad
+            val result = (classify ~4, classify ~3, classify 5, classify 6) = (~4, 97, 105, 6)";
+        assert!(translates(src, "classify"));
+        for mut vm in vms(&compile(src)) {
+            vm.run().unwrap();
+            assert!(matches!(vm.get_global("result"), Some(Value::Bool(true))));
+        }
+        for (expr, message) in [
+            ("p + 1", "integer overflow"),
+            ("p / 0", "division by zero"),
+            ("p mod 0", "mod by zero"),
+        ] {
+            let src = format!("fun f (p : Positive) = {expr} val _ = f 9223372036854775807");
+            // Division and remainder currently fall back to stack code.
+            if expr == "p + 1" {
+                assert!(translates(&src, "f"));
+            }
+            let [stack, register] = run_both(&src, None);
+            assert_eq!(stack, register);
+            assert!(stack.unwrap_err().contains(message));
+        }
+    }
+
+    #[test]
     fn errors_agree_and_point_at_the_source() {
         let src = "
             fun grow n = if n > 4611686018427387903 then n * 4 else grow (n * 2)

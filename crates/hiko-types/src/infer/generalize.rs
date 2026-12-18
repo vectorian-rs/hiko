@@ -41,7 +41,7 @@ impl InferCtx {
                     self.lower_levels(t, level);
                 }
             }
-            Type::Con(_) => {}
+            Type::Con(_) | Type::Range(_) => {}
         }
     }
 
@@ -126,6 +126,9 @@ impl InferCtx {
         // in step with that; generalization itself never reads `pending`.
         for pending in &self.pending {
             vars.extend(self.apply_with(&pending.ty, false).free_vars());
+            if let Some(result) = &pending.result {
+                vars.extend(self.apply_with(result, false).free_vars());
+            }
         }
         vars
     }

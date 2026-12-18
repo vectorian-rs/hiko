@@ -1,3 +1,5 @@
+mod ranges;
+
 use super::*;
 use hiko_builtin_meta::builtins;
 use hiko_syntax::lexer::Lexer;
@@ -107,19 +109,21 @@ fn trusted_ctx(interner: StringInterner) -> InferCtx {
     ctx
 }
 
-fn infer(input: &str) -> InferCtx {
+fn program(input: &str) -> Program {
     let tokens = Lexer::new(input, 0).tokenize().expect("lex error");
     let program = Parser::new(tokens).parse_program().expect("parse error");
-    let program = hiko_syntax::desugar::desugar_program(program);
+    hiko_syntax::desugar::desugar_program(program)
+}
+
+fn infer(input: &str) -> InferCtx {
+    let program = program(input);
     let mut ctx = trusted_ctx(program.interner.clone());
     ctx.infer_program(&program).expect("type error");
     ctx
 }
 
 fn infer_error(input: &str) -> TypeError {
-    let tokens = Lexer::new(input, 0).tokenize().expect("lex error");
-    let program = Parser::new(tokens).parse_program().expect("parse error");
-    let program = hiko_syntax::desugar::desugar_program(program);
+    let program = program(input);
     let mut ctx = trusted_ctx(program.interner.clone());
     ctx.infer_program(&program).unwrap_err()
 }

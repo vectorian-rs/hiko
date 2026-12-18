@@ -979,6 +979,7 @@ fn exported_capture_analysis_respects_lexical_binders() {
                  fun tuple (y : Int, z : Int) = y + z
                  fun binding () = let val y = 12 in y end
                  fun pattern n = case n of y => y + 1
+                 fun checked n = case n of y in Positive => y + 1 | _ => 0
                  fun recursive () = let fun y (n : Int) = if n = 0 then 0 else y (n - 1) in y 3 end
                  fun inner_local () = let local val y = 12 in val y = 13 end in y end
                  fun capture () = fn () => y
@@ -991,6 +992,7 @@ fn exported_capture_analysis_respects_lexical_binders() {
         "tuple",
         "binding",
         "pattern",
+        "checked",
         "recursive",
         "inner_local",
     ] {
@@ -1328,6 +1330,70 @@ fn compile_bool_pattern_branches_without_generic_eq() {
         .expect("function proto");
     assert!(!proto.chunk.ops().contains(&Op::Eq));
     assert!(proto.chunk.ops().contains(&Op::Not));
+}
+
+#[test]
+fn range_literals_exclude_folded_arithmetic_in_entry_and_imports() {
+    let prefix = "type Octet = Int range 0 .. 255 val x : Octet = ";
+    for expr in ["2 + 1", "~ ~3", "~ (1 - 4)", "1 + 1 + 1"] {
+        assert_eq!(
+            compile_error(&format!("{prefix}{expr}")),
+            "Int does not fit Octet (0 .. 255)"
+        );
+    }
+    Compiler::compile(parse_program("type T = Int range ~3 .. ~1 val x : T = ~3")).unwrap();
+    let dir = unique_temp_dir("proj-range-literals");
+    write_file(&dir.join("hiko.toml"), "[project]\nname = 'ranges'\n");
+    let entry = dir.join("main.hml");
+    write_file(&entry, "import Proj.M val y = M.checked 255");
+    let module = dir.join("src/M.hml");
+    write_file(&module, &format!("structure M = struct {prefix}2 + 1 end"));
+    let CompileError::Type(err) = compile_path(&entry).unwrap_err() else {
+        panic!("expected a range error in the imported module");
+    };
+    assert_eq!(err.message, "Int does not fit M.Octet (0 .. 255)");
+    let source = std::fs::read_to_string(&module).unwrap();
+    assert_eq!(
+        &source[err.span.start as usize..err.span.end as usize],
+        "2 + 1"
+    );
+    write_file(
+        &module,
+        &format!(
+            "structure M = struct {prefix}3
+        fun checked n = case n of b in Octet => b | _ => x end"
+        ),
+    );
+    compile_path(&entry).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn compile_range_pattern_checks_both_bounds_on_one_scrutinee() {
+    let (compiled, _) = Compiler::compile(parse_program(
+        "type Window = Int range ~3 .. 5
+         fun next (n : Int) = n + 1
+         fun f n = case next n of y in Window => y + 1 | bad => bad",
+    ))
+    .expect("compile");
+    let proto = compiled
+        .functions
+        .iter()
+        .find(|f| f.name.as_deref() == Some("f"))
+        .expect("function proto");
+    let ops = proto.chunk.ops();
+    for op in [Op::CallDirect, Op::JumpIfNotGeInt, Op::JumpIfNotLeInt] {
+        assert_eq!(ops.iter().filter(|&&o| o == op).count(), 1, "{ops:?}");
+    }
+    for bound in [-3, 5] {
+        assert!(
+            proto
+                .chunk
+                .constants
+                .iter()
+                .any(|c| matches!(c, Constant::Int(n) if *n == bound))
+        );
+    }
 }
 
 #[test]

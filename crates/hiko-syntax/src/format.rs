@@ -306,6 +306,17 @@ mod tests {
     }
 
     #[test]
+    fn formats_ranges_and_checked_cases_twice() {
+        let source = "type Digit=Int range ~9..9\ntype Big=Int range Int.min..Int.max\nfun f n=case n of x in M.Digit=>x|bad=>bad";
+        let once = fmt(source);
+        assert!(once.contains("type Digit = Int range ~9 .. 9"));
+        assert!(once.contains("type Big = Int range Int.min .. Int.max"));
+        assert!(once.contains("x in M.Digit => x"));
+        assert!(once.contains("| bad => bad"));
+        assert_eq!(fmt(&once), once);
+    }
+
+    #[test]
     fn preserves_header_and_trailing_comments() {
         let source = "(* header *)\nval _=println \"hi\" (* tail *)\n";
         assert_eq!(

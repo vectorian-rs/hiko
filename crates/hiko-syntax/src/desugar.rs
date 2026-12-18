@@ -455,6 +455,25 @@ mod tests {
     }
 
     #[test]
+    fn range_case_qualifies_the_type_but_only_shadows_the_success_binder() {
+        let program = desugar(
+            "structure S = struct type T = Int range 0..1 val x = 7 val y = case x of x in T => x | _ => x end",
+        );
+        let ExprKind::Case(input, arms) = &val_expr(&program, "S.y").kind else {
+            panic!()
+        };
+        let PatKind::InRange(_, target) = &arms[0].0.kind else {
+            panic!()
+        };
+        assert!(
+            matches!(target.kind, TypeExprKind::Named(n) if program.interner.resolve(n) == "S.T")
+        );
+        assert_eq!(var_name(&program, input), "S.x");
+        assert_eq!(var_name(&program, &arms[0].1), "x");
+        assert_eq!(var_name(&program, &arms[1].1), "S.x");
+    }
+
+    #[test]
     fn structure_renames_values_inside_parens() {
         let program = desugar("structure S = struct val x = 1 val y = (x) end");
         let y = val_expr(&program, "S.y");

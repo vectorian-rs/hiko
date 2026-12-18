@@ -1,0 +1,86 @@
+import Std.Natural
+import Std.Positive
+import Std.Option
+import Std.Result
+import Std.Testing
+import Std.Fiber
+
+fun natural n = Result.unwrap_or_else (fn _ => Testing.fail "expected Natural") (Natural.of_int n)
+
+fun positive n = Result.unwrap_or_else (fn _ => Testing.fail "expected Positive") (Positive.of_int n)
+
+fun widen p = Natural.to_int (Positive.to_natural p)
+
+fun reject_natural n =
+  case Natural.of_int n of
+      Result.Err (Natural.OutOfRange input) => Testing.equal input n "Natural error input"
+    | Result.Ok _ => Testing.fail "negative Natural"
+
+fun reject_positive n =
+  case Positive.of_int n of
+      Result.Err (Positive.OutOfRange input) => Testing.equal input n "Positive error input"
+    | Result.Ok _ => Testing.fail "nonpositive Positive"
+
+val max = 9223372036854775807
+
+val min = ~max - 1
+
+val _ = reject_natural min
+
+val _ = reject_natural ~1
+
+val _ = reject_positive min
+
+val _ = reject_positive ~1
+
+val _ = reject_positive 0
+
+val _ = Testing.equal (Natural.to_int (natural 0)) 0 "zero"
+
+val _ = Testing.equal (Natural.to_int (natural 1)) 1 "one"
+
+val _ = Testing.equal (widen (positive 1)) 1 "positive one"
+
+val _ = Testing.equal (widen Positive.one) 1 "Positive.one"
+
+val _ = Testing.equal (Natural.to_int (natural max)) max "Natural max"
+
+val _ = Testing.equal (widen (positive max)) max "Positive max"
+
+val _ = Testing.equal (Natural.to_int (Natural.mul (natural max) Natural.zero)) 0 "multiply by zero"
+
+val _ = Testing.equal (Natural.to_int (Natural.mul (natural max) Natural.one)) max "multiply by one"
+
+val seven = natural 7
+
+val eight = Natural.add seven Natural.one
+
+val _ = Testing.equal (Natural.to_int eight) 8 "add"
+
+val _ = Testing.check (Option.is_none (Natural.sub seven eight)) "sub underflow"
+
+val _ = Testing.equal (Option.map Natural.to_int (Natural.sub eight seven)) (Option.Some 1) "sub order"
+
+val _ = Testing.equal (Option.map Natural.to_int (Natural.sub seven seven)) (Option.Some 0) "sub equal"
+
+val _ = Testing.equal (Natural.to_int (Natural.div seven (positive 3))) 2 "quotient"
+
+val _ = Testing.equal (Natural.to_int (Natural.rem seven (positive 3))) 1 "remainder"
+
+fun compare a b = (Natural.eq a b, Natural.lt a b, Natural.le a b)
+
+val _ = Testing.equal (compare seven eight) (false, true, true) "less"
+
+val _ = Testing.equal (compare seven seven) (true, false, true) "equal"
+
+val _ = Testing.equal (compare eight seven) (false, false, false) "greater"
+
+fun id x = x
+
+val pair = (id (natural max), id (positive 3))
+
+val child = Fiber.spawn (fn () => id pair)
+
+val (n, p) = Fiber.join_or_fail child
+
+val _ = Testing.equal (Natural.to_int n, widen p) (max, 3) "Fiber tuple round-trip"

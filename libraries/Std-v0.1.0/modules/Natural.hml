@@ -1,0 +1,43 @@
+import Std.Option
+import Std.Result
+import __Builtin.IntegerDomain
+
+(* Nonnegative integers through 9223372036854775807. Arithmetic operators
+   return Int; these checked functions preserve a Natural result. *)
+structure Natural = struct
+  datatype Error = OutOfRange of Int
+
+  val zero : Natural = 0
+
+  val one : Natural = 1
+
+  (* Reject negative values, preserving the original Int in OutOfRange. *)
+  fun of_int n =
+    case n of
+        x in Natural => Result.Ok x
+      | bad => Result.Err (OutOfRange bad)
+
+  fun to_int n = BuiltinIntegerDomain.natural_to_int n
+
+  (* Addition and multiplication stop on Int overflow. *)
+  fun add (a : Natural) (b : Natural) = BuiltinIntegerDomain.natural_of_int (a + b)
+
+  fun mul (a : Natural) (b : Natural) = BuiltinIntegerDomain.natural_of_int (a * b)
+
+  (* Subtract b from a. A negative difference has no Natural value. *)
+  fun sub (a : Natural) (b : Natural) =
+    case a - b of
+        difference in Natural => Option.Some difference
+      | _ => Option.None
+
+  (* Quotient and remainder take a Positive divisor last. *)
+  fun div (n : Natural) (p : Positive) = BuiltinIntegerDomain.natural_of_int (n / p)
+
+  fun rem (n : Natural) (p : Positive) = BuiltinIntegerDomain.natural_of_int (n mod p)
+
+  fun eq (a : Natural) (b : Natural) = a = b
+
+  fun lt (a : Natural) (b : Natural) = a < b
+
+  fun le (a : Natural) (b : Natural) = a <= b
+end

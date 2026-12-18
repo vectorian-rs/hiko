@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Integer subranges (#315)
+
+- Add nullary aliases such as `type Octet = Int range 0 .. 255` and two-arm
+  range cases. The formatter and editor grammar recognize both forms.
+- `Positive` and `Natural` are predefined ranges of `Int`. Literals are checked at
+  known targets, scalar ranges widen by containment, and arithmetic returns
+  `Int`. Use `Std.Natural` and `Std.Positive` for checked conversions and helpers.
+- Breaking: rename conflicting type declarations and lowercase type variables
+  `natural` or `positive`. Value names are unaffected.
+
 ### Breaking source change (#310)
 
 Projects and extensions can no longer import `__Builtin` modules. Use `Std.*`

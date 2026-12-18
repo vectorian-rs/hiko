@@ -333,6 +333,7 @@ fn rename_expr(expr: Expr, scope: &ModuleScope, local_values: &HashSet<Symbol>) 
 fn rename_pat(pat: Pat, scope: &ModuleScope, export_names: bool) -> Pat {
     let span = pat.span;
     let kind = match pat.kind {
+        PatKind::InRange(sym, ty) => PatKind::InRange(sym, rename_type_expr(ty, scope)),
         PatKind::Var(sym) => PatKind::Var(if export_names {
             *scope.values.get(&sym).unwrap_or(&sym)
         } else {
@@ -383,6 +384,7 @@ fn rename_pat(pat: Pat, scope: &ModuleScope, export_names: bool) -> Pat {
 fn rename_type_expr(ty: TypeExpr, scope: &ModuleScope) -> TypeExpr {
     let span = ty.span;
     let kind = match ty.kind {
+        TypeExprKind::IntRange(bounds) => TypeExprKind::IntRange(bounds),
         TypeExprKind::Named(sym) => TypeExprKind::Named(*scope.types.get(&sym).unwrap_or(&sym)),
         TypeExprKind::Var(sym) => TypeExprKind::Var(sym),
         TypeExprKind::App(sym, args) => TypeExprKind::App(

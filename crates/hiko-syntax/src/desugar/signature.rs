@@ -142,6 +142,7 @@ fn remap_signature_type_expr(
 ) -> TypeExpr {
     let span = ty.span;
     let kind = match ty.kind {
+        TypeExprKind::IntRange(bounds) => TypeExprKind::IntRange(bounds),
         TypeExprKind::Named(sym) => TypeExprKind::Named(remap_signature_type_name(
             sym,
             module_path,

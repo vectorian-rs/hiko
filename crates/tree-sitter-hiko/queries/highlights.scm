@@ -5,6 +5,10 @@
 "and" @keyword
 "datatype" @keyword
 "type" @keyword
+"range" @keyword
+".." @punctuation.special
+(range_arm binder: (identifier) @variable)
+(range_fallback binder: (identifier) @variable)
 "local" @keyword
 "in" @keyword
 "end" @keyword

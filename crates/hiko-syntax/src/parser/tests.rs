@@ -262,6 +262,43 @@ fn test_datatype_multi_param() {
 }
 
 #[test]
+fn range_bounds_keep_leaf_spans() {
+    let source = "type Signed = Int range Int.min..~42";
+    let prog = parse(source);
+    let DeclKind::TypeAlias(alias) = &prog.decls[0].kind else {
+        panic!()
+    };
+    let TypeExprKind::IntRange(bounds) = &alias.ty.kind else {
+        panic!()
+    };
+    let [lo, hi] = **bounds;
+    assert_eq!((lo.value, hi.value), (i64::MIN, -42));
+    let slice = |span: Span| &source[span.start as usize..span.end as usize];
+    assert_eq!(slice(lo.span), "Int.min");
+    assert_eq!(slice(hi.span), "~42");
+    assert_eq!(slice(alias.ty.span), "Int range Int.min..~42");
+}
+
+#[test]
+fn invalid_bounds_do_not_extend_integer_lexing() {
+    for source in [
+        "type T = Int range ~9223372036854775808 .. 0",
+        "type T = Int range 0 .. 9223372036854775808",
+    ] {
+        assert!(Lexer::new(source, 0).tokenize().is_err());
+    }
+    let source = "type T = Int range 1 .. ~2";
+    let err = Parser::new(Lexer::new(source, 0).tokenize().unwrap())
+        .parse_program()
+        .unwrap_err();
+    assert!(err.message.contains("upper bound"));
+    assert_eq!(
+        &source[err.span.start as usize..err.span.end as usize],
+        "~2"
+    );
+}
+
+#[test]
 fn test_type_alias() {
     let prog = parse("type Point = Float * Float");
     assert!(matches!(&prog.decls[0].kind, DeclKind::TypeAlias(_)));
