@@ -22,6 +22,10 @@ before proposing a new helper. Preserve unrelated work and the approved scope.
 Do not edit another PR's checkout: a remote target is report-only until the
 matching branch or an isolated worktree is available.
 
+Keep generated changes in scope. Review inputs and verify regeneration against
+tracked outputs instead of pasting generated tables. Check attribute changes
+and unexplained differences directly; packet summaries never replace the diff.
+
 ## Four review passes
 
 Launch four read-only reviewers in separate contexts when delegation is

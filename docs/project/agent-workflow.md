@@ -29,6 +29,71 @@ plus local work; pass a path or range for a focused request.
 Depth doesn't change model settings. These commands neither install CI nor grant
 approval or merge authority.
 
+## Review map
+
+For committed changes in a trusted clone, install the tooling-only parser once
+with `bun install --cwd scripts/review-map --frozen-lockfile --ignore-scripts`.
+From the repository root, compare two **commit endpoints** (use the merge base
+as BASE for PRs). Local edits need separate review.
+
+```sh
+bun scripts/review-map.ts BASE HEAD
+bun scripts/review-map.ts BASE HEAD --packet pat_value_names
+bun scripts/review-map.ts BASE HEAD --packet fit_expr --expand
+```
+
+Start with the JSON summary. `--inventory` lists files, crate manifests, module
+names, move candidates and each change ID. File labels are initial queues, not
+assignments. Repeat `--own ID=responsibility` to route units explicitly. Conflicting
+owners fail. Record each pass in the issue; the tool never certifies completion.
+
+Use `--symbols` for the head index or `--duplicates` for bounded structural leads.
+Repeat `--packet NAME` to include additional implementations, tests and deleted
+symbols. Only the first seed expands one hop to possible callers and dependencies.
+Add contracts or non-Rust inputs with `--source PATH`. For example:
+
+```sh
+bun scripts/review-map.ts BASE HEAD --packet pat_value_names \
+  --packet collect_pat_bound_names --packet pattern_names --source AGENTS.md
+```
+
+Expand by symbol (qualify ambiguous names with
+`path:name`), not by line count. Use `--expand` for large items and generated
+content. Use `git diff --no-renames BASE HEAD` for the complete comparison.
+Review each hunk or file-only change under one primary responsibility. Share
+unchanged callers, tests and contracts across packets. Inspect unassigned work,
+unsupported syntax, changed attributes and moved items' new scopes directly.
+Verify generated outputs from their sources per the [standard](dev-standard.md);
+never hide scanner, grammar, query or binding changes behind a parser summary.
+
+Syntax edges and structural matches are leads, not proof of resolution, equivalent
+behavior or savings. Check order, effects, work charges and refusal paths. For
+example, compare ordered and unique binder collection before sharing a walk.
+For contextual literals check both entry and imported constant folding, not just
+inference tests. Use `--semantic` only with an installed rust-analyzer on a trusted,
+clean matching checkout. The probe targets local Rust 2024 libraries with
+`src/lib.rs` and the first seed. It requests references, hover, implementations
+and the first parameter's type definition (otherwise the symbol's). No feature
+selection, build scripts, proc macros or external crates. Empty or unresolved
+results do not prove absence. The Git comparison itself needs no analyzer.
+
+`--cache` opts into a private, disposable `~/.hiko-review-map`. Parsed items can
+survive unrelated edits. Use `--packet NAME --cache --lens reuse --features default`
+and optionally `--finding 'check order'` for non-sensitive notes. Lens and feature
+labels distinguish review contexts; they do not enable Cargo features. Any tree
+change invalidates notes conservatively because syntax hints can miss dependencies.
+Delete the directory to reset. No remote storage or source snapshots.
+
+Use Git with `check-attr --source` and local objects. Inspect local attribute
+overrides and Git warnings; use a clean clone when they might affect classification.
+A Git command exceeding 30 seconds or 64 MiB per stream fails, as does a JSON
+report over 32 MiB. Compare smaller ranges or split requests if limits are reached.
+
+Read-only reviewers can split frontend, compiler and runtime inspection, then
+trace cross-component behavior. Retain the full diff and all passes. One writer
+consolidates fixes and regenerates affected packets. Local cache hits can inform
+the next pass, never transfer a verdict, approval or evidence to a new head.
+
 ## Run or resume an issue
 
 Ask: “Use [issue-cycle.md](../prompts/issue-cycle.md) for issue #191. Resume its
