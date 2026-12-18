@@ -17,7 +17,10 @@ Write repository tooling and ad hoc automation in TypeScript and execute it
 with Bun. Install it with `mise install bun`; `mise.toml` pins the version used
 by CI. The scripts use Bun and
 Node standard-library APIs, with argument arrays passed to `Bun.spawn` for
-subprocesses. Run their checks with `bun test scripts`.
+subprocesses. Before `bun test scripts`, install the pinned WebAssembly grammar
+for the [review map](agent-workflow.md#review-map) with
+`bun install --cwd scripts/review-map --frozen-lockfile --ignore-scripts`.
+Normal Cargo builds do not need this dependency.
 
 The maintained entry points are `bun scripts/lint.ts`,
 `bun scripts/bench.ts [output.md]`, and

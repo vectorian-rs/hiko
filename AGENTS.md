@@ -36,6 +36,10 @@ material changes to planning. The maintainer approves revisions and merges PRs.
   [measurement commands and output](docs/architecture/call-paths.md)
   (`hiko disasm --calls`, `hiko probe` or a benchmark) or label them **unmeasured**.
 
+For large changes use the optional [review map](docs/project/agent-workflow.md#review-map).
+Keep generated outputs tracked and verified; omit their bulk from initial context,
+not from review coverage. Cached findings never constitute current-head evidence.
+
 ## Required PR skills
 
 For every PR, including docs, the worker (or PR preparer outside the cycle) runs
