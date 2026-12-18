@@ -1,0 +1,13 @@
+[limits]
+max_fuel = 1_000_000
+max_heap = 500_000
+
+[capabilities.http.client.get]
+enabled = true
+allowed_hosts = ["news.ycombinator.com"]
+
+[capabilities.int.to_string]
+enabled = true
+
+[capabilities.stdio.println]
+enabled = true

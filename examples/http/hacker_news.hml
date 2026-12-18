@@ -1,0 +1,9 @@
+import Http.Client
+import Std.Int
+import Std.Result
+import Std.Stdio
+
+val _ =
+  case Client.get "https://news.ycombinator.com/" of
+      Result.Ok (status, _, _) => Stdio.println ("HTTP " ^ Int.to_string status)
+    | Result.Err _ => Stdio.println "Request failed"

@@ -513,7 +513,7 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
                     .collect::<String>();
                 let project = Project::new(
                     &format!("strict-{module}-{omitted}"),
-                    &[module, "Result"],
+                    &[module, "Result", "Ordering"],
                     &format!("import Std.{module}\nval x = 1"),
                     &policy,
                 );
@@ -547,8 +547,8 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
         let project = Project::new(
             "signatures",
             &[
-                "Int", "Float", "Char", "Word", "Path", "System", "Stdio", "Testing", "Result",
-                "Option",
+                "Int", "Ordering", "Float", "Char", "Word", "Path", "System", "Stdio", "Testing",
+                "Result", "Option",
             ],
             include_str!("../../../tests/run/test_thin_modules.hml"),
             "",

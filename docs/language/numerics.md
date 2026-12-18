@@ -19,6 +19,11 @@ Float = f64
 | `Word`    | `u64`                  | Unsigned 64-bit integer  |
 | `Float`   | `f64`                  | IEEE-754 binary64 double |
 
+`Std.Int` provides `Int.compare : Int * Int -> Ordering.Ordering`. The
+constructors in `Std.Ordering` describe the first operand relative to the
+second: `Smaller`, `Bigger` or `Equal`. Comparison works across the full
+signed range without subtracting the operands.
+
 These representations are part of the language/runtime contract. Conversion
 rules and future width-specific modules may rely on them.
 

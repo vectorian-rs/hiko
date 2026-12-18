@@ -70,6 +70,7 @@ val skip = [
   "examples/limits/should_fail_io_list_dir.hml",
   "examples/limits/should_fail_io_glob.hml",
   "examples/limits/should_fail_io_walk_dir.hml",
+  "examples/http/hacker_news.hml",
   "examples/sre/cloudwatch_alarms.hml"
 ]
 
