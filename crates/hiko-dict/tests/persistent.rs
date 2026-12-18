@@ -58,6 +58,13 @@ fn rotations_and_failed_update_preserve_versions() {
         let h = root.unwrap();
         assert_eq!(a.nodes[h].key, 2);
         verify(&a, root);
+        let replaced = insert(&mut a, root, 2, 88).unwrap();
+        assert_eq!(verify(&a, Some(replaced)).1, 3);
+        assert_eq!(get(&mut a, Some(replaced), 2), Ok(Some(88)));
+        let without_root = remove(&mut a, root, 2).unwrap();
+        assert_eq!(verify(&a, without_root).1, 2);
+        assert_eq!(get(&mut a, without_root, 2), Ok(None));
+        assert_eq!(get(&mut a, root, 2), Ok(Some(2)));
         let newer = insert(&mut a, root, 1, 99).unwrap();
         assert_eq!(a.nodes[h].right, a.nodes[newer].right);
         assert_eq!(get(&mut a, root, 1), Ok(Some(1)));
@@ -97,6 +104,8 @@ fn mixed_histories_match_btree() {
         check(&mut a, root, &map)
     }
     assert!(root.is_none());
+    let again = insert(&mut a, root, 7, 9).unwrap();
+    assert_eq!(get(&mut a, Some(again), 7), Ok(Some(9)));
 }
 #[test]
 fn ordered_paths() {

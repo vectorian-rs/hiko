@@ -516,6 +516,8 @@ impl VM {
             Value::Pid(pid) => format!("<pid {pid}>"),
             Value::Heap(r) => match self.heap.get(*r) {
                 Ok(HeapObject::String(s)) => s.to_string(),
+                #[cfg(feature = "builtin-dict")]
+                Ok(HeapObject::Dict(_)) => "<dict>".into(),
                 Ok(HeapObject::Tuple(elems)) => {
                     let parts: Vec<String> = elems.iter().map(|e| self.display_value(e)).collect();
                     format!("({})", parts.join(", "))

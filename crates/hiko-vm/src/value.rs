@@ -79,6 +79,11 @@ impl HostResource {
     }
 }
 
+/// Only VM code can construct dictionary nodes and their child links.
+#[cfg(feature = "builtin-dict")]
+#[derive(Debug)]
+pub struct DictRoot(pub(crate) Option<hiko_dict::Node<GcRef, Value>>);
+
 /// Heap-allocated objects managed by the GC.
 #[derive(Debug)]
 pub enum HeapObject {
@@ -86,6 +91,8 @@ pub enum HeapObject {
     /// sent to another process or read by a builtin.
     String(Arc<str>),
     Tuple(Fields),
+    #[cfg(feature = "builtin-dict")]
+    Dict(DictRoot),
     Data {
         tag: u16,
         fields: Fields,
@@ -154,6 +161,8 @@ impl HeapObject {
             HeapObject::Closure { .. } => base,
             HeapObject::Bytes(bytes) => base + bytes.len(),
             HeapObject::Rng { .. } => base,
+            #[cfg(feature = "builtin-dict")]
+            HeapObject::Dict(_) => base,
         }
     }
 
@@ -163,6 +172,8 @@ impl HeapObject {
         match self {
             Self::Tuple(fields) | Self::Data { fields, .. } => fields.len(),
             Self::Closure { captures, .. } => captures.len(),
+            #[cfg(feature = "builtin-dict")]
+            Self::Dict(DictRoot(Some(_))) => 4,
             _ => 0,
         }
     }
@@ -179,6 +190,21 @@ impl HeapObject {
         match self {
             HeapObject::HostHandle { .. } => {}
             HeapObject::String(_) | HeapObject::Bytes(_) | HeapObject::Rng { .. } => {}
+            #[cfg(feature = "builtin-dict")]
+            HeapObject::Dict(DictRoot(node)) => {
+                if let Some(n) = node {
+                    f(n.key);
+                    if let Value::Heap(v) = n.value {
+                        f(v);
+                    }
+                    if let Some(l) = n.left {
+                        f(l);
+                    }
+                    if let Some(r) = n.right {
+                        f(r);
+                    }
+                }
+            }
             HeapObject::Tuple(elems) => visit(elems, &mut f),
             HeapObject::Data { fields, .. } => visit(fields, &mut f),
             HeapObject::Closure { captures, .. } => visit(captures, &mut f),

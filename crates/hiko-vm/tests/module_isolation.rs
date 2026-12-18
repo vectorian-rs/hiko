@@ -6,6 +6,120 @@ use hiko_compile::{
 use hiko_syntax::{lexer::Lexer, parser::Parser};
 use hiko_vm::{value::Value, vm::VM};
 
+#[cfg(feature = "builtin-dict")]
+fn dict_modules() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "Std.Testing",
+            include_str!("../../../libraries/Std-v0.1.0/modules/Testing.hml"),
+        ),
+        (
+            "Std.Dict",
+            include_str!("../../../libraries/Std-v0.1.0/modules/Dict.hml"),
+        ),
+        (
+            "Std.List",
+            include_str!("../../../libraries/Std-v0.1.0/modules/List.hml"),
+        ),
+        (
+            "Std.Option",
+            include_str!("../../../libraries/Std-v0.1.0/modules/Option.hml"),
+        ),
+        (
+            "Std.Result",
+            include_str!("../../../libraries/Std-v0.1.0/modules/Result.hml"),
+        ),
+        (
+            "Std.Either",
+            include_str!("../../../libraries/Std-v0.1.0/modules/Either.hml"),
+        ),
+        (
+            "Std.Fiber",
+            include_str!("../../../libraries/Std-v0.1.0/modules/Fiber.hml"),
+        ),
+    ]
+}
+
+#[cfg(feature = "builtin-dict")]
+#[test]
+fn dict_persistence_order_and_polymorphism() {
+    let modules = dict_modules();
+    let vm = run(
+        r#"import Std.Dict
+import Std.Option
+val before : Dict.T(Int) = Dict.from_list [("b", 1), ("a", 4), ("b", 2)]
+val after = Dict.insert "b" 7 before
+val removed = Dict.remove "a" after
+val first = case Dict.get "b" before of Option.Some v => v | Option.None => 0
+val next = case Dict.get "b" removed of Option.Some v => v | Option.None => 0
+val count = Dict.size (Dict.remove "z" removed)
+val order = Dict.fold (fn (acc, (key, v)) => acc * 10 + v) 0 before
+val nested = Dict.insert "" Option.None (Dict.empty ())
+val present = case Dict.get "" nested of Option.Some Option.None => true | _ => false
+val missing = case Dict.get "a" removed of Option.None => true | _ => false
+"#,
+        &modules,
+    );
+    for (name, n) in [("first", 2), ("next", 7), ("count", 1), ("order", 42)] {
+        assert!(
+            matches!(vm.get_global(name),Some(Value::Int(x)) if *x==n),
+            "{name}"
+        );
+    }
+    for name in ["present", "missing"] {
+        assert!(matches!(vm.get_global(name), Some(Value::Bool(true))));
+    }
+    for expr in [
+        "Dict.insert 0 42 (Dict.empty ())",
+        "Dict.empty () = Dict.empty ()",
+        "dict_empty []",
+        "BuiltinDict.empty ()",
+        "Dict.insert \"x\" true (Dict.insert \"y\" 42 (Dict.empty ()))",
+    ] {
+        assert!(
+            compile(&format!("import Std.Dict\nval bad = {expr}"), &modules).is_err(),
+            "{expr}"
+        );
+    }
+}
+
+#[cfg(all(
+    feature = "builtin-dict",
+    feature = "builtin-process",
+    feature = "builtin-convert",
+    feature = "builtin-testing"
+))]
+#[test]
+fn dict_fiber_snapshot() {
+    let program = compile(
+        r#"import Std.Dict
+import Std.Fiber
+import Std.Option
+import Std.Testing
+fun snapshot old =
+  let val worker = Fiber.spawn (fn () => Dict.insert "b" 42 old)
+      val returned = Fiber.join_or_fail worker
+  in case (Dict.get "b" old, Dict.get "a" returned, Dict.get "b" returned) of
+      (Option.None, Option.Some x, Option.Some y) => x + y | _ => 0 end
+val result = snapshot (Dict.insert "a" 1 (Dict.empty ()))
+val _ = Testing.equal result 43 "snapshot independence"
+"#,
+        &dict_modules(),
+    )
+    .unwrap();
+    let mut local = hiko_vm::runtime::Runtime::new();
+    let root = local.spawn_root(program.clone());
+    local.run_to_completion().unwrap();
+    assert!(matches!(
+        local.get_status(root),
+        Some(hiko_vm::process::ProcessStatus::Done)
+    ));
+    let runtime = hiko_vm::threaded::ThreadedRuntime::new(2);
+    let pid = runtime.spawn_root_vm(VM::new(program));
+    runtime.run_to_completion().unwrap();
+    assert!(runtime.failure(pid).is_none(), "{:?}", runtime.failure(pid));
+}
+
 fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }

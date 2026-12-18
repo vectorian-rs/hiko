@@ -14,6 +14,7 @@ pub use abi::{
 mod bytes;
 mod convert;
 mod date;
+mod dict;
 mod env;
 mod exec;
 mod filesystem;
@@ -198,6 +199,8 @@ const BUILTIN_FAMILIES: &[&[BuiltinMeta]] = &[
     testing::BUILTINS,
     #[cfg(feature = "builtin-json-reader")]
     json_reader::BUILTINS,
+    #[cfg(feature = "builtin-dict")]
+    dict::BUILTINS,
 ];
 
 /// Every builtin family with the Cargo feature that compiles it in, whether
@@ -213,6 +216,7 @@ const ALL_FAMILIES: &[(&str, &[BuiltinMeta])] = &[
     ("builtin-bytes", bytes::BUILTINS),
     ("builtin-hash", hash::BUILTINS),
     ("builtin-random", random::BUILTINS),
+    ("builtin-dict", dict::BUILTINS),
     ("builtin-env", env::BUILTINS),
     ("builtin-time", time::BUILTINS),
     ("builtin-date", date::BUILTINS),

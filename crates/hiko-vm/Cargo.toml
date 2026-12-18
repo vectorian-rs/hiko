@@ -24,6 +24,7 @@ builtin-default = [
     "builtin-math",
     "builtin-bytes",
     "builtin-hash",
+    "builtin-dict",
     "builtin-random",
     "builtin-env",
     "builtin-time",
@@ -65,6 +66,7 @@ builtin-hash = [
     "hiko-compile/builtin-hash",
     "hiko-common/hash",
 ]
+builtin-dict = ["hiko-builtin-meta/builtin-dict", "hiko-compile/builtin-dict", "dep:hiko-dict"]
 builtin-random = [
     "hiko-builtin-meta/builtin-random",
     "hiko-compile/builtin-random",
@@ -100,6 +102,7 @@ builtin-system = ["hiko-builtin-meta/builtin-system", "hiko-compile/builtin-syst
 builtin-testing = ["hiko-builtin-meta/builtin-testing", "hiko-compile/builtin-testing"]
 
 [dependencies]
+hiko-dict = { version = "0.8.0", path = "../hiko-dict", optional = true }
 # The public I/O backend and ExecJob exist independently of builtin registration.
 hiko-std-native = { version = "0.8.0", path = "../hiko-std-native", features = ["exec"] }
 hiko-builtin-meta = { version = "0.8.0", path = "../hiko-builtin-meta", default-features = false }

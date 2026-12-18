@@ -16,6 +16,7 @@ builtin-default = [
     "builtin-math",
     "builtin-bytes",
     "builtin-hash",
+    "builtin-dict",
     "builtin-random",
     "builtin-env",
     "builtin-time",
@@ -43,6 +44,7 @@ builtin-json = []
 builtin-math = []
 builtin-bytes = []
 builtin-hash = []
+builtin-dict = []
 builtin-random = []
 builtin-env = []
 builtin-time = []

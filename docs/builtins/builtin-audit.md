@@ -172,6 +172,12 @@ Features are unchanged; availability never implies runtime permission.
 | remove_file | builtin-filesystem | capabilities.filesystem.remove | Std.Filesystem.remove | capabilities.filesystem.remove | primitive: host I/O; effect wrapper composes handling |
 | rng_bytes | builtin-random | capabilities.random.bytes | Std.Random.bytes | capabilities.random.bytes | primitive: entropy or opaque RNG state |
 | rng_int | builtin-random | capabilities.random.int_between | Std.Random.int_between | capabilities.random.int_between | primitive: entropy or opaque RNG state |
+| dict_empty | builtin-dict | - | Std.Dict.empty | - | primitive: immutable ordered dictionary |
+| dict_get | builtin-dict | - | Std.Dict.get | - | primitive: immutable ordered dictionary |
+| dict_insert | builtin-dict | - | Std.Dict.insert | - | primitive: immutable ordered dictionary |
+| dict_remove | builtin-dict | - | Std.Dict.remove | - | primitive: immutable ordered dictionary |
+| dict_size | builtin-dict | - | Std.Dict.size | - | primitive: immutable ordered dictionary |
+| dict_to_list | builtin-dict | - | Std.Dict.to_list | - | primitive: immutable ordered dictionary |
 | rng_seed | builtin-random | capabilities.random.seed | Std.Random.seed | capabilities.random.seed | primitive: entropy or opaque RNG state |
 | sleep | builtin-time | capabilities.time.sleep | Std.Time.sleep | capabilities.time.sleep | primitive: host clock/scheduler boundary |
 | spawn | builtin-process | capabilities.fiber.spawn | Std.Fiber.spawn | capabilities.fiber.spawn | primitive: runtime lifecycle; wrappers compose cleanup |

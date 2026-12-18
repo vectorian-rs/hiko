@@ -15,7 +15,7 @@ use crate::process::{
 };
 use crate::runtime_ops::{ChildState, dedup_pids, deliver_already_joined, deliver_await_outcome};
 use crate::scheduler::{FifoScheduler, Scheduler};
-use crate::sendable::{SendableValue, serialize};
+use crate::sendable::SendableValue;
 use crate::value::Value;
 use crate::vm::{RunResult, VM};
 use hiko_compile::chunk::CompiledProgram;
@@ -779,7 +779,8 @@ fn child_result(process: &mut Process) -> ChildOutcome {
         .charge_host_work(crate::sendable::SENDABLE_BOUNDARY_BASE_HOST_WORK)
         .map_err(ProcessFailure::runtime)
         .and_then(|()| {
-            serialize(val, &process.vm.heap)
+            crate::sendable::prepare_transfer(val, &mut process.vm.heap)
+                .map_err(ProcessFailure::runtime)?
                 .map_err(|e| ProcessFailure::runtime(format!("child result not sendable: {e}")))
         })
         .and_then(|sv| {

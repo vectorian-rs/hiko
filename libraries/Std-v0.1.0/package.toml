@@ -3,6 +3,7 @@ version = "0.1.0"
 dependencies = []
 
 [modules]
+Dict = "blake3:6515771b0899129e8df0b1c605042a6a7283fbac4be1dd8dad0dcc129e6a7fa9"
 List = "blake3:74d3bd47de744e61d0957a56d815b148c3450cdc620869df3193cfc95bc02be1"
 Option = "blake3:1d1ad01348be8ff40e53030a4a8d01229c635f9b49ac1734dca91b27c44ec5d0"
 Either = "blake3:166ead2f11472ce5c8c07b829e874cf1d8cc9bb68ef1e6a26340aa38b0e010e5"
