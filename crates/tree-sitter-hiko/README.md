@@ -30,6 +30,18 @@ Tree-sitter grammar for the Hiko language.
 The editor checks syntax, not overflow or range ordering. `hiko-docgen` uses
 the same parser and queries for highlighted HTML.
 
+## Expression queries
+
+Precedence levels appear only for actual operations. For example, the
+`value` field of `val x = 1` is now `(application_atom (integer_literal))`.
+Queries that walked through `annotated_expression` or `pipe_expression` to
+find any value should match `(value_declaration value: (_) @value)` instead.
+Match an operation by name when it must be present. Its fields are unchanged.
+
+In `~f 2` the unary argument is an application. In `f ~g x` the first
+`application_argument` contains a `prefixed_argument` for `~g`; the second
+contains an `application_atom` for `x`.
+
 ## Development
 
 Use the locked CLI in this directory. Regenerate after editing the grammar:
