@@ -28,6 +28,12 @@ Experimental ideas and design sketches that are not necessarily implemented.
 | [`ipv4-representations.md`](ipv4-representations.md) | Measured experiment | ML and Erlang address syntax; compare tuple, constructor, record and opaque Int representations in two Hiko membership loops. |
 | [`natural-positive.md`](natural-positive.md) | Earlier proposal | Builtin `Natural` and `Positive` types make negative counts, sizes and indices type errors: one Std rule, audit against #272, measured alternatives, open questions. |
 
+## Import design
+
+[Predictable imports without environment activation](import-scopes.md) — research only.
+Sibling helpers, owner-relative project modules and declared dependencies;
+Python, Rust and OCaml comparisons and a compatibility test plan.
+
 ## Recommended use
 
 Open these only when exploring the specific experiment or mining design ideas. Verify implementation status in code before treating any R&D note as current behavior.
