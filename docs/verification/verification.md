@@ -29,7 +29,6 @@ claim; "partial" means important gaps remain.
 | Definition area | Claim or invariant | Verification evidence | Status | Remaining gap |
 |---|---|---|---|---|
 | Core bytecode execution | Malformed bytecode should be rejected before execution when structural errors are knowable; semantic/value errors should fail as controlled runtime errors. | Bytecode verifier in [`crates/hiko-vm/src/verify.rs`](../../crates/hiko-vm/src/verify.rs) plus verifier and VM dispatch regression tests. | Tested / specified | Value types, indirect-call callable checks, field presence, data-tag ownership, and resource safety are runtime-guarded or out of verifier scope by design. |
-| Effects | `perform` and handler clauses refer to declared effect metadata; a continuation is never a value, and every misuse of `k` is a compile error. | Type-inference tests, compiler tests that reject misuse of `k`, VM effect tests, and verifier checks for `Perform` / `InstallHandler` effect tags and provider slots. | Partial | No complete static effect-row/type-and-effect discipline yet; arbitrary malformed bytecode can still violate source-level effect protocol invariants. |
 | Process lifecycle | Spawn, await, await-result, cancellation, I/O blocking/completion, parent-exit cleanup, and deadlock transitions follow the intended lifecycle model. | [`ProcessLifecycle.tla`](../../specs/tla/ProcessLifecycle.tla), configs, runtime tests, and runtime docs. | Modeled / partial implementation evidence | TLA+ is a design model, not a refinement proof of Rust; Quint lifecycle port lags. |
 | Threaded scheduler | No lost wakeup, no resurrection of a terminated process, tombstones bounded by live parents, no registration or cancel request left behind, single ownership of each process. | [`ThreadedSchedulerImpl.tla`](../../specs/tla/ThreadedSchedulerImpl.tla) (one table operation per step) with two negative configurations; [Loom models](#loom) of the real lifecycle code; runtime and scheduler tests. | Modeled / Loom-checked | The model is checked with 2 processes; 3 processes are out of reach for the current checker. Loom runs each race with a preemption bound of 3, and the worker loop, monitor loop and `run_to_completion` are not under Loom. |
 | Cancellation and async I/O | A cancelled process should not be resurrected by a stale I/O completion. | [`CancelIoRace.tla`](../../specs/tla/CancelIoRace.tla), scenario file, runtime cancellation/I/O tests. | Modeled | More direct refinement tests against threaded runtime interleavings would improve confidence. |
@@ -69,8 +68,7 @@ The verifier is primarily a structural bytecode verifier. It currently checks:
 - opcode bytes decode to valid `Op` variants,
 - operands are not truncated,
 - relative jumps land inside the chunk,
-- encoding discriminants are exact: handler clause flags are 0 or the
-  provider flag, and capture sources are `REC_CAPTURE_*` values
+- retired opcodes 53, 54 and 56 are invalid; capture sources are `REC_CAPTURE_*` values
   (`MakeClosure` allows only upvalue and local),
 - constant-pool index bounds for `Const` and `Panic`,
 - string-constant requirement for `Panic`,
@@ -83,13 +81,10 @@ The verifier is primarily a structural bytecode verifier. It currently checks:
 - non-local `MakeClosure` captures reference an existing upvalue in the current
   function,
 - relative jump targets stay within the chunk,
-- jump and handler targets point to instruction boundaries,
+- jump targets point to instruction boundaries,
 - stack depth does not underflow along reachable control-flow paths,
 - no reachable cycle can decrease the stack depth on every lap,
 - verifier stack-depth arithmetic does not overflow,
-- handler-clause entry stack depth is modeled as the post-install-handler depth
-  plus the handler payload values,
-- `Perform` and `InstallHandler` effect tags refer to declared effect metadata,
   and
 - function chunks start with stack depth equal to function arity while the main
   chunk starts at depth `0`,
@@ -135,9 +130,6 @@ guarantees, and several are explicitly runtime concerns:
 - Resource safety.
   - The verifier does not prove that memory or fuel limits will not be exceeded.
 - Full effect/resume protocol semantic correctness for arbitrary bytecode.
-  - The verifier checks declared effect tags and stack depth for `Perform` and
-    `InstallHandler`, but it does not prove the full source-level effect-handler
-    protocol for hand-written malformed bytecode.
 
 Indirect `Call` and `TailCall` callable-ness and arity failures remain runtime
 errors.

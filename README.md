@@ -22,8 +22,6 @@ script under a different policy without editing it.
   and command execution. Set fuel and heap limits to bound a run.
 - **Concurrent tasks.** Spawn and join Hiko processes. Choose a
   single-threaded runtime or multiple workers with asynchronous I/O.
-- **Local effects (research).** A handler can answer an operation where it was
-  requested or abort to the handler. Handlers stay local to the process.
 
 Coming from Standard ML? See [what changes in Hiko](docs/language/sml-deltas.md).
 For implementation details, see the [runtime](docs/architecture/runtime.md)
@@ -197,36 +195,6 @@ val total = sfold (fn (acc, x) => acc + x) 0 (range 1 10)   (* total = 55 *)
 
 State is passed along as an argument and returned (see `examples/functional/state.hml`).
 
-### Algebraic Effects (Research)
-
-Effects are a research feature, isolated from the core language. Two uses are
-supported: a **provider** answers a request and resumes at once, and an
-**abort** handler ignores `k` to exit early. Recoverable errors
-use `Std.Result`. See [docs/language/effects.md](docs/language/effects.md):
-
-```sml
-effect Log of String
-
-(* Provider: the caller decides where log messages go *)
-fun with_console_log f =
-  handle f ()
-  with return x => x
-     | Log msg k => let val _ = Stdio.println msg in resume k () end
-
-effect Found of Int
-
-fun scan xs =
-  case xs of
-      [] => ()
-    | x :: rest => if x < 0 then perform Found x else scan rest
-
-(* Abort: stop at the first negative number, or return 0 *)
-fun first_negative xs =
-  handle let val _ = scan xs in 0 end
-  with return x => x
-     | Found n _ => n
-```
-
 ### Type System
 
 Hindley-Milner with the value restriction:
@@ -270,7 +238,7 @@ fun count xs = List.length xs
 
 (* Ok n, or Err with a Filesystem.Error if the file cannot be read *)
 val fn_count =
-  Filesystem.run (fn () => Filesystem.read_text "examples/filesystem/pipeline.hml")
+  Filesystem.read_text "examples/filesystem/pipeline.hml"
   |> Result.map lines
   |> Result.map (List.filter (String.starts_with "fun "))
   |> Result.map count
@@ -293,7 +261,7 @@ cutover and name their replacement when used.
 | `String.substring` | `Int -> Int -> String -> Result.Result(String, String.Error)` | Extract substring |
 | `String.split` | `String -> String -> List(String)` | Split by delimiter |
 | `String.trim` | `String -> String` | Trim whitespace |
-| `Filesystem.read_text` / `Filesystem.write_text` | effectful, under `Filesystem.run` | Read/write file contents |
+| `Filesystem.read_text` / `Filesystem.write_text` | direct, policy checked | Read/write file contents |
 | `Client.get` (`Http.Client`) | `String -> Result.Result(Int * Client.Headers * String, Client.Error)` | HTTP GET returning `(status, headers, body)` |
 | `Testing.check` / `Testing.equal` | `Bool -> String -> Unit` / `a -> a -> String -> Unit` | Runtime assertions |
 
@@ -376,7 +344,7 @@ VM ──> Execution               (stack-based, mark-and-sweep GC)
 ## Examples
 
 [`examples/README.md`](examples/README.md) lists every example by topic:
-language features, modules, effects, host builtins, and the limit and policy
+language features, modules, host builtins, and the limit and policy
 examples that must fail.
 
 ## Agent Workflow
@@ -567,7 +535,7 @@ cargo test -p hiko-vm    # VM tests only
 cargo test -p hiko-types # Type inference tests only
 ```
 
-Test coverage spans lexer, parser, type inference, exhaustiveness checking, bytecode compilation, VM execution, effect handlers, GC collection, and stdlib integration.
+Test coverage spans lexer, parser, type inference, exhaustiveness checking, bytecode compilation, VM execution, GC collection, and stdlib integration.
 
 ## License
 

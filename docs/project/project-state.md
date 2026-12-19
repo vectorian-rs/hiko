@@ -271,11 +271,6 @@ Hiko is being refocused on three things:
 3. **Security.** Capability-gated host access, fail-closed resource limits,
    bytecode verification, and verified module loading.
 
-The **effect system** is the research part of the language. It stays in the
-tree as a small, isolated experiment, not a stable surface. The supported uses
-are providers and aborts; generators and state use closures (decided
-2026-10-30).
-
 Everything else (cloud providers, agent harness, editor tooling, demos) is
 either supporting tooling or out of focus. See [Inventory](#inventory).
 
@@ -326,7 +321,7 @@ Size by crate (lines of Rust):
 
 - Functors, `open`, `where type`, sharing, nested modules, first-class modules.
 - SML exceptions (`exception`, `raise`, `handle` for exceptions). Errors use
-  `Result`, `Option`, `panic`, and effects.
+  `Result`, `Option`, and `panic`.
 - `ref` cells and mutable state.
 - Records and record row inference.
 
@@ -348,8 +343,7 @@ Source: `crates/hiko-compile/src/op.rs`, `crates/hiko-compile/src/chunk.rs`.
 - Stack-based, one byte per opcode, 77 opcodes (numbered 0 to 78; 44 and 55
   are unused).
 - Operands are inline `u8`, `u16`, or `i16`. Jumps are relative `i16`.
-- `CompiledProgram` holds the main `Chunk`, `Arc<[FunctionProto]>`, effect
-  metadata, and the global table (the VM name of each global slot).
+- `CompiledProgram` holds the main `Chunk`, `Arc<[FunctionProto]>`, and the global table.
   `GetGlobal` and `SetGlobal` take a slot. Each `FunctionProto` records name, arity, capture count, and
   maximum local slots. Child processes share the program through `Arc`.
 - Each `Chunk` holds code bytes, a constant pool (int, float, word, string,
@@ -366,14 +360,10 @@ Source: `crates/hiko-compile/src/op.rs`, `crates/hiko-compile/src/chunk.rs`.
 | Data      | `MakeTuple`, `GetField`, `GetField0-1`, `MakeData`, `MakeCons`                                         |
 | Control   | `Jump`, `JumpIfFalse`, `JumpIfNotTag`, `JumpIfNotEq`, `JumpIfEq`, `JumpIfNot{Lt,Gt,Le,Ge}Int`, `Panic`, `Halt` |
 | Calls     | `MakeClosure`, `MakeRecClosures`, `Call`, `TailCall`, `CallDirect`, `TailCallDirect`, `Return` |
-| Effects   | `InstallHandler`, `Perform`, `RemoveHandler`                                                           |
 
 ### Bytecode observations
 
-- Opcode numbering has gaps in grouping (`CallDirect` = 57 sits after
-  `RemoveHandler` = 56, `GeWord` = 59 is separated from the other word
-  comparisons). This is harmless, but a cleanup pass could renumber opcodes by
-  group before any bytecode format is considered stable.
+- Opcode numbers 53, 54 and 56 are retired. Do not reuse them.
 - There is no serialized bytecode format or version tag. Bytecode only exists
   in memory after compilation.
 - Equality (`Eq`, `Ne`) is structural and generic. There are no specialised
@@ -397,9 +387,9 @@ Source: `crates/hiko-vm/src/vm/`, `value.rs`, `heap.rs`, `verify.rs`.
   `Rng`.
 - Dispatch is a `match` loop in `vm/dispatch.rs`. All operand reads are
   bounds-checked. Truncated bytecode is a runtime error, not a panic. Call
-  frames and handler frames have fixed caps.
+  frames have fixed caps.
 - GC: per-process mark-and-sweep, worklist marking, free-list reuse, adaptive
-  threshold. Roots are stack, frames, handlers (including hidden ones), globals,
+  threshold. Roots are stack, frames, globals,
   and the string cache.
 - Execution: `run()` (unbounded unless fuel is set) and `run_slice(reductions)`,
   which returns at `Done`, `Failed`, `Cancelled`, `Yielded`, `Spawn`, `Await`,
@@ -428,7 +418,7 @@ Source: `crates/hiko-vm/src/vm/`, `value.rs`, `heap.rs`, `verify.rs`.
 | HTTP                 | Per-builtin `allowed_hosts`.                                                                                                                                                                                                                                           |
 | Exec                 | Explicit `allowed_commands`, or argv rules that fix the arguments (AE). No shell. Resolved paths are cached and re-validated.                                                                                                                                                                                     |
 | Resource limits      | `max_fuel`/`max_work`, `max_heap`, `max_memory_bytes`, `max_host_work`, `max_io_bytes`, `max_host_resources` plus per-kind caps. Fuel, memory, I/O, host work and host resources are shared by a process tree; `max_live_processes`, `max_spawns` and `max_message_bytes` bound spawning and values sent between processes. Exhaustion is a controlled runtime error. Type checking has its own work limit, `max_type_work`. See [`execution-bounds.md`](../architecture/execution-bounds.md).                           |
-| Bytecode verifier    | Runs before execution. Checks opcode decoding, operand bounds, constant/function/upvalue/local indexes, jump and handler targets on instruction boundaries, stack depth on all reachable paths, effect tags. See [`verification.md`](../verification/verification.md). |
+| Bytecode verifier    | Runs before execution. Checks opcode decoding, operand bounds, constant/function/upvalue/local indexes, jump targets on instruction boundaries, stack depth on all reachable paths. See [`verification.md`](../verification/verification.md). |
 | Process isolation    | Per-process heap. No pointers between heaps. Values cross boundaries only as `SendableValue`.                                                                                                                                                                          |
 | Module integrity     | Manifest (`hiko.toml`), lockfile (`hiko.lock.toml`) with BLAKE3 hashes, `lock verify`, content-addressed cache, policy check before download.                                                                                                                          |
 | Builtin shape checks | `shape_check.rs` verifies at runtime that builtin results match their declared signatures (#76 class of bug).                                                                                                                                                          |
@@ -452,56 +442,6 @@ Source: `crates/hiko-vm/src/vm/`, `value.rs`, `heap.rs`, `verify.rs`.
   (74 tables in the full example). There is no grouping or default-deny summary
   view, so policies are hard to review.
 - **Test dependency on a local server.** See [Health](#health).
-
-## Effects (research)
-
-### Implemented
-
-- `effect E of t`, `perform E v`,
-  `handle e with return x => ... | E x k => ...`, `resume k v`.
-- Static checks: declared effects only, payload types match, `k` has type
-  `effect-result -> handled-body-result`, handler arms agree on result type.
-- Two clause forms (#121), described in
-  [`effects.md`](../language/effects.md):
-  - **Provider:** every path ends in `resume k e`. The clause is a closure that
-    runs at the perform site with its handler hidden; its value is the result
-    of `perform`. No allocation per request, constant stack.
-  - **Abort:** the clause does not use `k`. `perform` unwinds to the handler.
-- `k` is not a value. Any other use is a compile error with a source location.
-- The threaded runtime's I/O suspension is a separate mechanism and does not
-  use effect handlers.
-
-### Decided
-
-- **Scope (2026-10-30).** Effects keep two uses: providers and aborts.
-  Generators and state use closures and ordinary arguments; the examples and
-  docs were converted. Measured on a debug build: summing a 100,000-item
-  effect generator overflowed the stack after 25.8s, the closure version took
-  1.6s.
-- **First-class continuations removed (#121).** `Resume`, `Continuation` and
-  the deep/shallow rule from #119 are gone. Release build, main vs #121: a
-  provider loop overflowed the stack between 10,000 and 30,000 requests on
-  main and runs 1,000,000 requests in 0.29s with #121. A request performed 200
-  frames deep, 20,000 times: 0.63s on main, 0.48s with #121. Abort benchmarks
-  are unchanged.
-
-### Open research questions
-
-These are the questions the research track should answer, in rough order:
-
-1. **One-shot or multi-shot.** Answered (#121): neither. `k` is not a value.
-2. **Deep or shallow.** Answered (#121): a provider stays installed for later
-   requests (deep) and runs with its handler hidden.
-3. **Effect rows in types.** Function types do not record effects, so
-   unhandled effects are runtime errors (#48).
-   [`effects-design.md`](../rnd/effects-design.md) lists strategies A to F.
-4. **Effects and capabilities.** Whether host capabilities become effects
-   handled by the runtime, so a policy is a top-level handler. This is the
-   point where the research track meets the security focus.
-5. **Resume cost.** Answered (#121): a provider clause runs at the perform
-   site, so nothing is copied, and it uses constant stack (#29).
-6. **Verifier support.** The verifier checks effect tags and stack depth only.
-   A protocol-level check is still open.
 
 ## Inventory
 
@@ -573,7 +513,6 @@ been taken.
 
 | Issue                                        | Class         | Status                                                                                       |
 | -------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------- |
-| #48 Effect typing for provider and aborts    | Research      | Open. Merges #74; scoped to the two clause forms from #121.                                  |
 
 Closed since the first snapshot: #54 (cache directory), #59 (sealed
 `build-vm` artifacts, #145), #12 (`Arc<str>` strings, #125), #25 (Loom
@@ -611,4 +550,3 @@ maximums.
    #158 also corrected the opcode count (79) and the builtin table's types.
 9. Done: fuzz targets for the parser, type checker, verifier, and policy
    parser (#143).
-10. Continue the effects research track with question 3 (effect rows).

@@ -26,8 +26,7 @@ decl               ::= val_decl
                      | type_alias_decl
                      | local_decl
                      | signature_decl
-                     | structure_decl
-                     | effect_decl ;
+                     | structure_decl ;
 
 val_decl           ::= "val" pat "=" expr ;
 
@@ -71,8 +70,6 @@ structure_decl     ::= "structure" upper_ident
                        { decl }
                        "end" ;
 
-effect_decl        ::= "effect" upper_ident [ "of" type_expr ] ;
-
 
 (* ── Expressions ──────────────────────────────────────────────── *)
 
@@ -112,9 +109,6 @@ unary_expr         ::= "~" unary_expr
                      | if_expr
                      | fn_expr
                      | case_expr
-                     | perform_expr
-                     | handle_expr
-                     | resume_expr
                      | postfix_expr ;
 
 if_expr            ::= "if" expr "then" expr "else" expr ;
@@ -128,16 +122,6 @@ case_expr          ::= "case" expr "of" [ "|" ] ( case_arm { "|" case_arm } | ra
 range_arms         ::= ident "in" type_path "=>" expr "|" ( ident | "_" ) "=>" expr ;
 
 case_arm           ::= pat "=>" expr ;
-
-perform_expr       ::= "perform" upper_ident postfix_expr ;
-
-handle_expr        ::= "handle" expr "with"
-                       "return" ident "=>" expr
-                       { "|" effect_arm } ;
-
-effect_arm         ::= upper_ident ident ident "=>" expr ;
-
-resume_expr        ::= "resume" postfix_expr postfix_expr ;
 
 atom_expr          ::= int_literal
                      | word_literal

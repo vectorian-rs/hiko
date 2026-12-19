@@ -16,7 +16,7 @@ Until this draft is expanded, use:
 
 - [`hiko.ebnf`](hiko.ebnf) for the grammar snapshot.
 - [`modules.md`](modules.md) for module semantics.
-- [`effects.md`](effects.md) for `effect`, `perform`, `handle`, and `resume`.
+- [`effects.md`](effects.md) for migration from removed local effects.
 - [`error-handling.md`](error-handling.md) for recoverable error conventions.
 - [`numerics.md`](numerics.md) for numeric behavior.
 - [`sml-deltas.md`](sml-deltas.md) for deliberate SML divergences.
@@ -37,7 +37,7 @@ binds last and associates to the right. `List({ name : String })` is valid.
 Type aliases and datatype payloads can use only variables bound by their
 declaration head. Signature `val` specs and ordinary annotations infer free
 variables independently; annotations do not bypass the value restriction.
-Effect payloads are closed. Legacy ticked variables and postfix applications
+Legacy ticked variables and postfix applications
 are rejected. In type positions alone, lowercase primitive spellings and
 `list`, `pid`, `option`, `result`, `natural`, and `positive` are reserved so typos don't become
 unintended variables.
@@ -126,9 +126,8 @@ The first complete version should cover:
 5. Pattern matching and exhaustiveness
 6. Modules
 7. Dynamic evaluation semantics
-8. Algebraic effects
-9. Process/runtime transitions
-10. Builtin basis and implementation-defined behavior
+8. Process/runtime transitions
+9. Builtin basis and implementation-defined behavior
 
 ## Relationship to `specs/`
 
@@ -138,4 +137,4 @@ The models are evidence and regression tools, not a replacement for this Definit
 
 ## Key rule
 
-Effects are local control semantics. Async, I/O, scheduling, and cancellation are runtime transition semantics, not user-defined effect interpretation.
+Async, I/O, scheduling, and cancellation are runtime transition semantics.
