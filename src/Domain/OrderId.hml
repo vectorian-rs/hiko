@@ -13,9 +13,7 @@ end
 structure OrderId :> ORDER_ID = struct
   datatype OrderId = CheckedOrderId of Int
 
-  fun create n =
-    if n > 0 then Result.Ok (CheckedOrderId n)
-    else Result.Err OrderIdError.NonPositive
+  fun create n = if n > 0 then Result.Ok (CheckedOrderId n) else Result.Err OrderIdError.NonPositive
 
   fun value (CheckedOrderId n) = n
 end
