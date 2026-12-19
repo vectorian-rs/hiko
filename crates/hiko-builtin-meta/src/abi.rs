@@ -28,6 +28,7 @@ pub enum AbiPrimitive {
     /// A closed record of two Natural values, in lexical field order.
     NaturalRecord([&'static str; 2]),
     OptionalInt,
+    OptionalNatural,
     OffsetEnum(&'static str, &'static DatatypeAbi),
     Enum(&'static DatatypeAbi),
 }
@@ -163,6 +164,7 @@ macro_rules! native_error {
         }
     };
     (@payload) => { $crate::AbiPayload::None };
+    (@payload $payload:ty as OptionalNatural) => { $crate::AbiPayload::Primitive($crate::AbiPrimitive::OptionalNatural) };
     (@payload $payload:ty as Natural) => { $crate::AbiPayload::Primitive($crate::AbiPrimitive::Natural) };
     (@payload $payload:ty) => {
         $crate::AbiPayload::Primitive(<$payload as $crate::AbiValue>::PRIMITIVE)
@@ -261,7 +263,7 @@ impl AbiValue for Option<i64> {
 
 native_error! {
     pub enum RegexError for "Std.Regex" Regex.Error as "Regex.error" {
-        InvalidPattern(Option<i64>)
+        InvalidPattern(Option<i64>) as OptionalNatural
     }
 }
 

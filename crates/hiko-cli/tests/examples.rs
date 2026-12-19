@@ -810,7 +810,7 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
             "fiber-all-10001",
             &["Fiber", "Either", "Result", "System"],
             &format!(
-                "{build}val result = case Fiber.all (build 10001 []) of Result.Err (Fiber.InvalidCount 10001) => 42 | _ => System.panic \"expected exact invalid count\"\n"
+                "{build}val result = case Fiber.all (build 10001 []) of Result.Err (Fiber.InvalidCount n) => if n = 10001 then 42 else 0 | _ => System.panic \"expected exact invalid count\"\n"
             ),
             &format!(
                 "{}{}[capabilities.fiber.join_all]\nenabled = true\n",

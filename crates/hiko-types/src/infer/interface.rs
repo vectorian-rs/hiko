@@ -568,6 +568,10 @@ fn abi_primitive(primitive: AbiPrimitive) -> Type {
             .into_iter()
             .collect(),
         ),
+        AbiPrimitive::OptionalNatural => Type::App(
+            hiko_builtin_meta::OPTION_DATATYPE.type_key.into(),
+            vec![Type::primitive("natural").unwrap()],
+        ),
         AbiPrimitive::OptionalInt => Type::App(
             hiko_builtin_meta::OPTION_DATATYPE.type_key.into(),
             vec![Type::int()],

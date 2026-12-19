@@ -404,6 +404,13 @@ fn data_payload_shape<'a>(
             Shape::Domain(IntegerDomain::Natural),
             Shape::Data { abi, args: vec![] },
         ]))),
+        AbiPayload::Primitive(AbiPrimitive::OptionalNatural) => {
+            static OFFSET: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| Shape::Data {
+                abi: &hiko_builtin_meta::OPTION_DATATYPE,
+                args: vec![Shape::Domain(IntegerDomain::Natural)],
+            });
+            Some(Borrowed(&*OFFSET))
+        }
         AbiPayload::Primitive(AbiPrimitive::OptionalInt) => {
             static OPTION: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| Shape::Data {
                 abi: &hiko_builtin_meta::OPTION_DATATYPE,
