@@ -2,6 +2,7 @@
 //! `should-fail-io` policy, and the import cycle in `cycle_a.hml`.
 //! `tools/run_all.hml` skips them, so this is what checks them.
 
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,20 +11,11 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Populate the repository's `.hiko-cache` from `libraries/`, exactly as
-/// `hiko install` would from the local registry, so example runs resolve
-/// named imports without network or machine-global state. Once per process.
+/// Seed the project's private module cache from local packages without network access.
 #[cfg(all(feature = "cli-lock", feature = "loader-named-imports"))]
-fn populate_module_cache() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(populate_module_cache_now);
-}
-
-#[cfg(all(feature = "cli-lock", feature = "loader-named-imports"))]
-fn populate_module_cache_now() {
-    let root = repo_root();
-    let cache = root.join(".hiko-cache");
-    for package in std::fs::read_dir(root.join("libraries")).unwrap() {
+fn populate_module_cache(project: &Path) {
+    let cache = project.join(".hiko-cache");
+    for package in fs::read_dir(repo_root().join("libraries")).unwrap() {
         let package = package.unwrap();
         let name = package.file_name().to_string_lossy().into_owned();
         let Some((_, _version)) = name.split_once("-v") else {
@@ -62,7 +54,7 @@ fn populate_module_cache_now() {
 /// Without the loader features the cache cannot be read either; the example
 /// runs that need it are feature-gated with the binary surface they test.
 #[cfg(not(all(feature = "cli-lock", feature = "loader-named-imports")))]
-fn populate_module_cache() {}
+fn populate_module_cache(_project: &Path) {}
 
 /// Runs `script` under `policy` with `stdin` and returns (success, stderr).
 fn run(script: &str, policy: &str, stdin: &[u8]) -> (bool, String) {
@@ -71,9 +63,22 @@ fn run(script: &str, policy: &str, stdin: &[u8]) -> (bool, String) {
 
 /// `run` with another subcommand, such as `check --strict`.
 fn run_with(command: &[&str], script: &str, policy: &str, stdin: &[u8]) -> (bool, String) {
-    populate_module_cache();
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let root = repo_root();
+    ONCE.call_once(|| populate_module_cache(&root));
+    let (status, stderr) = run_in(&root, command, script, policy, stdin);
+    (status.success(), stderr)
+}
+
+fn run_in(
+    root: &Path,
+    command: &[&str],
+    script: &str,
+    policy: &str,
+    stdin: &[u8],
+) -> (std::process::ExitStatus, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_hiko-cli"))
-        .current_dir(repo_root())
+        .current_dir(root)
         .env("NO_COLOR", "1")
         .args(command)
         .args(["--config", "hiko.toml", "--policy", policy, script])
@@ -85,15 +90,15 @@ fn run_with(command: &[&str], script: &str, policy: &str, stdin: &[u8]) -> (bool
     child.stdin.take().unwrap().write_all(stdin).unwrap();
     let out = child.wait_with_output().unwrap();
     (
-        out.status.success(),
+        out.status,
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
 }
 
 #[test]
 fn should_fail_io_examples_fail_on_the_io_limit() {
+    check_glob_io_limit();
     let cases = [
-        ("glob", "glob: io limit exceeded"),
         ("list_dir", "list_dir: io limit exceeded"),
         ("read_file", "read_file: result exceeds max_io_bytes"),
         (
@@ -115,6 +120,65 @@ fn should_fail_io_examples_fail_on_the_io_limit() {
         assert!(stderr.contains(expected), "{script}: {stderr}");
     }
     assert!(!output.exists(), "write_file must fail before writing");
+}
+
+// Rooted glob collects the whole allowed folder before charging any matches.
+// A transient checkout entry can therefore turn this into an ordinary Err.
+fn check_glob_io_limit() {
+    const SCRIPT: &str = "examples/limits/should_fail_io_glob.hml";
+    const POLICY: &str = "policies/should-fail-io.policy.toml";
+    struct Project(PathBuf);
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("hiko-glob-{}-{nonce}", std::process::id()));
+    let builder = &mut fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
+    builder.create(&dir).unwrap();
+    let project = Project(dir);
+    let root = &project.0;
+    fs::create_dir_all(root.join("examples/limits")).unwrap();
+    fs::create_dir(root.join("policies")).unwrap();
+    let repo = repo_root();
+    for path in ["hiko.toml", "hiko.lock.toml", POLICY, SCRIPT] {
+        fs::write(root.join(path), fs::read(repo.join(path)).unwrap()).unwrap();
+    }
+    populate_module_cache(root);
+    let run = |script| run_in(root, &["run"], script, "should-fail-io", b"abcdef");
+    let (status, stderr) = run(SCRIPT);
+    assert_eq!(status.code(), Some(1), "{SCRIPT}: {stderr}");
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with("error: glob: io limit exceeded:")
+                && line.ends_with("(max 4)")),
+        "{SCRIPT}: {stderr}"
+    );
+
+    // Success alone would also accept the example discarding Err or Ok [].
+    let mut policy: toml::Table = fs::read_to_string(root.join(POLICY))
+        .unwrap()
+        .parse()
+        .unwrap();
+    policy["limits"]["max_io_bytes"] = 1_000_000.into();
+    fs::write(root.join(POLICY), policy.to_string()).unwrap();
+    fs::write(
+        root.join("observe.hml"),
+        r#"import Std.Filesystem
+import Std.Result
+val _ = case Filesystem.glob_matches "examples/**/*.hml" of
+    Result.Ok (_ :: []) => ()
+  | _ => let val bad = 1 / 0 in () end
+"#,
+    )
+    .unwrap();
+    let (status, stderr) = run("observe.hml");
+    assert!(status.success(), "expected one glob match: {stderr}");
 }
 
 #[test]
