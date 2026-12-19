@@ -49,6 +49,9 @@ impl VM {
     ) -> Result<(), String> {
         NativeBudgets::require(self.builtins.native.as_ref())?;
         let name = name.into();
+        if crate::extension::provider::signature(&name).is_some() {
+            return Err(format!("{name} requires checked async dispatch"));
+        }
         let domain = hiko_builtin_meta::builtin_result_domain(&name);
         self.install(name, func, BuiltinKind::Native(domain))
     }
@@ -525,8 +528,26 @@ impl VM {
         let prepare = self.builtins.async_fns[idx as usize];
         let name = self.builtins.entries[builtin_id as usize].name.clone();
         let args = &self.stack[callee_pos + 1..callee_pos + 2];
+        let deadline = if crate::extension::provider::signature(&name).is_some() {
+            let limits = self.heap.io_limits();
+            let timeout = if name.starts_with("github_") {
+                limits.exec_timeout
+            } else {
+                limits.http_timeout
+            };
+            Some(
+                std::time::Instant::now()
+                    .checked_add(timeout)
+                    .ok_or_else(|| RuntimeError {
+                        message: "provider deadline overflow".into(),
+                    })?,
+            )
+        } else {
+            None
+        };
+        let context = crate::extension::provider::JobContext::new(&self.heap, deadline);
         let job = prepare(args, &mut self.heap).map_err(|message| RuntimeError { message })?;
-        let job = crate::extension::ExtensionJob::new(name, job, slot);
+        let job = crate::extension::ExtensionJob::new(name, job, slot, context);
         if self.async_io {
             return self.suspend_for_runtime_request(
                 RuntimeRequest::Io(crate::io_backend::IoRequest::Extension(job)),
@@ -536,7 +557,7 @@ impl VM {
         let sendable = job.run().map_err(|message| RuntimeError { message })?;
         let rt = |e: String| RuntimeError { message: e };
         self.heap
-            .charge_io_bytes(sendable.estimated_bytes() as u64)
+            .charge_io_bytes(job.estimated_io(&sendable))
             .map_err(|e| rt(e.to_string()))?;
         let value = crate::sendable::deserialize(&sendable, &mut self.heap)
             .map_err(|e| rt(e.to_string()))?;

@@ -1,4 +1,5 @@
 import Std.List
+import Std.Option
 import Std.Result
 import Aws.CloudWatch
 import Sre.Health
@@ -13,6 +14,8 @@ import Sre.Health
    A check's detail is the alarm's source (`Namespace/MetricName`, `metric
    math` or `composite`) and the reason CloudWatch gives for its state. *)
 structure CloudWatchAlarms = struct
+  datatype Error = DescribeAlarms of CloudWatch.Error
+
   fun status state =
     case state of
         "ALARM" => Health.Critical
@@ -24,9 +27,12 @@ structure CloudWatchAlarms = struct
      status (CloudWatch.state alarm),
      CloudWatch.updated alarm,
      case CloudWatch.reason alarm of
-         "" => CloudWatch.source alarm
-       | reason => CloudWatch.source alarm ^ ": " ^ reason)
+         Option.None => CloudWatch.source alarm
+       | Option.Some reason => CloudWatch.source alarm ^ ": " ^ reason)
 
   (* Every alarm in the client's region, as a check. *)
-  fun checks client = Result.map (List.map to_check) (CloudWatch.alarms client)
+  fun checks client =
+    CloudWatch.alarms client
+    |> Result.map_err DescribeAlarms
+    |> Result.map (List.map to_check)
 end

@@ -4,14 +4,15 @@
 
      hiko run examples/sre/report_demo.hml *)
 import Sre.Health
+import Std.Option
 import Sre.Report
 import Std.Int
 import Std.Result
 import Std.Stdio
 
 val checks = [
-  ("db", Health.Healthy, "2026-11-03T09:00:00Z", "fine"),
-  ("api-5xx", Health.Critical, "2026-11-03T10:00:00Z", "5XX above 5")
+  ("db", Health.Healthy, Option.Some "2026-11-03T09:00:00Z", "fine"),
+  ("api-5xx", Health.Critical, Option.Some "2026-11-03T10:00:00Z", "5XX above 5")
 ]
 
 val status = Report.print ("demo", checks)

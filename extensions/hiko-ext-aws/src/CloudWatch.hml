@@ -1,10 +1,12 @@
 import Std.Result
+import Std.Option
 
 (*!
  * Amazon CloudWatch alarms, from the hiko-ext-aws extension. Needs
  * `cloudwatch = true` in `[extensions.aws]`.
  *)
 structure CloudWatch = struct
+  datatype Error = Configuration | Transport | Service of Option.Option(String) | InvalidResponse
   type Client = AwsCloudwatchClient
 
   (*! Name, state (`OK`, `ALARM` or `INSUFFICIENT_DATA`), source
@@ -12,7 +14,7 @@ structure CloudWatch = struct
       entered its state (RFC 3339, whole seconds; CloudWatch's
       StateTransitionedTimestamp, which other updates do not move), and the
       reason CloudWatch gives. *)
-  type Alarm = String * String * String * String * String
+  type Alarm = String * String * String * Option.Option(String) * Option.Option(String)
 
   fun name (name, _, _, _, _) = name
   fun state (_, state, _, _, _) = state
@@ -23,9 +25,12 @@ structure CloudWatch = struct
   (*! A reusable client. *)
   fun client config = aws_cloudwatch_client config
 
-  (*! Every metric and composite alarm in the config's region. *)
+  (*! All pages, metric then composite alarms on each page. *)
   fun alarms client =
-    case aws_cloudwatch_describe_alarms client of
-        (true, alarms, _) => Result.Ok alarms
-      | (false, _, message) => Result.Err message
+    Result.map_err (fn (kind, code) =>
+      case kind of
+          0 => Configuration
+        | 1 => Transport
+        | 2 => Service code
+        | _ => InvalidResponse) (aws_cloudwatch_describe_alarms client)
 end

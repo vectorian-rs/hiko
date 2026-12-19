@@ -13,10 +13,15 @@
 //! ```
 //!
 //! An operation without a list may not touch any repository. Scripts use the
-//! `Github.Issue` module, or the raw builtins, which return
-//! `(ok, payload, error)`.
+//! `Github.Issue` module for typed results and ordered updates.
 
-use std::process::Command;
+use hiko_builtin_meta::{ExecError, ExecStatus};
+use hiko_std_native::exec::{self, CommandSpec};
+use hiko_vm::extension::{
+    AsyncBuiltinFn, AsyncJob,
+    provider::{JobContext, Reservation},
+};
+use hiko_vm::sendable::SendableValue as S;
 use std::sync::Arc;
 
 use hiko_builtin_meta::BuiltinTypeSignature;
@@ -24,7 +29,7 @@ use hiko_vm::extension::{Extension, ExtensionBuiltin, ExtensionFn, ExtensionStat
 use hiko_vm::heap::Heap;
 use hiko_vm::value::{HeapObject, Value};
 use serde::Deserialize;
-use smallvec::smallvec;
+use std::time::Instant;
 
 hiko_vm::export_provider!(GITHUB_EXPORT, GITHUB, validate_config, []);
 
@@ -36,39 +41,35 @@ pub static GITHUB: Extension = Extension {
     builtins: &[
         builtin(
             "github_issue_create",
-            "string * string * string -> bool * string * string",
+            hiko_vm::extension::provider::GITHUB_ISSUE_CREATE,
             issue_create,
         ),
         builtin(
             "github_issue_view",
-            "string * int -> bool * string * string",
+            hiko_vm::extension::provider::GITHUB_ISSUE_VIEW,
             issue_view,
         ),
         builtin(
             "github_issue_update",
-            "string * int * string -> bool * string * string",
+            hiko_vm::extension::provider::GITHUB_ISSUE_UPDATE,
             issue_update,
         ),
         builtin(
             "github_issue_list",
-            "string -> bool * string * string",
+            hiko_vm::extension::provider::GITHUB_ISSUE_LIST,
             issue_list,
         ),
     ],
     modules: &[("Github.Issue", include_str!("Issue.hml"))],
-    requires: &[],
+    requires: &["Std.Result", "Std.List", "Std.Option"],
     configure,
 };
 
-const fn builtin(
-    name: &'static str,
-    ty: &'static str,
-    func: hiko_vm::value::BuiltinFn,
-) -> ExtensionBuiltin {
+const fn builtin(name: &'static str, ty: &'static str, func: AsyncBuiltinFn) -> ExtensionBuiltin {
     ExtensionBuiltin {
         name,
         signature: BuiltinTypeSignature { vars: &[], ty },
-        func: ExtensionFn::Sync(func),
+        func: ExtensionFn::Async(func),
     }
 }
 
@@ -113,9 +114,7 @@ fn check_repo(heap: &Heap, builtin: &str, repo: &str) -> Result<(), String> {
     if allowed.iter().any(|r| r == repo) {
         Ok(())
     } else {
-        Err(format!(
-            "{builtin}: repo '{repo}' is not in the allowed repos {allowed:?}"
-        ))
+        Err(format!("{builtin}: repo is not in the allowed repos"))
     }
 }
 
@@ -134,207 +133,315 @@ fn tuple_fields(
     }
 }
 
-fn string_field(heap: &Heap, value: Value, name: &str, field: &str) -> Result<String, String> {
-    match value {
-        Value::Heap(r) => match heap.get(r) {
-            Ok(HeapObject::String(s)) => Ok(s.to_string()),
-            _ => Err(format!("{name}: expected a string for {field}")),
-        },
-        _ => Err(format!("{name}: expected a string for {field}")),
-    }
-}
-
-fn int_field(value: Value, name: &str, field: &str) -> Result<i64, String> {
-    match value {
-        Value::Int(n) => Ok(n),
-        _ => Err(format!("{name}: expected an int for {field}")),
-    }
-}
-
-/// `(ok, payload, error)`.
-fn result(heap: &mut Heap, ok: bool, payload: String, error: String) -> Result<Value, String> {
-    let alloc = |heap: &mut Heap, obj| heap.alloc(obj).map(Value::Heap).map_err(|e| e.to_string());
-    let payload = alloc(heap, HeapObject::String(payload.into()))?;
-    let error = alloc(heap, HeapObject::String(error.into()))?;
-    alloc(
-        heap,
-        HeapObject::Tuple(smallvec![Value::Bool(ok), payload, error]),
-    )
-}
-
-/// Run `gh` and return `(stdout, stderr, success)`.
-fn run_gh(args: &[&str]) -> Result<(String, String, bool), String> {
-    let output = Command::new("gh")
-        .args(args)
-        .output()
-        .map_err(|e| format!("failed to run 'gh': {e}"))?;
-    Ok((
-        String::from_utf8_lossy(&output.stdout).trim().to_string(),
-        String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        output.status.success(),
-    ))
-}
-
-/// Run `gh` and turn its outcome into `(ok, stdout, stderr)`.
-fn gh_result(heap: &mut Heap, args: &[&str]) -> Result<Value, String> {
-    let (stdout, stderr, ok) = run_gh(args)?;
-    if ok {
-        result(heap, true, stdout, String::new())
-    } else {
-        result(heap, false, String::new(), stderr)
-    }
-}
-
-const VIEW_FIELDS: &str = "number,title,state,url";
-
-fn issue_create(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let name = "github_issue_create";
-    let fields = tuple_fields(args, heap, name, 3)?;
-    let repo = string_field(heap, fields[0], name, "repo")?;
-    let title = string_field(heap, fields[1], name, "title")?;
-    let body = string_field(heap, fields[2], name, "body")?;
-    check_repo(heap, name, &repo)?;
-    let (url, stderr, ok) = run_gh(&[
-        "issue", "create", "--repo", &repo, "--title", &title, "--body", &body,
-    ])?;
-    match (ok, url.is_empty()) {
-        (true, false) => result(heap, true, url, String::new()),
-        (true, true) => result(
-            heap,
-            false,
-            String::new(),
-            "gh issue create returned an empty URL".into(),
-        ),
-        (false, _) => result(heap, false, String::new(), stderr),
-    }
-}
-
-fn issue_view(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let name = "github_issue_view";
-    let fields = tuple_fields(args, heap, name, 2)?;
-    let repo = string_field(heap, fields[0], name, "repo")?;
-    let number = int_field(fields[1], name, "number")?.to_string();
-    check_repo(heap, name, &repo)?;
-    gh_result(
-        heap,
-        &[
-            "issue",
-            "view",
-            &number,
-            "--repo",
-            &repo,
-            "--json",
-            VIEW_FIELDS,
-        ],
-    )
-}
-
-fn issue_list(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let name = "github_issue_list";
-    let repo = string_field(heap, args[0], name, "repo")?;
-    check_repo(heap, name, &repo)?;
-    gh_result(
-        heap,
-        &[
-            "issue",
-            "list",
-            "--repo",
-            &repo,
-            "--state",
-            "open",
-            "--limit",
-            "100",
-            "--json",
-            VIEW_FIELDS,
-        ],
-    )
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Update {
-    #[serde(rename = "SetTitle")]
-    set_title: Option<String>,
-    #[serde(rename = "SetBody")]
-    set_body: Option<String>,
-    #[serde(rename = "AddLabel")]
-    add_label: Option<String>,
-    #[serde(rename = "RemoveLabel")]
-    remove_label: Option<String>,
-    #[serde(rename = "Close")]
-    close: Option<bool>,
-    #[serde(rename = "Reopen")]
-    reopen: Option<bool>,
-}
-
-fn issue_update(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
-    let name = "github_issue_update";
-    let fields = tuple_fields(args, heap, name, 3)?;
-    let repo = string_field(heap, fields[0], name, "repo")?;
-    let number = int_field(fields[1], name, "number")?.to_string();
-    let spec = string_field(heap, fields[2], name, "spec")?;
-    check_repo(heap, name, &repo)?;
-
-    let update: Update = match serde_json::from_str(&spec) {
-        Ok(update) => update,
-        Err(e) => {
-            return result(
-                heap,
-                false,
-                String::new(),
-                format!("invalid update spec: {e}"),
-            );
-        }
+fn text(heap: &mut Heap, value: Value) -> Result<Arc<str>, String> {
+    let Value::Heap(r) = value else {
+        return Err("expected string".into());
     };
+    let Ok(HeapObject::String(s)) = heap.get(r) else {
+        return Err("expected string".into());
+    };
+    let s = s.clone();
+    heap.charge_host_work(s.len() as u64)?;
+    Ok(s)
+}
 
-    let mut edit = vec!["issue", "edit", number.as_str(), "--repo", repo.as_str()];
-    let base_len = edit.len();
-    for (flag, value) in [
-        ("--title", &update.set_title),
-        ("--body", &update.set_body),
-        ("--add-label", &update.add_label),
-        ("--remove-label", &update.remove_label),
-    ] {
-        if let Some(value) = value {
-            edit.push(flag);
-            edit.push(value);
-        }
+fn failure(kind: i64, detail: i64, completed: i64) -> S {
+    S::Data {
+        tag: hiko_builtin_meta::RESULT_ERR_TAG,
+        fields: vec![S::Tuple(vec![
+            S::Int(kind),
+            S::Int(detail),
+            S::Int(completed),
+        ])],
     }
-    let mut steps = Vec::new();
-    if edit.len() > base_len {
-        steps.push(edit);
-    }
-    if update.close == Some(true) {
-        steps.push(vec!["issue", "close", &number, "--repo", &repo]);
-    }
-    if update.reopen == Some(true) {
-        steps.push(vec!["issue", "reopen", &number, "--repo", &repo]);
-    }
-    for step in steps {
-        let (_, stderr, ok) = run_gh(&step)?;
-        if !ok {
-            return result(heap, false, String::new(), stderr);
-        }
-    }
+}
+fn invalid() -> AsyncJob {
+    Box::new(|_| Ok(failure(0, 0, 0)))
+}
 
-    gh_result(
+// Hold argv storage through cancellation or the last command, including
+// copies of the repository name for each separate edit.
+fn argv_storage(heap: &Heap, args: &[&str]) -> Result<Reservation, String> {
+    let size = args
+        .iter()
+        .try_fold(512_u64, |size, s| size.checked_add(s.len() as u64))
+        .ok_or("GitHub argument size overflow")?;
+    JobContext::new(heap, None).reserve(size)
+}
+const FIELDS: &str = "number,title,state,url";
+fn view(repo: &str, n: i64) -> Vec<String> {
+    vec![
+        "issue".into(),
+        "view".into(),
+        n.to_string(),
+        "--repo".into(),
+        repo.into(),
+        "--json".into(),
+        FIELDS.into(),
+    ]
+}
+fn issue_create(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
+    let name = "github_issue_create";
+    let f = tuple_fields(args, heap, name, 3)?;
+    let repo = text(heap, f[0])?;
+    check_repo(heap, name, &repo)?;
+    let title = text(heap, f[1])?;
+    let body = text(heap, f[2])?;
+    if title.is_empty() {
+        return Ok(invalid());
+    }
+    prepare(
         heap,
-        &[
-            "issue",
-            "view",
-            &number,
-            "--repo",
-            &repo,
-            "--json",
-            VIEW_FIELDS,
+        vec![argv_storage(heap, &[&repo, &title, &body])?],
+        vec![vec![
+            "issue".into(),
+            "create".into(),
+            "--repo".into(),
+            repo.to_string(),
+            "--title".into(),
+            title.to_string(),
+            "--body".into(),
+            body.to_string(),
+        ]],
+    )
+}
+fn issue_list(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
+    let repo = text(heap, args[0])?;
+    check_repo(heap, "github_issue_list", &repo)?;
+    prepare(
+        heap,
+        vec![argv_storage(heap, &[&repo])?],
+        vec![
+            vec![
+                "issue", "list", "--repo", &repo, "--state", "open", "--limit", "100", "--json",
+                FIELDS,
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
         ],
     )
+}
+fn issue_view(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
+    let name = "github_issue_view";
+    let f = tuple_fields(args, heap, name, 2)?;
+    let repo = text(heap, f[0])?;
+    check_repo(heap, name, &repo)?;
+    let Value::Int(n) = f[1] else {
+        return Err("invalid issue number type".into());
+    };
+    if n <= 0 {
+        return Ok(invalid());
+    }
+    prepare(
+        heap,
+        vec![argv_storage(heap, &[&repo])?],
+        vec![view(&repo, n)],
+    )
+}
+fn issue_update(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
+    let name = "github_issue_update";
+    let f = tuple_fields(args, heap, name, 3)?;
+    let repo = text(heap, f[0])?;
+    check_repo(heap, name, &repo)?;
+    let Value::Int(n) = f[1] else {
+        return Err("invalid issue number type".into());
+    };
+    if n <= 0 {
+        return Ok(invalid());
+    }
+    let mut storage = vec![argv_storage(heap, &[&repo])?];
+    let mut steps = Vec::new();
+    let mut list = f[2];
+    loop {
+        heap.charge_host_work(1)?;
+        let Value::Heap(r) = list else {
+            return Err("invalid action list".into());
+        };
+        let Ok(HeapObject::Data { tag, fields }) = heap.get(r) else {
+            return Err("invalid action list".into());
+        };
+        if *tag == 0 && fields.is_empty() {
+            break;
+        }
+        if *tag != 1 || fields.len() != 2 {
+            return Err("invalid action list".into());
+        }
+        list = fields[1];
+        let pair = tuple_fields(&[fields[0]], heap, name, 2)?;
+        let Value::Int(code) = pair[0] else {
+            return Err("invalid action tag".into());
+        };
+        let arg = text(heap, pair[1])?;
+        let op = match code {
+            0..=3 if code == 1 || !arg.is_empty() => "edit",
+            4 if arg.is_empty() => "close",
+            5 if arg.is_empty() => "reopen",
+            _ => return Ok(invalid()),
+        };
+        storage
+            .try_reserve(1)
+            .map_err(|_| "action storage exhausted")?;
+        storage.push(argv_storage(heap, &[&repo, &arg])?);
+        let mut step = vec![
+            "issue".into(),
+            op.into(),
+            n.to_string(),
+            "--repo".into(),
+            repo.to_string(),
+        ];
+        if op == "edit" {
+            let flag = ["--title", "--body", "--add-label", "--remove-label"][code as usize];
+            step.extend([flag.into(), arg.to_string()]);
+        }
+        steps
+            .try_reserve(1)
+            .map_err(|_| "action storage exhausted")?;
+        steps.push(step);
+    }
+    steps
+        .try_reserve(1)
+        .map_err(|_| "action storage exhausted")?;
+    steps.push(view(&repo, n));
+    prepare(heap, storage, steps)
+}
+
+fn prepare(
+    heap: &Heap,
+    storage: Vec<Reservation>,
+    steps: Vec<Vec<String>>,
+) -> Result<AsyncJob, String> {
+    if steps.iter().flatten().any(|arg| arg.contains('\0')) {
+        return Ok(invalid());
+    }
+    let limit = heap.exec_output_limit();
+    let deadline = Instant::now()
+        .checked_add(heap.io_limits().exec_timeout)
+        .ok_or("invalid exec deadline")?;
+    Ok(Box::new(move |ctx| {
+        let _storage = storage;
+        run(ctx, &steps, |args| {
+            let bytes = std::sync::atomic::AtomicU64::new(0);
+            let result = exec::execute(
+                CommandSpec {
+                    path: "gh".as_ref(),
+                    display_command: "gh",
+                    args,
+                    deadline,
+                    output_limit: ctx.output_limit(limit),
+                    output_bytes: &bytes,
+                },
+                || ctx.check(),
+                |_| {},
+            );
+            ctx.transferred(bytes.into_inner())?;
+            result.map(|(out, _)| out)
+        })
+    }))
+}
+fn run(
+    ctx: &JobContext,
+    steps: &[Vec<String>],
+    mut execute: impl FnMut(&[String]) -> Result<Result<exec::Output, ExecError>, String>,
+) -> Result<S, String> {
+    for (index, args) in steps.iter().enumerate() {
+        ctx.work(1)?;
+        let done = i64::try_from(index).map_err(|_| "action count overflow")?;
+        let out = match execute(args)? {
+            Err(ExecError::Spawn(_)) => return Ok(failure(1, 0, done)),
+            Err(ExecError::Io(_)) => return Ok(failure(2, 0, done)),
+            Err(ExecError::InvalidUtf8(_)) => return Ok(failure(5, 0, done)),
+            Err(ExecError::InvalidArguments) => return Ok(failure(0, 0, done)),
+            Ok(out) => out,
+        };
+        ctx.check()?;
+        match out.status {
+            ExecStatus::Exited(0) => (),
+            ExecStatus::Exited(code) => return Ok(failure(3, code, done)),
+            ExecStatus::Signalled(signal) => return Ok(failure(4, signal.unwrap_or(0), done)),
+        }
+        if index + 1 == steps.len() {
+            let _reservation = ctx.reserve(out.stdout.len() as u64)?;
+            let body = out
+                .stdout
+                .strip_suffix("\r\n")
+                .or_else(|| out.stdout.strip_suffix('\n'))
+                .unwrap_or(&out.stdout);
+            let valid = match args[1].as_str() {
+                "create" => body.starts_with("https://") && !body.contains(char::is_whitespace),
+                op => serde_json::from_str::<serde_json::Value>(body).is_ok_and(|v| {
+                    if op == "list" {
+                        v.is_array()
+                    } else {
+                        v.is_object()
+                    }
+                }),
+            };
+            if !valid {
+                return Ok(failure(6, 0, done));
+            }
+            return Ok(S::Data {
+                tag: hiko_builtin_meta::RESULT_OK_TAG,
+                fields: vec![S::String(body.into())],
+            });
+        }
+    }
+    Err("missing final GitHub response".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn output(status: ExecStatus, body: &str) -> exec::Output {
+        exec::Output {
+            status,
+            stdout: body.into(),
+            stderr: "private authentication message".into(),
+        }
+    }
+    #[test]
+    fn stop_at_second_action_without_stderr_inference() {
+        let ctx = JobContext::new(&Heap::new(), None);
+        let steps = ["close", "reopen", "edit", "view"].map(|s| vec!["issue".into(), s.into()]);
+        let mut calls = Vec::new();
+        let result = run(&ctx, &steps, |args| {
+            calls.push(args[1].clone());
+            Ok(Ok(output(
+                ExecStatus::Exited(if calls.len() == 1 { 0 } else { 17 }),
+                "",
+            )))
+        })
+        .unwrap();
+        assert_eq!(calls, ["close", "reopen"]);
+        assert_eq!(format!("{result:?}"), format!("{:?}", failure(3, 17, 1)));
+    }
+    #[test]
+    fn distinguish_failures_and_preserve_json_whitespace() {
+        let ctx = JobContext::new(&Heap::new(), None);
+        let steps = [view("a/b", 1)];
+        use hiko_builtin_meta::ExecIoKind;
+        for (out, kind, detail) in [
+            (Err(ExecError::Spawn(ExecIoKind::NotFound)), 1, 0),
+            (Err(ExecError::Io(ExecIoKind::Other)), 2, 0),
+            (Ok(output(ExecStatus::Signalled(Some(9)), "")), 4, 9),
+            (Ok(output(ExecStatus::Exited(0), "[]")), 6, 0),
+        ] {
+            let mut once = Some(out);
+            let value = run(&ctx, &steps, |_| Ok(once.take().unwrap())).unwrap();
+            assert_eq!(
+                format!("{value:?}"),
+                format!("{:?}", failure(kind, detail, 0))
+            );
+        }
+        let value = run(&ctx, &steps, |_| {
+            Ok(Ok(output(ExecStatus::Exited(0), "  {}  \n")))
+        })
+        .unwrap();
+        assert!(
+            matches!(&value,S::Data{tag:0,fields} if matches!(&fields[0],S::String(s) if &**s=="  {}  "))
+        );
+    }
     #[test]
     fn requires_lists_every_library_import() {
         assert_eq!(GITHUB.undeclared_imports(), Ok(vec![]));

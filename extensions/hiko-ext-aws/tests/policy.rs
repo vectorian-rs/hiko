@@ -64,7 +64,7 @@ fn temp_dir(name: &str) -> PathBuf {
 /// modules import.
 fn with_result() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| project("with-result", &["Result"]))
+    DIR.get_or_init(|| project("with-result", &["Result", "Option"]))
 }
 
 /// The extension surface `config` turns on, and the repository's packages
@@ -128,7 +128,7 @@ fn aws_listings_are_std_results() {
         with_result(),
         "import Aws.Config\nimport Aws.S3\nimport Std.Result\n\
          fun count c = Result.either (fn buckets => 1) (fn message => 0) (S3.list_buckets c)\n\
-         val r : Result.Result(List(S3.Bucket), String) = S3.list_buckets (S3.client (Config.sso_profile \"dev\"))",
+         val r : Result.Result(List(S3.Bucket), S3.Error) = S3.list_buckets (S3.client (Config.sso_profile \"dev\"))",
         s3_options(),
     )
     .expect("an S3 listing is a Std.Result");
@@ -644,10 +644,7 @@ fn an_sso_profile_outside_the_policy_is_refused() {
         "[extensions.aws]\nsso_profiles = [\"dev\"]\n",
     )
     .unwrap_err();
-    assert!(
-        err.contains("profile 'prod' is not in sso_profiles"),
-        "{err}"
-    );
+    assert!(err.contains("profile is not in sso_profiles"), "{err}");
 }
 
 #[test]
@@ -710,6 +707,103 @@ fn an_enabled_cloudwatch_client_is_created_without_io() {
         "[extensions.aws]\nsso_profiles = [\"dev\"]\ncloudwatch = true\n",
     )
     .expect("no I/O happens before a listing");
+}
+
+#[test]
+fn mocked_cloudwatch_composes_absence_and_preserves_service_failure() {
+    use hiko_vm::sendable::SendableValue as S;
+    use hiko_vm::value::Value;
+    let config =
+        RunConfig::from_toml("[extensions.aws]\nsso_profiles=['dev']\ncloudwatch=true").unwrap();
+    let source = r#"import Aws.Config
+import Aws.CloudWatch
+import Sre.CloudWatchAlarms
+import Sre.Health
+import Std.List
+import Std.Result
+import Std.Option
+val client = CloudWatch.client (Config.sso_profile "dev")
+val alarms = CloudWatch.alarms client
+fun lookup name = Result.map (List.find (fn a => CloudWatch.name a = name)) alarms
+val missing = lookup "missing"
+val found = lookup "db"
+val checks = CloudWatchAlarms.checks client
+val ok = case (missing, found, checks) of
+    (Result.Ok Option.None, Result.Ok Option.None, Result.Ok []) => true
+  | (Result.Ok Option.None, Result.Ok (Option.Some a), Result.Ok [(_, Health.Unknown, Option.None, detail)]) =>
+      CloudWatch.state a = "NEW" andalso detail = "metric: "
+  | (Result.Err (CloudWatch.Service (Option.Some "Denied")), Result.Err _,
+     Result.Err (CloudWatchAlarms.DescribeAlarms (CloudWatch.Service (Option.Some "Denied")))) => true
+  | _ => false"#;
+    let mocks: [hiko_vm::extension::AsyncBuiltinFn; 4] = [
+        |_, _| {
+            Ok(Box::new(|_| {
+                Ok(S::Data {
+                    tag: 0,
+                    fields: vec![S::List(vec![])],
+                })
+            }))
+        },
+        |_, _| {
+            Ok(Box::new(|_| {
+                Ok(S::Data {
+                    tag: 0,
+                    fields: vec![S::List(vec![S::Tuple(vec![
+                        S::String("db".into()),
+                        S::String("NEW".into()),
+                        S::String("metric".into()),
+                        S::Data {
+                            tag: 0,
+                            fields: vec![],
+                        },
+                        S::Data {
+                            tag: 1,
+                            fields: vec![S::String("".into())],
+                        },
+                    ])])],
+                })
+            }))
+        },
+        |_, _| {
+            Ok(Box::new(|_| {
+                Ok(S::Data {
+                    tag: 1,
+                    fields: vec![S::Tuple(vec![
+                        S::Int(2),
+                        S::Data {
+                            tag: 1,
+                            fields: vec![S::String("Denied".into())],
+                        },
+                    ])],
+                })
+            }))
+        },
+        |_, _| {
+            Ok(Box::new(|_| {
+                Ok(S::Data {
+                    tag: 99,
+                    fields: vec![],
+                })
+            }))
+        },
+    ];
+    for (i, mock) in mocks.into_iter().enumerate() {
+        let program = compile_in(&repo(), source, loader_options(&config)).unwrap();
+        let mut vm = config
+            .build_vm_with_extensions(program, LINKED, TRUSTED)
+            .unwrap();
+        vm.register_async_builtin("aws_cloudwatch_describe_alarms", mock)
+            .unwrap();
+        if i == 3 {
+            assert!(vm.run().is_err());
+        } else {
+            vm.run().unwrap();
+            assert!(
+                matches!(vm.get_global("ok"), Some(Value::Bool(true))),
+                "mock {i}"
+            );
+        }
+    }
 }
 
 #[test]

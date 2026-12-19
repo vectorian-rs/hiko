@@ -196,6 +196,13 @@ fn github_project(name: &str, sealed: bool) -> Project {
         "policy.toml",
         "[extensions.github]\nview=['vectorian-rs/hiko']",
     );
+    p.write("hiko.toml",&format!("{MANIFEST}[registries.local]\nurl='http://127.0.0.1:8000'\n[dependencies]\nStd={{version='0.1.0', registry='local'}}"));
+    let mut lock: toml::Value = include_str!("../../hiko.lock.toml").parse().unwrap();
+    lock["packages"]
+        .as_table_mut()
+        .unwrap()
+        .retain(|name, _| name == "Std");
+    p.write("hiko.lock.toml", &toml::to_string(&lock).unwrap());
     p.write("main.hml", "import Github.Issue\nval _ = ()");
     let mut args = vec![
         "build-vm",
@@ -206,15 +213,80 @@ fn github_project(name: &str, sealed: bool) -> Project {
         "github",
     ];
     if sealed {
-        args.extend(["--script", "main.hml"]);
+        args.extend(["--script", "main.hml", "--lock", "hiko.lock.toml"]);
     } else {
-        p.write("hiko.toml", MANIFEST);
         for command in ["check", "run"] {
             p.invoke(&[command, "main.hml"], true);
         }
     }
     p.invoke(&args, true);
     p
+}
+
+#[cfg(all(unix, feature = "ext-github"))]
+#[test]
+fn fake_gh_orders_actions_and_stops_at_first_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = github_project("fake-gh", false);
+    p.write("policy.toml", "[extensions.github]\nupdate=['a/b']");
+    p.write(
+        "gh",
+        r#"#!/bin/sh
+printf '%s\n' "$2" >> calls
+case "$2" in
+ close) exit 0;;
+ reopen) printf 'secret' >&2; exit 17;;
+ *) exit 99;;
+esac
+"#,
+    );
+    fs::set_permissions(p.0.join("gh"), fs::Permissions::from_mode(0o700)).unwrap();
+    p.write(
+        "main.hml",
+        r#"import Github.Issue
+import Std.Result
+import Std.System
+val _ = case Issue.update "a/b" 1 [Issue.close,Issue.reopen,Issue.close] of
+    Result.Err (Issue.Update {completed=n,cause=Issue.Exited code}) =>
+      if n = 1 andalso code = 17 then () else System.panic "wrong count or status"
+  | _ => System.panic "expected failure""#,
+    );
+    let run = || {
+        p.host()
+            .env("PATH", &p.0)
+            .args(["run", "main.hml"])
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("secret"));
+    let calls = p.0.join("calls");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "close\nreopen\n");
+    for limit in [
+        "max_host_work=0",
+        "max_exec_output_bytes=4",
+        "max_io_bytes=4",
+    ] {
+        if calls.exists() {
+            fs::remove_file(&calls).unwrap();
+        }
+        p.write(
+            "policy.toml",
+            &format!("[limits]\n{limit}\n[extensions.github]\nupdate=['a/b']"),
+        );
+        let out = run();
+        assert!(!out.status.success(), "{limit}");
+        if limit.starts_with("max_host_work") {
+            assert!(!calls.exists());
+        } else {
+            assert_eq!(fs::read_to_string(&calls).unwrap(), "close\nreopen\n");
+        }
+    }
 }
 
 #[cfg(feature = "ext-github")]

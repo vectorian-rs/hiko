@@ -22,9 +22,9 @@ base_url = "http://127.0.0.1:8000/Sre-v0.1.0"
 dependencies = ["Aws", "Std"]
 
 [packages.Sre.modules]
-CloudWatchAlarms = "blake3:a2960fc340ec8d16210fca2d5e6d3d805018f3bb8e65a08dbaf666efdb594dcd"
-Health = "blake3:81976f7c463374b6e1f215cd1d79cca08497f640bb2f12695453b50497fab2b7"
-Report = "blake3:0caa0e08a29f31910238a33ab22dcb916647ac7f552093fd247ce46e708aeeae"
+CloudWatchAlarms = "blake3:b1ff738fd0c69d43e2516a6a0d751076b8e741f698906a7b748ecbc59de0fcf7"
+Health = "blake3:42b0635daa21f00dc3ab1548752fbff5ec63664fd62c887e1de06a969203210d"
+Report = "blake3:be6e286f6d8768901c8ac1bf99a19bcabe20d56882acf05fd0381db9099dbf10"
 
 [packages.Std]
 version = "0.1.0"

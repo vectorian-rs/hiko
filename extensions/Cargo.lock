@@ -1326,11 +1326,11 @@ version = "0.8.0"
 dependencies = [
  "hiko-builtin-meta",
  "hiko-compile",
+ "hiko-std-native",
  "hiko-syntax",
  "hiko-vm",
  "serde",
  "serde_json",
- "smallvec",
  "toml",
 ]
 

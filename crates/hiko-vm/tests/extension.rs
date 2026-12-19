@@ -87,7 +87,7 @@ fn counter_next(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
 /// Uppercases its argument on the I/O pool.
 fn shout(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
     let text = string_arg(args, heap)?;
-    Ok(Box::new(move || {
+    Ok(Box::new(move |_| {
         Ok(SendableValue::String(text.to_uppercase().into()))
     }))
 }

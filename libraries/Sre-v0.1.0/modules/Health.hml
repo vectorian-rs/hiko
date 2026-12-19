@@ -1,4 +1,5 @@
 import Std.List
+import Std.Option
 import Std.Natural
 
 (* Health checks: what every Sre source produces and Sre.Report prints.
@@ -9,8 +10,8 @@ import Std.Natural
 structure Health = struct
   datatype Status = Healthy | Warning | Critical | Unknown
 
-  (* name, status, since, detail *)
-  type Check = String * Status * String * String
+  (* name, status, optional time since transition, detail *)
+  type Check = String * Status * Option.Option(String) * String
 
   fun status_name status =
     case status of

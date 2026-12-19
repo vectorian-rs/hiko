@@ -97,7 +97,7 @@ structure Report = struct
       val header = ("STATUS", "NAME", "SINCE", "DETAIL")
       val rows =
         List.map (fn (name, status, since, detail) =>
-          (Health.status_name status, cell name, cell since, cell detail)) (ordered checks)
+          (Health.status_name status, cell name, cell (Option.with_default "" since), cell detail)) (ordered checks)
       val (w1, w2, w3, w4) =
         List.foldl
           (fn ((w1, w2, w3, w4), (a, b, c, d)) =>

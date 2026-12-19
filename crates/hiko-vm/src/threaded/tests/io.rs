@@ -118,8 +118,9 @@ fn cancellation_during_registration_prevents_native_dispatch() {
     let live = SharedBudget::new(1);
     let job = ExtensionJob::new(
         "test".into(),
-        Box::new(|| panic!("started after cancellation")),
+        Box::new(|_| panic!("started after cancellation")),
         BudgetSlot::acquire(&live).unwrap(),
+        crate::extension::provider::JobContext::new(&crate::heap::Heap::new(), None),
     );
     cancel_during_registration(IoRequest::Extension(job.clone()));
     assert_eq!(live.used(), 0);
@@ -217,12 +218,13 @@ fn cancelled_native_child_drops_late_completion_without_refunding_admission() {
     let (release, wait) = mpsc::channel();
     let job = ExtensionJob::new(
         "test".into(),
-        Box::new(move || {
+        Box::new(move |_| {
             entered.send(()).unwrap();
             wait.recv().unwrap();
             Ok(crate::sendable::SendableValue::Unit)
         }),
         budgets.admit(&mut child.heap).unwrap(),
+        crate::extension::provider::JobContext::new(&child.heap, None),
     );
     cx.table.insert(Process::new(pid, child, Some(root)));
     let process = cx.table.take_runnable(pid).unwrap();

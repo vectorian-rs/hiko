@@ -1,18 +1,23 @@
 import Std.Result
+import Std.Option
 
 (*!
  * Amazon SQS, from the hiko-ext-aws extension. Needs `sqs = true` in
  * `[extensions.aws]`.
  *)
 structure SQS = struct
+  datatype Error = Configuration | Transport | Service of Option.Option(String) | InvalidResponse
   type Client = AwsSqsClient
 
   (*! A reusable client. *)
   fun client config = aws_sqs_client config
 
-  (*! The URL of every queue in the account. *)
+  (*! Queue URLs in one SDK response. *)
   fun list_queues client =
-    case aws_sqs_list_queues client of
-        (true, urls, _) => Result.Ok urls
-      | (false, _, message) => Result.Err message
+    Result.map_err (fn (kind, code) =>
+      case kind of
+          0 => Configuration
+        | 1 => Transport
+        | 2 => Service code
+        | _ => InvalidResponse) (aws_sqs_list_queues client)
 end
