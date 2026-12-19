@@ -77,6 +77,8 @@ fn fmt_preserves_ast_and_is_idempotent_on_repo_sources() {
 #[test]
 fn fmt_preserves_ast_on_tricky_sources() {
     let sources = [
+        "val s = \"(*\"\nval x=1\n",
+        "(* outer (* nested *) tail *)(* next *)\nval s=$\"(*\"",
         "val x = ~ ~1",
         "val x = not not true",
         "val x = ~ f x",

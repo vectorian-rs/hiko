@@ -1,17 +1,45 @@
 use super::common::normalized_ast;
-use hiko_syntax::format::format_source;
+use hiko_syntax::{format::format_source, lexer::Lexer};
 
-fn comments(source: &str) -> Vec<String> {
+// Only gaps between tokens (including EOF) contain comments. In particular,
+// delimiters inside strings and templates belong to the token, not the gap.
+fn comments(source: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let mut rest = source;
-    while let Some(start) = rest.find("(*") {
-        let end = rest[start..]
-            .find("*)")
-            .map_or(rest.len(), |e| start + e + 2);
-        out.push(rest[start..end].trim().to_string());
-        rest = &rest[end..];
+    let mut end = 0;
+    for token in Lexer::new(source, 0).tokenize().expect("already parsed") {
+        let mut gap = source[end..token.span.start as usize].trim_start();
+        end = token.span.end as usize;
+        while !gap.is_empty() {
+            // Split adjacent comments but preserve nested ones verbatim.
+            let mut depth = 1;
+            let mut i = 2;
+            while depth > 0 {
+                match &gap.as_bytes()[i..] {
+                    [b'(', b'*', ..] => {
+                        depth += 1;
+                        i += 2;
+                    }
+                    [b'*', b')', ..] => {
+                        depth -= 1;
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
+            }
+            out.push(&gap[..i]);
+            gap = gap[i..].trim_start();
+        }
     }
     out
+}
+
+#[test]
+fn comments_ignore_literals_and_keep_nested_text() {
+    let source = r#"(* a (* b *) c *)(* d *) val s = "(*" val t = $"*)" (* end *)"#;
+    assert_eq!(
+        comments(source),
+        ["(* a (* b *) c *)", "(* d *)", "(* end *)"]
+    );
 }
 
 pub fn round_trip(source: &str, before: &str) -> Result<String, String> {
