@@ -101,6 +101,10 @@ fn grouping_matches_compiler() {
         "f ~r.x",
         "f ~fn y => y z",
         "f not if a then b else c.d",
+        "g ~if a then b else c : Int",
+        "g ~(if a then b else c : Int) 1",
+        "f not if a then b else 1 < 2",
+        "a |> f ~fn y => y z",
         "a |> f |> g : T",
         "a orelse b |> c orelse d",
         "(1 < 2) = true",
@@ -138,6 +142,33 @@ fn comparisons_do_not_chain() {
             .root_node()
             .has_error()
     );
+}
+
+#[test]
+fn open_ended_operands_do_not_restart_outer_chains() {
+    let mut editor = editor();
+    for (input, rest) in [
+        ("g ~if a then b else c : Int", "1"),
+        ("f not if a then b else 1 < 2", "< 3"),
+        ("1 + fn x => x : Int", "- 2"),
+        ("g ~case a of _ => b : Int", "[1]"),
+        ("g not handle a with return x => x : Int", "~1"),
+        ("perform E if a then b else c : Int", "1"),
+        ("resume k fn x => x : Int", "|> f"),
+    ] {
+        let valid = format!("val f = {input}");
+        let tokens = Lexer::new(&valid, 0).tokenize().unwrap();
+        Parser::new(tokens).parse_program().unwrap();
+        let tree = editor.parse(&valid, None).unwrap();
+        assert!(!tree.root_node().has_error(), "editor rejected {valid}");
+
+        let source = format!("{valid} {rest}");
+        let tokens = Lexer::new(&source, 0).tokenize().unwrap();
+        let err = Parser::new(tokens).parse_program().unwrap_err();
+        assert_eq!(err.span.start as usize, valid.len() + 1, "{source}");
+        let tree = editor.parse(&source, None).unwrap();
+        assert!(tree.root_node().has_error(), "editor accepted {source}");
+    }
 }
 
 #[test]

@@ -321,3 +321,12 @@ val x = (1 < 2) = true
                       (application_expression
                         (application_atom
                           (boolean_literal))))))))))))))
+
+==================
+Annotated alternative cannot become an outer application
+:error
+==================
+val f = g ~if a then b else c : Int 1
+---
+
+(source_file)

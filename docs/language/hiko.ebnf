@@ -109,7 +109,9 @@ app_argument       ::= projected_atom | ( "~" | "not" ) postfix_expr ;
 
 projected_atom     ::= atom_expr { "." lower_name } ;
 
-(* A trailing expression owns its projections and application arguments. *)
+(* The final body of if/fn/case/handle owns its projections, arguments and
+   infix operators. Do not resume an outer chain after that body, even through
+   a prefix, perform or resume. Parenthesize the form to continue the chain. *)
 postfix_expr       ::= projected_atom | let_expr { "." lower_name }
                      | if_expr | fn_expr | case_expr | handle_expr
                      | perform_expr | resume_expr ;
