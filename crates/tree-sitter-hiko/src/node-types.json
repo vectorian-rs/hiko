@@ -46,7 +46,67 @@
     "named": true,
     "subtypes": [
       {
+        "type": "additive_expression",
+        "named": true
+      },
+      {
+        "type": "andalso_expression",
+        "named": true
+      },
+      {
         "type": "annotated_expression",
+        "named": true
+      },
+      {
+        "type": "application_atom",
+        "named": true
+      },
+      {
+        "type": "application_expression",
+        "named": true
+      },
+      {
+        "type": "case_expression",
+        "named": true
+      },
+      {
+        "type": "comparison_expression",
+        "named": true
+      },
+      {
+        "type": "cons_expression",
+        "named": true
+      },
+      {
+        "type": "field_projection",
+        "named": true
+      },
+      {
+        "type": "fn_expression",
+        "named": true
+      },
+      {
+        "type": "if_expression",
+        "named": true
+      },
+      {
+        "type": "let_expression",
+        "named": true
+      },
+      {
+        "type": "multiplicative_expression",
+        "named": true
+      },
+      {
+        "type": "orelse_expression",
+        "named": true
+      },
+      {
+        "type": "pipe_expression",
+        "named": true
+      },
+      {
+        "type": "unary_expression",
         "named": true
       }
     ]
@@ -77,17 +137,41 @@
     "fields": {
       "left": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       },
       "operator": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "additive_operator",
@@ -97,24 +181,46 @@
       },
       "right": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
             "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "multiplicative_expression",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -128,34 +234,104 @@
     "fields": {
       "left": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
             "type": "comparison_expression",
+            "named": true
+          },
+          {
+            "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       },
       "right": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
             "type": "andalso_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
+            "type": "comparison_expression",
+            "named": true
+          },
+          {
+            "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "comparison_expression",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -164,17 +340,73 @@
     "fields": {
       "expression": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "andalso_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
+            "type": "comparison_expression",
+            "named": true
+          },
+          {
+            "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "orelse_expression",
+            "named": true
+          },
+          {
             "type": "pipe_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       },
       "type": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "_type_expression",
@@ -182,16 +414,6 @@
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "pipe_expression",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -330,7 +552,7 @@
     "fields": {
       "argument": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "application_argument",
@@ -340,44 +562,26 @@
       },
       "function": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "application_atom",
+            "named": true
+          },
+          {
             "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
             "named": true
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "application_atom",
-          "named": true
-        },
-        {
-          "type": "case_expression",
-          "named": true
-        },
-        {
-          "type": "field_projection",
-          "named": true
-        },
-        {
-          "type": "fn_expression",
-          "named": true
-        },
-        {
-          "type": "if_expression",
-          "named": true
-        },
-        {
-          "type": "let_expression",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -647,17 +851,45 @@
     "fields": {
       "left": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
             "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       },
       "operator": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "comparison_operator",
@@ -667,24 +899,54 @@
       },
       "right": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
             "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "cons_expression",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -698,34 +960,88 @@
     "fields": {
       "head": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       },
       "tail": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
             "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "additive_expression",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -1303,17 +1619,37 @@
     "fields": {
       "left": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
             "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       },
       "operator": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "multiplicative_operator",
@@ -1323,24 +1659,42 @@
       },
       "right": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
           {
             "type": "unary_expression",
             "named": true
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "unary_expression",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -1384,34 +1738,112 @@
     "fields": {
       "left": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
             "type": "andalso_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "comparison_expression",
+            "named": true
+          },
+          {
+            "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       },
       "right": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "andalso_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
+            "type": "comparison_expression",
+            "named": true
+          },
+          {
+            "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
             "type": "orelse_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "andalso_expression",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -1491,34 +1923,120 @@
     "fields": {
       "left": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "andalso_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "comparison_expression",
+            "named": true
+          },
+          {
+            "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
+            "type": "orelse_expression",
+            "named": true
+          },
+          {
             "type": "pipe_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       },
       "right": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
+            "type": "additive_expression",
+            "named": true
+          },
+          {
+            "type": "andalso_expression",
+            "named": true
+          },
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
+            "type": "comparison_expression",
+            "named": true
+          },
+          {
+            "type": "cons_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "multiplicative_expression",
+            "named": true
+          },
+          {
             "type": "orelse_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "orelse_expression",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -2185,8 +2703,36 @@
     "fields": {
       "argument": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
+          {
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "application_expression",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
           {
             "type": "unary_expression",
             "named": true
@@ -2195,7 +2741,7 @@
       },
       "operator": {
         "multiple": false,
-        "required": false,
+        "required": true,
         "types": [
           {
             "type": "not",
@@ -2207,16 +2753,6 @@
           }
         ]
       }
-    },
-    "children": {
-      "multiple": false,
-      "required": false,
-      "types": [
-        {
-          "type": "application_expression",
-          "named": true
-        }
-      ]
     }
   },
   {

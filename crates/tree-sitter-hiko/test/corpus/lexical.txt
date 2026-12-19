@@ -19,15 +19,5 @@ fun _f 0wxFF 1e-7 #"a" = 0w42
           (float_literal))
         (atomic_pattern
           (char_literal))
-        (annotated_expression
-          (pipe_expression
-            (orelse_expression
-              (andalso_expression
-                (comparison_expression
-                  (cons_expression
-                    (additive_expression
-                      (multiplicative_expression
-                        (unary_expression
-                          (application_expression
-                            (application_atom
-                              (word_literal))))))))))))))))
+        (application_atom
+          (word_literal))))))

@@ -52,47 +52,17 @@ val empty : {} = {}
                         (application_pattern
                           (atomic_pattern
                             (identifier)))))))))))))
-    (annotated_expression
-      (pipe_expression
-        (orelse_expression
-          (andalso_expression
-            (comparison_expression
-              (cons_expression
-                (additive_expression
-                  (multiplicative_expression
-                    (unary_expression
-                      (application_expression
-                        (application_atom
-                          (record_expression
-                            (expression_field
-                              (record_label)
-                              (annotated_expression
-                                (pipe_expression
-                                  (orelse_expression
-                                    (andalso_expression
-                                      (comparison_expression
-                                        (cons_expression
-                                          (additive_expression
-                                            (multiplicative_expression
-                                              (unary_expression
-                                                (application_expression
-                                                  (application_atom
-                                                    (string_literal)))))))))))))
-                            (comment)
-                            (expression_field
-                              (record_label)
-                              (annotated_expression
-                                (pipe_expression
-                                  (orelse_expression
-                                    (andalso_expression
-                                      (comparison_expression
-                                        (cons_expression
-                                          (additive_expression
-                                            (multiplicative_expression
-                                              (unary_expression
-                                                (application_expression
-                                                  (application_atom
-                                                    (string_literal))))))))))))))))))))))))))
+    (application_atom
+      (record_expression
+        (expression_field
+          (record_label)
+          (application_atom
+            (string_literal)))
+        (comment)
+        (expression_field
+          (record_label)
+          (application_atom
+            (string_literal))))))
   (value_declaration
     (annotated_pattern
       (as_pattern
@@ -100,26 +70,16 @@ val empty : {} = {}
           (application_pattern
             (atomic_pattern
               (identifier))))))
-    (annotated_expression
-      (pipe_expression
-        (orelse_expression
-          (andalso_expression
-            (comparison_expression
-              (cons_expression
-                (additive_expression
-                  (multiplicative_expression
-                    (unary_expression
-                      (application_expression
-                        (application_expression
-                          (application_atom
-                            (identifier)))
-                        (application_argument
-                          (application_atom
-                            (field_projection
-                              (qualified_name
-                                (upper_identifier)
-                                (identifier))
-                              (record_label)))))))))))))))
+    (application_expression
+      (application_atom
+        (identifier))
+      (application_argument
+        (application_atom
+          (field_projection
+            (qualified_name
+              (upper_identifier)
+              (identifier))
+            (record_label))))))
   (value_declaration
     (annotated_pattern
       (as_pattern
@@ -127,36 +87,16 @@ val empty : {} = {}
           (application_pattern
             (atomic_pattern
               (identifier))))))
-    (annotated_expression
-      (pipe_expression
-        (orelse_expression
-          (andalso_expression
-            (comparison_expression
-              (cons_expression
-                (additive_expression
-                  (multiplicative_expression
-                    (unary_expression
-                      (application_expression
-                        (application_atom
-                          (field_projection
-                            (parenthesized_expression
-                              (annotated_expression
-                                (pipe_expression
-                                  (orelse_expression
-                                    (andalso_expression
-                                      (comparison_expression
-                                        (cons_expression
-                                          (additive_expression
-                                            (multiplicative_expression
-                                              (unary_expression
-                                                (application_expression
-                                                  (application_expression
-                                                    (application_atom
-                                                      (identifier)))
-                                                  (application_argument
-                                                    (application_atom
-                                                      (identifier))))))))))))))
-                            (record_label))))))))))))))
+    (application_atom
+      (field_projection
+        (parenthesized_expression
+          (application_expression
+            (application_atom
+              (identifier))
+            (application_argument
+              (application_atom
+                (identifier)))))
+        (record_label))))
   (value_declaration
     (annotated_pattern
       (as_pattern
@@ -164,26 +104,16 @@ val empty : {} = {}
           (application_pattern
             (atomic_pattern
               (identifier))))))
-    (annotated_expression
-      (pipe_expression
-        (orelse_expression
-          (andalso_expression
-            (comparison_expression
-              (cons_expression
-                (additive_expression
-                  (multiplicative_expression
-                    (unary_expression
-                      (application_expression
-                        (application_expression
-                          (application_atom
-                            (identifier)))
-                        (application_argument
-                          (application_atom
-                            (field_projection
-                              (field_projection
-                                (identifier)
-                                (record_label))
-                              (record_label)))))))))))))))
+    (application_expression
+      (application_atom
+        (identifier))
+      (application_argument
+        (application_atom
+          (field_projection
+            (field_projection
+              (identifier)
+              (record_label))
+            (record_label))))))
   (value_declaration
     (annotated_pattern
       (as_pattern
@@ -194,15 +124,5 @@ val empty : {} = {}
       (arrow_type
         (tuple_type
           (record_type))))
-    (annotated_expression
-      (pipe_expression
-        (orelse_expression
-          (andalso_expression
-            (comparison_expression
-              (cons_expression
-                (additive_expression
-                  (multiplicative_expression
-                    (unary_expression
-                      (application_expression
-                        (application_atom
-                          (record_expression))))))))))))))
+    (application_atom
+      (record_expression))))
