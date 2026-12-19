@@ -221,58 +221,6 @@ val same = $"https://{host}/a" = url "a""#,
 }
 
 #[test]
-fn private_effect_names_are_not_exported_to_embedders() {
-    let modules = [
-        (
-            "Acme.Left",
-            "local effect Ask of Unit in fun left () = handle perform Ask () with return x => x | Ask _ k => resume k 42 end",
-        ),
-        (
-            "Other.Right",
-            "local effect Ask of Unit in fun right () = handle perform Ask () with return x => x | Ask _ k => resume k 99 end",
-        ),
-    ];
-    for imports in [
-        "import Acme.Left\nimport Other.Right",
-        "import Other.Right\nimport Acme.Left",
-    ] {
-        let vm = run(
-            &format!("{imports}\nval left = left ()\nval right = right ()"),
-            &modules,
-        );
-        assert!(matches!(vm.get_global("left"), Some(Value::Int(42))));
-        assert!(matches!(vm.get_global("right"), Some(Value::Int(99))));
-        assert_eq!(vm.effect_tag_by_name("Ask"), None);
-        assert_eq!(
-            vm.effect_metadata().len(),
-            2,
-            "translation still needs both private tags"
-        );
-        let vm = run(
-            &format!(
-                "{imports}\neffect Ask of Unit\nval result = handle perform Ask () with return x => x | Ask _ k => resume k 7"
-            ),
-            &modules,
-        );
-        assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
-        assert_eq!(vm.effect_tag_by_name("Ask"), Some(2));
-        assert_eq!(
-            vm.effect_metadata()
-                .iter()
-                .filter(|meta| meta.name == "Ask")
-                .count(),
-            1
-        );
-    }
-    let vm = run(
-        "effect Ask of Unit\nlocal effect Ask of String in val ignored = () end\nlocal effect Hidden of Unit in val value = 42 end",
-        &[],
-    );
-    assert_eq!(vm.effect_tag_by_name("Ask"), Some(0));
-    assert_eq!(vm.effect_tag_by_name("Hidden"), None);
-}
-
-#[test]
 fn an_explicit_declared_dependency_executes_42() {
     let modules = [
         (
@@ -446,50 +394,6 @@ fn equal_expression_spans_execute_int_float_and_word_operations_correctly() {
         assert!(matches!(vm.get_global("f"), Some(Value::Float(n)) if *n == 43.0));
         assert!(matches!(vm.get_global("w"), Some(Value::Word(42))));
     }
-}
-
-#[test]
-fn colliding_private_effects_keep_distinct_tags_and_complete_metadata() {
-    let modules = [
-        (
-            "Acme.Left",
-            "local effect Ask of Unit fun ask () = perform Ask () in fun left () = handle ask () with return x => x | Ask _ k => resume k 42 end",
-        ),
-        (
-            "Other.Right",
-            "local effect Ask of Unit fun ask () = perform Ask () in fun right () = handle ask () with return x => x | Ask _ k => resume k 99 end",
-        ),
-    ];
-    let vm = run(
-        "import Acme.Left\nimport Other.Right\nval left = left ()\nval right = right ()",
-        &modules,
-    );
-    assert!(matches!(vm.get_global("left"), Some(Value::Int(42))));
-    assert!(matches!(vm.get_global("right"), Some(Value::Int(99))));
-    let tags = vm
-        .effect_metadata()
-        .iter()
-        .map(|meta| meta.tag)
-        .collect::<std::collections::HashSet<_>>();
-    assert_eq!(tags.len(), 2);
-    assert!(
-        compile("import Acme.Left\nval stolen = perform Ask ()", &modules)
-            .unwrap_err()
-            .contains("undeclared effect: Ask")
-    );
-}
-
-#[test]
-fn a_later_private_effect_cannot_replace_a_public_effects_export_identity() {
-    let modules = [(
-        "Acme.Ask",
-        "effect Ask of Unit fun ask () = perform Ask () local effect Ask of String in val ignored = () end",
-    )];
-    let vm = run(
-        "import Acme.Ask\nval result = handle ask () with return x => x | Ask _ k => resume k 42",
-        &modules,
-    );
-    assert!(matches!(vm.get_global("result"), Some(Value::Int(42))));
 }
 
 #[test]

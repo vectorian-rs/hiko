@@ -113,17 +113,6 @@ pub(super) fn rename_module_decl(
             span: decl.span,
         }],
         DeclKind::Signature(_) => vec![],
-        DeclKind::Effect(sym, ty) => vec![Decl {
-            kind: DeclKind::Effect(
-                if export_names || module_hidden {
-                    *scope.effects.get(&sym).unwrap_or(&sym)
-                } else {
-                    sym
-                },
-                ty.map(|ty| rename_type_expr(ty, scope)),
-            ),
-            span: decl.span,
-        }],
     }
 }
 
@@ -280,47 +269,6 @@ fn rename_expr(expr: Expr, scope: &ModuleScope, local_values: &HashSet<Symbol>) 
         ExprKind::Ann(expr, ty) => ExprKind::Ann(
             Box::new(rename_expr(*expr, scope, local_values)),
             rename_type_expr(ty, scope),
-        ),
-        ExprKind::Perform(sym, arg) => ExprKind::Perform(
-            *scope.effects.get(&sym).unwrap_or(&sym),
-            Box::new(rename_expr(*arg, scope, local_values)),
-        ),
-        ExprKind::Handle {
-            body,
-            return_var,
-            return_body,
-            handlers,
-        } => {
-            let body = Box::new(rename_expr(*body, scope, local_values));
-            let mut return_env = local_values.clone();
-            return_env.insert(return_var);
-            let return_body = Box::new(rename_expr(*return_body, scope, &return_env));
-            let handlers = handlers
-                .into_iter()
-                .map(|handler| {
-                    let mut env = local_values.clone();
-                    env.insert(handler.payload_var);
-                    env.insert(handler.cont_var);
-                    EffectHandler {
-                        effect_name: *scope
-                            .effects
-                            .get(&handler.effect_name)
-                            .unwrap_or(&handler.effect_name),
-                        body: rename_expr(handler.body, scope, &env),
-                        ..handler
-                    }
-                })
-                .collect();
-            ExprKind::Handle {
-                body,
-                return_var,
-                return_body,
-                handlers,
-            }
-        }
-        ExprKind::Resume(cont, arg) => ExprKind::Resume(
-            Box::new(rename_expr(*cont, scope, local_values)),
-            Box::new(rename_expr(*arg, scope, local_values)),
         ),
         ExprKind::Paren(inner) => {
             ExprKind::Paren(Box::new(rename_expr(*inner, scope, local_values)))

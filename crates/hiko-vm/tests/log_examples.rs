@@ -1,6 +1,4 @@
-//! `examples/effects/log_plain.hml` and `examples/effects/log_effect.hml` log the same
-//! program two ways (Std.Log): they must print the same stdout and the same
-//! stderr lines, apart from the time.
+//! Logger and function arguments must produce identical output apart from time.
 #![cfg(feature = "builtin-default")]
 
 mod common;
@@ -26,7 +24,7 @@ fn run(example: &str) -> (String, String) {
 fn run_with(example: &str, policy: &str) -> (String, String) {
     let root = ROOT;
     let config = RunConfig::from_toml(policy).unwrap();
-    let program = common::compile_file_hermetic(&format!("{root}/examples/effects/{example}"));
+    let program = common::compile_file_hermetic(&format!("{root}/examples/logging/{example}"));
     let mut vm = config.apply_to_builder(VMBuilder::new(program)).build();
     let (out, err) = (Arc::new(Captured::default()), Arc::new(Captured::default()));
     vm.set_output_sink(out.clone());
@@ -53,21 +51,21 @@ fn without_time(line: &str) -> &str {
 }
 
 #[test]
-fn plain_and_effect_examples_log_the_same_lines() {
+fn plain_and_callback_examples_log_the_same_lines() {
     let (plain_out, plain_err) = run("log_plain.hml");
-    let (effect_out, effect_err) = run("log_effect.hml");
+    let (callback_out, callback_err) = run("log_callback.hml");
 
     assert_eq!(plain_out, "total: 8\n");
-    assert_eq!(effect_out, plain_out);
+    assert_eq!(callback_out, plain_out);
 
     let plain: Vec<&str> = plain_err.lines().map(without_time).collect();
-    let effect: Vec<&str> = effect_err.lines().map(without_time).collect();
+    let callback: Vec<&str> = callback_err.lines().map(without_time).collect();
     assert!(
         plain.contains(&"WARN  shop: skipping pears: quantity 0"),
         "{plain:?}"
     );
     assert!(plain.contains(&"INFO  shop: done total=8"), "{plain:?}");
-    assert_eq!(effect, plain);
+    assert_eq!(callback, plain);
 }
 
 #[test]
@@ -128,7 +126,7 @@ fn std_log_needs_only_the_capabilities_it_lists() {
     .iter()
     .map(|leaf| format!("[capabilities.{leaf}]\nenabled = true\n"))
     .collect();
-    for example in ["log_plain.hml", "log_effect.hml"] {
+    for example in ["log_plain.hml", "log_callback.hml"] {
         let (out, err) = run_with(example, &policy);
         assert_eq!(out, "total: 8\n", "{example}");
         assert!(

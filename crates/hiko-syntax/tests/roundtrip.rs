@@ -482,13 +482,7 @@ fn rt_unary_operands_stay_unparenthesized() {
 
 #[test]
 fn rt_application_heads_stay_unparenthesized() {
-    for src in [
-        "val x = 0 1",
-        "val x = [f] 1",
-        "val x = (f, g) 1",
-        "val x = perform E x y",
-        "val x = resume k v w",
-    ] {
+    for src in ["val x = 0 1", "val x = [f] 1", "val x = (f, g) 1"] {
         assert_eq!(roundtrip(src), src);
     }
 }

@@ -289,7 +289,8 @@ fn check_cancelled_job(name: &'static str) {
     assert_eq!(sibling.heap.host_work_budget().unwrap().used(), 2);
 }
 
-struct FailingIoBackend;
+#[derive(Default)]
+struct FailingIoBackend(std::sync::atomic::AtomicUsize);
 
 impl IoBackend for FailingIoBackend {
     fn register(
@@ -297,6 +298,7 @@ impl IoBackend for FailingIoBackend {
         _token: crate::io_backend::IoToken,
         _request: crate::io_backend::IoRequest,
     ) -> Result<(), String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Err("backend offline".into())
     }
 
@@ -308,11 +310,12 @@ impl IoBackend for FailingIoBackend {
 #[test]
 fn test_threaded_io_register_failure_fails_process() {
     let program = compile("import __Builtin.Time\nval _ = BuiltinTime.sleep 1");
-    let runtime = ThreadedRuntime::new(1).with_io_backend(Arc::new(FailingIoBackend));
+    let backend = Arc::new(FailingIoBackend::default());
+    let runtime = ThreadedRuntime::new(1).with_io_backend(backend.clone());
     let pid = runtime.spawn_root(program);
 
     runtime.run_to_completion().unwrap();
-
+    assert_eq!(backend.0.load(std::sync::atomic::Ordering::Relaxed), 1);
     let process = runtime.table.processes().get(&pid).unwrap();
     match &process.status {
         ProcessStatus::Failed(ProcessFailure::RuntimeError(message)) => {
@@ -321,6 +324,37 @@ fn test_threaded_io_register_failure_fails_process() {
         other => panic!("expected backend failure, got {other:?}"),
     }
     assert!(!runtime.table.has_io_waiters());
+}
+
+#[test]
+fn denied_std_write_neither_dispatches_nor_changes_the_file() {
+    let root = temp_path("write-root");
+    let outside = temp_path("outside.txt");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(&outside, "original").unwrap();
+    let program = compile_reading(&format!(
+        "import Std.Filesystem\nval _ = Filesystem.write_text {:?} \"changed\"",
+        outside.to_string_lossy()
+    ));
+    let make_vm = || {
+        let mut vm = VM::new(program.clone());
+        vm.set_fs_root(root.to_string_lossy().into_owned());
+        vm
+    };
+    make_vm().run().unwrap_err();
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "original");
+    let backend = Arc::new(FailingIoBackend::default());
+    let runtime = ThreadedRuntime::new(1).with_io_backend(backend.clone());
+    let pid = runtime.spawn_root_vm(make_vm());
+    runtime.run_to_completion().unwrap();
+    assert!(matches!(
+        runtime.table.processes().get(&pid).unwrap().status,
+        ProcessStatus::Failed(ProcessFailure::RuntimeError(_))
+    ));
+    assert_eq!(backend.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "original");
+    std::fs::remove_file(outside).unwrap();
+    std::fs::remove_dir(root).unwrap();
 }
 
 #[test]
@@ -352,10 +386,10 @@ fn test_async_read_file() {
     let program = compile_reading(&format!(
         "import Std.Filesystem\n\
              import Std.Stdio\n\
-             val _ = Filesystem.run (fn () => Filesystem.write_text \"{path_str}\" \"hello async\")\n\
-             val contents = Filesystem.run (fn () => Filesystem.read_text \"{path_str}\")\n\
+             val _ = Filesystem.write_text \"{path_str}\" \"hello async\"\n\
+             val contents = Filesystem.read_text \"{path_str}\"\n\
              val _ = Stdio.println (Result.unwrap_or \"err\" contents)\n\
-             val _ = Filesystem.run (fn () => Filesystem.remove \"{path_str}\")",
+             val _ = Filesystem.remove \"{path_str}\"",
     ));
     let runtime = ThreadedRuntime::new(1);
     let pid = runtime.spawn_root(program);
@@ -412,10 +446,10 @@ fn test_async_read_file_with_fs_root() {
     let program = compile_reading(&format!(
         "import Std.Filesystem\n\
              import Std.Stdio\n\
-             val _ = Filesystem.run (fn () => Filesystem.write_text \"{data_str}\" \"rooted\")\n\
-             val contents = Filesystem.run (fn () => Filesystem.read_text \"data.txt\")\n\
+             val _ = Filesystem.write_text \"{data_str}\" \"rooted\"\n\
+             val contents = Filesystem.read_text \"data.txt\"\n\
              val _ = Stdio.println (Result.unwrap_or \"err\" contents)\n\
-             val _ = Filesystem.run (fn () => Filesystem.remove \"{data_str}\")",
+             val _ = Filesystem.remove \"{data_str}\"",
     ));
     // Set up the directory
     let _ = std::fs::create_dir_all(&root);
@@ -468,7 +502,7 @@ fn test_child_process_keeps_parent_fs_root() {
     let (output, failed) = run("import Std.Fiber\n\
              import Std.Filesystem\n\
              import Std.Stdio\n\
-             val child = Fiber.spawn (fn () => Filesystem.run (fn () => Filesystem.read_text \"data.txt\"))\n\
+             val child = Fiber.spawn (fn () => Filesystem.read_text \"data.txt\")\n\
              val _ = Stdio.println (Result.unwrap_or \"err\" (Fiber.join_or_fail child))");
     assert!(!failed);
     assert_eq!(output, vec!["rooted\n"]);
@@ -477,7 +511,7 @@ fn test_child_process_keeps_parent_fs_root() {
         "import Std.Fiber\n\
              import Std.Filesystem\n\
              import Std.Stdio\n\
-             val child = Fiber.spawn (fn () => Filesystem.run (fn () => Filesystem.read_text \"{}\"))\n\
+             val child = Fiber.spawn (fn () => Filesystem.read_text \"{}\")\n\
              val _ = Stdio.println (Result.unwrap_or \"err\" (Fiber.join_or_fail child))",
         outside.to_string_lossy()
     ));

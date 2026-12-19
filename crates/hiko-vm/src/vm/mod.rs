@@ -14,14 +14,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, EffectMeta, FunctionProto};
-use hiko_compile::op::{
-    HANDLER_CLAUSE_PROVIDER, Op, REC_CAPTURE_GROUP, REC_CAPTURE_LOCAL, REC_CAPTURE_UPVALUE,
-};
+use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
+use hiko_compile::op::{Op, REC_CAPTURE_GROUP, REC_CAPTURE_LOCAL, REC_CAPTURE_UPVALUE};
 
 use crate::heap::Heap;
 use crate::process::ProcessFailure;
-use crate::value::{BuiltinEntry, ClauseAction, Fields, GcRef, HandlerClause, HeapObject, Value};
+use crate::value::{BuiltinEntry, Fields, GcRef, HeapObject, Value};
 use crate::verify::VerificationError;
 #[cfg(any(test, not(feature = "register-vm")))]
 use crate::verify::verify_program;
@@ -64,9 +62,6 @@ pub const DEFAULT_MAX_STACK_SLOTS: usize = 64 * 1024;
 /// This is a fixed runtime guard today; unlike heap and fuel, it is not yet
 /// configurable through `VMBuilder`.
 pub const DEFAULT_MAX_CALL_FRAMES: usize = 65_536;
-
-/// Default hard limit on installed effect handlers.
-pub const DEFAULT_MAX_HANDLER_FRAMES: usize = 65_536;
 
 pub(crate) const TAG_NIL: u16 = 0;
 pub(crate) const TAG_CONS: u16 = 1;
@@ -127,22 +122,6 @@ impl std::ops::Deref for Captures {
             Captures::Closure(captures) => captures,
         }
     }
-}
-
-struct HandlerFrame {
-    call_frame_idx: usize,
-    stack_base: usize,
-    clauses: Vec<HandlerClause>,
-    proto_idx: usize,
-    captures: Captures,
-}
-
-/// Handlers hidden while a provider clause runs: the handler whose clause
-/// it is and every handler inside it. They come back when the clause frame
-/// returns.
-struct HiddenHandlers {
-    clause_frame_idx: usize,
-    handlers: Vec<HandlerFrame>,
 }
 
 /// The heap string of each string constant already loaded, by function and
@@ -423,8 +402,6 @@ pub struct VM {
     /// Shared with child processes; only a VM that is being set up
     /// registers builtins, so the table is never copied after a spawn.
     builtins: Arc<BuiltinTable>,
-    handlers: Vec<HandlerFrame>,
-    hidden_handlers: Vec<HiddenHandlers>,
     string_cache: StringCache,
     /// Reused buffer for `ConcatString`, so a concatenation allocates only
     /// the new string's shared payload.
@@ -455,8 +432,6 @@ pub struct VM {
     async_io: bool,
     /// Pending runtime request from a process/runtime builtin.
     pending_runtime_request: Option<RuntimeRequest>,
-    /// Effect metadata from compiled program (name → tag).
-    pub(crate) effect_metadata: Arc<[EffectMeta]>,
     /// Cooperative cancellation flag. Checked at suspension points.
     cancelled: bool,
     startup_error: Option<String>,
@@ -628,14 +603,11 @@ impl VM {
             defined_globals: HashMap::new(),
             inherited_globals: None,
             spawn_snapshot: None,
-            effect_metadata: program.effects,
             protos: program.functions,
             main_n_locals: program.main_n_locals,
             main_chunk: program.main,
             output: None,
             builtins: Arc::default(),
-            handlers: Vec::with_capacity(4),
-            hidden_handlers: Vec::new(),
             string_cache: StringCache::default(),
             #[cfg(feature = "opcode-stats")]
             last_op: crate::opcode_stats::START,
@@ -663,14 +635,6 @@ impl VM {
     /// Push a value onto the stack (used by runtime to inject results).
     pub fn push_value(&mut self, value: Value) {
         self.stack.push(value);
-    }
-
-    /// Look up an effect tag by name from compiled metadata.
-    pub fn effect_tag_by_name(&self, name: &str) -> Option<u16> {
-        self.effect_metadata
-            .iter()
-            .find(|e| e.name == name)
-            .map(|e| e.tag)
     }
 
     /// Set the filesystem root for path enforcement.
@@ -866,10 +830,6 @@ impl VM {
         &self.stack
     }
 
-    pub fn effect_metadata(&self) -> &[EffectMeta] {
-        &self.effect_metadata
-    }
-
     pub fn enable_output_capture(&mut self) {
         if self.output.is_none() {
             self.output = Some(Vec::new());
@@ -1042,7 +1002,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
 
@@ -1063,7 +1022,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
 
@@ -1099,7 +1057,6 @@ mod tests {
             }),
             main_n_locals: 2,
             functions: Arc::from([]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
 
@@ -1124,7 +1081,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
         let mut vm = VM::new(program);
@@ -1148,7 +1104,6 @@ mod tests {
             }),
             main_n_locals: 1,
             functions: Arc::from([]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
 
@@ -1182,7 +1137,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
 
@@ -1566,26 +1520,6 @@ mod tests {
     }
 
     #[test]
-    fn test_case_and_let_as_resume_argument() {
-        // The continuation occupies a stack slot while the argument is
-        // compiled, so the argument's scrutinee or `let` binding must not
-        // reuse that slot.
-        let vm = run("effect Ask of Unit
-             datatype Ab = A | B
-             fun h x = handle (perform Ask ()) + 10
-               with return v => v
-                  | Ask _ k => resume k (case x of A => 1 | B => 2)
-             val a = h A
-             val b = h B
-             val c = handle (perform Ask ()) + 100
-               with return v => v
-                  | Ask _ k => resume k (let val y = 5 in y * 2 end)");
-        assert_eq!(global_int(&vm, "a"), 11);
-        assert_eq!(global_int(&vm, "b"), 12);
-        assert_eq!(global_int(&vm, "c"), 110);
-    }
-
-    #[test]
     fn test_case_fail_paths_with_and_without_temporaries() {
         // `Link 5` fails at the tag check (no temporaries) or at the nested
         // literal check (one temporary); both must reach the next clause.
@@ -1798,99 +1732,6 @@ mod tests {
         assert!(matches!(vm.run_slice(100), RunResult::Cancelled));
     }
 
-    // ── Effect handler tests ─────────────────────────────────────────
-
-    #[test]
-    fn test_effect_handle_no_perform() {
-        // Body returns normally, goes through return clause
-        let vm = run("effect Ask of Unit
-             val result = handle 42 with return x => x + 1");
-        assert_eq!(global_int(&vm, "result"), 43);
-    }
-
-    #[test]
-    fn test_effect_perform_simple() {
-        // Perform an effect, handler returns a value without resuming
-        let vm = run("effect Ask of Unit
-             val result = handle perform Ask ()
-               with return x => x
-                  | Ask _ k => 99");
-        assert_eq!(global_int(&vm, "result"), 99);
-    }
-
-    #[test]
-    fn test_effect_perform_with_resume() {
-        // Perform + resume: the continuation returns the resumed value
-        let vm = run("effect Ask of Unit
-             val result = handle 1 + perform Ask ()
-               with return x => x
-                  | Ask _ k => resume k 41");
-        assert_eq!(global_int(&vm, "result"), 42);
-    }
-
-    #[test]
-    fn test_effect_perform_payload() {
-        // Effect carries a payload
-        let vm = run("effect Double of Int
-             val result = handle perform Double 21
-               with return x => x
-                  | Double n k => resume k (n * 2)");
-        assert_eq!(global_int(&vm, "result"), 42);
-    }
-
-    #[test]
-    fn test_effect_resume_direct_in_function() {
-        // resume k v directly in a handler clause inside a function —
-        // this was crashing due to stack corruption before the fix.
-        let vm = run("effect Fetch of String\n\
-             fun with_mock f =\n\
-               handle f ()\n\
-               with return x => x\n\
-                  | Fetch url k => resume k (\"got:\" ^ url)\n\
-             fun program () = perform Fetch \"test\"\n\
-             val result = with_mock program");
-        assert_eq!(global_str(&vm, "result"), "got:test");
-    }
-
-    #[test]
-    fn test_effect_provider_handles_every_request() {
-        // A provider stays installed, so it answers every perform in the body.
-        let vm = run("effect Ask of Int\n\
-             fun with_handler f =\n\
-               handle f ()\n\
-               with return x => x\n\
-                  | Ask n k => resume k (n * 10)\n\
-             fun program () =\n\
-               let val a = perform Ask 1\n\
-                   val b = perform Ask 2\n\
-                   val c = perform Ask 3\n\
-               in a + b + c end\n\
-             val result = with_handler program");
-        assert_eq!(global_int(&vm, "result"), 60); // 10 + 20 + 30
-    }
-
-    #[test]
-    fn test_effect_no_resume() {
-        // Handler does not resume, so it aborts the computation
-        let vm = run("effect Abort of Int
-             fun f () = let val _ = perform Abort 42 in 0 end
-             val result = handle f ()
-               with return x => x
-                  | Abort n _ => n");
-        assert_eq!(global_int(&vm, "result"), 42);
-    }
-
-    #[test]
-    fn test_unhandled_effect_is_controlled_runtime_error() {
-        let mut vm = compile_vm("effect Fail of String val result = perform Fail \"boom\"");
-        let err = vm.run().expect_err("unhandled effect should fail");
-        assert!(
-            err.message.contains("unhandled effect"),
-            "got: {}",
-            err.message
-        );
-    }
-
     #[test]
     fn test_set_local_out_of_range_is_runtime_error_without_verifier() {
         use hiko_compile::chunk::Chunk;
@@ -1914,7 +1755,6 @@ mod tests {
                 }),
                 main_n_locals: 0,
                 functions: Arc::from([]),
-                effects: Arc::from([]),
                 globals: Arc::from([]),
             };
             assert!(
@@ -1930,62 +1770,6 @@ mod tests {
                 err.message
             );
         }
-    }
-
-    #[test]
-    fn test_perform_rejects_handler_from_returned_frame_without_panicking() {
-        // Hand-written bytecode that returns from a function without removing
-        // its handler passes the verifier. A later perform must fail cleanly.
-        use hiko_compile::chunk::{Chunk, EffectMeta};
-        let function = FunctionProto {
-            name: None,
-            arity: 0,
-            n_captures: 0,
-            n_locals: 0,
-            chunk: Chunk {
-                code: vec![
-                    Op::InstallHandler as u8,
-                    1,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    Op::Unit as u8,
-                    Op::Return as u8,
-                ],
-                constants: Vec::new(),
-                spans: Vec::new(),
-            },
-        };
-        let program = hiko_compile::chunk::CompiledProgram {
-            main: Arc::new(Chunk {
-                code: vec![
-                    Op::CallDirect as u8,
-                    0,
-                    0,
-                    Op::Pop as u8,
-                    Op::Unit as u8,
-                    Op::Perform as u8,
-                    0,
-                    0,
-                    Op::Halt as u8,
-                ],
-                constants: Vec::new(),
-                spans: Vec::new(),
-            }),
-            main_n_locals: 0,
-            functions: Arc::from([function]),
-            effects: Arc::from([EffectMeta {
-                name: "Test".into(),
-                tag: 0,
-            }]),
-            globals: Arc::from([]),
-        };
-        let mut vm = VM::try_new(program).expect("program should verify");
-        let err = vm.run().expect_err("stale handler should fail");
-        assert!(err.message.contains("perform"), "got: {}", err.message);
     }
 
     #[test]
@@ -2038,7 +1822,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
         let mut vm = VM::try_new(program).expect("program should verify");
@@ -2061,7 +1844,6 @@ mod tests {
                 }),
                 main_n_locals: 0,
                 functions: Arc::from([]),
-                effects: Arc::from([]),
                 globals: Arc::from([Arc::from("abs_int")]),
             };
             let mut vm = VM::try_new(program).expect("program should verify");
@@ -2071,63 +1853,6 @@ mod tests {
                 "arity {arity}: {}",
                 err.message
             );
-        }
-    }
-
-    #[test]
-    fn test_effect_nested_handlers() {
-        // Nested handle blocks with different effects
-        let vm = run("effect A of Unit
-             effect B of Unit
-             val result = handle
-               handle 1 + perform A () + perform B ()
-               with return x => x
-                  | A _ k => resume k 10
-             with return x => x
-                | B _ k => resume k 100");
-        assert_eq!(global_int(&vm, "result"), 111);
-    }
-
-    #[test]
-    fn test_effect_code_after_handle_runs_once() {
-        // Code after a non-tail handle in the same frame runs exactly once.
-        let vm = run("effect Ask of Unit
-             fun fb () = (handle (perform Ask () + 1)
-               with return x => x | Ask _ k => resume k 10) + 1000
-             val in_fn = fb ()
-             val top = (handle (perform Ask () + 1)
-               with return x => x | Ask _ k => resume k 10) + 1000
-             fun fc y = let val a = y + 1
-               in (handle (perform Ask () + a)
-                   with return x => x * 2 | Ask _ k => resume k 10) + a end
-             val with_locals = fc 1");
-        assert_eq!(global_int(&vm, "in_fn"), 1011);
-        assert_eq!(global_int(&vm, "top"), 1011);
-        // (10 + 2) * 2 + 2
-        assert_eq!(global_int(&vm, "with_locals"), 26);
-    }
-
-    #[test]
-    fn test_perform_payload_survives_gc() {
-        // Perform pops the payload before the clause runs. A GC forced in
-        // between must still treat the payload as live, or the clause sees a
-        // freed (and possibly reused) heap slot.
-        let src = "import __Builtin.Int
-             effect Ask of String
-             fun f () = perform Ask (BuiltinInt.to_string 12345)
-             val result = handle f ()
-               with return x => x | Ask s k => s";
-        for max in 1..64 {
-            let mut vm = compile_vm(src);
-            vm.set_max_heap(max);
-            match vm.run() {
-                Ok(()) => assert_eq!(global_str(&vm, "result"), "12345", "max_heap={max}"),
-                Err(err) => assert!(
-                    err.is_heap_limit(),
-                    "max_heap={max}: unexpected error: {}",
-                    err.message
-                ),
-            }
         }
     }
 
@@ -2204,279 +1929,6 @@ mod tests {
     }
 
     #[test]
-    fn test_provider_allocates_nothing_per_request() {
-        // Going from 10 to 1,000 requests to one provider adds as many heap
-        // objects as the same loop without `perform` (the curried calls
-        // allocate partial applications). The programs are small enough that
-        // no collection runs.
-        let count = |requests: i64, step: &str| {
-            let vm = run(&format!(
-                "effect Ask of Int
-                 fun loop i (acc : Int) = if i = 0 then acc else loop (i - 1) (acc + {step})
-                 val result = handle loop {requests} 0 with return x => x | Ask n k => resume k n"
-            ));
-            assert_eq!(global_int(&vm, "result"), requests);
-            vm.heap.count_objects(|_| true)
-        };
-        let with_perform = count(1000, "perform Ask 1") - count(10, "perform Ask 1");
-        let without = count(1000, "1") - count(10, "1");
-        assert_eq!(with_perform, without);
-    }
-
-    #[test]
-    fn test_abortive_clause_early_exit_from_deep_recursion() {
-        let vm = run("effect Fail of Int
-             fun dive n = if n = 0 then perform Fail 7 else 1 + dive (n - 1)
-             fun tail_handle d = handle dive d with return x => x | Fail n _ => n
-             fun non_tail a d =
-               let val r = handle dive d with return x => x | Fail n _ => n * 2
-               in a + r end
-             val t1 = tail_handle 10000
-             val t2 = tail_handle 10000
-             val nt = non_tail 100 10000
-             val top = 1 + (handle dive 10000 with return x => x | Fail n _ => n)");
-        assert_eq!(global_int(&vm, "t1"), 7);
-        assert_eq!(global_int(&vm, "t2"), 7);
-        assert_eq!(global_int(&vm, "nt"), 114);
-        assert_eq!(global_int(&vm, "top"), 8);
-        assert!(vm.handlers.is_empty());
-    }
-
-    #[test]
-    fn test_nested_handlers_inner_resumes_outer_aborts() {
-        let vm = run("effect Ask of Int
-             effect Fail of Int
-             fun body () =
-               let val a = perform Ask 1
-                   val _ = perform Fail (a + 5)
-               in 1000 end
-             val result = handle
-               (handle body () with return x => x | Ask n k => resume k (n * 10))
-             with return x => x | Fail n _ => n * 2
-             val after = handle perform Ask 2 with return x => x | Ask n k => resume k (n + 1)");
-        assert_eq!(global_int(&vm, "result"), 30);
-        assert_eq!(global_int(&vm, "after"), 3);
-        assert!(vm.handlers.is_empty());
-    }
-
-    #[test]
-    fn test_nested_handlers_inner_aborts_outer_resumes() {
-        // The inner handle aborts with 105, then the outer clause answers
-        // the Ask in the enclosing expression with 10.
-        let vm = run("effect Ask of Int
-             effect Fail of Int
-             val result = handle
-               (handle 1 + perform Fail 5 with return x => x | Fail n _ => n + 100)
-                 + perform Ask 1
-             with return x => x | Ask n k => resume k (n * 10)");
-        assert_eq!(global_int(&vm, "result"), 115);
-        assert!(vm.handlers.is_empty());
-    }
-
-    #[test]
-    fn test_abort_to_handler_installed_after_provider_returns() {
-        // The outer clause answers Ask. The body then installs an inner
-        // handler and aborts to it.
-        let vm = run("effect Ask of Int
-             effect Fail of Int
-             fun body () =
-               let val a = perform Ask 1
-               in 1 + (handle 1 + perform Fail a with return x => x | Fail n _ => n + 100) end
-             val result = handle body ()
-             with return x => x | Ask n k => resume k (n * 10 + 1000)");
-        assert_eq!(global_int(&vm, "result"), 1111);
-        assert!(vm.handlers.is_empty());
-    }
-
-    #[test]
-    fn test_abort_from_inside_provider_clause() {
-        // The inner provider's clause performs Fail, which aborts to the
-        // outer handler. The handlers hidden while the clause ran are
-        // discarded with it, and later handles work normally.
-        let vm = run("effect Ask of Int
-             effect Fail of Int
-             fun body () =
-               let val a = perform Ask 1
-               in a + 1000 end
-             val result = handle
-               (handle body () with return x => x | Ask n k => resume k (perform Fail (n + 2)))
-             with return x => x | Fail n _ => n
-             val after = handle (perform Ask 4) + 1
-               with return x => x | Ask n k => resume k (n * 3)");
-        assert_eq!(global_int(&vm, "result"), 3);
-        assert_eq!(global_int(&vm, "after"), 13);
-        assert!(vm.handlers.is_empty());
-        assert!(vm.hidden_handlers.is_empty());
-    }
-
-    #[test]
-    fn test_provider_clause_runs_outside_its_handler() {
-        // While a provider clause runs, its own handler is hidden: a perform
-        // of the same effect inside the clause reaches the outer handler.
-        let vm = run("effect Ask of Int
-             val result = handle
-               (handle perform Ask 1
-                with return x => x | Ask n k => resume k (perform Ask (n + 1) * 10))
-             with return x => x | Ask n k => resume k (n + 100)");
-        assert_eq!(global_int(&vm, "result"), 1020);
-        assert!(vm.handlers.is_empty());
-        assert!(vm.hidden_handlers.is_empty());
-    }
-
-    #[test]
-    fn test_provider_clause_reads_locals_of_the_handling_function() {
-        let vm = run("effect Ask of Unit
-             fun with_limit limit f = handle f () with return x => x | Ask _ k => resume k limit
-             val result = with_limit 7 (fn () => perform Ask () + perform Ask ())");
-        assert_eq!(global_int(&vm, "result"), 14);
-    }
-
-    #[test]
-    fn test_provider_clause_survives_gc() {
-        // The clause closure and the string it captures must stay alive
-        // while the handler is installed, under constant collection.
-        let src = "import __Builtin.Int
-             effect Ask of Unit
-             fun with_name name f = handle f () with return x => x | Ask _ k => resume k (name ^ \"!\")
-             fun body () =
-               let val a = perform Ask ()
-                   val junk = BuiltinInt.to_string 999
-                   val b = perform Ask ()
-               in a ^ b end
-             val result = with_name (BuiltinInt.to_string 12345) body";
-        let mut completed = false;
-        for max in 1..96 {
-            let mut vm = compile_vm(src);
-            vm.set_max_heap(max);
-            match vm.run() {
-                Ok(()) => {
-                    completed = true;
-                    assert_eq!(global_str(&vm, "result"), "12345!12345!", "max_heap={max}");
-                }
-                Err(err) => assert!(
-                    err.is_heap_limit(),
-                    "max_heap={max}: unexpected error: {}",
-                    err.message
-                ),
-            }
-        }
-        assert!(completed, "no object limit let the program finish");
-    }
-
-    #[test]
-    fn test_abortive_clause_survives_gc_at_perform() {
-        // Low object limits force a collection on nearly every allocation:
-        // just before Perform (the payload) and in the clause (the concat).
-        // The payload must stay rooted while the stack is unwound.
-        let src = "import __Builtin.Int
-             effect Fail of String
-             fun dive n =
-               if n = 0 then perform Fail (BuiltinInt.to_string 12345)
-               else let val s = BuiltinInt.to_string n in dive (n - 1) end
-             val result = handle dive 20
-               with return x => x | Fail s _ => s ^ \"!\"";
-        let mut completed = false;
-        for max in 1..96 {
-            let mut vm = compile_vm(src);
-            vm.set_max_heap(max);
-            match vm.run() {
-                Ok(()) => {
-                    completed = true;
-                    assert_eq!(global_str(&vm, "result"), "12345!", "max_heap={max}");
-                }
-                Err(err) => assert!(
-                    err.is_heap_limit(),
-                    "max_heap={max}: unexpected error: {}",
-                    err.message
-                ),
-            }
-        }
-        assert!(completed, "no object limit let the program finish");
-    }
-
-    #[test]
-    fn test_abortive_clause_charges_fuel() {
-        // An endless loop of aborting performs must still run out of fuel.
-        let mut vm = compile_vm(
-            "effect Fail of Int
-             fun loop i =
-               let val r = handle perform Fail i with return x => x | Fail n _ => n
-               in loop (r + 1) end
-             val _ = loop 0",
-        );
-        vm.set_fuel(10_000);
-        let err = vm.run().expect_err("loop should exhaust fuel");
-        assert!(
-            err.message.contains("fuel exhausted"),
-            "got: {}",
-            err.message
-        );
-    }
-
-    #[test]
-    fn test_provider_keeps_inner_abortive_handler() {
-        // #112: `Fail` is handled inside the handler that answers `Ask`;
-        // after the provider returns, the inner handler is still installed.
-        let vm = run("effect Ask of Int
-             effect Fail of Int
-             fun body () = let val a = perform Ask 1 val _ = perform Fail (a + 5) in 1000 end
-             val result = handle
-               1 + (handle body () with return x => x | Fail n _ => n + 100)
-             with return x => x | Ask n k => resume k (n * 10)");
-        assert_eq!(global_int(&vm, "result"), 116);
-    }
-
-    #[test]
-    fn test_provider_keeps_two_inner_providers() {
-        let vm = run("effect Ask of Int
-             effect A of Int
-             effect B of Int
-             fun body () =
-               let val x = perform Ask 1 val a = perform A x val b = perform B a in a + b end
-             val result = handle
-               (handle
-                  (handle body () with return x => x | B n k => resume k (n * 100))
-                with return x => x | A n k => resume k (n + 1))
-             with return x => x | Ask n k => resume k (n * 10)");
-        assert_eq!(global_int(&vm, "result"), 11 + 1100);
-    }
-
-    #[test]
-    fn test_provider_loop_runs_in_constant_stack() {
-        // #29: each request returns to the perform site, so a million
-        // requests stay far below the call-frame limit.
-        let vm = run("effect Ask of Int\n\
-             fun loop n (acc : Int) =\n\
-               if n = 0 then acc\n\
-               else let val x = perform Ask n\n\
-                    in loop (n - 1) (acc + x) end\n\
-             fun run_effect f =\n\
-               handle f ()\n\
-               with return x => x\n\
-                  | Ask n k => resume k 1\n\
-             val result = run_effect (fn () => loop 1000000 0)");
-        assert_eq!(global_int(&vm, "result"), 1_000_000);
-    }
-
-    #[test]
-    fn test_effect_resume_non_tail_pending_application() {
-        // A perform inside a larger expression must restore the pending
-        // application state exactly; this used to corrupt the callee slot.
-        let vm = run("effect Ask of Int\n\
-             fun loop n (acc : Int) =\n\
-               if n = 0 then acc\n\
-               else step n acc\n\
-             and step n acc =\n\
-               loop (n - 1) (acc + perform Ask n)\n\
-             fun run_effect f =\n\
-               handle f ()\n\
-               with return x => x\n\
-                  | Ask n k => resume k n\n\
-             val result = run_effect (fn () => loop 500 0)");
-        assert_eq!(global_int(&vm, "result"), 125250);
-    }
-
-    #[test]
     fn test_capture_value_rejects_out_of_bounds_local_index() {
         let mut vm = compile_vm("val _ = ()");
         vm.stack.push(Value::Unit);
@@ -2492,34 +1944,6 @@ mod tests {
             err.message,
             "MakeClosure: local capture index 1 out of bounds"
         );
-    }
-
-    #[test]
-    fn test_install_handler_rejects_excessive_nesting() {
-        let program = hiko_compile::chunk::CompiledProgram {
-            main: Arc::new(hiko_compile::chunk::Chunk {
-                code: vec![Op::InstallHandler as u8, 0, 0, Op::Halt as u8],
-                constants: Vec::new(),
-                spans: Vec::new(),
-            }),
-            main_n_locals: 0,
-            functions: Arc::from([]),
-            effects: Arc::from([]),
-            globals: Arc::from([]),
-        };
-        let mut vm = VM::new(program);
-        for _ in 0..DEFAULT_MAX_HANDLER_FRAMES {
-            vm.handlers.push(HandlerFrame {
-                call_frame_idx: 0,
-                stack_base: 0,
-                clauses: Vec::new(),
-                proto_idx: usize::MAX,
-                captures: Captures::Empty,
-            });
-        }
-
-        let err = vm.run().unwrap_err();
-        assert_eq!(err.message, "too many installed effect handlers");
     }
 
     #[test]
@@ -2565,7 +1989,6 @@ mod tests {
 
         assert!(Arc::ptr_eq(&vm.main_chunk, &child.main_chunk));
         assert!(Arc::ptr_eq(&vm.protos, &child.protos));
-        assert!(Arc::ptr_eq(&vm.effect_metadata, &child.effect_metadata));
     }
 
     #[test]

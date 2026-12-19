@@ -68,4 +68,4 @@ top-level names before inference, so the VM has no module representation. See
 | Extensions (GitHub, AWS) | [extensions.md](extensions.md) |
 | Imports, lockfile, package cache | [imports.md](../language/imports.md) |
 | Verifier and formal models | [verification.md](../verification/verification.md) |
-| Effects | [effects.md](../language/effects.md) |
+| Migration from local effects | [effects.md](../language/effects.md) |

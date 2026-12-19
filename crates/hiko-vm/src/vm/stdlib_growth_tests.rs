@@ -260,7 +260,6 @@ fn prepared(
         other => panic!("setup did not complete: {other:?}"),
     }
     assert!(vm.pending_runtime_request.is_none());
-    assert!(vm.handlers.is_empty() && vm.hidden_handlers.is_empty());
     assert!(
         !vm.cancelled
             && vm.fuel_remaining.is_none()
@@ -425,7 +424,7 @@ fn validate(vm: &VM, profile: &Profile, size: usize) {
 }
 
 #[test]
-fn stdlib_semantic_controls_and_effect_order() {
+fn stdlib_semantic_controls_and_callback_order() {
     let program = crate::test_support::compile_file_hermetic(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/run/test_stdlib_stack_safe.hml"),
@@ -452,18 +451,18 @@ fn stdlib_semantic_controls_and_effect_order() {
         "3",
         "4",
         "5",
-        "effect-map",
+        "visit-map",
         "1",
         "2",
         "3",
-        "effect-find",
+        "visit-find",
         "1",
         "2",
-        "effect-fallback",
+        "visit-fallback",
         "7",
         "8",
         "9",
-        "effect-taps",
+        "visit-taps",
         "10",
         "13",
     ];

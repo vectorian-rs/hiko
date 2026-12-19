@@ -32,8 +32,8 @@ export async function benchmarks(args = process.argv.slice(2)) {
       await appendFile(out, `\n## ${title}\n\n${await readFile(part, "utf8")}`);
     }
 
-    await bench("Interpreter", ["ack", "tak", "nqueens", "primes", "ec_ack", "ec_fib",
-      "early_exit", "global_builtin", "list_length"].map((name) => hikoCommand(`benchmarks/${name}.hml`)));
+    await bench("Interpreter", ["ack", "tak", "nqueens", "primes",
+      "global_builtin", "list_length"].map((name) => hikoCommand(`benchmarks/${name}.hml`)));
     await bench("Spawn and await 6,000 children", [hikoCommand("--workers", "{workers}",
       "benchmarks/spawn_await.hml")], ["-L", "workers", "1,8"]);
     await bench("One list shared by 200 children", [hikoCommand("benchmarks/spawn_shared.hml")]);

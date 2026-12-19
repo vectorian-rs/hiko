@@ -54,6 +54,20 @@ needs `builtin-json`. The examples use fixed inputs, not live services or the sy
 | [Algorithms](language-design/algorithms/) | A page size, histogram boundary or matrix shape |
 | [Domain types](language-design/domain/) | A cent remainder, percentage boundary or identifier type |
 
+### Validated identifiers
+
+[Identifiers](language-design/domain/identifiers.hml) keeps users and orders distinct,
+but its public constructors accept any integer. [Validated identifiers](language-design/domain/validated_identifiers.hml)
+imports [UserId](../src/Domain/UserId.hml) and [OrderId](../src/Domain/OrderId.hml)
+from the root project. Each opaque structure hides its constructor. Call `create` to
+check an integer and match the result; use `value` to read back a checked ID.
+Even when both IDs contain 42, they are not interchangeable.
+
+```sh
+target/debug/hiko-cli check --strict --policy core examples/language-design/domain/validated_identifiers.hml
+target/debug/hiko-cli run --strict --policy core examples/language-design/domain/validated_identifiers.hml
+```
+
 ## Examples by topic
 
 | Topic | Programs | What to try |
@@ -64,10 +78,10 @@ needs `builtin-json`. The examples use fixed inputs, not live services or the sy
 | Strings | [word_count](strings/word_count.hml), [string_ops](strings/string_ops.hml), [string_utils](strings/string_utils.hml), [regex_demo](strings/regex_demo.hml) | Splitting, trimming, searching and matching. |
 | Numerics | [numeric_modules](numerics/numeric_modules.hml) | 32-bit integer, word and float modules. |
 | Modules | [import_test](modules/import_test.hml), [cycle_a](modules/cycle_a.hml) | Import [Proj.Math](../src/Math.hml) twice, then try a separate [circular import](../src/CycleA.hml) that must fail. |
-| Effects | [effects_overview](effects/effects_overview.hml), [effects_and_io](effects/effects_and_io.hml), [log_plain](effects/log_plain.hml), [log_effect](effects/log_effect.hml) | Providers, aborts and two ways to pass a logger. Set `HIKO_LOG=debug` for more detail. |
+| Logging | [logger](logging/log_plain.hml), [callback](logging/log_callback.hml) | Pass a logger or a function. Set `HIKO_LOG=debug` for more detail. |
 | Concurrency | [spawn_stress](concurrency/spawn_stress.hml) | Spawn and await many isolated processes. |
 | Filesystem | [file_io](filesystem/file_io.hml), [io_builtins](filesystem/io_builtins.hml), [dir_walk](filesystem/dir_walk.hml), [glob_walk](filesystem/glob_walk.hml), [pipeline](filesystem/pipeline.hml) | Read and write files, walk directories and process matching files. |
-| HTTP | [http_effect_wrapper_test](http/http_effect_wrapper_test.hml), [hacker_news](http/hacker_news.hml) | Test mock and local HTTP handlers, or fetch the live Hacker News status with `--policy hacker-news`. |
+| HTTP | [http_client_test](http/http_client_test.hml), [hacker_news](http/hacker_news.hml) | Test an injected HTTP client offline, or fetch the live Hacker News status with `--policy hacker-news`. |
 | JSON | [json](json/json.hml), [json_typed](json/json_typed.hml) | Compare path lookups with pattern matching on JSON values. |
 | System | [env_and_time](system/env_and_time.hml), [exec_demo](system/exec_demo.hml), [random_demo](system/random_demo.hml), [rng_demo](system/rng_demo.hml) | Environment, clocks, command policy, entropy and seeded random numbers. |
 | Error handling | [option](error-handling/option.hml), [either](error-handling/either.hml), [error_handling](error-handling/error_handling.hml) | Define option and either types, then handle errors with `Std.Result`. |

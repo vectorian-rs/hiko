@@ -19,9 +19,7 @@ use hiko_types::infer::{CodegenFacts, InferCtx, SourceInterface, SourceNames, Ty
 use serde::Deserialize;
 
 use crate::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
-use crate::op::{
-    HANDLER_CLAUSE_PROVIDER, Op, REC_CAPTURE_GROUP, REC_CAPTURE_LOCAL, REC_CAPTURE_UPVALUE,
-};
+use crate::op::{Op, REC_CAPTURE_GROUP, REC_CAPTURE_LOCAL, REC_CAPTURE_UPVALUE};
 use crate::package::PackageOwner;
 
 #[cfg(feature = "loader-integrity-blake3")]
@@ -370,9 +368,6 @@ struct Local {
     /// Set when a variable reference resolves to this local, either directly
     /// or as an upvalue of a nested function.
     used: Cell<bool>,
-    /// A handler clause's continuation variable. It is not a value: its
-    /// only use is `resume k e` at the end of a provider clause.
-    continuation: bool,
 }
 
 struct UpvalueDesc {
@@ -399,9 +394,6 @@ struct FuncCtx {
     /// literals and global names share one entry.
     string_constants: HashMap<String, u16>,
     scalar_constants: HashMap<ScalarConstant, u16>,
-    /// Slot of the continuation variable when this function is a provider
-    /// clause; `resume k e` in its tail position returns `e`.
-    provider_cont_slot: Option<u16>,
     /// Proto index reserved for this function before its body was compiled,
     /// so calls inside the body can be direct.
     reserved_proto: Option<u16>,
@@ -422,7 +414,6 @@ impl FuncCtx {
             name,
             string_constants: HashMap::new(),
             scalar_constants: HashMap::new(),
-            provider_cont_slot: None,
             reserved_proto: None,
             self_callable: false,
         }
@@ -650,8 +641,6 @@ struct CodegenNames {
     flat_protos: HashMap<String, FlatEntry>,
     constructors: HashMap<String, u16>,
     arities: HashMap<String, u8>,
-    effects: HashMap<String, u16>,
-    effect_declarations: HashMap<Span, u16>,
 }
 
 #[derive(Debug, Default)]
@@ -661,7 +650,6 @@ struct CodegenInterface {
     flat_protos: HashMap<String, FlatEntry>,
     constructors: HashMap<String, u16>,
     arities: HashMap<String, u8>,
-    effects: HashMap<String, u16>,
 }
 
 #[cfg(feature = "loader-embedded")]
@@ -677,13 +665,6 @@ pub struct Compiler {
     func_stack: Vec<FuncCtx>,
     constructor_tags: HashMap<String, u16>,
     constructor_arities: HashMap<String, u8>,
-    /// Effect name -> tag for effect handler dispatch.
-    effect_tags: HashMap<String, u16>,
-    effect_declarations: HashMap<Span, u16>,
-    next_effect_tag: usize,
-    effect_metadata: Vec<crate::chunk::EffectMeta>,
-    /// Public host lookup is distinct from the complete translation tag arena.
-    entry_effect_tags: HashMap<String, u16>,
     next_source_id: u64,
     codegen_source_id: Option<u64>,
     /// Base directory for resolving relative local file includes via `use`.
@@ -948,11 +929,6 @@ impl Compiler {
             func_stack: vec![FuncCtx::new(None, 0)],
             constructor_tags: HashMap::new(),
             constructor_arities: HashMap::new(),
-            effect_tags: HashMap::new(),
-            effect_declarations: HashMap::new(),
-            next_effect_tag: 0,
-            effect_metadata: Vec::new(),
-            entry_effect_tags: HashMap::new(),
             next_source_id: 1,
             codegen_source_id: None,
             base_dir,
@@ -1047,27 +1023,11 @@ impl Compiler {
     ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
         let main = self.func_stack.pop().unwrap();
         let warnings = self.infer_ctx.warnings;
-        let visible_effect_tags: HashSet<_> = self.entry_effect_tags.values().copied().collect();
-        let effects = self
-            .entry_effect_tags
-            .into_iter()
-            .map(|(name, tag)| crate::chunk::EffectMeta { name, tag })
-            .chain(
-                self.effect_metadata
-                    .into_iter()
-                    .filter(|meta| !visible_effect_tags.contains(&meta.tag))
-                    .map(|meta| crate::chunk::EffectMeta {
-                        name: format!("$effect{}:{}", meta.tag, meta.name),
-                        tag: meta.tag,
-                    }),
-            )
-            .collect::<Vec<_>>();
         Ok((
             CompiledProgram {
                 main: Arc::new(main.chunk),
                 main_n_locals: checked_u16(main.max_locals, "local slots")?,
                 functions: Arc::<[FunctionProto]>::from(self.functions),
-                effects: Arc::from(effects),
                 globals: Arc::from(self.global_names),
             },
             warnings,
@@ -1199,23 +1159,6 @@ impl Compiler {
             return Some(self.add_upvalue(func_idx, false, uv_idx));
         }
         None
-    }
-
-    /// Whether `name` resolves to a handler clause's continuation variable,
-    /// searching scopes in the same order as `resolve_local` and
-    /// `resolve_upvalue`.
-    fn is_continuation(&self, name: &str) -> bool {
-        self.func_stack
-            .iter()
-            .rev()
-            .find_map(|ctx| ctx.locals.iter().rev().find(|local| local.name == name))
-            .is_some_and(|local| local.continuation)
-    }
-
-    fn add_continuation_local(&mut self, name: String) -> u16 {
-        let slot = self.add_local(name);
-        self.ctx_mut().locals[slot as usize].continuation = true;
-        slot
     }
 
     fn add_upvalue(&mut self, func_idx: usize, is_local: bool, index: u16) -> u16 {
@@ -1523,7 +1466,6 @@ impl Compiler {
             name,
             depth,
             used: Cell::new(false),
-            continuation: false,
         });
         ctx.max_locals = ctx.max_locals.max(ctx.locals.len());
         (ctx.locals.len() - 1) as u16
@@ -1783,21 +1725,6 @@ impl Compiler {
                 }
                 Ok(())
             }
-            DeclKind::Effect(sym, _) => {
-                let name = self.interner.resolve(*sym).to_string();
-                let tag = checked_u16(self.next_effect_tag, "effects")?;
-                self.next_effect_tag += 1;
-                self.effect_metadata.push(crate::chunk::EffectMeta {
-                    name: name.clone(),
-                    tag,
-                });
-                self.effect_declarations.insert(decl.span, tag);
-                if self.in_entry_scope() {
-                    self.entry_effect_tags.insert(name.clone(), tag);
-                }
-                self.effect_tags.insert(name, tag);
-                Ok(())
-            }
             DeclKind::Import(name) => self
                 .compile_named_import(*name)
                 .map_err(|error| Self::import_error_at(error, decl.span)),
@@ -1916,11 +1843,6 @@ impl Compiler {
         std::mem::swap(&mut self.global_flat_protos, &mut names.flat_protos);
         std::mem::swap(&mut self.constructor_tags, &mut names.constructors);
         std::mem::swap(&mut self.constructor_arities, &mut names.arities);
-        std::mem::swap(&mut self.effect_tags, &mut names.effects);
-        std::mem::swap(
-            &mut self.effect_declarations,
-            &mut names.effect_declarations,
-        );
     }
 
     fn export_codegen_interface(
@@ -1954,15 +1876,6 @@ impl Compiler {
                 exported.arities.insert(name.to_string(), arity);
             }
         }
-        for (name, declaration_span) in interface.effect_declarations() {
-            let tag = self
-                .effect_declarations
-                .get(&declaration_span)
-                .ok_or_else(|| CompileError::codegen(format!("missing codegen effect '{name}'")))?;
-            self.infer_ctx
-                .charge_interface_work(1 + name.len(), Span::dummy())?;
-            exported.effects.insert(name.to_string(), *tag);
-        }
         Ok(exported)
     }
 
@@ -1974,10 +1887,6 @@ impl Compiler {
         for (name, storage) in &interface.bindings {
             self.infer_ctx
                 .charge_interface_work(8 * (1 + name.len() + storage.len()), Span::dummy())?;
-        }
-        for name in interface.effects.keys() {
-            self.infer_ctx
-                .charge_interface_work(1 + name.len(), Span::dummy())?;
         }
         for (name, storage) in &interface.bindings {
             self.global_bindings.insert(name.clone(), storage.clone());
@@ -1996,19 +1905,7 @@ impl Compiler {
                 self.constructor_arities.insert(name.clone(), arity);
             }
         }
-        for (name, &tag) in &interface.effects {
-            if self.in_entry_scope() {
-                self.entry_effect_tags.insert(name.clone(), tag);
-            }
-            self.effect_tags.insert(name.clone(), tag);
-        }
         Ok(())
-    }
-
-    fn in_entry_scope(&self) -> bool {
-        self.codegen_source_id.is_none()
-            && self.func_stack.len() == 1
-            && self.ctx().scope_depth == 0
     }
 
     /// Pass 1 for imported source: load, parse, desugar, infer, and cache.
@@ -3051,117 +2948,6 @@ impl Compiler {
 
     // ── Expressions ──────────────────────────────────────────────────
 
-    /// Compiles a handle expression whose end is also the end of the current
-    /// function, so the return clause is compiled in tail position.
-    fn compile_handle(
-        &mut self,
-        body: &Expr,
-        return_var: Symbol,
-        return_body: &Expr,
-        handlers: &[EffectHandler],
-    ) -> Result<(), CompileError> {
-        // A provider clause (every path ends in `resume k e`) becomes a
-        // closure of (payload, k). `Perform` calls it at the perform site and
-        // its result is the result of `perform`. The closures stay on the
-        // stack as unnamed locals below the handler, which keeps them alive
-        // while it is installed.
-        self.begin_scope();
-        let mut provider_slots = Vec::with_capacity(handlers.len());
-        for handler in handlers {
-            if ends_in_resume(&handler.body, handler.cont_var) {
-                self.compile_provider_clause(handler)?;
-                provider_slots.push(Some(self.add_local(String::new())));
-            } else {
-                provider_slots.push(None);
-            }
-        }
-
-        // Emit InstallHandler: u16 n_clauses, then per clause:
-        //   u16 effect_tag, u8 flags, u16 closure slot or i16 offset
-        self.emit(Op::InstallHandler);
-        let n_clauses = checked_u16(handlers.len(), "handler clauses")?;
-        self.emit_u16(n_clauses);
-        let mut clause_offset_positions = Vec::new();
-        for (handler, provider_slot) in handlers.iter().zip(&provider_slots) {
-            let eff_name = self.interner.resolve(handler.effect_name).to_string();
-            let tag = *self
-                .effect_tags
-                .get(&eff_name)
-                .ok_or_else(|| CompileError::codegen(format!("unknown effect: {eff_name}")))?;
-            self.emit_u16(tag);
-            match provider_slot {
-                Some(slot) => {
-                    self.emit_u8(HANDLER_CLAUSE_PROVIDER);
-                    self.emit_u16(*slot);
-                }
-                None => {
-                    self.emit_u8(0);
-                    clause_offset_positions.push(self.chunk().code.len());
-                    self.emit_u16(0); // placeholder offset
-                }
-            }
-        }
-
-        // Jump over clause code
-        let skip_jump = self.emit_jump(Op::Jump);
-
-        // An abort clause runs in this frame after `Perform` unwinds to the
-        // handler. Its continuation slot holds Unit and cannot be read.
-        let mut clause_end_jumps = Vec::new();
-        let abort_clauses = handlers
-            .iter()
-            .zip(&provider_slots)
-            .filter(|(_, slot)| slot.is_none());
-        for ((handler, _), offset_pos) in abort_clauses.zip(clause_offset_positions) {
-            self.patch_jump(offset_pos)?;
-            self.begin_scope();
-            let payload_name = self.interner.resolve(handler.payload_var).to_string();
-            let cont_name = self.interner.resolve(handler.cont_var).to_string();
-            self.add_local(payload_name);
-            self.add_continuation_local(cont_name);
-            self.compile_expr_inner(&handler.body, false)?;
-            self.end_scope_keep_result();
-            clause_end_jumps.push(self.emit_jump(Op::Jump));
-        }
-
-        // Patch skip_jump to land here (after clause code)
-        self.patch_jump(skip_jump)?;
-
-        // Compile the body (runs under the handler)
-        self.compile_expr_inner(body, false)?;
-
-        // Body returned normally; remove handler
-        self.emit(Op::RemoveHandler);
-
-        // Compile the return clause
-        self.begin_scope();
-        let return_var_name = self.interner.resolve(return_var).to_string();
-        self.add_local(return_var_name);
-        self.compile_expr_tail(return_body)?;
-        self.end_scope_keep_result();
-
-        // Patch all clause end jumps to here
-        for j in clause_end_jumps {
-            self.patch_jump(j)?;
-        }
-        self.end_scope_keep_result();
-        Ok(())
-    }
-
-    /// Compile a provider clause as a closure taking the payload and a Unit
-    /// continuation slot, and leave the closure on the stack.
-    fn compile_provider_clause(&mut self, handler: &EffectHandler) -> Result<(), CompileError> {
-        self.func_stack.push(FuncCtx::new(None, 2));
-        let payload_name = self.interner.resolve(handler.payload_var).to_string();
-        let cont_name = self.interner.resolve(handler.cont_var).to_string();
-        self.add_local(payload_name);
-        let cont_slot = self.add_continuation_local(cont_name);
-        self.ctx_mut().provider_cont_slot = Some(cont_slot);
-        self.compile_expr_tail(&handler.body)?;
-        self.emit(Op::Return);
-        self.finish_function()
-    }
-
     fn compile_expr(&mut self, expr: &Expr) -> Result<(), CompileError> {
         self.compile_expr_inner(expr, false)
     }
@@ -3285,15 +3071,6 @@ impl Compiler {
             ExprKind::Unit => self.emit(Op::Unit),
             ExprKind::Var(sym) | ExprKind::Constructor(sym) => {
                 let name = self.interner.resolve(*sym).to_string();
-                if self.is_continuation(&name) {
-                    return Err(continuation_error(
-                        expr.span,
-                        format!(
-                            "the continuation `{name}` is not a value; use it only as \
-                             `resume {name} e` at the end of a handler clause"
-                        ),
-                    ));
-                }
                 self.emit_get_var(&name)?;
             }
 
@@ -3451,46 +3228,6 @@ impl Compiler {
             }
 
             ExprKind::Ann(e, _) | ExprKind::Paren(e) => self.compile_expr_inner(e, tail)?,
-
-            ExprKind::Perform(sym, arg) => {
-                let name = self.interner.resolve(*sym).to_string();
-                let tag = *self
-                    .effect_tags
-                    .get(&name)
-                    .ok_or_else(|| CompileError::codegen(format!("unknown effect: {name}")))?;
-                self.compile_expr_inner(arg, false)?;
-                self.emit(Op::Perform);
-                self.emit_u16(tag);
-            }
-
-            ExprKind::Handle {
-                body,
-                return_var,
-                return_body,
-                handlers,
-            } => self.compile_handle(body, *return_var, return_body, handlers)?,
-
-            ExprKind::Resume(cont, arg) => {
-                // In a provider clause, `resume k e` in tail position is the
-                // clause's result: `Perform` returns it to the perform site.
-                let resumes_this_clause = tail
-                    && match &strip_parens(cont).kind {
-                        ExprKind::Var(sym) => {
-                            let name = self.interner.resolve(*sym).to_string();
-                            self.resolve_local(&name)
-                                .is_some_and(|slot| self.ctx().provider_cont_slot == Some(slot))
-                        }
-                        _ => false,
-                    };
-                if !resumes_this_clause {
-                    return Err(continuation_error(
-                        expr.span,
-                        "`resume k e` is supported only at the end of a handler clause, \
-                         with every path of the clause ending in `resume k e`",
-                    ));
-                }
-                self.compile_expr_inner(arg, false)?;
-            }
         }
         Ok(())
     }
@@ -3518,15 +3255,6 @@ fn checked_u16(value: usize, what: &str) -> Result<u16, CompileError> {
     })
 }
 
-/// A misuse of a handler clause's continuation, reported at its source
-/// location.
-fn continuation_error(span: Span, message: impl Into<String>) -> CompileError {
-    CompileError::Type(TypeError {
-        message: message.into(),
-        span,
-    })
-}
-
 fn strip_pat_parens(pat: &Pat) -> &Pat {
     match &pat.kind {
         PatKind::Paren(p) | PatKind::Ann(p, _) => strip_pat_parens(p),
@@ -3538,23 +3266,6 @@ fn strip_parens(expr: &Expr) -> &Expr {
     match &expr.kind {
         ExprKind::Paren(e) | ExprKind::Ann(e, _) => strip_parens(e),
         _ => expr,
-    }
-}
-
-/// Whether every path through a clause body ends in `resume k e`, which
-/// makes the clause a provider. Shadowing is checked when `resume` is
-/// compiled.
-fn ends_in_resume(expr: &Expr, cont: Symbol) -> bool {
-    match &strip_parens(expr).kind {
-        ExprKind::Resume(k, _) => matches!(strip_parens(k).kind, ExprKind::Var(sym) if sym == cont),
-        ExprKind::Let(_, body) => ends_in_resume(body, cont),
-        ExprKind::If(_, then_branch, else_branch) => {
-            ends_in_resume(then_branch, cont) && ends_in_resume(else_branch, cont)
-        }
-        ExprKind::Case(_, branches) => {
-            !branches.is_empty() && branches.iter().all(|(_, body)| ends_in_resume(body, cont))
-        }
-        _ => false,
     }
 }
 

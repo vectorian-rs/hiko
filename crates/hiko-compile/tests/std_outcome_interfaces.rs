@@ -112,10 +112,8 @@ val _ : String -> Result(Log.Level, Log.Error) = Log.parse_level
 val _ : String -> Result(Option(Log.Level), Log.Error) = Log.from_env
 val _ : Int * Log.Level * String * String -> Result(String, Log.Error) = Log.format_line
 val _ : Log.Logger -> Log.Level -> String -> Result(Unit, Log.Error) = Log.log
-val _ : Log.Level -> String -> String -> Result(Unit, Log.Error) = Log.emit
 val _ : List(Log.Logger -> String -> Result(Unit, Log.Error)) = [Log.trace,Log.debug,Log.info,Log.warn,Log.error]
-val _ : List(String -> String -> Result(Unit, Log.Error)) = [Log.emit_trace,Log.emit_debug,Log.emit_info,Log.emit_warn,Log.emit_error]
-val _ : (String -> Result(Unit, Log.Error)) -> Log.Level -> (Unit -> Int) -> Int = Log.handle_with
+val _ : (String -> Result(Unit, Log.Error)) -> Log.Logger -> Log.Level -> String -> Result(Unit, Log.Error) = Log.log_with
 val _ : List(String * List(Health.Check) -> Result(Health.Status, Report.Error)) = [Report.print,Report.print_all]
 val _ : (Health.Check -> Bool) -> String * List(Health.Check) -> Result(Health.Status, Report.Error) = Report.report
 val _ : String -> Client.Headers -> List(Bytes) = Client.header_bytes
@@ -267,7 +265,7 @@ fn lookalikes_and_raw_calls_get_no_native_identity() {
         // So is an importer's own Result.
         "import Std.Filesystem\n\
          datatype R(a, e) = Ok of a | Err of e\n\
-         val r : R(String, Filesystem.Error) = Filesystem.run (fn () => Filesystem.read_text \"x\")",
+         val r : R(String, Filesystem.Error) = Filesystem.read_text \"x\"",
     ] {
         let error = check(source).unwrap_err();
         assert!(error.contains("type mismatch"), "{source}: {error}");

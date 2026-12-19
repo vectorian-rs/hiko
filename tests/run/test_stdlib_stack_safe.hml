@@ -53,29 +53,24 @@ val _ = check (Result.traverse (fn x => if visit x = 2 then Result.Err x else Re
 val _ = Stdio.println "validate"
 val _ = check (Result.validate_traverse (fn x => if visit x mod 2 = 1 then Result.Err x else Result.Ok x) [1, 2, 3, 4, 5], Result.Err [1, 3, 5])
 
-(* Resumable callback effects remain in input order and execute exactly once. *)
-effect Visit of Int
-fun with_visits f =
-  handle f () with
-    return result => result
-  | Visit x k => let val _ = Stdio.println (Int.to_string x) in resume k x end
-val _ = Stdio.println "effect-map"
-val _ = check (with_visits (fn () => List.map (fn x => perform Visit x) [1, 2, 3]), [1, 2, 3])
-val _ = Stdio.println "effect-find"
-val _ = check (with_visits (fn () => List.find (fn x => (perform Visit x) > 1) [1, 2, 3]), Option.Some 2)
+(* Callback order, eager defaults and lazy fallbacks. *)
+val _ = Stdio.println "visit-map"
+val _ = check (List.map visit [1, 2, 3], [1, 2, 3])
+val _ = Stdio.println "visit-find"
+val _ = check (List.find (fn x => (visit x) > 1) [1, 2, 3], Option.Some 2)
 
-val _ = Stdio.println "effect-fallback"
-val _ = check (with_visits (fn () => Option.get_or (perform Visit 7) (Option.Some 42)), 42)
-fun fallback () = Option.Some (perform Visit 8)
-val _ = check (with_visits (fn () => Option.or_else fallback Option.None), Option.Some 8)
-val _ = check (with_visits (fn () => Option.or_else fallback (Option.Some 42)), Option.Some 42)
-fun default () = perform Visit 9
-val _ = check (with_visits (fn () => Option.unwrap_or_else default Option.None), 9)
-val _ = check (with_visits (fn () => Option.unwrap_or_else default (Option.Some 42)), 42)
+val _ = Stdio.println "visit-fallback"
+val _ = check (Option.get_or (visit 7) (Option.Some 42), 42)
+fun fallback () = Option.Some (visit 8)
+val _ = check (Option.or_else fallback Option.None, Option.Some 8)
+val _ = check (Option.or_else fallback (Option.Some 42), Option.Some 42)
+fun default () = visit 9
+val _ = check (Option.unwrap_or_else default Option.None, 9)
+val _ = check (Option.unwrap_or_else default (Option.Some 42), 42)
 
-val _ = Stdio.println "effect-taps"
-fun tap x = let val _ = perform Visit x in () end
-val _ = check (with_visits (fn () => Result.tee tap (Result.Ok 10)), Result.Ok 10)
-val _ = check (with_visits (fn () => Result.tee tap (Result.Err 11)), Result.Err 11)
-val _ = check (with_visits (fn () => Result.tee_err tap (Result.Ok 12)), Result.Ok 12)
-val _ = check (with_visits (fn () => Result.tee_err tap (Result.Err 13)), Result.Err 13)
+val _ = Stdio.println "visit-taps"
+fun tap x = let val _ = visit x in () end
+val _ = check (Result.tee tap (Result.Ok 10), Result.Ok 10)
+val _ = check (Result.tee tap (Result.Err 11), Result.Err 11)
+val _ = check (Result.tee_err tap (Result.Ok 12), Result.Ok 12)
+val _ = check (Result.tee_err tap (Result.Err 13), Result.Err 13)

@@ -41,7 +41,7 @@ fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem 
 (* Milliseconds from the monotonic clock, for interval arithmetic. *)
 fun now_ms () = case Time.monotonic_now () of Time.Monotonic ms => ms
 
-val examples = require_fs (Filesystem.run (fn () => Filesystem.glob_matches "examples/**/*.hml"))
+val examples = require_fs (Filesystem.glob_matches "examples/**/*.hml")
 
 val cwd = Env.get "PWD" |> Result.unwrap_or Option.None |> Option.get_or "."
 
@@ -85,14 +85,14 @@ val skip = [
 fun should_skip file =
   List.any (fn path => String.ends_with path file) skip orelse
   (String.ends_with "examples/benchmarks/benchmark.hml" file andalso
-   not (require_fs (Filesystem.run (fn () => Filesystem.exists ".git/objects"))))
+   not (require_fs (Filesystem.exists ".git/objects")))
 
 val cli = "./target/release/hiko-cli"
 
-val runner = Filesystem.run (fn () =>
+val runner =
   if require_fs (Filesystem.exists runtime_runner_root) then runtime_runner_root
   else if require_fs (Filesystem.exists runtime_runner_local) then runtime_runner_local
-  else cli)
+  else cli
 
 (* The IPv6 example converts hexadecimal Word literals with Word.to_int, enabled under core. *)
 fun example_args file =

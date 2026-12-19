@@ -37,13 +37,6 @@ pub struct FunctionProto {
     pub chunk: Chunk,
 }
 
-/// Metadata about a declared effect for runtime resolution.
-#[derive(Debug, Clone)]
-pub struct EffectMeta {
-    pub name: String,
-    pub tag: u16,
-}
-
 #[derive(Debug, Clone)]
 pub struct CompiledProgram {
     pub main: Arc<Chunk>,
@@ -51,8 +44,6 @@ pub struct CompiledProgram {
     /// live on each `FunctionProto`.
     pub main_n_locals: u16,
     pub functions: Arc<[FunctionProto]>,
-    /// Effect name → tag mapping for runtime-handled effect resolution.
-    pub effects: Arc<[EffectMeta]>,
     /// VM name of each global slot. `GetGlobal` and `SetGlobal` take a slot;
     /// a name that the program never binds is a builtin.
     pub globals: Arc<[Arc<str>]>,

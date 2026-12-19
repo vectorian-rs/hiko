@@ -5,8 +5,9 @@ use hiko_compile::op::Op;
 use hiko_compile::{
     chunk::CompiledProgram,
     compiler::{
-        Compiler, EmbeddedModule, EmbeddedSources, ExtensionProvenance, ExtensionRequires,
-        ExtensionSurface, ModuleLoaderOptions,
+        CompileError, Compiler, EmbeddedModule, EmbeddedProject, EmbeddedProjectModule,
+        EmbeddedSources, ExtensionProvenance, ExtensionRequires, ExtensionSurface,
+        ModuleLoaderOptions,
     },
 };
 use hiko_syntax::{lexer::Lexer, parser::Parser};
@@ -27,6 +28,24 @@ fn compile_with_surface(
     modules: &[(&'static str, &'static str, &'static [&'static str])],
     extensions: ExtensionSurface,
 ) -> Result<CompiledProgram, String> {
+    let program = Parser::new(Lexer::new(source, 0).tokenize().unwrap())
+        .parse_program()
+        .unwrap();
+    Compiler::compile_embedded(
+        program,
+        ModuleLoaderOptions {
+            extensions,
+            embedded: Some(embedded_sources(modules)),
+            ..Default::default()
+        },
+    )
+    .map(|(program, _)| program)
+    .map_err(|error| format!("{error:?}"))
+}
+
+fn embedded_sources(
+    modules: &[(&'static str, &'static str, &'static [&'static str])],
+) -> &'static EmbeddedSources {
     let modules = modules
         .iter()
         .map(|&(name, source, dependencies)| EmbeddedModule {
@@ -41,21 +60,9 @@ fn compile_with_surface(
             source,
         })
         .collect::<Vec<_>>();
-    let program = Parser::new(Lexer::new(source, 0).tokenize().unwrap())
-        .parse_program()
-        .unwrap();
-    Compiler::compile_embedded(
-        program,
-        ModuleLoaderOptions {
-            extensions,
-            embedded: Some(Box::leak(Box::new(EmbeddedSources {
-                modules: Box::leak(modules.into_boxed_slice()),
-            }))),
-            ..Default::default()
-        },
-    )
-    .map(|(program, _)| program)
-    .map_err(|error| format!("{error:?}"))
+    Box::leak(Box::new(EmbeddedSources {
+        modules: Box::leak(modules.into_boxed_slice()),
+    }))
 }
 
 #[test]
@@ -415,6 +422,95 @@ fn selective_types_preserve_opaque_ascription() {
 }
 
 #[test]
+fn imported_validated_ids_are_distinct_and_hide_constructors() {
+    const USER: &str = include_str!("../../../src/Domain/UserId.hml");
+    const ORDER: &str = include_str!("../../../src/Domain/OrderId.hml");
+    let modules = [("Proj.Domain.UserId", USER), ("Proj.Domain.OrderId", ORDER)].map(
+        |(import_name, source)| EmbeddedProjectModule {
+            import_name,
+            source,
+            blake3: leak(hiko_common::blake3_hex(source.as_bytes())),
+        },
+    );
+    let project = EmbeddedProject {
+        modules: Box::leak(Box::new(modules)),
+    };
+    let options = ModuleLoaderOptions {
+        embedded: Some(embedded_sources(&[RESULT])),
+        ..Default::default()
+    };
+    let check = |expression: &str| {
+        let source = format!(
+            "import Proj.Domain.UserId (type UserId)
+import Proj.Domain.OrderId (type OrderId)
+import Std.Result (Ok)
+fun user (id : UserId) = UserId.value id
+fun order (id : OrderId) = OrderId.value id
+val _ = case (UserId.create 42, OrderId.create 42) of
+    (Ok u, Ok o) => {expression}
+  | _ => 0"
+        );
+        let program = Parser::new(Lexer::new(&source, 0).tokenize().unwrap())
+            .parse_program()
+            .unwrap();
+        let result = Compiler::compile_embedded_script(program, options.clone(), &project);
+        (source, result)
+    };
+    check("user u").1.unwrap();
+    check("order o").1.unwrap();
+    // Unknown names would also fail: guard against stale constructor spellings.
+    assert!(USER.contains("datatype UserId = CheckedUserId of Int"));
+    assert!(ORDER.contains("datatype OrderId = CheckedOrderId of Int"));
+    let reject = |expression: &str, site: &str, message: &str| {
+        let (source, result) = check(expression);
+        let error = result.expect_err(expression);
+        let CompileError::Type(error) = error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(error.message, message, "{expression}");
+        let start = source.rfind(site).unwrap() as u32;
+        assert_eq!(
+            error.span,
+            hiko_syntax::span::Span::new(0, start, start + site.len() as u32)
+        );
+    };
+    for (expression, expected, found) in [
+        ("user o", "UserId.UserId", "OrderId.OrderId"),
+        ("order u", "OrderId.OrderId", "UserId.UserId"),
+        ("user 42", "UserId.UserId", "Int"),
+        ("order 42", "OrderId.OrderId", "Int"),
+    ] {
+        reject(
+            expression,
+            expression,
+            &format!("type mismatch: expected {expected}, found {found}"),
+        );
+    }
+    for (consumer, constructor) in [
+        ("user", "UserId.CheckedUserId"),
+        ("order", "OrderId.CheckedOrderId"),
+    ] {
+        reject(
+            &format!("{consumer} ({constructor} 42)"),
+            constructor,
+            &format!("unknown constructor: {constructor}"),
+        );
+    }
+}
+
+#[test]
+fn imported_transparent_id_aliases_remain_interchangeable() {
+    compile(
+        "import Acme.Ids (type UserId, type OrderId)
+fun user (id : UserId) = id
+val order : OrderId = 42
+val _ = user order",
+        &[("Acme.Ids", "type UserId = Int type OrderId = Int", &[])],
+    )
+    .unwrap();
+}
+
+#[test]
 fn selective_types_prefer_direct_exports_and_report_ambiguity() {
     let nested = "structure A = struct type Tag = Int end
                   structure B = struct type Tag = String end";
@@ -431,20 +527,6 @@ fn selective_types_prefer_direct_exports_and_report_ambiguity() {
     )
     .unwrap_err();
     assert!(error.contains("ambiguous type export 'Tag'"), "{error}");
-}
-
-#[test]
-fn private_local_effects_are_not_module_exports() {
-    let error = compile(
-        "import Acme.Private\nval stolen = perform Hidden ()",
-        &[(
-            "Acme.Private",
-            "local effect Hidden of Unit in val visible = 42 end",
-            &[],
-        )],
-    )
-    .expect_err("private local effect escaped the source interface");
-    assert!(error.contains("undeclared effect: Hidden"), "{error}");
 }
 
 #[test]
@@ -700,7 +782,6 @@ const READER: (&str, &str, &[&str]) = (
     include_str!("../../../libraries/Std-v0.1.0/modules/JsonReader.hml"),
     &[],
 );
-#[cfg(feature = "builtin-json-reader")]
 const RESULT: (&str, &str, &[&str]) = (
     "Std.Result",
     include_str!("../../../libraries/Std-v0.1.0/modules/Result.hml"),

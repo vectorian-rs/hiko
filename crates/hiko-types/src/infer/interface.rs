@@ -2,7 +2,7 @@
 use super::*;
 use hiko_builtin_meta::{AbiPayload, AbiPrimitive, DatatypeAbi};
 
-type Alias = (Vec<u32>, Option<u32>, Type);
+type Alias = (Vec<u32>, Type);
 
 #[derive(Debug)]
 struct ExportedType {
@@ -20,7 +20,6 @@ pub struct SourceInterface {
     values: HashMap<String, Scheme>,
     constructors: HashMap<String, (String, u16)>,
     types: HashMap<String, ExportedType>,
-    effects: HashMap<String, (Type, Type, Span)>,
 }
 
 impl SourceInterface {
@@ -50,12 +49,6 @@ impl SourceInterface {
             ));
         }
         Ok(key)
-    }
-
-    pub fn effect_declarations(&self) -> impl Iterator<Item = (&str, Span)> {
-        self.effects
-            .iter()
-            .map(|(name, (_, _, span))| (name.as_str(), *span))
     }
 }
 
@@ -129,7 +122,7 @@ impl InferCtx {
         context: WorkContext,
     ) -> Result<Alias, TypeError> {
         self.charge_at(context, 1 + alias.0.len())?;
-        Ok((alias.0.clone(), alias.1, self.copy_type(&alias.2, context)?))
+        Ok((alias.0.clone(), self.copy_type(&alias.1, context)?))
     }
 
     pub fn export_source_interface(
@@ -140,14 +133,12 @@ impl InferCtx {
         let span = decls.last().map_or(Span::dummy(), |decl| decl.span);
         let context = Self::interface_context(span);
         let mut public_types = HashSet::new();
-        let mut public_effects = HashMap::new();
-        self.collect_public_metadata(decls, &mut public_types, &mut public_effects, context)?;
+        self.collect_public_metadata(decls, &mut public_types, context)?;
         let mut interface = SourceInterface {
             source_id,
             values: HashMap::new(),
             constructors: HashMap::new(),
             types: HashMap::new(),
-            effects: HashMap::new(),
         };
         // Hidden signature implementations and generated symbols are not
         // source-spellable. Imported names and raw host basis are not exports.
@@ -197,30 +188,6 @@ impl InferCtx {
                 },
             );
         }
-        for (name, &declaration_span) in &public_effects {
-            self.charge_at(context, 1)?;
-            if name.contains('$') {
-                continue;
-            }
-            let (arg, result) = self
-                .names
-                .effect_declarations
-                .get(&declaration_span)
-                .ok_or_else(|| {
-                    self.err(
-                        &format!("missing public effect declaration: {name}"),
-                        declaration_span,
-                    )
-                })?;
-            interface.effects.insert(
-                self.copy_interface_name(name, context)?,
-                (
-                    self.copy_type(arg, context)?,
-                    self.copy_type(result, context)?,
-                    declaration_span,
-                ),
-            );
-        }
         for abi in self.names.canonical_abis() {
             if self
                 .names
@@ -245,28 +212,22 @@ impl InferCtx {
         &self,
         decls: &[Decl],
         types: &mut HashSet<String>,
-        effects: &mut HashMap<String, Span>,
         context: WorkContext,
     ) -> Result<(), TypeError> {
         for decl in decls {
             self.charge_at(context, 1)?;
-            let (symbol, is_effect) = match &decl.kind {
-                DeclKind::Datatype(dt) => (dt.name, false),
-                DeclKind::TypeAlias(ta) => (ta.name, false),
-                DeclKind::AbstractType(dt) => (dt.name, false),
-                DeclKind::Effect(symbol, _) => (*symbol, true),
+            let symbol = match &decl.kind {
+                DeclKind::Datatype(dt) => dt.name,
+                DeclKind::TypeAlias(ta) => ta.name,
+                DeclKind::AbstractType(dt) => dt.name,
                 DeclKind::Local(_, body) => {
-                    self.collect_public_metadata(body, types, effects, context)?;
+                    self.collect_public_metadata(body, types, context)?;
                     continue;
                 }
                 _ => continue,
             };
             let name = self.copy_interface_name(self.interner.resolve(symbol), context)?;
-            if is_effect {
-                effects.insert(name, decl.span);
-            } else {
-                types.insert(name);
-            }
+            types.insert(name);
         }
         Ok(())
     }
@@ -287,11 +248,7 @@ impl InferCtx {
             .types
             .keys()
             .map(|name| (name, &self.names.type_origins, "type"));
-        let effects = interface
-            .effects
-            .keys()
-            .map(|name| (name, &self.names.effect_origins, "effect"));
-        for (name, origins, kind) in values.chain(types).chain(effects) {
+        for (name, origins, kind) in values.chain(types) {
             self.charge_at(context, 1 + name.len())?;
             if origins
                 .get(name)
@@ -307,7 +264,6 @@ impl InferCtx {
         // published until every fallible copy/reservation has succeeded.
         let mut values = Vec::new();
         let mut types = Vec::new();
-        let mut effects = Vec::new();
         for (name, scheme) in &interface.values {
             if self.names.value_origins.get(name) == Some(&interface.source_id) {
                 continue;
@@ -335,19 +291,6 @@ impl InferCtx {
             let ty = self.copy_exported_type(ty, name, context)?;
             types.push((name.clone(), ty));
         }
-        for (name, (arg, result, _)) in &interface.effects {
-            if self.names.effect_origins.get(name) == Some(&interface.source_id) {
-                continue;
-            }
-            self.charge_at(context, 3 * (1 + name.len()))?;
-            effects.push((
-                name.clone(),
-                (
-                    self.copy_type(arg, context)?,
-                    self.copy_type(result, context)?,
-                ),
-            ));
-        }
         for (name, scheme, constructor) in values {
             self.bind(name.clone(), scheme);
             self.names
@@ -366,10 +309,6 @@ impl InferCtx {
         }
         for (name, ty) in types {
             self.install_exported_type(name, ty, interface.source_id);
-        }
-        for (name, pair) in effects {
-            self.names.effect_sigs.insert(name.clone(), pair);
-            self.names.effect_origins.insert(name, interface.source_id);
         }
         Ok(())
     }
@@ -591,10 +530,19 @@ mod tests {
     use hiko_syntax::{desugar::desugar_program, lexer::Lexer, parser::Parser};
 
     fn prepared() -> (InferCtx, SourceInterface) {
-        let program = desugar_program(Parser::new(Lexer::new(
-            "datatype T = Empty | Box of Int\nval first = 42\nval second = 99\neffect Ask of Unit\n\
-             structure Labels = struct type Pair(a) = a * a end", 0
-        ).tokenize().unwrap()).parse_program().unwrap());
+        let program = desugar_program(
+            Parser::new(
+                Lexer::new(
+                    "datatype T = Empty | Box of Int\nval first = 42\nval second = 99\n\
+             structure Labels = struct type Pair(a) = a * a end",
+                    0,
+                )
+                .tokenize()
+                .unwrap(),
+            )
+            .parse_program()
+            .unwrap(),
+        );
         let mut ctx = InferCtx::new();
         ctx.interner = program.interner.clone();
         let mut names = SourceNames::for_source(Some(7), None);
@@ -676,7 +624,6 @@ mod tests {
             assert!(!ctx.has_value("second"));
             assert!(!ctx.has_constructor("Box"));
             assert!(!ctx.names.type_arities.contains_key("T"));
-            assert!(!ctx.names.effect_sigs.contains_key("Ask"));
             ctx.set_max_type_work(u64::MAX);
             assert!(
                 ctx.install_source_interface(&interface, Span::dummy())

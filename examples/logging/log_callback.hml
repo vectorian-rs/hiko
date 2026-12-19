@@ -1,0 +1,38 @@
+(* Pass the logging function explicitly. The caller chooses its destination. *)
+import Std.List
+import Std.Log
+import Std.Option
+import Std.Result
+import Std.Int
+import Std.Stdio
+
+fun validate log (name, quantity) =
+  if quantity <= 0 then
+    let val _ = log Log.Warn ("skipping " ^ name ^ ": quantity " ^ Int.to_string quantity)
+    in false end
+  else
+    let val _ = log Log.Debug ("valid: " ^ name)
+    in true end
+
+fun process log orders =
+  case orders of
+      [] => 0
+    | (name, quantity) :: rest =>
+      if validate log (name, quantity) then quantity + process log rest
+      else process log rest
+
+fun run log orders =
+  let
+    val _ = log Log.Info ("processing " ^ Int.to_string (List.length orders) ^ " orders")
+    val total = process log orders
+    val _ = log Log.Info (Log.kv "done" [("total", Int.to_string total)])
+  in
+    total
+  end
+
+val orders = [("apples", 3), ("pears", 0), ("plums", 5)]
+
+val min = (Log.from_env "HIKO_LOG" |> Result.unwrap_or Option.None |> Option.get_or Log.Info)
+val total = run (Log.log (Log.make (min, "shop"))) orders
+
+val _ = Stdio.println ("total: " ^ Int.to_string total)

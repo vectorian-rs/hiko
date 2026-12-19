@@ -251,10 +251,7 @@ mod tests {
     fn let_projections_are_postfix_operands() {
         let mut parser = Parser::new();
         parser.set_language(&LANGUAGE.into()).unwrap();
-        let input = "effect E of Int\n\
-                     val a = perform E let val r = {x = 1} in r end.x\n\
-                     val b = f not let val r = {x = true} in r end.x\n\
-                     val c = resume let val r = {k = cont} in r end.k let val r = {x = 1} in r end.x";
+        let input = "val b = f not let val r = {x = true} in r end.x";
         let tree = parser.parse(input, None).unwrap();
         let root = tree.root_node();
         let sexp = root.to_sexp();
@@ -262,9 +259,28 @@ mod tests {
         assert_eq!(
             sexp.matches("(field_projection receiver: (let_expression")
                 .count(),
-            4,
+            1,
             "{sexp}"
         );
+    }
+
+    #[test]
+    fn removed_effect_words_stay_reserved() {
+        let mut check = parity_checker();
+        for input in [
+            "effect E of Int",
+            "val v = (perform E 1)",
+            "val v = handle f () with return x => x",
+            "val x = f (resume k 1)",
+            "val x = resume fn y => 2 perform E x y",
+        ] {
+            check(input, false);
+        }
+        for keyword in ["effect", "perform", "handle", "with", "return", "resume"] {
+            check(&format!("val x = f {keyword}"), false);
+            check(&format!("fun {keyword} y = y"), false);
+            check(&format!("val {keyword}_x = 1 (* {keyword} *)"), true);
+        }
     }
 
     #[test]

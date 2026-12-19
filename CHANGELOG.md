@@ -22,6 +22,12 @@
 - Document how to choose between signed integers, counts and positive bounds,
   including where to validate dynamic input. See the [numeric policy](docs/language/numerics.md#standard-library-domain-policy).
 
+### Breaking: local algebraic effects removed (#383)
+
+- Replace handlers with explicit functions and results. Call `Std.Filesystem` directly
+  and pass a logger or sink instead of emitting `LogEvent`. See the [migration guide](docs/language/effects.md).
+- VM-managed I/O, fibers and capability checks remain.
+
 ### Integer subranges (#315)
 
 - Add nullary aliases such as `type Octet = Int range 0 .. 255` and two-arm

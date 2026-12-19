@@ -7,7 +7,6 @@ pub(super) struct ModuleScope {
     pub(super) values: HashMap<Symbol, Symbol>,
     pub(super) constructors: HashMap<Symbol, Symbol>,
     pub(super) types: HashMap<Symbol, Symbol>,
-    pub(super) effects: HashMap<Symbol, Symbol>,
 }
 
 /// The value names a member declaration binds, without the qualified-symbol
@@ -129,12 +128,6 @@ fn collect_decl_exports(
         | DeclKind::Structure { .. }
         | DeclKind::AbstractType(_)
         | DeclKind::ExportVal { .. } => {}
-        DeclKind::Effect(sym, _) => {
-            scope.effects.insert(
-                *sym,
-                mangle_symbol(module_path, *sym, interner, hide_exports),
-            );
-        }
     }
 }
 

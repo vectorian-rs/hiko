@@ -47,12 +47,8 @@ filesystem, HTTP and command execution. See [run config files](../../README.md#r
 
 Two Hiko features have no direct counterpart in Standard ML '97:
 
-- **Local algebraic effects** (research). Hiko's `handle … with` handles
-  operations, not SML exceptions. A provider answers at the request site;
-  an abort clause unwinds to the handler. See [effects](effects.md).
 - **Concurrent processes.** The runtime schedules processes and suspends them
-  while they wait for children or I/O. A parent's effect handlers do not
-  handle a child's operations. See [the runtime model](../architecture/runtime.md).
+  while they wait for children or I/O. See [the runtime model](../architecture/runtime.md).
 
 ## Design policy
 

@@ -192,8 +192,6 @@ pub(crate) enum GcStage {
     Globals,
     Frames,
     Captures,
-    Handlers,
-    HiddenHandlers,
     Cache,
     ExtraRoots,
     ClearMarks,

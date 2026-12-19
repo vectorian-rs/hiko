@@ -11,7 +11,8 @@
  * - Named imports are two or more upper-case segments: Package.Module or
  *   Package.Nested.Module. `Proj` names the importing source's own package.
  * - Imports are top-level only and must come before the first declaration.
- * - `use` is a reserved word; the parser reports removal guidance.
+ * - `use`, `effect`, `perform`, `handle`, `resume`, `with` and `return`
+ *   remain reserved; the parser reports removal guidance.
  *)
 
 program            ::= { import_decl } { decl } ;
@@ -26,8 +27,7 @@ decl               ::= val_decl
                      | type_alias_decl
                      | local_decl
                      | signature_decl
-                     | structure_decl
-                     | effect_decl ;
+                     | structure_decl ;
 
 val_decl           ::= "val" pat "=" expr ;
 
@@ -71,21 +71,21 @@ structure_decl     ::= "structure" upper_ident
                        { decl }
                        "end" ;
 
-effect_decl        ::= "effect" upper_ident [ "of" type_expr ] ;
-
 
 (* ── Expressions ──────────────────────────────────────────────── *)
 
 expr               ::= ann_expr ;
 
-ann_expr           ::= logic_or_expr [ ":" type_expr ] ;
+ann_expr           ::= pipe_expr [ ":" type_expr ] ;
+
+pipe_expr          ::= logic_or_expr { "|>" logic_or_expr } ;
 
 logic_or_expr      ::= logic_and_expr [ "orelse" logic_or_expr ] ;
 
 logic_and_expr     ::= compare_expr [ "andalso" logic_and_expr ] ;
 
 compare_expr       ::= cons_expr
-                       { compare_op cons_expr } ;
+                       [ compare_op cons_expr ] ;
 
 compare_op         ::= "=" | "<>" | "<" | ">" | "<=" | ">=" ;
 
@@ -95,27 +95,22 @@ add_expr           ::= mul_expr { add_op mul_expr } ;
 
 add_op             ::= "+" | "-" | "^" ;
 
-mul_expr           ::= app_expr { mul_op app_expr } ;
+mul_expr           ::= unary_expr { mul_op unary_expr } ;
 
 mul_op             ::= "*" | "/" | "mod" ;
 
-app_expr           ::= unary_expr { app_argument } ;
+unary_expr         ::= ( "~" | "not" ) unary_expr | app_expr ;
+
+app_expr           ::= postfix_expr { app_argument } ;
 
 app_argument       ::= projected_atom | ( "~" | "not" ) postfix_expr ;
 
 projected_atom     ::= atom_expr { "." lower_name } ;
 
-postfix_expr       ::= projected_atom | let_expr { "." lower_name } ;
-
-unary_expr         ::= "~" unary_expr
-                     | "not" unary_expr
-                     | if_expr
-                     | fn_expr
-                     | case_expr
-                     | perform_expr
-                     | handle_expr
-                     | resume_expr
-                     | postfix_expr ;
+(* The final body of if/fn/case owns its projections, arguments and infix
+   operators, even through a prefix. Parenthesize the form to continue the chain. *)
+postfix_expr       ::= projected_atom | let_expr { "." lower_name }
+                     | if_expr | fn_expr | case_expr ;
 
 if_expr            ::= "if" expr "then" expr "else" expr ;
 
@@ -128,16 +123,6 @@ case_expr          ::= "case" expr "of" [ "|" ] ( case_arm { "|" case_arm } | ra
 range_arms         ::= ident "in" type_path "=>" expr "|" ( ident | "_" ) "=>" expr ;
 
 case_arm           ::= pat "=>" expr ;
-
-perform_expr       ::= "perform" upper_ident postfix_expr ;
-
-handle_expr        ::= "handle" expr "with"
-                       "return" ident "=>" expr
-                       { "|" effect_arm } ;
-
-effect_arm         ::= upper_ident ident ident "=>" expr ;
-
-resume_expr        ::= "resume" postfix_expr postfix_expr ;
 
 atom_expr          ::= int_literal
                      | word_literal

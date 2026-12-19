@@ -153,7 +153,6 @@ The VM root set includes:
 - value stack;
 - call-frame captures;
 - globals;
-- handler captures, including handlers hidden while a provider clause runs;
 - string cache entries.
 
 String-cache misses, concatenation, tuple/data/cons construction and single or

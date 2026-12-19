@@ -1,7 +1,6 @@
-(* io_builtins.hml -- I/O via builtins (not effects)
+(* io_builtins.hml -- I/O through Std.Filesystem
  *
  * Hiko I/O uses ordinary builtin functions.
- * No effect declarations, no perform, no function coloring.
  *
  *   val contents = read_file "data.txt"
  *   val (status, headers, body) = http_get url
@@ -32,10 +31,10 @@ val _ = Stdio.println "--- File I/O ---"
 
 val path = "target/hiko_io_demo.txt"
 
-val _ = require_fs (Filesystem.run (fn () => Filesystem.write_text path "line one\nline two\nline three\n"))
+val _ = require_fs (Filesystem.write_text path "line one\nline two\nline three\n")
 
 (* A file this script just wrote should read back; an empty text if not. *)
-val contents = Filesystem.run (fn () => Filesystem.read_text path) |> Result.unwrap_or ""
+val contents = Filesystem.read_text path |> Result.unwrap_or ""
 
 val _ = Stdio.println ("Wrote and read back:\n" ^ contents)
 
@@ -48,7 +47,7 @@ fun count_nonempty xs =
 
 val _ = Stdio.println ("Non-empty lines: " ^ Int.to_string (count_nonempty lines))
 
-val _ = require_fs (Filesystem.run (fn () => Filesystem.remove path))
+val _ = require_fs (Filesystem.remove path)
 
 (* ── Environment and time ──────────────────────────────────── *)
 val _ = Stdio.println "\n--- Environment ---"

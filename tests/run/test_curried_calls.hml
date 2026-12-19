@@ -19,13 +19,9 @@ val _ = Testing.equal (k 1 2 3) 123 "over-saturated"
 val _ = Testing.equal (count_down 1000000 0) 1000000 "tail recursion keeps constant stack"
 
 (* Arguments still evaluate left to right: the test prints 1 then 2. *)
-effect Visit of Int
-fun with_visits f =
-  handle f () with
-    return result => result
-  | Visit x k => let val _ = Stdio.println (Int.to_string x) in resume k x end
+fun visit x = let val _ = Stdio.println (Int.to_string x) in x end
 fun pair a b = (a, b)
-val _ = Testing.equal (with_visits (fn () => pair (perform Visit 1) (perform Visit 2))) (1, 2) "argument order"
+val _ = Testing.equal (pair (visit 1) (visit 2)) (1, 2) "argument order"
 
 (* A local binding of the same name is called normally. *)
 val shadowed = let fun add a b = a - b in add 5 3 end

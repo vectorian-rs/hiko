@@ -1,12 +1,4 @@
-(* Logging with a logger value (Std.Log). The same program as
-   examples/effects/log_effect.hml, which logs through an effect instead.
-
-   The logger is made once, at the top, and passed down: every function on
-   the way to a log call takes `log`, even `process`, which only hands it
-   on. In exchange, a function's arguments show that it logs.
-
-   Run with HIKO_LOG=debug to see the debug lines. Both examples print the
-   same lines to stderr. *)
+(* Pass a logger value. Run with HIKO_LOG=debug for debug lines. *)
 import Std.List
 import Std.Log
 import Std.Option

@@ -236,7 +236,7 @@ val wait : Time.Duration -> Result.Result(Unit, Time.Error) = Time.sleep
 val diff : Time.Instant * Time.Instant -> Result.Result(Option.Option(Time.Duration), Time.Error) = Time.diff
 val read : Unit -> Result.Result(Option.Option(String), Stdio.Error) = Stdio.read_line
 val write : String -> Result.Result(Unit, Stdio.Error) = Stdio.println
-val emit : String -> String -> Result.Result(Unit, Log.Error) = Log.emit_warn")).expect("canonical stream and clock outcomes");
+val warn : Log.Logger -> String -> Result.Result(Unit, Log.Error) = Log.warn")).expect("canonical stream and clock outcomes");
     for private in [
         "Time.Dur",
         "Log.pad_right",

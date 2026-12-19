@@ -22,11 +22,11 @@ fun is_function_line line = expect (Regex.matches "^\\s*(pub\\s+)?(fn|fun)\\s+" 
 fun count_matches xs = List.length xs
 
 (* Count all function definitions across all Rust files *)
-val rs_files = expect (Filesystem.run (fn () => Filesystem.glob_matches "crates/**/*.rs"))
+val rs_files = expect (Filesystem.glob_matches "crates/**/*.rs")
 
 (* A file that cannot be read counts as zero functions. *)
 fun count_fns file =
-  Filesystem.run (fn () => Filesystem.read_text file)
+  Filesystem.read_text file
     |> Result.map (fn text => text |> lines |> List.filter is_function_line |> count_matches)
     |> Result.unwrap_or Natural.zero
 

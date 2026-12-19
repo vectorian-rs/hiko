@@ -57,33 +57,13 @@ val _ =
       Result.Err (Log.Environment Env.InvalidName) => ()
     | _ => Testing.check false "from_env preserves the Env cause"
 
-(* The effect: a handler sees each line at or above its level, in order. *)
-fun only_info_and_up line =
-  Result.Ok (Testing.check (not (String.contains "DEBUG" line)) "a debug line passed an info handler")
-
-val result =
-  Log.handle_with only_info_and_up Log.Info (fn () =>
-    let
-      val _ = Log.emit_debug "app" "hidden"
-      val _ = Log.emit_info "app" "shown"
-    in
-      42
-    end)
-val _ = Testing.check (result = 42) "handle_with returns the body's value"
-
+(* A filtered message must not reach the sink. *)
+val logger = Log.make (Log.Info, "app")
+fun fail _ = Result.Err (Log.Output (Stdio.Io Stdio.Interrupted))
+val _ = Testing.check (Result.is_ok (Log.log_with fail logger Log.Debug "hidden")) "filtered"
+fun inspect line = Result.Ok (Testing.check (String.ends_with "WARN  app: careful" line) line)
+val _ = Testing.check (Result.is_ok (Log.log_with inspect logger Log.Warn "careful")) "logged"
 val _ =
-  Log.handle_with (fn line => Result.Ok (Testing.check (String.ends_with "WARN  app: careful" line) line)) Log.Trace
-    (fn () => Log.emit_warn "app" "careful")
-
-val discarded = Log.discard (fn () => let val _ = Log.emit_error "app" "dropped" in "done" end)
-val _ = check (discarded, "done")
-
-
-val failed = Log.handle_with (fn _ => Result.Err (Log.Output (Stdio.Io Stdio.Interrupted))) Log.Info
-  (fn () => Log.emit_warn "app" "write")
-val _ =
-  case failed of
+  case Log.log_with fail logger Log.Warn "write" of
       Result.Err (Log.Output (Stdio.Io Stdio.Interrupted)) => ()
     | _ => Testing.fail "sink error not delivered"
-
-val _ = Testing.check (Result.is_ok (Log.discard (fn () => Log.emit_error "app" "dropped"))) "discard"

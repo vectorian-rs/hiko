@@ -13,12 +13,35 @@ const PREC = {
   cons: 6,
   add: 7,
   mul: 8,
-  application: 9,
-  unary: 10,
+  unary: 9,
+  application: 10,
   type_arrow: 1,
   type_tuple: 2,
   type_application: 3,
 };
+
+// An unparenthesized if/fn/case owns the rest of the expression.
+// Propagate that distinction up the right edge only: a left operand or
+// function must be bounded. Both variants expose the same node names.
+// Only the operation gets a visible node. The tier also accepts tighter terms.
+function tier(name, tighter, build) {
+  return {
+    [`_${name}`]: $ => choice($[name], $[`_${tighter}`]),
+    [`_open_${name}`]: $ => choice(
+      alias($[`_open_op_${name}`], $[name]),
+      $[`_open_${tighter}`],
+    ),
+    [name]: $ => build($, key => $[`_${key}`]),
+    [`_open_op_${name}`]: $ => build($, key => $[`_open_${key}`]),
+  };
+}
+
+function prefixedArgument(operand) {
+  return prec(PREC.unary, seq(
+    field("operator", choice("~", "not")),
+    field("argument", operand),
+  ));
+}
 
 module.exports = grammar({
   name: "hiko",
@@ -27,8 +50,6 @@ module.exports = grammar({
     /\s+/,
     $.comment,
   ],
-
-  word: $ => $.identifier,
 
   // _error_sentinel is never used: it is valid only during error recovery.
   externals: $ => [
@@ -39,7 +60,6 @@ module.exports = grammar({
   supertypes: $ => [
     $._declaration,
     $._expression,
-    $._atomic_expression,
     $._pattern,
     $._type_expression,
   ],
@@ -60,7 +80,6 @@ module.exports = grammar({
       $.import_declaration,
       $.signature_declaration,
       $.structure_declaration,
-      $.effect_declaration,
     ),
 
     value_declaration: $ => seq(
@@ -194,57 +213,46 @@ module.exports = grammar({
       "end",
     ),
 
-    effect_declaration: $ => seq(
-      "effect",
-      field("name", $.upper_identifier),
-      optional(seq("of", field("payload", $._type_expression))),
-    ),
+    _expression: $ => choice($.annotated_expression, $._pipe_tail),
 
-    _expression: $ => $.annotated_expression,
+    _pipe_tail: $ => choice($._pipe_expression, $._open_pipe_expression),
 
-    annotated_expression: $ => choice(
-      prec.right(PREC.annotation, seq(
-        field("expression", $.pipe_expression),
-        ":",
-        field("type", $._type_expression),
-      )),
-      $.pipe_expression,
-    ),
+    annotated_expression: $ => prec.right(PREC.annotation, seq(
+      field("expression", $._pipe_tail),
+      ":",
+      field("type", $._type_expression),
+    )),
 
-    pipe_expression: $ => choice(
+    ...tier("pipe_expression", "orelse_expression", ($, tail) =>
       prec.left(PREC.pipe, seq(
-        field("left", $.pipe_expression),
+        field("left", $._pipe_expression),
         "|>",
-        field("right", $.orelse_expression),
+        field("right", tail("orelse_expression")),
       )),
-      $.orelse_expression,
     ),
 
-    orelse_expression: $ => choice(
+    ...tier("orelse_expression", "andalso_expression", ($, tail) =>
       prec.right(PREC.orelse, seq(
-        field("left", $.andalso_expression),
+        field("left", $._andalso_expression),
         "orelse",
-        field("right", $.orelse_expression),
+        field("right", tail("orelse_expression")),
       )),
-      $.andalso_expression,
     ),
 
-    andalso_expression: $ => choice(
+    ...tier("andalso_expression", "comparison_expression", ($, tail) =>
       prec.right(PREC.andalso, seq(
-        field("left", $.comparison_expression),
+        field("left", $._comparison_expression),
         "andalso",
-        field("right", $.andalso_expression),
+        field("right", tail("andalso_expression")),
       )),
-      $.comparison_expression,
     ),
 
-    comparison_expression: $ => choice(
+    ...tier("comparison_expression", "cons_expression", ($, tail) =>
       prec.left(PREC.compare, seq(
-        field("left", $.cons_expression),
+        field("left", $._cons_expression),
         field("operator", $.comparison_operator),
-        field("right", $.cons_expression),
+        field("right", tail("cons_expression")),
       )),
-      $.cons_expression,
     ),
 
     comparison_operator: _ => choice(
@@ -256,47 +264,39 @@ module.exports = grammar({
       ">=",
     ),
 
-    cons_expression: $ => choice(
+    ...tier("cons_expression", "additive_expression", ($, tail) =>
       prec.right(PREC.cons, seq(
-        field("head", $.additive_expression),
+        field("head", $._additive_expression),
         "::",
-        field("tail", $.cons_expression),
+        field("tail", tail("cons_expression")),
       )),
-      $.additive_expression,
     ),
 
-    additive_expression: $ => choice(
+    ...tier("additive_expression", "multiplicative_expression", ($, tail) =>
       prec.left(PREC.add, seq(
-        field("left", $.additive_expression),
+        field("left", $._additive_expression),
         field("operator", $.additive_operator),
-        field("right", $.multiplicative_expression),
+        field("right", tail("multiplicative_expression")),
       )),
-      $.multiplicative_expression,
     ),
 
     additive_operator: _ => choice("+", "-", "^"),
 
-    multiplicative_expression: $ => choice(
+    ...tier("multiplicative_expression", "unary_expression", ($, tail) =>
       prec.left(PREC.mul, seq(
-        field("left", $.multiplicative_expression),
+        field("left", $._multiplicative_expression),
         field("operator", $.multiplicative_operator),
-        field("right", $.application_expression),
+        field("right", tail("unary_expression")),
       )),
-      $.application_expression,
     ),
 
     multiplicative_operator: _ => choice("*", "/", "mod"),
 
-    application_expression: $ => choice(
+    ...tier("application_expression", "operand", ($, tail) =>
       prec.left(PREC.application, seq(
-        field("function", $.application_expression),
-        field("argument", $.application_argument),
+        field("function", $._application_expression),
+        field("argument", tail("argument")),
       )),
-      prec.left(PREC.application, seq(
-        field("function", $.unary_expression),
-        field("argument", $.application_argument),
-      )),
-      $.unary_expression,
     ),
 
     application_argument: $ => choice(
@@ -304,34 +304,30 @@ module.exports = grammar({
       $.application_atom,
     ),
 
-    prefixed_argument: $ => prec(PREC.unary, seq(
-      field("operator", choice("~", "not")),
-      field("argument", $._postfix_operand),
-    )),
+    _argument: $ => $.application_argument,
+    _open_argument: $ => alias($._open_application_argument, $.application_argument),
+    _open_application_argument: $ => alias($._open_prefixed_argument, $.prefixed_argument),
 
-    _postfix_operand: $ => choice(
-      $.application_atom,
-      $.let_expression,
-      alias($._let_projection, $.field_projection),
-    ),
+    // Unlike a leading prefix, an argument prefix takes just one postfix operand.
+    prefixed_argument: $ => prefixedArgument($._operand),
+    _open_prefixed_argument: $ => prefixedArgument($._open_operand),
 
-    unary_expression: $ => choice(
+    ...tier("unary_expression", "application_expression", ($, tail) =>
       prec(PREC.unary, seq(
         field("operator", choice("~", "not")),
-        field("argument", $.unary_expression),
+        field("argument", tail("unary_expression")),
       )),
-      $._atomic_expression,
     ),
 
-    _atomic_expression: $ => choice(
+    _open_operand: $ => choice(
       $.if_expression,
-      $.let_expression,
-      alias($._let_projection, $.field_projection),
       $.case_expression,
       $.fn_expression,
-      $.perform_expression,
-      $.handle_expression,
-      $.resume_expression,
+    ),
+
+    _operand: $ => choice(
+      $.let_expression,
+      alias($._let_projection, $.field_projection),
       $.application_atom,
     ),
 
@@ -435,37 +431,6 @@ module.exports = grammar({
       field("parameter", $._pattern),
       "=>",
       field("body", $._expression),
-    ),
-
-    perform_expression: $ => seq(
-      "perform",
-      field("effect", $.upper_identifier),
-      field("argument", $._postfix_operand),
-    ),
-
-    handle_expression: $ => prec.right(seq(
-      "handle",
-      field("body", $._expression),
-      "with",
-      "return",
-      field("return_variable", $.handler_variable),
-      "=>",
-      field("return_body", $._expression),
-      repeat(seq("|", $.effect_handler)),
-    )),
-
-    effect_handler: $ => seq(
-      field("effect", $.upper_identifier),
-      field("payload", $.handler_variable),
-      field("continuation", $.handler_variable),
-      "=>",
-      field("body", $._expression),
-    ),
-
-    resume_expression: $ => seq(
-      "resume",
-      field("continuation", $._postfix_operand),
-      field("argument", $._postfix_operand),
     ),
 
     tuple_expression: $ => seq(
@@ -652,11 +617,6 @@ module.exports = grammar({
       repeat1(seq(".", field("tail", $.upper_identifier))),
     ),
 
-    handler_variable: $ => choice(
-      $.identifier,
-      $.wildcard,
-    ),
-
     _import_package_name: $ => choice(
       $.upper_identifier,
       $.internal_package_identifier,
@@ -666,7 +626,8 @@ module.exports = grammar({
 
     boolean_literal: _ => choice("true", "false"),
 
-    identifier: _ => /([a-z][a-zA-Z0-9_]*|_[a-zA-Z0-9_]+)/,
+    // Reuse the scanner’s keyword check even where only a name is legal.
+    identifier: $ => $._binder,
     internal_package_identifier: _ => /__[A-Za-z][a-zA-Z0-9_]*/,
     upper_identifier: _ => /[A-Z][a-zA-Z0-9_]*/,
     string_literal: _ => token(seq('"', repeat(choice(/[^"\\]+/, escape)), '"')),

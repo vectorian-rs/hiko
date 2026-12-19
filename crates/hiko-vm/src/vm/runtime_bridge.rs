@@ -3,7 +3,7 @@
 //! This module owns the narrow seam between the bytecode interpreter and the
 //! process runtimes. The runtime can run a slice, observe the resulting
 //! transition, inject a resume value, or request cancellation; it does not need
-//! direct knowledge of the interpreter's internal frame/handler machinery.
+//! direct knowledge of the interpreter's internal frame machinery.
 
 use super::*;
 
@@ -136,7 +136,7 @@ impl VM {
     /// - `O(1)` to share the compiled program, the builtin table and the
     ///   filesystem policy (with its open directories) through `Arc`
     /// - `O(e + h)` to clone the exec and HTTP allowlists
-    /// - `O(1)` for fresh execution state (`Heap`, stack, frames, handlers)
+    /// - `O(1)` for fresh execution state (`Heap`, stack, frames)
     /// - `O(1)` to share the parent's top-level snapshot (built by the spawn
     ///   builtin; see `child_globals`)
     /// - no Hiko heap objects are allocated here; heap objects appear later
@@ -209,7 +209,6 @@ impl VM {
             main: self.main_chunk.clone(),
             main_n_locals: self.main_n_locals,
             functions: self.protos.clone(),
-            effects: self.effect_metadata.clone(),
             globals: self.global_names.clone(),
         }
     }

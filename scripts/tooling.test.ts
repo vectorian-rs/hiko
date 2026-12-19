@@ -33,6 +33,9 @@ if (tool === "tree-sitter" && args.includes("generate")) {
     await writeFile(join("src", file), "generated");
   }
 }
+if (tool === "cargo" && args.includes("tracked") && !process.env.EMPTY_TRACKED) {
+  console.log("tracked Hiko: checked=1 formatted=1 expected-invalid=0 failed=0");
+}
 if (tool === "cargo" && args.includes("build")) {
   const binary = join(process.cwd(), "target/release/hiko-cli");
   await mkdir(dirname(binary), { recursive: true });
@@ -124,16 +127,19 @@ test("syntax reports both drift and corpus failure without rewriting the checkou
   expect(result.stderr).toContain("stale parser.c");
   expect(result.stderr).toContain("FAIL corpus");
   expect(result.stdout).toContain("PASS Rust syntax and editor");
+  expect(result.stdout).toContain("PASS tracked sources");
   expect(await readFile(parser, "utf8")).toBe("stale");
   const calls = await f.calls();
   expect(existsSync(calls.find(c => c.args.includes("generate"))!.cwd)).toBe(false);
   expect(calls.find(c => c.tool === "tree-sitter" && c.args.includes("test"))!.cwd).toBe(grammar);
   await writeFile(parser, "generated");
-  const empty = await f.run("test-syntax.ts");
+  const empty = await f.run("test-syntax.ts", [], { EMPTY_TRACKED: "1" });
+  expect(empty.stderr).toContain("FAIL tracked sources: no tracked source report");
   expect(empty.code).not.toBe(0);
   expect(empty.stderr).toContain("FAIL corpus: no corpus tests ran");
   await rm(cli);
-  const missing = await f.run("test-syntax.ts");
+  const missing = await f.run("test-syntax.ts", [], { FAIL_TOOL: "cargo", FAIL_ARG: "tracked" });
+  expect(missing.stderr).toContain("FAIL tracked sources");
   expect(missing.code).not.toBe(0);
   expect(missing.stderr).toContain("missing tree-sitter CLI");
   expect(missing.stdout).toContain("PASS Rust syntax and editor");

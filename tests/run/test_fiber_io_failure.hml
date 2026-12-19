@@ -4,6 +4,6 @@ import Std.Filesystem
 import Std.Stdio
 
 (* An operational I/O failure is data, not a failed child. *)
-val f = Fiber.spawn (fn () => Filesystem.run (fn () => Filesystem.read_text "/"))
+val f = Fiber.spawn (fn () => Filesystem.read_text "/")
 val r = case Fiber.join f of Ok (Err (Filesystem.Io _)) => "err" | _ => "unexpected"
 val _ = Stdio.println r

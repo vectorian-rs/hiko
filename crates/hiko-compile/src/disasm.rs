@@ -8,7 +8,7 @@ use std::fmt::Write;
 use hiko_syntax::span::Span;
 
 use crate::chunk::{Chunk, CompiledProgram, Constant};
-use crate::decode::{HandlerClause, Instr, Operands, decode_chunk};
+use crate::decode::{Instr, Operands, decode_chunk};
 use crate::op::Op;
 
 /// Decode `chunk` with the shared decoder, for the tools below.
@@ -127,8 +127,10 @@ pub fn call_sites(program: &CompiledProgram) -> Result<Vec<CallSite>, String> {
     let mut sites = Vec::new();
     for (function, chunk) in chunks(program) {
         let instrs = decode(chunk)?;
-        let targets: std::collections::HashSet<usize> =
-            instrs.iter().flat_map(jump_targets).collect();
+        let targets: std::collections::HashSet<usize> = instrs
+            .iter()
+            .filter_map(|instr| instr.operands.jump_target())
+            .collect();
         for (i, instr) in instrs.iter().enumerate() {
             let (path, argc, target) = match (instr.op, &instr.operands) {
                 (Op::CallDirect | Op::TailCallDirect, Operands::Index(proto)) => {
@@ -173,16 +175,6 @@ pub fn call_sites(program: &CompiledProgram) -> Result<Vec<CallSite>, String> {
         }
     }
     Ok(sites)
-}
-
-/// Where control can go from `instr` besides the next instruction: a
-/// jump's target and a handler's abort clauses.
-fn jump_targets(instr: &Instr) -> impl Iterator<Item = usize> + '_ {
-    instr
-        .operands
-        .jump_target()
-        .into_iter()
-        .chain(instr.operands.abort_targets())
 }
 
 /// Ops that build a heap value, counted per chunk: `MakeTuple`, `MakeData`
@@ -281,18 +273,6 @@ fn write_chunk(
                     write!(out, "]").unwrap();
                 }
             }
-            Operands::Handler(clauses) => {
-                for clause in clauses {
-                    match clause {
-                        HandlerClause::Provider { tag, slot } => {
-                            write!(out, " [effect {tag} provider local={slot}]").unwrap()
-                        }
-                        HandlerClause::Abort { tag, target } => {
-                            write!(out, " [effect {tag} -> {target}]").unwrap()
-                        }
-                    }
-                }
-            }
         }
         writeln!(out).unwrap();
     }
@@ -329,15 +309,14 @@ mod tests {
         let program = compile(
             r#"
 datatype Shape = Dot | Box of Int * Int
-effect Visit of Int
 fun area s = case s of Dot => 0 | Box (w, h) => w * h
 fun add (a : Int) b = a + b
 fun pair (a : Int, b : Int) = (a, b)
 val words = ("x" ^ "y", #"c", 1.5, 0w7, [1, 2])
 val curried = add 1 2
 val tupled = pair (3, 4)
-fun visits f = handle f () with return r => r | Visit x k => resume k (x + 1)
-val v = visits (fn () => perform Visit 1)
+fun visits f = f ()
+val v = visits (fn () => 1)
 val parity =
   let
     fun even n = if n = 0 then true else odd (n - 1)
@@ -368,8 +347,6 @@ val a = area (Box (2, 3)) < 7
             Op::MakeTuple,
             Op::MakeClosure,
             Op::MakeRecClosures,
-            Op::InstallHandler,
-            Op::Perform,
             Op::CallDirect,
             Op::JumpIfLocalNotTag,
         ] {

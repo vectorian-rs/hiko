@@ -50,8 +50,7 @@
     <div class="eyebrow"><a href="./index.html">Std modules</a></div>
     <h1>Std.Filesystem</h1>
     <p>
-      Effect-based filesystem API built on the current raw filesystem builtins. Filesystem actions
-      are performed inside <code>Filesystem.run</code>.
+      Filesystem operations call the authorized builtins directly and return typed outcomes.
     </p>
 
     <section class="panel">
@@ -63,21 +62,20 @@
     <section class="panel">
       <h2>Public surface</h2>
       <ul class="siglist">
-        <li><code>read_text : String -&gt; Result.Result(String, Error)</code> inside <code>run</code></li>
+        <li><code>read_text : String -&gt; Result.Result(String, Error)</code></li>
         <li><code>datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other</code></li>
         <li><code>datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern</code>. Policy denials, ambiguous refusals and quota failures stop the script.</li>
-        <li><code>read_bytes : String -&gt; Result.Result(Bytes, Error)</code> inside <code>run</code></li>
-        <li><code>write_text : String -&gt; String -&gt; Result.Result(Unit, Error)</code> inside <code>run</code></li>
-        <li><code>exists : String -&gt; Result.Result(Bool, Error)</code> inside <code>run</code></li>
-        <li><code>list_entries : String -&gt; Result.Result(List(String), Error)</code> inside <code>run</code></li>
-        <li><code>remove : String -&gt; Result.Result(Unit, Error)</code> inside <code>run</code></li>
-        <li><code>create_directory : String -&gt; Result.Result(Unit, Error)</code> inside <code>run</code></li>
-        <li><code>is_directory : String -&gt; Result.Result(Bool, Error)</code> inside <code>run</code></li>
-        <li><code>is_regular_file : String -&gt; Result.Result(Bool, Error)</code> inside <code>run</code></li>
-        <li><code>glob_matches : String -&gt; Result.Result(List(String), Error)</code> inside <code>run</code></li>
-        <li><code>walk : String -&gt; Result.Result(List(String), Error)</code> inside <code>run</code></li>
+        <li><code>read_bytes : String -&gt; Result.Result(Bytes, Error)</code></li>
+        <li><code>write_text : String -&gt; String -&gt; Result.Result(Unit, Error)</code></li>
+        <li><code>exists : String -&gt; Result.Result(Bool, Error)</code></li>
+        <li><code>list_entries : String -&gt; Result.Result(List(String), Error)</code></li>
+        <li><code>remove : String -&gt; Result.Result(Unit, Error)</code></li>
+        <li><code>create_directory : String -&gt; Result.Result(Unit, Error)</code></li>
+        <li><code>is_directory : String -&gt; Result.Result(Bool, Error)</code></li>
+        <li><code>is_regular_file : String -&gt; Result.Result(Bool, Error)</code></li>
+        <li><code>glob_matches : String -&gt; Result.Result(List(String), Error)</code></li>
+        <li><code>walk : String -&gt; Result.Result(List(String), Error)</code></li>
         <li><code>join : String * String -&gt; String</code> pure</li>
-        <li><code>run : (Unit -&gt; a) -&gt; a</code></li>
       </ul>
     </section>
 
@@ -87,14 +85,13 @@
 <span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Result</span>
 
 <span class="tok-keyword">val</span> <span class="tok-variable">summary</span> =
-  <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">run</span> (<span class="tok-keyword">fn</span> () =&gt;
-    <span class="tok-keyword">case</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">read_text</span> <span class="tok-string">&quot;sample.txt&quot;</span> <span class="tok-keyword">of</span>
-        <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> (<span class="tok-namespace">Filesystem</span>.<span class="tok-constructor">Io</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-constructor">NotFound</span>) =&gt; <span class="tok-string">&quot;missing&quot;</span>
-      | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> _ =&gt; <span class="tok-string">&quot;unreadable&quot;</span>
-      | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Ok</span> <span class="tok-variable">text</span> =&gt;
-          <span class="tok-keyword">case</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">write_text</span> <span class="tok-string">&quot;copy.txt&quot;</span> <span class="tok-variable">text</span> <span class="tok-keyword">of</span>
-              <span class="tok-namespace">Result</span>.<span class="tok-constructor">Ok</span> () =&gt; <span class="tok-string">&quot;copied&quot;</span>
-            | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> _ =&gt; <span class="tok-string">&quot;write failed&quot;</span>)</code></pre>
+  <span class="tok-keyword">case</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">read_text</span> <span class="tok-string">&quot;sample.txt&quot;</span> <span class="tok-keyword">of</span>
+      <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> (<span class="tok-namespace">Filesystem</span>.<span class="tok-constructor">Io</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-constructor">NotFound</span>) =&gt; <span class="tok-string">&quot;missing&quot;</span>
+    | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> _ =&gt; <span class="tok-string">&quot;unreadable&quot;</span>
+    | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Ok</span> <span class="tok-variable">text</span> =&gt;
+        <span class="tok-keyword">case</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">write_text</span> <span class="tok-string">&quot;copy.txt&quot;</span> <span class="tok-variable">text</span> <span class="tok-keyword">of</span>
+            <span class="tok-namespace">Result</span>.<span class="tok-constructor">Ok</span> () =&gt; <span class="tok-string">&quot;copied&quot;</span>
+          | <span class="tok-namespace">Result</span>.<span class="tok-constructor">Err</span> _ =&gt; <span class="tok-string">&quot;write failed&quot;</span></code></pre>
     </section>
 
     <section class="panel">
@@ -103,17 +100,16 @@
 <span class="tok-keyword">import</span> <span class="tok-namespace">Std</span>.<span class="tok-module">Result</span>
 
 <span class="tok-keyword">val</span> <span class="tok-variable">report</span> =
-  <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">run</span> (<span class="tok-keyword">fn</span> () =&gt;
-    <span class="tok-keyword">let</span>
-      <span class="tok-keyword">val</span> <span class="tok-variable">path</span> = <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">join</span> (<span class="tok-string">&quot;tmp-out&quot;</span>, <span class="tok-string">&quot;nested.txt&quot;</span>)
-      <span class="tok-keyword">fun</span> <span class="tok-function">remove_if_present</span> <span class="tok-variable">present</span> =
-        <span class="tok-keyword">if</span> <span class="tok-variable">present</span> <span class="tok-keyword">then</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">remove</span> <span class="tok-variable">path</span> <span class="tok-keyword">else</span> <span class="tok-namespace">Result</span>.<span class="tok-module">Ok</span> ()
-    <span class="tok-keyword">in</span>
-      <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">create_directory</span> <span class="tok-string">&quot;tmp-out&quot;</span>
-      |&gt; <span class="tok-namespace">Result</span>.<span class="tok-variable-member">bind</span> (<span class="tok-keyword">fn</span> () =&gt; <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">exists</span> <span class="tok-variable">path</span>)
-      |&gt; <span class="tok-namespace">Result</span>.<span class="tok-variable-member">bind</span> <span class="tok-variable">remove_if_present</span>
-      |&gt; <span class="tok-namespace">Result</span>.<span class="tok-variable-member">bind</span> (<span class="tok-keyword">fn</span> () =&gt; <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">walk</span> <span class="tok-string">&quot;tmp-out&quot;</span>)
-    <span class="tok-keyword">end</span>)</code></pre>
+  <span class="tok-keyword">let</span>
+    <span class="tok-keyword">val</span> <span class="tok-variable">path</span> = <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">join</span> (<span class="tok-string">&quot;tmp-out&quot;</span>, <span class="tok-string">&quot;nested.txt&quot;</span>)
+    <span class="tok-keyword">fun</span> <span class="tok-function">remove_if_present</span> <span class="tok-variable">present</span> =
+      <span class="tok-keyword">if</span> <span class="tok-variable">present</span> <span class="tok-keyword">then</span> <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">remove</span> <span class="tok-variable">path</span> <span class="tok-keyword">else</span> <span class="tok-namespace">Result</span>.<span class="tok-module">Ok</span> ()
+  <span class="tok-keyword">in</span>
+    <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">create_directory</span> <span class="tok-string">&quot;tmp-out&quot;</span>
+    |&gt; <span class="tok-namespace">Result</span>.<span class="tok-variable-member">bind</span> (<span class="tok-keyword">fn</span> () =&gt; <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">exists</span> <span class="tok-variable">path</span>)
+    |&gt; <span class="tok-namespace">Result</span>.<span class="tok-variable-member">bind</span> <span class="tok-variable">remove_if_present</span>
+    |&gt; <span class="tok-namespace">Result</span>.<span class="tok-variable-member">bind</span> (<span class="tok-keyword">fn</span> () =&gt; <span class="tok-namespace">Filesystem</span>.<span class="tok-variable-member">walk</span> <span class="tok-string">&quot;tmp-out&quot;</span>)
+  <span class="tok-keyword">end</span></code></pre>
       <p class="meta">The first error stops the sequence. Earlier writes are not rolled back.</p>
     </section>
 

@@ -9,74 +9,31 @@ structure Filesystem = struct
 
   datatype Error = Io of IoKind | InvalidUtf8 of Natural | InvalidPathEncoding | InvalidPattern
 
-  effect ReadText of String
-
-  effect ReadBytes of String
-
-  effect WriteText of String * String
-
-  effect Exists of String
-
-  effect ListEntries of String
-
-  effect Remove of String
-
-  effect CreateDirectory of String
-
-  effect IsDirectory of String
-
-  effect IsRegularFile of String
-
-  effect GlobMatches of String
-
-  effect Walk of String
-
   (* Read a UTF-8 text file. Err (Io NotFound): no such file. Err (Io PermissionDenied):
      the operating system refused, with no sandbox policy in force.
      Err (InvalidUtf8 offset): the byte offset of the first invalid sequence;
      the bytes read still count against the I/O budget. *)
-  fun read_text path = perform ReadText path
+  fun read_text path = BuiltinFilesystem.read_text path
 
-  fun read_bytes path = perform ReadBytes path
+  fun read_bytes path = BuiltinFilesystem.read_bytes path
 
-  fun write_text path content = perform WriteText (path, content)
+  fun write_text path content = BuiltinFilesystem.write_text (path, content)
 
-  fun exists path = perform Exists path
+  fun exists path = BuiltinFilesystem.exists path
 
-  fun list_entries path = perform ListEntries path
+  fun list_entries path = BuiltinFilesystem.list_entries path
 
-  fun remove path = perform Remove path
+  fun remove path = BuiltinFilesystem.remove path
 
-  fun create_directory path = perform CreateDirectory path
+  fun create_directory path = BuiltinFilesystem.create_directory path
 
-  fun is_directory path = perform IsDirectory path
+  fun is_directory path = BuiltinFilesystem.is_directory path
 
-  fun is_regular_file path = perform IsRegularFile path
+  fun is_regular_file path = BuiltinFilesystem.is_regular_file path
 
-  fun glob_matches pattern = perform GlobMatches pattern
+  fun glob_matches pattern = BuiltinFilesystem.glob pattern
 
-  fun walk path = perform Walk path
+  fun walk path = BuiltinFilesystem.walk path
 
   fun join parts = BuiltinPath.join parts
-
-  fun run f =
-    handle
-      f ()
-    with
-      return x => x
-    | ReadText path k => resume k (BuiltinFilesystem.read_text path)
-    | ReadBytes path k => resume k (BuiltinFilesystem.read_bytes path)
-    | WriteText pair k => let
-        val (path, content) = pair
-      in
-        resume k (BuiltinFilesystem.write_text (path, content))
-      end
-    | Exists path k => resume k (BuiltinFilesystem.exists path)
-    | ListEntries path k => resume k (BuiltinFilesystem.list_entries path)
-    | Remove path k => resume k (BuiltinFilesystem.remove path)
-    | CreateDirectory path k => resume k (BuiltinFilesystem.create_directory path)
-    | IsDirectory path k => resume k (BuiltinFilesystem.is_directory path)
-    | IsRegularFile path k => resume k (BuiltinFilesystem.is_regular_file path)
-    | GlobMatches pattern k => resume k (BuiltinFilesystem.glob pattern)
-    | Walk path k => resume k (BuiltinFilesystem.walk path)
 end

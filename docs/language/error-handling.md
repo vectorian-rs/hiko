@@ -20,12 +20,6 @@ The intended rule is:
 - higher-level libraries wrap lower-level errors with more context
 - boundary code decides how errors are rendered to users
 
-Algebraic effects should not replace this model for ordinary recoverable
-failures. The preferred direction is: effects express required capabilities or
-host/provider operations, while those operations return `Result` when failure is
-an expected outcome. See [`effects-design.md`](../rnd/effects-design.md) for the
-capability-oriented effect design direction.
-
 ## Library-Owned Error Types
 
 Each library should define its own error type close to the API that returns it.
@@ -55,7 +49,7 @@ structure Config = struct
     | ParseFile of String * Json.Error
 
   fun load path =
-    Filesystem.run (fn () => Filesystem.read_text path)
+    Filesystem.read_text path
     |> Result.map_err (fn err => ReadFile (path, err))
     |> Result.bind (fn text =>
          Json.parse text |> Result.map_err (fn err => ParseFile (path, err)))
@@ -210,10 +204,9 @@ they do not print errors or retry failed output. Byte limits remain terminal.
 
 `Log.format_line` accepts years 0000 through 9999 in UTC, rounds negative
 epoch milliseconds down to whole seconds and reports `Log.InvalidTimestamp`
-outside that range. Filtered messages and explicit discard return `Ok ()`
+outside that range. Filtered messages return `Ok ()`
 without reading a clock or writing. Enabled logging returns clock, format or
-output failures to the caller. A `Log.handle_with` sink returns a Result to
-that emit call; the handler still returns the body's own value.
+output failures to the caller.
 
 `Report.report`, `Report.print` and `Report.print_all` return the overall health
 status on success. A failed summary or table write returns `Err (Report.Output
@@ -464,8 +457,7 @@ terminal; execution is never retried.
 
 ## Filesystem outcomes
 
-The Filesystem effects resume with Results; `Filesystem.run` preserves the
-body's value. A required missing file gives `Err (Filesystem.Io Filesystem.NotFound)`.
+A required missing file gives `Err (Filesystem.Io Filesystem.NotFound)`.
 Predicates follow links and return `Ok false` only for proven negatives, including
 dangling links. They stop at the first positive; otherwise the first operational
 failure wins. A sandbox refusal or ambiguous permission failure stops the script.

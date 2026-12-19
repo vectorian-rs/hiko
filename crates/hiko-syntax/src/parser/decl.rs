@@ -47,10 +47,9 @@ impl Parser {
             TokenKind::Signature | TokenKind::Structure => Err(self.err(
                 "signature and structure declarations are only allowed at top level",
             )),
-            TokenKind::Effect => self.parse_effect_decl(),
             _ => {
                 Err(self
-                    .err("expected declaration (val, fun, datatype, type, local, import, signature, structure, or effect)"))
+                    .err("expected declaration (val, fun, datatype, type, local, import, signature, or structure)"))
             }
         }
     }
@@ -412,22 +411,6 @@ impl Parser {
                 decls,
             },
             span: start.merge(end),
-        })
-    }
-
-    fn parse_effect_decl(&mut self) -> Result<Decl, ParseError> {
-        let start = self.span();
-        self.advance(); // consume `effect`
-        let (name, end) = self.expect_upper_ident()?;
-        let payload = if self.eat(&TokenKind::Of).is_some() {
-            Some(self.parse_type_expr()?)
-        } else {
-            None
-        };
-        let span = start.merge(payload.as_ref().map_or(end, |t| t.span));
-        Ok(Decl {
-            kind: DeclKind::Effect(name, payload),
-            span,
         })
     }
 
