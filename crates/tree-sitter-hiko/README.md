@@ -41,4 +41,5 @@ npm test
 ```
 
 Run `bun scripts/test-syntax.ts` from the repository root to check generated
-files, the corpus and Rust parser tests without updating the checked-in parser.
+files, the corpus, Rust parser tests and all tracked `.hml` files before and
+after formatting. This requires a Git checkout and writes no formatted files.

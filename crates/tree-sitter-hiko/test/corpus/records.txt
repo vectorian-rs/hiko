@@ -60,8 +60,8 @@ val empty : {} = {}
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
-                      (unary_expression
+                    (unary_expression
+                      (application_expression
                         (application_atom
                           (record_expression
                             (expression_field
@@ -74,8 +74,8 @@ val empty : {} = {}
                                         (cons_expression
                                           (additive_expression
                                             (multiplicative_expression
-                                              (application_expression
-                                                (unary_expression
+                                              (unary_expression
+                                                (application_expression
                                                   (application_atom
                                                     (string_literal)))))))))))))
                             (comment)
@@ -89,8 +89,8 @@ val empty : {} = {}
                                         (cons_expression
                                           (additive_expression
                                             (multiplicative_expression
-                                              (application_expression
-                                                (unary_expression
+                                              (unary_expression
+                                                (application_expression
                                                   (application_atom
                                                     (string_literal))))))))))))))))))))))))))
   (value_declaration
@@ -108,17 +108,18 @@ val empty : {} = {}
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
-                      (unary_expression
-                        (application_atom
-                          (identifier)))
-                      (application_argument
-                        (application_atom
-                          (field_projection
-                            (qualified_name
-                              (upper_identifier)
-                              (identifier))
-                            (record_label))))))))))))))
+                    (unary_expression
+                      (application_expression
+                        (application_expression
+                          (application_atom
+                            (identifier)))
+                        (application_argument
+                          (application_atom
+                            (field_projection
+                              (qualified_name
+                                (upper_identifier)
+                                (identifier))
+                              (record_label)))))))))))))))
   (value_declaration
     (annotated_pattern
       (as_pattern
@@ -134,8 +135,8 @@ val empty : {} = {}
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
-                      (unary_expression
+                    (unary_expression
+                      (application_expression
                         (application_atom
                           (field_projection
                             (parenthesized_expression
@@ -147,13 +148,14 @@ val empty : {} = {}
                                         (cons_expression
                                           (additive_expression
                                             (multiplicative_expression
-                                              (application_expression
-                                                (unary_expression
-                                                  (application_atom
-                                                    (identifier)))
-                                                (application_argument
-                                                  (application_atom
-                                                    (identifier)))))))))))))
+                                              (unary_expression
+                                                (application_expression
+                                                  (application_expression
+                                                    (application_atom
+                                                      (identifier)))
+                                                  (application_argument
+                                                    (application_atom
+                                                      (identifier))))))))))))))
                             (record_label))))))))))))))
   (value_declaration
     (annotated_pattern
@@ -170,17 +172,18 @@ val empty : {} = {}
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
-                      (unary_expression
-                        (application_atom
-                          (identifier)))
-                      (application_argument
-                        (application_atom
-                          (field_projection
+                    (unary_expression
+                      (application_expression
+                        (application_expression
+                          (application_atom
+                            (identifier)))
+                        (application_argument
+                          (application_atom
                             (field_projection
-                              (identifier)
-                              (record_label))
-                            (record_label))))))))))))))
+                              (field_projection
+                                (identifier)
+                                (record_label))
+                              (record_label)))))))))))))))
   (value_declaration
     (annotated_pattern
       (as_pattern
@@ -199,7 +202,7 @@ val empty : {} = {}
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
-                      (unary_expression
+                    (unary_expression
+                      (application_expression
                         (application_atom
                           (record_expression))))))))))))))

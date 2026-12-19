@@ -1,35 +1,5 @@
 [
   {
-    "type": "_atomic_expression",
-    "named": true,
-    "subtypes": [
-      {
-        "type": "application_atom",
-        "named": true
-      },
-      {
-        "type": "case_expression",
-        "named": true
-      },
-      {
-        "type": "field_projection",
-        "named": true
-      },
-      {
-        "type": "fn_expression",
-        "named": true
-      },
-      {
-        "type": "if_expression",
-        "named": true
-      },
-      {
-        "type": "let_expression",
-        "named": true
-      }
-    ]
-  },
-  {
     "type": "_declaration",
     "named": true,
     "subtypes": [
@@ -375,10 +345,6 @@
           {
             "type": "application_expression",
             "named": true
-          },
-          {
-            "type": "unary_expression",
-            "named": true
           }
         ]
       }
@@ -388,7 +354,27 @@
       "required": false,
       "types": [
         {
-          "type": "unary_expression",
+          "type": "application_atom",
+          "named": true
+        },
+        {
+          "type": "case_expression",
+          "named": true
+        },
+        {
+          "type": "field_projection",
+          "named": true
+        },
+        {
+          "type": "fn_expression",
+          "named": true
+        },
+        {
+          "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "let_expression",
           "named": true
         }
       ]
@@ -1340,7 +1326,7 @@
         "required": false,
         "types": [
           {
-            "type": "application_expression",
+            "type": "unary_expression",
             "named": true
           }
         ]
@@ -1351,7 +1337,7 @@
       "required": false,
       "types": [
         {
-          "type": "application_expression",
+          "type": "unary_expression",
           "named": true
         }
       ]
@@ -1548,7 +1534,19 @@
             "named": true
           },
           {
+            "type": "case_expression",
+            "named": true
+          },
+          {
             "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
             "named": true
           },
           {
@@ -2215,7 +2213,7 @@
       "required": false,
       "types": [
         {
-          "type": "_atomic_expression",
+          "type": "application_expression",
           "named": true
         }
       ]
