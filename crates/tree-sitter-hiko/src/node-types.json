@@ -1,47 +1,5 @@
 [
   {
-    "type": "_atomic_expression",
-    "named": true,
-    "subtypes": [
-      {
-        "type": "application_atom",
-        "named": true
-      },
-      {
-        "type": "case_expression",
-        "named": true
-      },
-      {
-        "type": "field_projection",
-        "named": true
-      },
-      {
-        "type": "fn_expression",
-        "named": true
-      },
-      {
-        "type": "handle_expression",
-        "named": true
-      },
-      {
-        "type": "if_expression",
-        "named": true
-      },
-      {
-        "type": "let_expression",
-        "named": true
-      },
-      {
-        "type": "perform_expression",
-        "named": true
-      },
-      {
-        "type": "resume_expression",
-        "named": true
-      }
-    ]
-  },
-  {
     "type": "_declaration",
     "named": true,
     "subtypes": [
@@ -2064,7 +2022,39 @@
         "required": true,
         "types": [
           {
-            "type": "_atomic_expression",
+            "type": "application_atom",
+            "named": true
+          },
+          {
+            "type": "case_expression",
+            "named": true
+          },
+          {
+            "type": "field_projection",
+            "named": true
+          },
+          {
+            "type": "fn_expression",
+            "named": true
+          },
+          {
+            "type": "handle_expression",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "let_expression",
+            "named": true
+          },
+          {
+            "type": "perform_expression",
+            "named": true
+          },
+          {
+            "type": "resume_expression",
             "named": true
           }
         ]

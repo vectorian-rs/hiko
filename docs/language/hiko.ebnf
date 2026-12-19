@@ -136,6 +136,10 @@ handle_expr        ::= "handle" expr "with"
 
 effect_arm         ::= upper_ident ident ident "=>" expr ;
 
+(* An open-ended continuation still takes a second operand. Its closed chain
+   carries into that operand until a nested expression returns. Thus
+   resume fn y => 2 perform E x cannot take another argument, but
+   resume (fn y => 2) perform E x y and resume fn y => 2 perform E (x) y can. *)
 resume_expr        ::= "resume" postfix_expr postfix_expr ;
 
 atom_expr          ::= int_literal
