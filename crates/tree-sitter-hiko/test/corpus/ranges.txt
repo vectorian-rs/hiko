@@ -37,8 +37,8 @@ val range = case n of b in Net.Octet => b | _ => 0
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
-                      (unary_expression
+                    (unary_expression
+                      (application_expression
                         (case_expression
                           (annotated_expression
                             (pipe_expression
@@ -48,8 +48,8 @@ val range = case n of b in Net.Octet => b | _ => 0
                                     (cons_expression
                                       (additive_expression
                                         (multiplicative_expression
-                                          (application_expression
-                                            (unary_expression
+                                          (unary_expression
+                                            (application_expression
                                               (application_atom
                                                 (identifier))))))))))))
                           (range_arm
@@ -66,8 +66,8 @@ val range = case n of b in Net.Octet => b | _ => 0
                                       (cons_expression
                                         (additive_expression
                                           (multiplicative_expression
-                                            (application_expression
-                                              (unary_expression
+                                            (unary_expression
+                                              (application_expression
                                                 (application_atom
                                                   (identifier)))))))))))))
                           (range_fallback
@@ -80,7 +80,7 @@ val range = case n of b in Net.Octet => b | _ => 0
                                       (cons_expression
                                         (additive_expression
                                           (multiplicative_expression
-                                            (application_expression
-                                              (unary_expression
+                                            (unary_expression
+                                              (application_expression
                                                 (application_atom
                                                   (integer_literal))))))))))))))))))))))))))

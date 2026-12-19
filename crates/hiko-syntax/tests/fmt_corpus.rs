@@ -1,11 +1,12 @@
-//! `hiko fmt` over every `.hml` file in the repository: the output must parse
+//! `hiko fmt` over the local fixture directories: the output must parse
 //! to the same AST as the input (ignoring spans), keep every comment, and be a
 //! fixed point of the formatter.
 
 mod common;
 
 use common::normalized_ast;
-use hiko_syntax::format::format_source;
+#[path = "common/format.rs"]
+mod format;
 use std::path::{Path, PathBuf};
 
 const CORPUS_DIRS: [&str; 4] = ["libraries", "tests", "examples", "tools"];
@@ -22,19 +23,6 @@ fn collect_hml(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
-}
-
-fn comments(source: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = source;
-    while let Some(start) = rest.find("(*") {
-        let end = rest[start..]
-            .find("*)")
-            .map_or(rest.len(), |e| start + e + 2);
-        out.push(rest[start..end].trim().to_string());
-        rest = &rest[end..];
-    }
-    out
 }
 
 #[test]
@@ -72,28 +60,9 @@ fn fmt_preserves_ast_and_is_idempotent_on_repo_sources() {
             // Sources that do not parse are not formatted.
             continue;
         };
-        let once = match format_source(&source, 0) {
-            Ok(once) => once,
-            Err(e) => {
-                failures.push(format!("{name}: fmt failed: {e:?}"));
-                continue;
-            }
-        };
-        formatted_count += 1;
-        match normalized_ast(&once) {
-            Ok(after) if after == before => {}
-            Ok(_) => failures.push(format!(
-                "{name}: formatted output parses to a different AST"
-            )),
-            Err(e) => failures.push(format!("{name}: formatted output does not parse: {e}")),
-        }
-        if comments(&once) != comments(&source) {
-            failures.push(format!("{name}: comments changed"));
-        }
-        match format_source(&once, 0) {
-            Ok(twice) if twice == once => {}
-            Ok(_) => failures.push(format!("{name}: fmt is not idempotent")),
-            Err(e) => failures.push(format!("{name}: second fmt failed: {e:?}")),
+        match format::round_trip(&source, &before) {
+            Ok(_) => formatted_count += 1,
+            Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
     eprintln!("formatted {formatted_count} of {} files", files.len());
@@ -108,6 +77,8 @@ fn fmt_preserves_ast_and_is_idempotent_on_repo_sources() {
 #[test]
 fn fmt_preserves_ast_on_tricky_sources() {
     let sources = [
+        "val s = \"(*\"\nval x=1\n",
+        "(* outer (* nested *) tail *)(* next *)\nval s=$\"(*\"",
         "val x = ~ ~1",
         "val x = not not true",
         "val x = ~ f x",
@@ -235,24 +206,8 @@ fn fmt_preserves_ast_on_tricky_sources() {
             failures.push(format!("{source:?}: input does not parse"));
             continue;
         };
-        let once = match format_source(source, 0) {
-            Ok(once) => once,
-            Err(e) => {
-                failures.push(format!("{source:?}: fmt failed: {e:?}"));
-                continue;
-            }
-        };
-        match normalized_ast(&once) {
-            Ok(after) if after == before => {}
-            Ok(_) => failures.push(format!(
-                "{source:?}: reformatted as {once:?}, a different AST"
-            )),
-            Err(e) => failures.push(format!(
-                "{source:?}: reformatted as {once:?}, which does not parse: {e}"
-            )),
-        }
-        if format_source(&once, 0).ok().as_deref() != Some(once.as_str()) {
-            failures.push(format!("{source:?}: fmt is not idempotent"));
+        if let Err(e) = format::round_trip(source, &before) {
+            failures.push(format!("{source:?}: {e}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

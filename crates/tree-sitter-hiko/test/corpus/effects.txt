@@ -41,8 +41,8 @@ end
                     (cons_expression
                       (additive_expression
                         (multiplicative_expression
-                          (application_expression
-                            (unary_expression
+                          (unary_expression
+                            (application_expression
                               (perform_expression
                                 (upper_identifier)
                                 (application_atom
@@ -61,8 +61,8 @@ end
                     (cons_expression
                       (additive_expression
                         (multiplicative_expression
-                          (application_expression
-                            (unary_expression
+                          (unary_expression
+                            (application_expression
                               (handle_expression
                                 (annotated_expression
                                   (pipe_expression
@@ -72,13 +72,14 @@ end
                                           (cons_expression
                                             (additive_expression
                                               (multiplicative_expression
-                                                (application_expression
-                                                  (unary_expression
-                                                    (application_atom
-                                                      (identifier)))
-                                                  (application_argument
-                                                    (application_atom
-                                                      (unit_expression))))))))))))
+                                                (unary_expression
+                                                  (application_expression
+                                                    (application_expression
+                                                      (application_atom
+                                                        (identifier)))
+                                                    (application_argument
+                                                      (application_atom
+                                                        (unit_expression)))))))))))))
                                 (handler_variable
                                   (identifier))
                                 (annotated_expression
@@ -89,8 +90,8 @@ end
                                           (cons_expression
                                             (additive_expression
                                               (multiplicative_expression
-                                                (application_expression
-                                                  (unary_expression
+                                                (unary_expression
+                                                  (application_expression
                                                     (application_atom
                                                       (identifier))))))))))))
                                 (effect_handler
@@ -107,8 +108,8 @@ end
                                             (cons_expression
                                               (additive_expression
                                                 (multiplicative_expression
-                                                  (application_expression
-                                                    (unary_expression
+                                                  (unary_expression
+                                                    (application_expression
                                                       (resume_expression
                                                         (application_atom
                                                           (identifier))
@@ -122,10 +123,11 @@ end
                                                                       (cons_expression
                                                                         (additive_expression
                                                                           (multiplicative_expression
-                                                                            (application_expression
-                                                                              (unary_expression
-                                                                                (application_atom
-                                                                                  (identifier)))
-                                                                              (application_argument
-                                                                                (application_atom
-                                                                                  (identifier))))))))))))))))))))))))))))))))))))))))))
+                                                                            (unary_expression
+                                                                              (application_expression
+                                                                                (application_expression
+                                                                                  (application_atom
+                                                                                    (identifier)))
+                                                                                (application_argument
+                                                                                  (application_atom
+                                                                                    (identifier)))))))))))))))))))))))))))))))))))))))))))

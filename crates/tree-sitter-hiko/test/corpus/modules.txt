@@ -69,8 +69,8 @@ end
                     (cons_expression
                       (additive_expression
                         (multiplicative_expression
-                          (application_expression
-                            (unary_expression
+                          (unary_expression
+                            (application_expression
                               (case_expression
                                 (annotated_expression
                                   (pipe_expression
@@ -80,8 +80,8 @@ end
                                           (cons_expression
                                             (additive_expression
                                               (multiplicative_expression
-                                                (application_expression
-                                                  (unary_expression
+                                                (unary_expression
+                                                  (application_expression
                                                     (application_atom
                                                       (identifier))))))))))))
                                 (case_arm
@@ -99,8 +99,8 @@ end
                                             (cons_expression
                                               (additive_expression
                                                 (multiplicative_expression
-                                                  (application_expression
-                                                    (unary_expression
+                                                  (unary_expression
+                                                    (application_expression
                                                       (application_atom
                                                         (list_expression)))))))))))))
                                 (case_arm
@@ -122,27 +122,29 @@ end
                                             (cons_expression
                                               (additive_expression
                                                 (multiplicative_expression
-                                                  (application_expression
-                                                    (unary_expression
-                                                      (application_atom
-                                                        (identifier)))
-                                                    (application_argument
-                                                      (application_atom
-                                                        (identifier))))))
+                                                  (unary_expression
+                                                    (application_expression
+                                                      (application_expression
+                                                        (application_atom
+                                                          (identifier)))
+                                                      (application_argument
+                                                        (application_atom
+                                                          (identifier)))))))
                                               (cons_expression
                                                 (additive_expression
                                                   (multiplicative_expression
-                                                    (application_expression
+                                                    (unary_expression
                                                       (application_expression
-                                                        (unary_expression
-                                                          (application_atom
-                                                            (identifier)))
+                                                        (application_expression
+                                                          (application_expression
+                                                            (application_atom
+                                                              (identifier)))
+                                                          (application_argument
+                                                            (application_atom
+                                                              (identifier))))
                                                         (application_argument
                                                           (application_atom
-                                                            (identifier))))
-                                                      (application_argument
-                                                        (application_atom
-                                                          (identifier))))))))))))))))))))))))))))))
+                                                            (identifier)))))))))))))))))))))))))))))))
 
 ==================
 Opaque structure

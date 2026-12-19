@@ -24,8 +24,8 @@ val u = $"(* c *)"
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
-                      (unary_expression
+                    (unary_expression
+                      (application_expression
                         (application_atom
                           (template
                             (hole
@@ -48,25 +48,26 @@ val u = $"(* c *)"
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
+                    (unary_expression
                       (application_expression
-                        (unary_expression
-                          (application_atom
-                            (identifier)))
+                        (application_expression
+                          (application_expression
+                            (application_atom
+                              (identifier)))
+                          (application_argument
+                            (application_atom
+                              (template
+                                (template_text)
+                                (hole
+                                  (identifier))
+                                (escape_sequence)
+                                (brace_escape)
+                                (template_text)
+                                (brace_escape)
+                                (escape_sequence)))))
                         (application_argument
                           (application_atom
-                            (template
-                              (template_text)
-                              (hole
-                                (identifier))
-                              (escape_sequence)
-                              (brace_escape)
-                              (template_text)
-                              (brace_escape)
-                              (escape_sequence)))))
-                      (application_argument
-                        (application_atom
-                          (template)))))))))))))
+                            (template))))))))))))))
   (value_declaration
     (annotated_pattern
       (as_pattern
@@ -82,8 +83,8 @@ val u = $"(* c *)"
               (cons_expression
                 (additive_expression
                   (multiplicative_expression
-                    (application_expression
-                      (unary_expression
+                    (unary_expression
+                      (application_expression
                         (application_atom
                           (template
                             (template_text)))))))))))))))
