@@ -5,7 +5,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -76,23 +76,62 @@ fn run_in(
     script: &str,
     policy: &str,
     stdin: &[u8],
-) -> (std::process::ExitStatus, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hiko-cli"))
+) -> (ExitStatus, String) {
+    let child = Command::new(env!("CARGO_BIN_EXE_hiko-cli"))
         .current_dir(root)
         .env("NO_COLOR", "1")
         .args(command)
         .args(["--config", "hiko.toml", "--policy", policy, script])
-        .stdin(Stdio::piped())
+        .stdin(if stdin.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("hiko-cli should start");
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    finish(child, script, stdin).unwrap_or_else(|message| panic!("{message}"))
+}
+
+fn finish(mut child: Child, script: &str, stdin: &[u8]) -> Result<(ExitStatus, String), String> {
+    let delivery = child
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut pipe| pipe.write_all(stdin));
     let out = child.wait_with_output().unwrap();
-    (
-        out.status,
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    delivery.map_err(|error| {
+        format!(
+            "{script}: stdin write failed: {error}; {}: {stderr}",
+            out.status
+        )
+    })?;
+    Ok((out.status, stderr))
+}
+
+#[test]
+fn failed_stdin_delivery_reports_child_failure() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hiko-cli"))
+        .arg("invalid-command")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Keep the writer but wait for the reader to exit before writing.
+    let pipe = child.stdin.take();
+    let status = child.wait().unwrap();
+    child.stdin = pipe;
+    let message = finish(child, "early.hml", b"input").unwrap_err();
+    assert!(
+        message.contains("early.hml: stdin write failed"),
+        "{message}"
+    );
+    assert!(message.contains(&status.to_string()), "{message}");
+    assert!(
+        message.contains("Unknown command: invalid-command"),
+        "{message}"
+    );
 }
 
 /// Check inferred collection domains through injected functions and Pid payloads without
@@ -142,7 +181,8 @@ fn should_fail_io_examples_fail_on_the_io_limit() {
 
     for (name, expected) in cases {
         let script = format!("examples/limits/should_fail_io_{name}.hml");
-        let (ok, stderr) = run(&script, "should-fail-io", b"abcdef");
+        let stdin: &[u8] = if name == "stdin" { b"abcdef" } else { b"" };
+        let (ok, stderr) = run(&script, "should-fail-io", stdin);
         assert!(!ok, "{script} should fail");
         assert!(stderr.contains(expected), "{script}: {stderr}");
     }
@@ -176,7 +216,7 @@ fn check_glob_io_limit() {
         fs::write(root.join(path), fs::read(repo.join(path)).unwrap()).unwrap();
     }
     populate_module_cache(root);
-    let run = |script| run_in(root, &["run"], script, "should-fail-io", b"abcdef");
+    let run = |script| run_in(root, &["run"], script, "should-fail-io", b"");
     let (status, stderr) = run(SCRIPT);
     assert_eq!(status.code(), Some(1), "{SCRIPT}: {stderr}");
     assert!(
