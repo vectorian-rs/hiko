@@ -90,6 +90,33 @@ fn run_with(command: &[&str], script: &str, policy: &str, stdin: &[u8]) -> (bool
     )
 }
 
+/// Check inferred collection domains through effects and Pid payloads without
+/// timing a benchmark, starting a server, or issuing a network request.
+#[cfg(all(
+    feature = "builtin-all",
+    feature = "cli-lock",
+    feature = "loader-named-imports"
+))]
+#[test]
+fn constrained_length_callers_typecheck() {
+    for path in [
+        "benchmarks/string_args.hml",
+        "benchmarks/read_sequential.hml",
+        "benchmarks/fanout_read.hml",
+        "benchmarks/fanout_read_sequential.hml",
+        "examples/http/http_effect_wrapper_test.hml",
+        "examples/filesystem/pipeline.hml",
+    ] {
+        let policy = if path.starts_with("benchmarks/") {
+            "benchmark"
+        } else {
+            "test-runner"
+        };
+        let (ok, stderr) = run_with(&["check"], path, policy, b"");
+        assert!(ok, "{path}: {stderr}");
+    }
+}
+
 #[test]
 fn should_fail_io_examples_fail_on_the_io_limit() {
     let cases = [

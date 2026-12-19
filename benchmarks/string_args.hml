@@ -12,7 +12,7 @@ fun repeat (s, n) = String.join "" (copies (s, n, []))
 
 val text = repeat ("0123456789", 1000)
 
-fun loop (n, acc) =
+fun loop (n : Natural, acc) =
   case n - 1 of
       next in Natural =>
         let val part = Result.unwrap_or "" (String.substring (Natural.rem n 100) 10 text)

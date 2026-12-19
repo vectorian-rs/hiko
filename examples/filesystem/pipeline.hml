@@ -6,6 +6,7 @@
 import Std.List
 import Std.Filesystem
 import Std.Int
+import Std.Natural
 import Std.Regex
 import Std.Result
 import Std.Stdio
@@ -27,20 +28,20 @@ val rs_files = expect (Filesystem.run (fn () => Filesystem.glob_matches "crates/
 fun count_fns file =
   Filesystem.run (fn () => Filesystem.read_text file)
     |> Result.map (fn text => text |> lines |> List.filter is_function_line |> count_matches)
-    |> Result.unwrap_or 0
+    |> Result.unwrap_or Natural.zero
 
 val counts = rs_files |> List.map (fn f => (f, count_fns f))
 
 fun sum_counts xs =
   case xs of
-      [] => 0
-    | (_, n) :: rest => n + sum_counts rest
+      [] => Natural.zero
+    | (_, n) :: rest => Natural.add n (sum_counts rest)
 
 val total = sum_counts counts
 
 val _ = Stdio.println "=== Function count per file ==="
 
-val _ = List.map (fn (f, n) => if n > 0 then Stdio.println ("  " ^ f ^ ": " ^ Int.to_string n) else Result.Ok ()) counts
+val _ = List.map (fn (f, n : Natural) => if n > 0 then Stdio.println ("  " ^ f ^ ": " ^ Int.to_string n) else Result.Ok ()) counts
 
 val _ = Stdio.println ("\nTotal functions: " ^ Int.to_string total)
 
