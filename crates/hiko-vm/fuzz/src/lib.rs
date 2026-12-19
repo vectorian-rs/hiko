@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use hiko_builtin_meta::builtins;
-use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, EffectMeta, FunctionProto};
+use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
 use hiko_vm::builder::VMBuilder;
 use hiko_vm::vm::OutputSink;
 
@@ -62,10 +62,9 @@ pub fn run_bounded(program: CompiledProgram) {
 // Little-endian, length-prefixed. Spans are not encoded.
 //
 //   program  = u16 main_n_locals, chunk main,
-//              u16 count, function*, u16 count, effect*, u16 count, string*
+//              u16 count, function*, u16 reserved (zero), u16 count, string*
 //   function = u8 has_name, [string name], u8 arity, u8 n_captures,
 //              u16 n_locals, chunk
-//   effect   = string name, u16 tag
 //   chunk    = u32 len, code bytes, u16 count, constant*
 //   constant = u8 kind (0 int, 1 float, 2 word, 3 string, 4 char), payload
 //   string   = u32 len, UTF-8 bytes
@@ -88,11 +87,7 @@ pub fn encode(program: &CompiledProgram) -> Vec<u8> {
         out.extend_from_slice(&proto.n_locals.to_le_bytes());
         encode_chunk(&mut out, &proto.chunk);
     }
-    put_len16(&mut out, program.effects.len());
-    for effect in program.effects.iter() {
-        put_str(&mut out, &effect.name);
-        out.extend_from_slice(&effect.tag.to_le_bytes());
-    }
+    put_len16(&mut out, 0);
     put_len16(&mut out, program.globals.len());
     for name in program.globals.iter() {
         put_str(&mut out, name);
@@ -158,13 +153,7 @@ pub fn decode(data: &[u8]) -> Option<CompiledProgram> {
             chunk: r.chunk()?,
         });
     }
-    let mut effects = Vec::new();
-    for _ in 0..r.u16()? {
-        effects.push(EffectMeta {
-            name: r.string()?,
-            tag: r.u16()?,
-        });
-    }
+    if r.u16()? != 0 { return None; }
     let mut globals = Vec::new();
     for _ in 0..r.u16()? {
         globals.push(Arc::<str>::from(r.string()?));
@@ -173,7 +162,6 @@ pub fn decode(data: &[u8]) -> Option<CompiledProgram> {
         main: Arc::new(main),
         main_n_locals,
         functions: functions.into(),
-        effects: effects.into(),
         globals: globals.into(),
     })
 }

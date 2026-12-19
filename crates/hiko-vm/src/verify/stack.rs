@@ -2,7 +2,7 @@
 //! only after all of its incoming depths are known. A loop can force another
 //! sweep of that component, never of the acyclic code before or after it.
 
-use super::{HandlerClause, StackRule, VerifiedInst};
+use super::{StackRule, VerifiedInst};
 
 #[cfg(test)]
 mod growth;
@@ -49,22 +49,14 @@ struct Graph<'a> {
 }
 
 impl Graph<'_> {
-    /// Target index and extra slots on entry. Panic's boundary-only edge is
-    /// not executable. Abort handlers get the payload and a Unit continuation.
-    fn edges(&self, i: usize) -> impl Iterator<Item = (usize, usize)> {
+    /// Executable targets only. Panic has a boundary-only successor.
+    fn edges(&self, i: usize) -> impl Iterator<Item = usize> {
         let inst = &self.code[i];
         let normal = match inst.stack {
             StackRule::Terminal { .. } => &[][..],
             StackRule::Exact { .. } => inst.successors.as_slice(),
         };
-        #[cfg(test)]
-        growth::record(|c| c.clauses += inst.instr.operands.handler_clauses().len());
-        let edges = normal.iter().map(|&offset| (self.starts[offset], 0)).chain(
-            inst.instr
-                .operands
-                .abort_targets()
-                .map(|offset| (self.starts[offset], 2)),
-        );
+        let edges = normal.iter().map(|&offset| self.starts[offset]);
         #[cfg(test)]
         let edges = edges.inspect(|_| growth::record(|c| c.edges += 1));
         edges
@@ -72,8 +64,7 @@ impl Graph<'_> {
 
     /// Iterative Tarjan DFS. Components close sinks first. Within each one,
     /// retain finish order, so reversing the whole list puts forward paths
-    /// in propagation order. Keep the edge cursor in the frame: a handler
-    /// with many clauses must not rescan them on return from every child.
+    /// in propagation order.
     fn components(&self) -> (Vec<usize>, Vec<usize>) {
         const CLOSED: usize = usize::MAX;
         let mut discovery = vec![0; self.code.len()];
@@ -84,7 +75,7 @@ impl Graph<'_> {
         let mut order = Vec::new();
         let mut sizes = Vec::new();
         while let Some((i, low, edges)) = frames.last_mut() {
-            if let Some((target, _)) = edges.next() {
+            if let Some(target) = edges.next() {
                 match discovery[target] {
                     0 => {
                         next += 1;
@@ -139,7 +130,7 @@ impl Graph<'_> {
         // flags are local to one component and never need a chunk-wide reset.
         let mut feedback = 0;
         for &i in component {
-            for (target, _) in self.edges(i) {
+            for target in self.edges(i) {
                 if state[target].rank <= state[i].rank && !state[target].back_target {
                     state[target].back_target = true;
                     feedback += 1;
@@ -157,14 +148,8 @@ impl Graph<'_> {
                 #[cfg(test)]
                 growth::record(|c| c.transfers += 1);
                 let inst = &self.code[i];
-                let after = successor_depth(inst, depth)?;
-                for (target, extra) in self.edges(i) {
-                    let incoming = after.checked_add(extra).ok_or_else(|| {
-                        format!(
-                            "{:?} at offset {} overflows stack depth for handler clause entry",
-                            inst.instr.op, inst.instr.offset
-                        )
-                    })?;
+                let incoming = successor_depth(inst, depth)?;
+                for target in self.edges(i) {
                     if state[target].depth.is_some_and(|old| old <= incoming) {
                         continue;
                     }
@@ -189,18 +174,6 @@ impl Graph<'_> {
 }
 
 fn successor_depth(inst: &VerifiedInst, depth: usize) -> Result<usize, String> {
-    for clause in inst.instr.operands.handler_clauses() {
-        #[cfg(test)]
-        growth::record(|c| c.clauses += 1);
-        if let HandlerClause::Provider { slot, .. } = *clause
-            && usize::from(slot) >= depth
-        {
-            return Err(format!(
-                "{:?} at offset {} names provider closure slot {slot}, but the stack depth is {depth}",
-                inst.instr.op, inst.instr.offset
-            ));
-        }
-    }
     let (min_depth, delta) = match inst.stack {
         StackRule::Exact { min_depth, delta } => (min_depth, delta),
         StackRule::Terminal { min_depth } => (min_depth, 0),

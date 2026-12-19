@@ -1,16 +1,13 @@
 //! The bytecode instruction decoder shared by tools and the VM (#306).
 //!
 //! It checks the encoding only: a known opcode, operands that are present,
-//! jumps that land inside the chunk, and exact encoding discriminants (handler
-//! clause flags, capture sources). It does not resolve constants, slots,
-//! functions or effects: a decoded chunk is not a verified one.
+//! jumps that land inside the chunk, and valid capture sources. It does not
+//! resolve constants, slots or functions: a decoded chunk is not a verified one.
 
 use std::fmt;
 
 use crate::chunk::Chunk;
-use crate::op::{
-    HANDLER_CLAUSE_PROVIDER, Op, REC_CAPTURE_GROUP, REC_CAPTURE_LOCAL, REC_CAPTURE_UPVALUE,
-};
+use crate::op::{Op, REC_CAPTURE_GROUP, REC_CAPTURE_LOCAL, REC_CAPTURE_UPVALUE};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instr {
@@ -41,7 +38,7 @@ pub enum Operands {
     None,
     /// A field index, tuple size or argument count.
     Byte(u8),
-    /// A constant, local, capture, global, function or effect index.
+    /// A constant, local, capture, global or function index.
     Index(u16),
     /// The absolute target of a relative jump, within the chunk.
     Target(usize),
@@ -58,7 +55,6 @@ pub enum Operands {
     /// `MakeClosure` has one closure. `MakeRecClosures` may encode any
     /// number; the verifier rejects zero.
     Closures(Vec<ClosureOperand>),
-    Handler(Vec<HandlerClause>),
 }
 
 impl Operands {
@@ -68,24 +64,6 @@ impl Operands {
             Operands::Target(target) | Operands::TagTest { target, .. } => Some(target),
             _ => None,
         }
-    }
-
-    /// An `InstallHandler`'s clauses; empty for any other instruction.
-    pub fn handler_clauses(&self) -> &[HandlerClause] {
-        match self {
-            Operands::Handler(clauses) => clauses,
-            _ => &[],
-        }
-    }
-
-    /// Where an `InstallHandler`'s abort clauses enter.
-    pub fn abort_targets(&self) -> impl Iterator<Item = usize> + '_ {
-        self.handler_clauses()
-            .iter()
-            .filter_map(|clause| match *clause {
-                HandlerClause::Abort { target, .. } => Some(target),
-                HandlerClause::Provider { .. } => None,
-            })
     }
 }
 
@@ -106,17 +84,11 @@ pub enum CaptureSource {
     Group = REC_CAPTURE_GROUP,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HandlerClause {
-    Provider { tag: u16, slot: u16 },
-    Abort { tag: u16, target: usize },
-}
-
 /// Why a chunk does not decode, at the instruction starting at `offset`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     pub offset: usize,
-    /// Where the bad operand (or opcode) byte starts, so a multi-clause or
+    /// Where the bad operand (or opcode) byte starts, so a
     /// multi-capture instruction shows which part is wrong.
     pub byte: usize,
     /// The opcode; `None` only for `InvalidOpcode`.
@@ -131,8 +103,6 @@ pub enum DecodeCause {
     Truncated(&'static str),
     /// A relative jump lands before the chunk or past its end.
     JumpOutsideChunk(isize),
-    /// A handler clause flag other than 0 or `HANDLER_CLAUSE_PROVIDER`.
-    InvalidHandlerFlags(u8),
     /// A capture source outside the opcode's encoding. `member` is the
     /// closure's position in a `MakeRecClosures` group.
     UnknownCaptureSource {
@@ -157,10 +127,6 @@ impl fmt::Display for DecodeError {
             DecodeCause::JumpOutsideChunk(target) => write!(
                 f,
                 "{op}: relative jump from offset {offset} lands outside chunk at {target} (operand at byte {byte})"
-            ),
-            DecodeCause::InvalidHandlerFlags(flags) => write!(
-                f,
-                "{op} at offset {offset} has clause with invalid flags {flags:#04x} at byte {byte}"
             ),
             DecodeCause::UnknownCaptureSource {
                 member,
@@ -244,21 +210,6 @@ impl Reader<'_> {
         Ok(ClosureOperand { proto, captures })
     }
 
-    fn handler_clause(&mut self) -> Result<HandlerClause, DecodeCause> {
-        let tag = self.u16()?;
-        match self.u8()? {
-            HANDLER_CLAUSE_PROVIDER => Ok(HandlerClause::Provider {
-                tag,
-                slot: self.u16()?,
-            }),
-            0 => Ok(HandlerClause::Abort {
-                tag,
-                target: self.target()?,
-            }),
-            flags => Err(DecodeCause::InvalidHandlerFlags(flags)),
-        }
-    }
-
     /// The instruction at `ip`, with the error context only on failure.
     fn instr(&mut self) -> Result<Instr, DecodeError> {
         let offset = self.ip;
@@ -330,8 +281,7 @@ fn operands(r: &mut Reader, op: Op) -> Result<Operands, DecodeCause> {
         | Op::SetGlobal
         | Op::CallDirect
         | Op::TailCallDirect
-        | Op::Panic
-        | Op::Perform => Operands::Index(r.u16()?),
+        | Op::Panic => Operands::Index(r.u16()?),
         Op::Jump
         | Op::JumpIfFalse
         | Op::JumpIfNotEq
@@ -361,14 +311,6 @@ fn operands(r: &mut Reader, op: Op) -> Result<Operands, DecodeCause> {
             Operands::Closures(
                 (0..usize::from(n))
                     .map(|member| r.closure(Some(member), REC_CLOSURE_SOURCES))
-                    .collect::<Result<_, _>>()?,
-            )
-        }
-        Op::InstallHandler => {
-            let n = r.u16()?;
-            Operands::Handler(
-                (0..n)
-                    .map(|_| r.handler_clause())
                     .collect::<Result<_, _>>()?,
             )
         }
@@ -410,7 +352,6 @@ fn operands(r: &mut Reader, op: Op) -> Result<Operands, DecodeCause> {
         | Op::Not
         | Op::Return
         | Op::Halt
-        | Op::RemoveHandler
         | Op::GetLocal0
         | Op::GetLocal1
         | Op::GetLocal2
@@ -473,35 +414,20 @@ mod tests {
             2,
             0,
             0,
-            // 21: InstallHandler, 2 clauses: provider (tag 4, slot 5); abort
-            // (tag 6, +0 to the end of this instruction).
-            Op::InstallHandler as u8,
-            2,
-            0,
-            4,
-            0,
-            HANDLER_CLAUSE_PROVIDER,
-            5,
-            0,
-            6,
-            0,
-            0,
-            0,
-            0,
-            // 34: JumpIfLocalNotTag slot 1, tag 2, back to 0.
+            // 21: JumpIfLocalNotTag slot 1, tag 2, back to 0.
             Op::JumpIfLocalNotTag as u8,
             1,
             0,
             2,
             0,
-            0xD7,
+            0xE4,
             0xFF,
-            // 41: Halt.
+            // 28: Halt.
             Op::Halt as u8,
         ];
         let instrs = decode(code).unwrap();
         let shape: Vec<(usize, usize)> = instrs.iter().map(|i| (i.offset, i.end)).collect();
-        assert_eq!(shape, [(0, 10), (10, 21), (21, 34), (34, 41), (41, 42)]);
+        assert_eq!(shape, [(0, 10), (10, 21), (21, 28), (28, 29)]);
         assert_eq!(
             instrs[0].operands,
             Operands::Closures(vec![ClosureOperand {
@@ -524,13 +450,6 @@ mod tests {
         );
         assert_eq!(
             instrs[2].operands,
-            Operands::Handler(vec![
-                HandlerClause::Provider { tag: 4, slot: 5 },
-                HandlerClause::Abort { tag: 6, target: 34 },
-            ])
-        );
-        assert_eq!(
-            instrs[3].operands,
             Operands::TagTest {
                 slot: Some(1),
                 tag: 2,
@@ -556,11 +475,12 @@ mod tests {
             cause(vec![Op::Jump as u8, 1, 0]),
             DecodeCause::JumpOutsideChunk(4)
         );
-        // A handler flag is an exact value, not a bitmask.
-        assert_eq!(
-            cause(vec![Op::InstallHandler as u8, 1, 0, 0, 0, 3, 0, 0]),
-            DecodeCause::InvalidHandlerFlags(3)
-        );
+        for byte in 53..=56 {
+            assert_eq!(cause(vec![byte]), DecodeCause::InvalidOpcode(byte));
+        }
+        assert_eq!(Op::Halt as u8, 52);
+        assert_eq!(Op::CallDirect as u8, 57);
+        assert_eq!(Op::JumpIfLocalNotTag as u8, 83);
         assert_eq!(
             cause(vec![Op::MakeClosure as u8, 0, 0, 1, 2, 0, 0]),
             DecodeCause::UnknownCaptureSource {
@@ -582,25 +502,6 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "Const: truncated bytecode at offset 1, expected u16 operand at byte 2"
-        );
-        // The second clause's flags byte is the bad one.
-        let err = decode(vec![
-            Op::InstallHandler as u8,
-            2,
-            0,
-            0,
-            0,
-            HANDLER_CLAUSE_PROVIDER,
-            0,
-            0,
-            0,
-            0,
-            9,
-        ])
-        .unwrap_err();
-        assert_eq!(
-            (err.byte, err.cause),
-            (10, DecodeCause::InvalidHandlerFlags(9))
         );
     }
 

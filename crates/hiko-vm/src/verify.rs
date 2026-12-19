@@ -1,9 +1,7 @@
-use std::collections::BTreeSet;
-
 mod stack;
 
 use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
-use hiko_compile::decode::{CaptureSource, HandlerClause, Instr, Operands};
+use hiko_compile::decode::{CaptureSource, Instr, Operands};
 use hiko_compile::op::Op;
 
 #[derive(Debug, Clone)]
@@ -38,7 +36,7 @@ impl std::error::Error for VerificationError {}
 pub(crate) struct VerifiedInst {
     pub(crate) instr: Instr,
     pub(crate) stack: StackRule,
-    /// Where control goes next, not counting handler clauses. A terminal
+    /// Where control goes next. A terminal
     /// `Panic` keeps its next instruction here only so the boundary check
     /// covers it.
     pub(crate) successors: Vec<usize>,
@@ -62,11 +60,6 @@ pub(crate) fn verify_program_map<T>(
     program: &CompiledProgram,
     mut f: impl FnMut(&Chunk, Option<&FunctionProto>, &[VerifiedInst]) -> T,
 ) -> Result<Vec<T>, VerificationError> {
-    let effect_tags = program
-        .effects
-        .iter()
-        .map(|effect| effect.tag)
-        .collect::<BTreeSet<_>>();
     let chunks = std::iter::once((None, &*program.main, program.main_n_locals)).chain(
         program
             .functions
@@ -82,7 +75,6 @@ pub(crate) fn verify_program_map<T>(
             n_locals: n_locals as usize,
             proto,
             functions: &program.functions,
-            effect_tags: &effect_tags,
             n_globals: program.globals.len(),
         };
         let verified = check_chunk(&cx).map_err(|err| {
@@ -107,7 +99,6 @@ struct ChunkContext<'a> {
     n_locals: usize,
     proto: Option<&'a FunctionProto>,
     functions: &'a [FunctionProto],
-    effect_tags: &'a BTreeSet<u16>,
     n_globals: usize,
 }
 
@@ -125,12 +116,7 @@ fn check_chunk(cx: &ChunkContext) -> Result<Vec<VerifiedInst>, String> {
     }
 
     for inst in &verified {
-        for target in inst
-            .successors
-            .iter()
-            .copied()
-            .chain(inst.instr.operands.abort_targets())
-        {
+        for &target in &inst.successors {
             if !matches!(starts.get(target), Some(&index) if index < verified.len()) {
                 return Err(format!(
                     "control-flow target {target} does not point to an instruction boundary"
@@ -392,19 +378,6 @@ fn check_instruction(cx: &ChunkContext, instr: Instr) -> Result<VerifiedInst, St
                 StackRule::Terminal { min_depth: arity }
             }
         }
-        (Op::InstallHandler, Operands::Handler(clauses)) => {
-            for clause in clauses {
-                let (HandlerClause::Provider { tag, .. } | HandlerClause::Abort { tag, .. }) =
-                    *clause;
-                validate_effect_tag(tag, cx.effect_tags, "InstallHandler clause")?;
-            }
-            exact(0, 0)
-        }
-        (Op::RemoveHandler, _) => exact(0, 0),
-        (Op::Perform, &Operands::Index(tag)) => {
-            validate_effect_tag(tag, cx.effect_tags, "Perform")?;
-            exact(1, 0)
-        }
         _ => return Err(operand_shape(op, start)),
     };
 
@@ -443,36 +416,18 @@ fn check_local_slot(op: Op, start: usize, slot: usize, n_locals: usize) -> Resul
     Ok(())
 }
 
-fn validate_effect_tag(
-    effect_tag: u16,
-    effect_tags: &BTreeSet<u16>,
-    context: &str,
-) -> Result<(), String> {
-    if effect_tags.contains(&effect_tag) {
-        Ok(())
-    } else {
-        Err(format!(
-            "{context} references unknown effect tag {effect_tag}"
-        ))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{CHUNK_CHECKS, verify_program};
-    use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, EffectMeta, FunctionProto};
+    use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
     use hiko_compile::op::{Op, REC_CAPTURE_GROUP, REC_CAPTURE_UPVALUE};
     use std::sync::Arc;
 
     pub(super) fn empty_program(code: Vec<u8>) -> CompiledProgram {
-        program_with_effects(code, 0, Vec::new())
+        program_with_locals(code, 0)
     }
 
-    pub(super) fn program_with_effects(
-        code: Vec<u8>,
-        main_n_locals: u16,
-        effects: Vec<EffectMeta>,
-    ) -> CompiledProgram {
+    pub(super) fn program_with_locals(code: Vec<u8>, main_n_locals: u16) -> CompiledProgram {
         CompiledProgram {
             main: Arc::new(Chunk {
                 code,
@@ -481,7 +436,6 @@ mod tests {
             }),
             main_n_locals,
             functions: Arc::from([]),
-            effects: Arc::from(effects),
             globals: Arc::from([]),
         }
     }
@@ -497,13 +451,6 @@ mod tests {
                 constants: Vec::new(),
                 spans: Vec::new(),
             },
-        }
-    }
-
-    pub(super) fn effect_zero() -> EffectMeta {
-        EffectMeta {
-            name: "Test".into(),
-            tag: 0,
         }
     }
 
@@ -531,7 +478,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
         let err = verify_program(&program).expect_err("program should fail verification");
@@ -547,7 +493,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([]),
-            effects: Arc::from([]),
             globals: globals.iter().map(|&g| Arc::from(g)).collect(),
         }
     }
@@ -689,7 +634,7 @@ mod tests {
 
     #[test]
     fn accepts_main_get_local_with_declared_local_slot() {
-        let program = program_with_effects(
+        let program = program_with_locals(
             vec![
                 Op::Unit as u8,
                 Op::GetLocal as u8,
@@ -699,14 +644,13 @@ mod tests {
                 Op::Halt as u8,
             ],
             1,
-            Vec::new(),
         );
         verify_program(&program).expect("declared main local slot should verify");
     }
 
     #[test]
     fn accepts_quick_local_and_make_cons_stack_rules() {
-        let program = program_with_effects(
+        let program = program_with_locals(
             vec![
                 Op::Unit as u8,
                 Op::Unit as u8,
@@ -717,15 +661,13 @@ mod tests {
                 Op::Halt as u8,
             ],
             2,
-            Vec::new(),
         );
         verify_program(&program).expect("quick local and MakeCons should verify");
     }
 
     #[test]
     fn rejects_quick_local_out_of_bounds() {
-        let program =
-            program_with_effects(vec![Op::GetLocal3 as u8, Op::Halt as u8], 3, Vec::new());
+        let program = program_with_locals(vec![Op::GetLocal3 as u8, Op::Halt as u8], 3);
         let err = verify_program(&program).expect_err("program should fail verification");
         assert!(err.message().contains("GetLocal"));
         assert!(err.message().contains("local slot 3"));
@@ -741,7 +683,7 @@ mod tests {
             ),
         ];
         for (code, slot) in cases {
-            let program = program_with_effects(code, slot, Vec::new());
+            let program = program_with_locals(code, slot);
             let err = verify_program(&program).expect_err("program should fail verification");
             assert!(err.message().contains("SetLocal"), "{}", err.message());
             assert!(
@@ -771,7 +713,7 @@ mod tests {
             ),
         ];
         for (code, op) in cases {
-            let program = program_with_effects(code, 2, Vec::new());
+            let program = program_with_locals(code, 2);
             let err = verify_program(&program).expect_err("program should fail verification");
             assert!(
                 err.message()
@@ -785,7 +727,7 @@ mod tests {
     #[test]
     fn local_field_reads_need_their_local_on_the_stack() {
         for op in [Op::GetLocalField0, Op::GetLocalField1] {
-            let ok = program_with_effects(
+            let ok = program_with_locals(
                 vec![
                     Op::Unit as u8,
                     op as u8,
@@ -795,12 +737,10 @@ mod tests {
                     Op::Halt as u8,
                 ],
                 1,
-                Vec::new(),
             );
             verify_program(&ok).unwrap_or_else(|e| panic!("{op:?}: {e}"));
 
-            let not_on_stack =
-                program_with_effects(vec![op as u8, 0, 0, Op::Halt as u8], 1, Vec::new());
+            let not_on_stack = program_with_locals(vec![op as u8, 0, 0, Op::Halt as u8], 1);
             let err = verify_program(&not_on_stack).expect_err("slot 0 is not on the stack");
             assert!(
                 err.message().contains("requires stack depth"),
@@ -808,11 +748,8 @@ mod tests {
                 err.message()
             );
 
-            let out_of_range = program_with_effects(
-                vec![Op::Unit as u8, op as u8, 5, 0, Op::Halt as u8],
-                1,
-                Vec::new(),
-            );
+            let out_of_range =
+                program_with_locals(vec![Op::Unit as u8, op as u8, 5, 0, Op::Halt as u8], 1);
             let err = verify_program(&out_of_range).expect_err("slot 5 is out of range");
             assert!(err.message().contains("local slot 5"), "{}", err.message());
         }
@@ -821,7 +758,7 @@ mod tests {
     #[test]
     fn local_tag_jumps_check_slot_and_target() {
         // Unit; JumpIfLocalNotTag slot 0, tag 0, offset 0; Halt
-        let ok = program_with_effects(
+        let ok = program_with_locals(
             vec![
                 Op::Unit as u8,
                 Op::JumpIfLocalNotTag as u8,
@@ -834,11 +771,10 @@ mod tests {
                 Op::Halt as u8,
             ],
             1,
-            Vec::new(),
         );
         verify_program(&ok).unwrap_or_else(|e| panic!("{e}"));
 
-        let not_on_stack = program_with_effects(
+        let not_on_stack = program_with_locals(
             vec![
                 Op::JumpIfLocalNotTag as u8,
                 0,
@@ -850,7 +786,6 @@ mod tests {
                 Op::Halt as u8,
             ],
             1,
-            Vec::new(),
         );
         let err = verify_program(&not_on_stack).expect_err("slot 0 is not on the stack");
         assert!(
@@ -860,7 +795,7 @@ mod tests {
         );
 
         // Offset -2 lands inside the instruction.
-        let inside = program_with_effects(
+        let inside = program_with_locals(
             vec![
                 Op::Unit as u8,
                 Op::JumpIfLocalNotTag as u8,
@@ -873,7 +808,6 @@ mod tests {
                 Op::Halt as u8,
             ],
             1,
-            Vec::new(),
         );
         let err = verify_program(&inside).expect_err("target inside an instruction");
         assert!(
@@ -894,7 +828,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([function]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
         let err = verify_program(&program).expect_err("program should fail verification");
@@ -918,7 +851,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([function]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
         let err = verify_program(&program).expect_err("program should fail verification");
@@ -943,7 +875,6 @@ mod tests {
             }),
             main_n_locals: 0,
             functions: Arc::from([captured, maker]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         };
         let err = verify_program(&program).expect_err("program should fail verification");
@@ -962,7 +893,6 @@ mod tests {
             }),
             main_n_locals: 2,
             functions: Arc::from([member]),
-            effects: Arc::from([]),
             globals: Arc::from([]),
         }
     }
@@ -1054,111 +984,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_perform_without_payload() {
-        let program = program_with_effects(
-            vec![Op::Perform as u8, 0, 0, Op::Halt as u8],
-            0,
-            vec![effect_zero()],
-        );
-        let err = verify_program(&program).expect_err("program should fail verification");
-        assert!(err.message().contains("requires stack depth >= 1"));
-    }
-
-    #[test]
-    fn rejects_perform_unknown_effect_tag() {
-        let program = empty_program(vec![
-            Op::Unit as u8,
-            Op::Perform as u8,
-            7,
-            0,
-            Op::Halt as u8,
-        ]);
-        let err = verify_program(&program).expect_err("program should fail verification");
-        assert!(err.message().contains("unknown effect tag 7"));
-    }
-
-    #[test]
-    fn rejects_install_handler_unknown_effect_tag() {
-        let program = empty_program(vec![
-            Op::InstallHandler as u8,
-            1,
-            0,
-            7,
-            0,
-            0,
-            0,
-            0,
-            Op::Halt as u8,
-        ]);
-        let err = verify_program(&program).expect_err("program should fail verification");
-        assert!(err.message().contains("unknown effect tag 7"));
-    }
-
-    /// One-clause handler for effect tag 0 whose clause pops `clause_pops`
-    /// values and halts. The clause starts at offset 10.
-    pub(super) fn one_clause_handler(flags: u8, clause_pops: usize) -> CompiledProgram {
-        let mut code = vec![
-            Op::InstallHandler as u8,
-            1,
-            0,
-            0,
-            0,
-            flags,
-            2,
-            0,
-            Op::Unit as u8,
-            Op::Halt as u8,
-        ];
-        code.extend(std::iter::repeat_n(Op::Pop as u8, clause_pops));
-        code.push(Op::Halt as u8);
-        program_with_effects(code, 0, vec![effect_zero()])
-    }
-
-    #[test]
-    fn rejects_handler_clause_target_inside_an_instruction() {
-        // Found by fuzzing: clause targets were not checked against
-        // instruction boundaries, and the stack pass panicked on one.
-        // Offset -3 from the end of the InstallHandler (8) is its flags byte.
-        let code = vec![
-            Op::InstallHandler as u8,
-            1,
-            0,
-            0,
-            0,
-            0,
-            0xfd,
-            0xff,
-            Op::Unit as u8,
-            Op::Halt as u8,
-        ];
-        let program = program_with_effects(code, 0, vec![effect_zero()]);
-        let err = verify_program(&program).expect_err("program should fail verification");
-        assert!(
-            err.message()
-                .contains("control-flow target 5 does not point to an instruction boundary"),
-            "{}",
-            err.message()
-        );
-    }
-
-    #[test]
-    fn rejects_install_handler_invalid_clause_flags() {
-        for flags in [0x02, 0x80, 0xff] {
-            let err = verify_program(&one_clause_handler(flags, 2))
-                .expect_err("program should fail verification");
-            assert!(
-                err.message().contains("invalid flags"),
-                "flags {flags}: {}",
-                err.message()
-            );
+    fn rejects_retired_opcodes_even_after_halt() {
+        for byte in 53..=56 {
+            for code in [vec![byte], vec![Op::Halt as u8, byte]] {
+                let err = verify_program(&empty_program(code)).expect_err("retired byte");
+                assert!(err.message().contains("invalid opcode"), "{err}");
+            }
         }
-    }
-
-    #[test]
-    fn rejects_removed_resume_opcode() {
-        // Opcode 55 was `Resume`; continuations are no longer values.
-        let program = empty_program(vec![55, Op::Halt as u8]);
-        verify_program(&program).expect_err("opcode 55 is not an instruction");
     }
 
     /// The main chunk is not a function, so it has nothing to call again.
@@ -1199,10 +1031,6 @@ mod tests {
             (
                 empty_program(vec![Op::Const as u8, 0]),
                 "Const: truncated bytecode at offset 0, expected u16 operand at byte 1",
-            ),
-            (
-                empty_program(vec![Op::InstallHandler as u8, 1, 0, 0, 0]),
-                "InstallHandler: truncated bytecode at offset 0, expected u8 operand at byte 5",
             ),
         ] {
             let err = verify_program(&program).expect_err(expected);
