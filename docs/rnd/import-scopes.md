@@ -118,8 +118,7 @@ namespace, update imports and declarations, regenerate locks and rebuild
 artifacts. A missing sibling must never fall back to a package.
 
 If older inputs cannot be distinguished safely, keep today's `Proj` layout
-until there is a migration path. A separate `import local Report` form would
-avoid the name collision but require new grammar; it is not the preferred design.
+until there is a migration path.
 
 ## What other ecosystems teach us
 
