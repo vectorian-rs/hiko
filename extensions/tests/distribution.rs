@@ -287,6 +287,22 @@ val _ = case Issue.update "a/b" 1 [Issue.close,Issue.reopen,Issue.close] of
             assert_eq!(fs::read_to_string(&calls).unwrap(), "close\nreopen\n");
         }
     }
+    // A child can close both pipes before exiting. The wait loop must still
+    // enforce the same operation deadline, without starting the next edit.
+    fs::remove_file(&calls).unwrap();
+    p.write(
+        "policy.toml",
+        "[limits]\nexec_timeout_ms=300\n[extensions.github]\nupdate=['a/b']",
+    );
+    p.write(
+        "gh",
+        "#!/bin/sh\necho \"$2\" >> calls\nexec 1>&- 2>&-\nexec /bin/sleep 2\n",
+    );
+    let out = run();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("provider deadline exceeded"), "{err}");
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "close\n");
 }
 
 #[cfg(feature = "ext-github")]
