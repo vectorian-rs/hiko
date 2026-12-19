@@ -153,9 +153,9 @@ Three boundaries matter here:
    `datatype CustomerId`, not the imported code. The [import compiler](../../crates/hiko-compile/src/compiler.rs)
    lexes with file ID zero and the [renderer](../../crates/hiko-cli/src/diagnostics.rs) labels
    the entry file. A model following that location would edit the wrong declaration.
-3. This scan is neither a proof of reachable calls nor runtime authorization. [Local effects](../language/effects.md#non-guarantees)
-   have typed payloads and handlers, not inferred effect rows, capture checking or static
-   handler coverage. [Builtin policy](../builtins/builtin-domains.md) and trusted host checks
+3. This scan is neither a proof of reachable calls nor runtime authorization. Since this
+   snapshot, [#385](https://github.com/vectorian-rs/hiko/pull/385) removed local algebraic
+   effects. The VM still manages I/O and fibers. [Builtin policy](../builtins/builtin-domains.md) and trusted host checks
    remain necessary. [Host handles](../architecture/host-handles.md) are process-local, not
    transferable permits. VM [execution bounds](../architecture/execution-bounds.md) do not
    by themselves bound an entire multi-turn session or isolate arbitrary native code.
