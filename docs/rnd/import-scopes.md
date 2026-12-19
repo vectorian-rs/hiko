@@ -28,7 +28,7 @@ The script must not silently choose its own grants. See
 
 | Where does this code belong? | Today | Candidate |
 |---|---|---|
-| Beside `scripts/aws/main.hml` | Put the helper in `src/Aws/Report.hml` and import `Proj.Aws.Report` | Put it in `scripts/aws/Report.hml` and write `import local Report` |
+| Beside `scripts/aws/main.hml` | Put the helper in `src/Aws/Report.hml` and import `Proj.Aws.Report` | Put it in `scripts/aws/Report.hml` and write `import Local.Report` |
 | Shared project code | `import Proj.Config` maps to `src/Config.hml` | Unchanged |
 | Another package | `import Std.Result` uses the owner's declared dependency | Unchanged; external does not mean fetched at run time |
 
@@ -79,7 +79,24 @@ Sharing also shares the impact of deletion or corruption: use a private cache
 when independent availability matters. This sequential probe did not test
 concurrent writers or native provider installation.
 
-### Why not simply reserve Local?
+### Preferred design: reserve `Local` in import paths
+
+Use the existing dotted import form and selectors. For example, a project
+script could import a sibling, shared project code and a declared package:
+
+```sml
+import Local.Report
+import Local.UserId (type UserId)
+import Proj.Config
+import Std.Result (type Result, Ok, Err)
+```
+
+This proposal adds a resolution rule, not a keyword or grammar production.
+The [parser](../../crates/hiko-syntax/src/parser/decl.rs) already accepts the
+spelling. Only the leading `Local` is special: `Proj.Local.Report` still names
+project code. `Std` remains an ordinary package and `__Builtin` stays restricted.
+
+### Compatibility gate: never redirect an existing dependency
 
 [Package validation](../../crates/hiko-compile/src/package.rs) permits a package
 named `Local`. The [resolver](../../crates/hiko-compile/src/compiler/resolve.rs)
@@ -93,16 +110,16 @@ and passed with `--config /absolute/project/hiko.toml` and the core policy.
 Reserving `Local` could redirect an existing dependency to a mutable sibling.
 Choosing based on whether a package was installed would be worse. No tracked
 `.hml` import of `Local.*` was found at this baseline; that says nothing about
-external projects. Compare three options before changing the language:
+external projects. Treat the reservation as a breaking change. At an explicit
+version boundary, reject conflicting package and provider names in manifests,
+locks, catalogs and embedded metadata **before looking for a sibling**. Name
+the conflict and show how to migrate: rename the external package or provider
+namespace, update imports and declarations, regenerate locks and rebuild
+artifacts. A missing sibling must never fall back to a package.
 
-1. Keep `Proj` only. A dedicated project with its own `src/` works today if an
-   independent manifest and lock are appropriate. Prefer this if demand is weak.
-2. Test a distinct form such as `import local Report`. The current
-   [parser](../../crates/hiko-syntax/src/parser/decl.rs) rejects it with
-   `expected package name`, so no successful import is reinterpreted. It costs a
-   grammar change and needs a review against existing `local` declarations.
-3. Keep the visual symmetry of `Local.Report` only with an explicit compatibility
-   boundary and a migration for packages and providers. Never silently reserve it.
+If older inputs cannot be distinguished safely, keep today's `Proj` layout
+until there is a migration path. A separate `import local Report` form would
+avoid the name collision but require new grammar; it is not the preferred design.
 
 ## What other ecosystems teach us
 
@@ -194,9 +211,9 @@ the removal of path imports in #251 and the sealed-source guarantees of #259.
    layout. Move each tool, run from a second directory with explicit policy
    and remove one helper. Record edits, new manifests and diagnostics.
    Stop if documentation and the existing layouts solve both cases.
-2. **Choose syntax and identity before adding lookup.** Test an existing
-   dependency and provider named `Local` with a same-named sibling. Never change
-   existing bindings. Start with one exact-case sibling name, project-owned
+2. **Verify the reservation before adding lookup.** Test a dependency and a
+   provider named `Local` separately, with and without a sibling. Require the
+   same migration diagnostic in both layouts. Start with one exact-case sibling name, project-owned
    files only, nearest manifest required. No parent paths, recursive search,
    new registry, implicit manifest, library, provider or anonymous-source
    sibling lookup. Each nested import uses its own importing file. Reject
@@ -215,7 +232,7 @@ the removal of path imports in #251 and the sealed-source guarantees of #259.
    preserve distinct locations without host absolute paths, verify hashes and
    reject missing or corrupt embedded sources with no disk fallback. Compare
    live and sealed type identities, initialization order and policy denials
-   after removing the source tree. No local syntax release until compiler,
+   after removing the source tree. Do not ship the reservation until compiler,
    formatter, editor grammar, documentation and artifacts agree. Test older
    artifacts explicitly; version any incompatible format separately.
 
