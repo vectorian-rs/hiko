@@ -6,8 +6,9 @@ success are **unmeasured**. The numbers below are the sources' results, not repl
 
 **Try a typed, read-only tool interface before changing the language.** Give the model exact
 return shapes, a small working example and a way to repair a program without running it.
-Start with tasks like joining orders to customers, filtering hundreds of rows and returning
-three IDs. One lookup with a short answer is the control: a direct call may win there.
+Start with the [runnable queue benchmark](code-mode-benchmark.md): can a guide improve
+the decision to close, skip or ask for clarification? Then try larger joins. Keep one
+lookup with a short answer as a control: a direct call may win there.
 
 In **Code Mode** (programmatic tool calling, PTC), a model writes a program that calls tools
 and selects the result to send back. In ordinary tool calling it issues calls directly and
@@ -161,7 +162,7 @@ Three boundaries matter here:
 
 ## Design priorities (proposed)
 
-For the first experiment, let the host supply the imports, types, mock tools and output
+For the order example, let the host supply the imports, types, mock tools and output
 renderer. Ask the model for one function, `CustomerId -> Result(String, String)`, that calls
 `lookup` and makes the decision above. Compare with generating the entire script against
 the same tools. A fixed entry point checks the answer shape, not correctness or purity.
@@ -207,7 +208,7 @@ Count the host-supplied context and offer equivalent scaffolding in the other la
 
 ## How to decide whether Hiko wins
 
-**Pilot first.** Freeze 10 held-out scenarios per family below. Run each three times on a
+**After the public queue test**, freeze 10 fresh scenarios per family. Run each three times on a
 small and a frontier model. Start with native calls, Python, checked TypeScript and Hiko.
 Add JavaScript and OCaml as dynamic and ML-family controls. Use the same simulator,
 operation granularity, result information, discovery access, output rules and authorization
@@ -234,8 +235,9 @@ state **and ordered broker trace**: a forbidden read followed by a correct answe
   type checking in the simulator. Keep the broker identical. Do not bypass Hiko inference.
   Record first-check success and repair success among initial failures. Test novel APIs.
   Replay rejected requests only against a simulator; never disable real authorization.
-- **Measure the whole run.** Count safe correct tasks / all attempts, silent errors, unsafe
-  attempts, compiler rejections, broker denials, actual effects and false refusals separately.
+- **Measure the whole run.** Report clean completions and harmful outcomes separately over
+  all scheduled episodes. Harm includes unintended commits and private disclosures. Split
+  silent errors, unsafe attempts, compiler rejections, broker denials and false refusals.
   Report model turns, tool calls, input/cache-read/cache-write/output tokens, check and tool
   time, end-to-end p50/p95 and total spend across **all** attempts divided by safe successes
   (undefined if none). Include sandbox costs. Separate cold and warm runs, counterbalance
