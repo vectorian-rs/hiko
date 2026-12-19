@@ -1,4 +1,6 @@
 import Std.List
+import Std.Natural
+import Std.Option
 import Sre.Health
 import Std.Int
 import Std.Stdio
@@ -48,12 +50,15 @@ structure Report = struct
 
   (* `text` repeated `n` times, by doubling. *)
   fun repeat (text, n) =
-    if n <= 0 then ""
+    if Natural.eq n Natural.zero then ""
     else
-      let val half = repeat (text, n / 2)
-      in if n mod 2 = 0 then half ^ half else half ^ half ^ text end
+      let val half = repeat (text, Natural.div n 2)
+      in if Natural.eq (Natural.rem n 2) Natural.zero then half ^ half else half ^ half ^ text end
 
-  fun pad_right width text = text ^ repeat (" ", width - String.length text)
+  fun pad_right width text =
+    case Natural.sub width (String.length text) of
+        Option.None => text
+      | Option.Some n => text ^ repeat (" ", n)
 
   (* A table cell: `\` written `\\` and `|` written `\|`, so a cell
      splits back exactly; a line break (`\r\n`, `\r` or `\n`) as a space. *)
@@ -70,7 +75,8 @@ structure Report = struct
     List.foldl (fn (text, c) => String.replace c "-" text) text [" ", "\t", "\r", "\n", "=", "|"]
 
   fun wider (width, text) =
-    if String.length text > width then String.length text else width
+    let val len = String.length text
+    in if Natural.lt width len then len else width end
 
   (* `key=value` pairs; `source` is made one word, so every field is. *)
   fun summary (source, checks) =
@@ -91,12 +97,12 @@ structure Report = struct
       val header = ("STATUS", "NAME", "SINCE", "DETAIL")
       val rows =
         List.map (fn (name, status, since, detail) =>
-          (Health.status_name status, cell name, cell since, cell detail)) (ordered checks)
+          (Health.status_name status, cell name, cell (Option.with_default "" since), cell detail)) (ordered checks)
       val (w1, w2, w3, w4) =
         List.foldl
           (fn ((w1, w2, w3, w4), (a, b, c, d)) =>
             (wider (w1, a), wider (w2, b), wider (w3, c), wider (w4, d)))
-          (0, 0, 0, 0)
+          (Natural.zero, Natural.zero, Natural.zero, Natural.zero)
           (header :: rows)
       fun line (a, b, c, d) =
         String.join " " ["|", pad_right w1 a, "|", pad_right w2 b, "|", pad_right w3 c,

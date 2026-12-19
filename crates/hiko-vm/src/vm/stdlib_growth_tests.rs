@@ -75,7 +75,7 @@ const PROFILES: &[Profile] = &[
     Profile {
         name: "take",
         element: "n",
-        expression: "Result.unwrap_or_else (fn _ => Testing.fail \"unexpected count error\") (List.take size input)",
+        expression: "List.take size input",
         output: Output::List,
     },
     Profile {
@@ -195,7 +195,7 @@ fn vm_for(program: &CompiledProgram, engine: Engine) -> VM {
 fn program(profile: &Profile, size: usize) -> CompiledProgram {
     compile_source_hermetic(&format!(
         "import Std.Testing\nimport Std.List\nimport Std.Result\nimport Std.Log\n\
-         val size = {size}\n\
+         val size : Natural = {size}\n\
          fun build (n, acc) = if n = 0 then acc else build (n - 1, ({}) :: acc)\n\
          val input = build (size, [])\n\
          val thunk = fn () => {}\n",

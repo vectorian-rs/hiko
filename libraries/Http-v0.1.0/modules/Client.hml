@@ -5,7 +5,7 @@ structure Client = struct
   type Json = BuiltinJson.Json
   type Headers = List(String * Bytes)
   datatype TransportCause = Connect | Tls | Protocol | OtherTransport
-  datatype Error = InvalidRequest | Transport of TransportCause | InvalidUtf8 of Int | InvalidHeader | JsonDecode of {line: Int, column: Int} | MessagePackDecode | HeaderInvalidUtf8 of {value_index: Int, byte_offset: Int}
+  datatype Error = InvalidRequest | Transport of TransportCause | InvalidUtf8 of Natural | InvalidHeader | JsonDecode of {line: Natural, column: Natural} | MessagePackDecode | HeaderInvalidUtf8 of {value_index: Natural, byte_offset: Natural}
 
   fun header_bytes name headers = BuiltinHttp.header_bytes (name, headers)
 

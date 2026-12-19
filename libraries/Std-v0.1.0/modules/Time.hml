@@ -1,11 +1,12 @@
 import Std.Option
+import Std.Natural
 import Std.Result
 import __Builtin.Time
 
 structure Time = struct
   datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other
 
-  datatype Error = NegativeDuration | Overflow | ClockUnavailable | Timer of IoKind
+  datatype Error = Overflow | ClockUnavailable | Timer of IoKind
 
   datatype Instant = Instant of Int
 
@@ -20,23 +21,24 @@ structure Time = struct
   fun of_epoch_ms n = Instant n
 
   local
-    datatype DurationRep = Dur of Int
+    datatype DurationRep = Dur of Natural
 
     val maximum = 9223372036854775807
 
     fun difference (later, earlier) =
       if later < earlier then Result.Ok Option.None
       else if earlier < 0 andalso later > maximum + earlier then Result.Err Overflow
-      else Result.Ok (Option.Some (Dur (later - earlier)))
+      else case Natural.of_int (later - earlier) of
+          Result.Ok ms => Result.Ok (Option.Some (Dur ms))
+        | Result.Err _ => Result.Err Overflow
   in
     type Duration = DurationRep
 
-    fun from_ms n = if n < 0 then Result.Err NegativeDuration else Result.Ok (Dur n)
+    fun from_ms n = Dur n
 
-    fun from_s n =
-      if n < 0 then Result.Err NegativeDuration
-      else if n > maximum / 1000 then Result.Err Overflow
-      else Result.Ok (Dur (n * 1000))
+    fun from_s (n : Natural) =
+      if n > maximum / 1000 then Result.Err Overflow
+      else Result.Ok (Dur (Natural.mul n 1000))
 
     fun diff (Instant later, Instant earlier) = difference (later, earlier)
 
@@ -47,10 +49,10 @@ structure Time = struct
 
     fun to_ms (Dur n) = n
 
-    fun to_s (Dur n) = n / 1000
+    fun to_s (Dur n) = Natural.div n 1000
 
     fun add_duration (Dur a, Dur b) =
-      if a > maximum - b then Result.Err Overflow else Result.Ok (Dur (a + b))
+      if a > maximum - b then Result.Err Overflow else Result.Ok (Dur (Natural.add a b))
 
     fun sub_duration (Dur a, Dur b) = difference (a, b)
 

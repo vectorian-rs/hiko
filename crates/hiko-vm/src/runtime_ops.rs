@@ -125,10 +125,12 @@ fn encode_join_error(
             alloc_data_value(heap, PROCESS_JOIN_ERROR_ALREADY_JOINED_TAG, smallvec![])
         }
         FiberJoinError::HeapObjectLimitExceeded { live, limit } => {
-            let pair = alloc_tuple_value(
-                heap,
-                smallvec![Value::Int(live as i64), Value::Int(limit as i64)],
-            )?;
+            let count = |n| {
+                i64::try_from(n).map(Value::Int).map_err(|_| {
+                    ProcessFailure::RuntimeError("fiber heap count exceeds Natural".into())
+                })
+            };
+            let pair = alloc_tuple_value(heap, smallvec![count(live)?, count(limit)?])?;
             alloc_data_value(heap, PROCESS_JOIN_ERROR_HEAP_LIMIT_TAG, smallvec![pair])
         }
     }

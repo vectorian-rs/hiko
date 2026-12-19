@@ -3,4 +3,4 @@ version = "0.1.0"
 dependencies = ["Std"]
 
 [modules]
-Client = "blake3:c918074ffb379fbd8e7837b6c44309b644230582ad8a2982cdb68f1abe8f4ca2"
+Client = "blake3:56d4a6f4277ffef2f76e573b7c968b69d2a3a09c9b8e88f86081050b63899d1d"

@@ -139,6 +139,7 @@ pub struct Heap {
     json_reader_test_fault: Option<json_reader::AdmissionStage>,
     next_host_handle_id: u64,
     io_bytes_used: u64,
+    pub(crate) provider_usage: Arc<crate::extension::provider::Usage>,
     /// Cumulative I/O bytes across the process tree, when limited.
     io_budget: Option<Arc<SharedBudget>>,
     upload: Option<Arc<crate::io_backend::UploadReservation>>,
@@ -275,6 +276,7 @@ impl Heap {
             json_reader_test_fault: None,
             next_host_handle_id: 1,
             io_bytes_used: 0,
+            provider_usage: Arc::default(),
             io_budget: None,
             upload: None,
             io_limits: IoLimits::default(),
@@ -707,7 +709,7 @@ impl Heap {
     }
 
     pub fn set_max_io_bytes(&mut self, max: u64) {
-        let budget = SharedBudget::with_used(max, self.io_bytes_used);
+        let budget = SharedBudget::with_used(max, self.io_bytes_used());
         if let Some(upload) = &self.upload {
             upload.include_replacement(&budget);
         }
@@ -716,6 +718,7 @@ impl Heap {
 
     pub fn io_bytes_used(&self) -> u64 {
         self.io_bytes_used
+            .saturating_add(self.provider_usage.io.used())
     }
 
     pub fn max_io_bytes(&self) -> Option<u64> {
@@ -832,7 +835,7 @@ impl Heap {
 
     /// Limit host work. Like [`Heap::set_max_bytes`], this starts a new budget.
     pub fn set_max_host_work(&mut self, max: u64) {
-        self.host_work_budget = Some(SharedBudget::with_used(max, self.host_work_used));
+        self.host_work_budget = Some(SharedBudget::with_used(max, self.host_work_used()));
     }
 
     /// Limit live host resources. Like [`Heap::set_max_bytes`], this starts a
@@ -918,6 +921,7 @@ impl Heap {
 
     pub fn host_work_used(&self) -> u64 {
         self.host_work_used
+            .saturating_add(self.provider_usage.work.used())
     }
 
     pub fn charge_host_work(&mut self, work: u64) -> Result<(), String> {

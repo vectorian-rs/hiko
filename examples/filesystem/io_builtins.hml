@@ -76,7 +76,7 @@ val _ = Stdio.println "\n--- Sleep ---"
 
 val before = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 
-val _ = Result.bind Time.sleep (Time.from_ms 100)
+val _ = Time.sleep (Time.from_ms 100)
 
 val after = Time.to_epoch_ms (Result.unwrap_or_else (fn _ => System.panic "clock unavailable") (Time.now ()))
 

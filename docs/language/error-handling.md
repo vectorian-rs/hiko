@@ -128,14 +128,12 @@ should still avoid printing as a side effect.
 
 ## Absence and invalid arguments
 
-Use `Std.Option` for normal absence: `List.nth index xs`, `List.last xs` and
-`List.find predicate xs` return `Option.None` when there is no element,
-including for a negative index. Use `Result` for invalid arguments:
-`List.take count xs` and `List.drop count xs` return
-`Result.Err (List.InvalidCount count)` for a negative count. A count beyond
-the end is valid and keeps the available prefix or an empty suffix. Import
-`Std.Option` and `Std.Result` to match these values; `import Std.List` does
-not expose their constructors.
+Use `Std.Option` for normal absence. `List.nth index xs`, `List.last xs` and
+`List.find predicate xs` return `Option.None` when there is no element.
+`List.nth`, `List.take` and `List.drop` take a Natural index or count. Validate
+signed inputs at the boundary with `Natural.of_int`. Taking or dropping more
+than the length is valid: the result is the available prefix or empty suffix,
+not a Result wrapper. Import `Std.Option` to match lookup results.
 
 `Option.get_or default opt` and `Option.with_default default opt` evaluate
 `default` eagerly. `Option.unwrap_or_else (fn () => default) opt` and
@@ -146,7 +144,7 @@ when a successful list has no match, and leaves an `Err` unchanged.
 
 ## Ranges, formatting and JSON
 
-`Bytes.get` returns an Option. `Bytes.slice` and `String.substring` require the
+`Bytes.get` takes a Natural index and returns an Option. Slices take a Natural start and count. `Bytes.slice` and `String.substring` require the
 entire range to fit and return `Err (InvalidRange {start=..., count=...})`
 from their own module. Count bytes for Bytes and Unicode scalars for String.
 An empty range at the end is valid. A byte slice can split a UTF-8 scalar.
@@ -155,7 +153,7 @@ An empty range at the end is valid. A byte slice can split a UTF-8 scalar.
 regex operations report `InvalidPattern` for bad syntax. `Format.format`
 reports the scalar index of the percent sign for an unknown specifier,
 missing item or wrong item kind. It reports the number of excess items as
-`ExtraItems`. `Format.row_with_widths` needs one width per cell.
+`ExtraItems`. Indices, counts and widths are Natural. `Format.row_with_widths` needs one width per cell.
 
 `Json.parse` reports `Json.InvalidSyntax {line=..., column=...}` and
 `Json.to_string` rejects nonfinite numbers. Query parsed values directly:
@@ -168,10 +166,9 @@ val selected = Result.bind (Json.get [Json.Key "a.b", Json.Index 0])
 ```
 
 This returns `Ok (Some Json.JNull)`. Missing fields and out-of-bounds indices
-return `Ok None`. A key is literal; the last duplicate wins. A negative index
-is invalid. The wrong container gives `WrongKind`, as do `Json.keys` on a
+return `Ok None`. A key is literal; the last duplicate wins. `Json.Index` takes a Natural. The wrong container gives `WrongKind`, as do `Json.keys` on a
 non-object and `Json.length` on a scalar other than a string. String length
-here counts UTF-8 bytes. Opening a 128th nested container stops the script.
+here counts UTF-8 bytes. Successful lengths are Natural. Opening a 128th nested container stops the script.
 
 `JsonReader.of_string` creates a shared cursor without validating the whole
 input. All operations except creation and idempotent `close` return Results.
@@ -182,8 +179,9 @@ discards it. Further reads return `Err JsonReader.Closed`.
 
 ## Durations and clocks
 
-`Time.from_ms` and `Time.from_s` reject negative durations before doing arithmetic.
-The duration constructor is private. Construction, addition and shifting return
+`Time.from_ms` takes a Natural and returns a duration directly. `Time.to_ms`
+and `Time.to_s` return Natural. The duration constructor is private. Conversion
+from Natural seconds with `Time.from_s`, addition and shifting return
 `Time.Overflow` rather than wrapping. `Time.diff (later, earlier)`,
 `Time.elapsed (earlier, later)` and `Time.sub_duration (later, earlier)` return
 `Ok None` for reversed arguments, even if subtraction would overflow. Otherwise
@@ -236,11 +234,11 @@ be represented as Unicode gives `Err Env.InvalidUnicode` without echoing it.
 value that does not name a level gives `Log.InvalidLevel`; callers choose
 whether to supply a default for missing configuration.
 
-`Random.seed` still accepts any bytes. `Random.bytes` and `Random.entropy`
-reject negative counts with `RandomError.InvalidCount`. `Random.int_between`
-rejects nonpositive bounds with `RandomError.InvalidBound`. A successful
-seeded draw returns `Ok (value, next_rng)`; a rejected draw does not advance
-the input generator. Entropy failure gives `RandomError.EntropyUnavailable`;
+`Random.seed` accepts any bytes. `Random.bytes` and `Random.entropy` take
+Natural counts. `Random.int_between` takes a Positive exclusive upper bound;
+a bound of one yields zero and advances the state. Seeded draws return
+`(value, next_rng)` directly. Only entropy returns a Result: an unavailable
+entropy source gives `RandomError.EntropyUnavailable`;
 allocation and work limits still stop the script.
 
 ## Text from outside the program
@@ -277,6 +275,34 @@ The most important helpers are:
 In [the configuration example](#wrapping-lower-level-errors), each step maps
 its own error into `Config.Error`. The callback to `Result.bind` runs only
 when the file read succeeded, so a read error cannot become a parse error.
+
+For a dependent pipeline, give each failure a constructor at the point
+where its meaning is known. In this example from
+[the Result tests](../../tests/run/test_result.hml), malformed text never
+reaches the domain check. A parsed negative number retains its value in
+`Domain (Natural.OutOfRange n)`. Reporting runs only on success.
+
+```sml
+import Std.Int
+import Std.Natural
+import Std.Result
+
+datatype CountError = Parse of Int.Error | Domain of Natural.Error
+
+fun count_report text =
+  Int.of_string text
+  |> Result.map_err Parse
+  |> Result.bind (fn n => Natural.of_int n |> Result.map_err Domain)
+  |> Result.map (fn n => "count: " ^ Int.to_string (Natural.to_int n))
+```
+
+For a fallible lookup, keep absence inside success:
+`CloudWatch.alarms client |> Result.map (List.find predicate)` returns
+`Ok None` for an empty list or no match. A failed request skips the
+predicate and preserves its typed error. [Sre.CloudWatchAlarms](../../libraries/Sre-v0.1.0/modules/CloudWatchAlarms.hml)
+adds operation context with `Result.map_err DescribeAlarms`. Only the
+[command](../../examples/sre/cloudwatch_alarms.hml) renders that cause as
+an UNKNOWN check (exit 3); an empty successful listing stays healthy.
 
 ## Keeping Every Error
 

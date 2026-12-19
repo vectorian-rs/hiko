@@ -396,11 +396,21 @@ fn data_payload_shape<'a>(
             Some(Borrowed(arg))
         }
         AbiPayload::Primitive(AbiPrimitive::Int) => Some(Borrowed(&Shape::Int)),
+        AbiPayload::Primitive(AbiPrimitive::Natural) => {
+            Some(Borrowed(&Shape::Domain(IntegerDomain::Natural)))
+        }
         AbiPayload::Primitive(AbiPrimitive::String) => Some(Borrowed(&Shape::String)),
         AbiPayload::Primitive(AbiPrimitive::OffsetEnum(_, abi)) => Some(Owned(Shape::Tuple(vec![
-            Shape::Int,
+            Shape::Domain(IntegerDomain::Natural),
             Shape::Data { abi, args: vec![] },
         ]))),
+        AbiPayload::Primitive(AbiPrimitive::OptionalNatural) => {
+            static OFFSET: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| Shape::Data {
+                abi: &hiko_builtin_meta::OPTION_DATATYPE,
+                args: vec![Shape::Domain(IntegerDomain::Natural)],
+            });
+            Some(Borrowed(&*OFFSET))
+        }
         AbiPayload::Primitive(AbiPrimitive::OptionalInt) => {
             static OPTION: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| Shape::Data {
                 abi: &hiko_builtin_meta::OPTION_DATATYPE,
@@ -408,9 +418,10 @@ fn data_payload_shape<'a>(
             });
             Some(Borrowed(&*OPTION))
         }
-        AbiPayload::Primitive(AbiPrimitive::IntRecord(_)) => {
-            static PAIR: std::sync::LazyLock<Shape> =
-                std::sync::LazyLock::new(|| Shape::Tuple(vec![Shape::Int, Shape::Int]));
+        AbiPayload::Primitive(AbiPrimitive::NaturalRecord(_)) => {
+            static PAIR: std::sync::LazyLock<Shape> = std::sync::LazyLock::new(|| {
+                Shape::Tuple(vec![Shape::Domain(IntegerDomain::Natural); 2])
+            });
             Some(Borrowed(&*PAIR))
         }
     };
@@ -1940,10 +1951,6 @@ mod tests {
                 args: one_int,
             },
             BuiltinShapeCase {
-                name: "random_bytes",
-                args: |_| vec![Value::Int(-1)],
-            },
-            BuiltinShapeCase {
                 name: "getenv",
                 args: |heap| vec![heap_string(heap, "=")],
             },
@@ -1985,16 +1992,8 @@ mod tests {
                 args: |heap| rng_pair_args(heap, 4),
             },
             BuiltinShapeCase {
-                name: "rng_bytes",
-                args: |heap| rng_pair_args(heap, -1),
-            },
-            BuiltinShapeCase {
                 name: "rng_int",
                 args: |heap| rng_pair_args(heap, 4),
-            },
-            BuiltinShapeCase {
-                name: "rng_int",
-                args: |heap| rng_pair_args(heap, -1),
             },
             BuiltinShapeCase {
                 name: "regex_match",
@@ -2024,7 +2023,7 @@ mod tests {
                 name: "json_get",
                 args: |heap| {
                     let root = json_value_arg(heap)[0];
-                    let index = json_node(heap, 1, Value::Int(-1));
+                    let index = json_node(heap, 1, Value::Int(0));
                     let path = crate::builtins::support::alloc_list(heap, vec![index]).unwrap();
                     vec![heap_tuple(heap, vec![root, path])]
                 },
@@ -2315,6 +2314,16 @@ mod tests {
             };
             sampled_tags.insert((name, *tag));
         };
+        #[cfg(feature = "builtin-random")]
+        {
+            let mut heap = Heap::new();
+            let value = crate::outcome::alloc(
+                &mut heap,
+                Err(hiko_builtin_meta::RandomError::EntropyUnavailable),
+            )
+            .unwrap();
+            sample("random_bytes", &heap, value);
+        }
         #[cfg(feature = "builtin-date")]
         {
             use crate::builtins::date::{clock_date, local_zone};
@@ -2333,7 +2342,13 @@ mod tests {
             let mut heap = Heap::new();
             let clock = crate::builtins::time::clock(&mut heap, None).unwrap();
             sample("epoch_ms", &heap, clock);
-            let sleep = entries["sleep"](&[Value::Int(-1)], &mut heap).unwrap();
+            let sleep = crate::outcome::alloc(
+                &mut heap,
+                Err(hiko_builtin_meta::TimeError::Timer(
+                    hiko_builtin_meta::TimeIoKind::InvalidInput,
+                )),
+            )
+            .unwrap();
             sample("sleep", &heap, sleep);
         }
         #[cfg(feature = "builtin-stdio")]

@@ -9,10 +9,10 @@ import Std.Result
 structure JsonReader = struct
   type Reader = BuiltinJsonReader.Reader
   datatype SyntaxReason = UnexpectedEnd | UnexpectedToken | InvalidString | InvalidNumber | OtherSyntax
-  datatype Error = Syntax of {reason: SyntaxReason, offset: Int}
-                 | WrongKind of Int | NumberRange of Int | IntegerTokenRequired of Int
-                 | NonFinite of Int | Underflow of Int | Consumed of Int
-                 | UnconsumedChild of Int | Closed
+  datatype Error = Syntax of {reason: SyntaxReason, offset: Natural}
+                 | WrongKind of Natural | NumberRange of Natural | IntegerTokenRequired of Natural
+                 | NonFinite of Natural | Underflow of Natural | Consumed of Natural
+                 | UnconsumedChild of Natural | Closed
 
   fun of_string value = BuiltinJsonReader.of_string value
   fun kind value = BuiltinJsonReader.kind value

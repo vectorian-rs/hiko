@@ -14,11 +14,7 @@ import Std.Testing
 fun read_length path =
   case Filesystem.read_text path of
       Result.Ok text => String.length text
-    | Result.Err _ => let
-        val _ = Testing.equal path "a readable file" "benchmark input must be readable"
-      in
-        0
-      end
+    | Result.Err _ => Testing.fail "benchmark input must be readable"
 
 fun reads (n, acc) = if n = 0 then acc else reads (n - 1, acc + read_length "README.md")
 

@@ -1,7 +1,6 @@
 (* Tests for Std-v0.1.0/modules/List.hml *)
 import Std.List
 import Std.Option
-import Std.Result
 import Std.Stdio
 import Std.Testing
 
@@ -15,10 +14,7 @@ val _ = Testing.equal (List.nth 2 [10, 20, 30]) (Option.Some 30) "nth 2"
 
 val _ = Testing.equal (List.nth 3 [10, 20, 30]) Option.None "nth beyond end"
 val _ = Testing.equal (List.nth 0 []) Option.None "nth empty"
-val _ = Testing.equal (List.nth (~1) [10]) Option.None "nth negative"
 
-val min_int = ~9223372036854775807 - 1
-val _ = Testing.equal (List.nth min_int [10]) Option.None "nth minimum int"
 
 val _ = Testing.equal (List.last [1, 2, 3]) (Option.Some 3) "last"
 val _ = Testing.equal (List.last []) Option.None "last empty"
@@ -44,13 +40,11 @@ val _ = Testing.equal (List.length (List.append [1, 2] [3, 4, 5])) 5 "append len
 
 val _ = Testing.equal (List.nth 2 (List.append [1, 2] [3, 4, 5])) (Option.Some 3) "append middle"
 
-val _ = Testing.equal (List.take 3 [1, 2, 3, 4, 5]) (Result.Ok [1, 2, 3]) "take 3"
-val _ = Testing.equal (List.take min_int [10]) (Result.Err (List.InvalidCount min_int)) "take minimum int"
+val _ = Testing.equal (List.take 3 [1, 2, 3, 4, 5]) [1, 2, 3] "take 3"
 
-val _ = Testing.equal (List.drop 2 [1, 2, 3, 4, 5]) (Result.Ok [3, 4, 5]) "drop 2"
-val _ = Testing.equal (List.drop 0 [10]) (Result.Ok [10]) "drop zero"
-val _ = Testing.equal (List.drop 4 [10]) (Result.Ok []) "drop beyond end"
-val _ = Testing.equal (List.drop min_int [10]) (Result.Err (List.InvalidCount min_int)) "drop minimum int"
+val _ = Testing.equal (List.drop 2 [1, 2, 3, 4, 5]) [3, 4, 5] "drop 2"
+val _ = Testing.equal (List.drop 0 [10]) [10] "drop zero"
+val _ = Testing.equal (List.drop 4 [10]) [] "drop beyond end"
 
 val _ = Testing.check (List.all (fn x => x > 0) [1, 2, 3]) "all positive"
 

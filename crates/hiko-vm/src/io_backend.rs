@@ -1169,13 +1169,21 @@ impl Drop for ThreadPoolIoBackend {
     }
 }
 
-/// Run an extension job; its result is charged as I/O like any other.
+/// GitHub charges completed pipe reads directly. Other jobs estimate delivered bytes.
 fn extension_result(job: &crate::extension::ExtensionJob) -> IoResult {
     match job.run() {
         Ok(value) => IoResult::Estimated {
-            io_bytes: value.estimated_bytes() as u64,
+            io_bytes: job.estimated_io(&value),
             value,
         },
+        // Provider transfers are already metered by JobContext. As inline,
+        // never charge the terminal diagnostic or mask it at the byte cap.
+        Err(message) if crate::extension::provider::signature(&job.builtin).is_some() => {
+            IoResult::CountedErr {
+                message,
+                io_bytes: 0,
+            }
+        }
         Err(message) => IoResult::Err(message),
     }
 }

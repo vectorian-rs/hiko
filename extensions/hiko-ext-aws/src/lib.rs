@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use hiko_builtin_meta::BuiltinTypeSignature;
+use hiko_vm::extension::provider::{self, JobContext, Reservation};
 use hiko_vm::extension::{
     AsyncBuiltinFn, AsyncJob, Extension, ExtensionBuiltin, ExtensionFn, ExtensionState,
 };
@@ -54,13 +55,13 @@ pub static AWS: Extension = Extension {
         sync("aws_s3_client", "aws_config -> aws_s3_client", s3_client),
         asynchronous(
             "aws_s3_list_buckets",
-            "aws_s3_client -> bool * (string * string * string) list * string",
+            provider::AWS_S3_LIST_BUCKETS,
             s3_list_buckets,
         ),
         sync("aws_sqs_client", "aws_config -> aws_sqs_client", sqs_client),
         asynchronous(
             "aws_sqs_list_queues",
-            "aws_sqs_client -> bool * string list * string",
+            provider::AWS_SQS_LIST_QUEUES,
             sqs_list_queues,
         ),
         sync(
@@ -70,7 +71,7 @@ pub static AWS: Extension = Extension {
         ),
         asynchronous(
             "aws_cloudwatch_describe_alarms",
-            "aws_cloudwatch_client -> bool * (string * string * string * string * string) list * string",
+            provider::AWS_CLOUDWATCH_DESCRIBE_ALARMS,
             cloudwatch_describe_alarms,
         ),
     ],
@@ -80,7 +81,7 @@ pub static AWS: Extension = Extension {
         ("Aws.SQS", include_str!("SQS.hml")),
         ("Aws.CloudWatch", include_str!("CloudWatch.hml")),
     ],
-    requires: &["Std.Result"],
+    requires: &["Std.Result", "Std.Option"],
     configure,
 };
 
@@ -161,10 +162,7 @@ fn sso_profile(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     };
     let policy = policy(heap, name)?;
     if !policy.sso_profiles.contains(&profile) {
-        return Err(format!(
-            "{name}: profile '{profile}' is not in sso_profiles {:?}",
-            policy.sso_profiles
-        ));
+        return Err(format!("{name}: profile is not in sso_profiles"));
     }
     heap.alloc_extension_resource(CONFIG, Arc::new(Auth { profile }))
 }
@@ -419,12 +417,7 @@ impl SsoRole {
             .access_token(token)
             .send()
             .await
-            .map_err(|e| {
-                CredentialsError::provider_error(format_aws_error(
-                    &format!("SSO GetRoleCredentials for AWS profile '{}'", self.profile),
-                    &e,
-                ))
-            })?;
+            .map_err(|_| CredentialsError::provider_error("SSO credential exchange failed"))?;
         let missing = |field: &str| {
             CredentialsError::provider_error(format!(
                 "SSO GetRoleCredentials for AWS profile '{}' returned no {field}",
@@ -506,29 +499,136 @@ macro_rules! no_endpoint_override {
     }};
 }
 
-/// `(ok, payload, error)`, with `empty` as the payload on failure.
-fn outcome(result: Result<SendableValue, String>, empty: SendableValue) -> SendableValue {
-    let (ok, payload, error) = match result {
-        Ok(payload) => (true, payload, String::new()),
-        Err(error) => (false, empty, error),
+/// Only classified SDK outcomes cross into Hiko.
+#[derive(Debug)]
+enum Failure {
+    Configuration,
+    Transport,
+    Service(Option<String>),
+    Response,
+    Terminal(String),
+}
+impl From<String> for Failure {
+    fn from(s: String) -> Self {
+        Self::Terminal(s)
+    }
+}
+
+fn sdk_failure<E: aws_sdk_s3::error::ProvideErrorMetadata, R>(
+    err: aws_sdk_s3::error::SdkError<E, R>,
+) -> Failure {
+    use aws_sdk_s3::error::SdkError;
+    match err {
+        SdkError::ServiceError(e) => Failure::Service(
+            e.err()
+                .code()
+                .filter(|s| {
+                    s.len() <= 96
+                        && s.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                })
+                .map(str::to_owned),
+        ),
+        SdkError::ConstructionFailure(_) => Failure::Configuration,
+        SdkError::ResponseError(_) => Failure::Response,
+        SdkError::TimeoutError(_) => Failure::Terminal("AWS request timed out".into()),
+        _ => Failure::Transport,
+    }
+}
+fn optional(value: Option<&str>) -> SendableValue {
+    SendableValue::Data {
+        tag: if value.is_some() {
+            hiko_builtin_meta::OPTION_SOME_TAG
+        } else {
+            hiko_builtin_meta::OPTION_NONE_TAG
+        },
+        fields: value.into_iter().map(string).collect(),
+    }
+}
+fn required(value: Option<&str>) -> Result<&str, Failure> {
+    value.filter(|s| !s.is_empty()).ok_or(Failure::Response)
+}
+fn outcome(result: Result<SendableValue, Failure>) -> Result<SendableValue, String> {
+    use SendableValue as S;
+    let (kind, code) = match result {
+        Ok(payload) => {
+            return Ok(S::Data {
+                tag: hiko_builtin_meta::RESULT_OK_TAG,
+                fields: vec![payload],
+            });
+        }
+        Err(Failure::Configuration) => (0, None),
+        Err(Failure::Transport) => (1, None),
+        Err(Failure::Service(code)) => (2, code),
+        Err(Failure::Response) => (3, None),
+        Err(Failure::Terminal(message)) => return Err(message),
     };
-    SendableValue::Tuple(vec![
-        SendableValue::Bool(ok),
-        payload,
-        SendableValue::String(error.into()),
-    ])
+    Ok(S::Data {
+        tag: hiko_builtin_meta::RESULT_ERR_TAG,
+        fields: vec![S::Tuple(vec![S::Int(kind), optional(code.as_deref())])],
+    })
+}
+fn request(
+    name: &str,
+    ctx: &JobContext,
+    job: impl std::future::Future<Output = Result<SendableValue, Failure>>,
+) -> Result<SendableValue, String> {
+    block_on(name, async {
+        let mut job = std::pin::pin!(job);
+        loop {
+            ctx.check()?;
+            if let Ok(result) =
+                tokio::time::timeout(std::time::Duration::from_millis(20), job.as_mut()).await
+            {
+                return outcome(result);
+            }
+        }
+    })
+}
+struct Rows<'a> {
+    ctx: &'a JobContext,
+    items: Vec<SendableValue>,
+    reservations: Vec<Reservation>,
+}
+impl<'a> Rows<'a> {
+    fn new(ctx: &'a JobContext) -> Self {
+        Self {
+            ctx,
+            items: Vec::new(),
+            reservations: Vec::new(),
+        }
+    }
+    fn reserve(&mut self, fields: &[Option<&str>]) -> Result<(), Failure> {
+        let size = fields
+            .iter()
+            .flatten()
+            .try_fold(512_u64, |sum, s| sum.checked_add(s.len() as u64))
+            .ok_or_else(|| Failure::Terminal("AWS row overflow".into()))?;
+        let reservation = self.ctx.reserve(size)?;
+        self.items
+            .try_reserve(1)
+            .map_err(|_| Failure::Terminal("AWS row storage exhausted".into()))?;
+        self.reservations
+            .try_reserve(1)
+            .map_err(|_| Failure::Terminal("AWS reservation storage exhausted".into()))?;
+        self.reservations.push(reservation);
+        Ok(())
+    }
 }
 
 fn s3_list_buckets(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
     let name = "aws_s3_list_buckets";
     let client = heap.extension_resource::<Client<aws_sdk_s3::Client>>(args[0], S3_CLIENT, name)?;
-    Ok(Box::new(move || {
-        let result = block_on(name, async {
+    Ok(Box::new(move |ctx| {
+        request(name, ctx, async {
             if client.sdk.get().is_none() {
-                let config = load_sdk_config(&client.auth).await?;
+                let config = load_sdk_config(&client.auth)
+                    .await
+                    .map_err(|_| Failure::Configuration)?;
                 let conf = no_endpoint_override!(aws_sdk_s3::config::Builder::from(&config));
                 let _ = client.sdk.set(aws_sdk_s3::Client::from_conf(conf));
             }
+            ctx.work(1)?;
             let output = client
                 .sdk
                 .get()
@@ -536,26 +636,18 @@ fn s3_list_buckets(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> 
                 .list_buckets()
                 .send()
                 .await;
-            let output = output.map_err(|e| format_aws_error(name, &e))?;
-            let buckets = output
-                .buckets()
-                .iter()
-                .map(|bucket| {
-                    SendableValue::Tuple(vec![
-                        string(bucket.name().unwrap_or("")),
-                        string(
-                            &bucket
-                                .creation_date()
-                                .map(|d| d.to_string())
-                                .unwrap_or_default(),
-                        ),
-                        string(bucket.bucket_arn().unwrap_or("")),
-                    ])
-                })
-                .collect();
-            Ok(SendableValue::List(buckets))
-        });
-        Ok(outcome(result, SendableValue::List(Vec::new())))
+            let mut rows = Rows::new(ctx);
+            let output = output.map_err(sdk_failure)?;
+            for b in output.buckets() {
+                rows.reserve(&[b.name(), b.bucket_arn()])?;
+                rows.items.push(SendableValue::Tuple(vec![
+                    string(required(b.name())?),
+                    optional(b.creation_date().map(|d| d.to_string()).as_deref()),
+                    optional(b.bucket_arn()),
+                ]));
+            }
+            Ok(SendableValue::List(rows.items))
+        })
     }))
 }
 
@@ -563,13 +655,16 @@ fn sqs_list_queues(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> 
     let name = "aws_sqs_list_queues";
     let client =
         heap.extension_resource::<Client<aws_sdk_sqs::Client>>(args[0], SQS_CLIENT, name)?;
-    Ok(Box::new(move || {
-        let result = block_on(name, async {
+    Ok(Box::new(move |ctx| {
+        request(name, ctx, async {
             if client.sdk.get().is_none() {
-                let config = load_sdk_config(&client.auth).await?;
+                let config = load_sdk_config(&client.auth)
+                    .await
+                    .map_err(|_| Failure::Configuration)?;
                 let conf = no_endpoint_override!(aws_sdk_sqs::config::Builder::from(&config));
                 let _ = client.sdk.set(aws_sdk_sqs::Client::from_conf(conf));
             }
+            ctx.work(1)?;
             let output = client
                 .sdk
                 .get()
@@ -577,13 +672,40 @@ fn sqs_list_queues(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> 
                 .list_queues()
                 .send()
                 .await;
-            let output = output.map_err(|e| format_aws_error(name, &e))?;
-            Ok(SendableValue::List(
-                output.queue_urls().iter().map(|url| string(url)).collect(),
-            ))
-        });
-        Ok(outcome(result, SendableValue::List(Vec::new())))
+            let mut rows = Rows::new(ctx);
+            let output = output.map_err(sdk_failure)?;
+            for url in output.queue_urls() {
+                rows.reserve(&[Some(url)])?;
+                rows.items.push(string(required(Some(url))?));
+            }
+            Ok(SendableValue::List(rows.items))
+        })
     }))
+}
+
+fn append_page(
+    rows: &mut Rows<'_>,
+    page: &aws_sdk_cloudwatch::operation::describe_alarms::DescribeAlarmsOutput,
+) -> Result<(), Failure> {
+    for a in page.metric_alarms() {
+        rows.reserve(&[
+            a.alarm_name(),
+            a.namespace(),
+            a.metric_name(),
+            a.state_reason(),
+            a.state_value().map(|v| v.as_str()),
+        ])?;
+        rows.items.push(metric_alarm_row(a)?);
+    }
+    for a in page.composite_alarms() {
+        rows.reserve(&[
+            a.alarm_name(),
+            a.state_reason(),
+            a.state_value().map(|v| v.as_str()),
+        ])?;
+        rows.items.push(composite_alarm_row(a)?);
+    }
+    Ok(())
 }
 
 /// Every metric and composite alarm, all pages, as alarm rows.
@@ -595,15 +717,18 @@ fn cloudwatch_describe_alarms(args: &[Value], heap: &mut Heap) -> Result<AsyncJo
         CLOUDWATCH_CLIENT,
         name,
     )?;
-    Ok(Box::new(move || {
-        let result = block_on(name, async {
+    Ok(Box::new(move |ctx| {
+        request(name, ctx, async {
             if client.sdk.get().is_none() {
-                let config = load_sdk_config(&client.auth).await?;
+                let config = load_sdk_config(&client.auth)
+                    .await
+                    .map_err(|_| Failure::Configuration)?;
                 let conf =
                     no_endpoint_override!(aws_sdk_cloudwatch::config::Builder::from(&config));
                 let _ = client.sdk.set(aws_sdk_cloudwatch::Client::from_conf(conf));
             }
-            let pages = client
+            let mut rows = Rows::new(ctx);
+            let mut pages = client
                 .sdk
                 .get()
                 .expect("set above")
@@ -611,18 +736,17 @@ fn cloudwatch_describe_alarms(args: &[Value], heap: &mut Heap) -> Result<AsyncJo
                 .alarm_types(AlarmType::MetricAlarm)
                 .alarm_types(AlarmType::CompositeAlarm)
                 .into_paginator()
-                .send()
-                .try_collect()
-                .await
-                .map_err(|e| format_aws_error(name, &e))?;
-            let mut alarms = Vec::new();
-            for page in &pages {
-                alarms.extend(page.metric_alarms().iter().map(metric_alarm_row));
-                alarms.extend(page.composite_alarms().iter().map(composite_alarm_row));
+                .send();
+            loop {
+                ctx.work(1)?;
+                let Some(page) = pages.next().await else {
+                    break;
+                };
+                let page = page.map_err(sdk_failure)?;
+                append_page(&mut rows, &page)?;
             }
-            Ok(SendableValue::List(alarms))
-        });
-        Ok(outcome(result, SendableValue::List(Vec::new())))
+            Ok(SendableValue::List(rows.items))
+        })
     }))
 }
 
@@ -634,24 +758,25 @@ fn alarm_row(
     source: &str,
     updated: Option<&aws_sdk_cloudwatch::primitives::DateTime>,
     reason: Option<&str>,
-) -> SendableValue {
-    SendableValue::Tuple(vec![
-        string(name.unwrap_or("")),
-        string(state.map(|s| s.as_str()).unwrap_or("")),
+) -> Result<SendableValue, Failure> {
+    Ok(SendableValue::Tuple(vec![
+        string(required(name)?),
+        string(required(state.map(|s| s.as_str()))?),
         string(source),
-        // Whole seconds: CloudWatch's fractions vary in length.
-        string(
-            &updated
+        optional(
+            updated
                 .map(|d| aws_sdk_cloudwatch::primitives::DateTime::from_secs(d.secs()).to_string())
-                .unwrap_or_default(),
+                .as_deref(),
         ),
-        string(reason.unwrap_or("")),
-    ])
+        optional(reason),
+    ]))
 }
 
 /// A metric alarm's source is `Namespace/MetricName`, or `metric math`
 /// for an alarm on an expression.
-fn metric_alarm_row(alarm: &aws_sdk_cloudwatch::types::MetricAlarm) -> SendableValue {
+fn metric_alarm_row(
+    alarm: &aws_sdk_cloudwatch::types::MetricAlarm,
+) -> Result<SendableValue, Failure> {
     let source = match (alarm.namespace(), alarm.metric_name()) {
         (Some(namespace), Some(metric)) => format!("{namespace}/{metric}"),
         _ => "metric math".to_string(),
@@ -667,7 +792,9 @@ fn metric_alarm_row(alarm: &aws_sdk_cloudwatch::types::MetricAlarm) -> SendableV
     )
 }
 
-fn composite_alarm_row(alarm: &aws_sdk_cloudwatch::types::CompositeAlarm) -> SendableValue {
+fn composite_alarm_row(
+    alarm: &aws_sdk_cloudwatch::types::CompositeAlarm,
+) -> Result<SendableValue, Failure> {
     alarm_row(
         alarm.alarm_name(),
         alarm.state_value(),
@@ -681,34 +808,6 @@ fn composite_alarm_row(alarm: &aws_sdk_cloudwatch::types::CompositeAlarm) -> Sen
 
 fn string(s: &str) -> SendableValue {
     SendableValue::String(s.into())
-}
-
-/// An SDK error with its distinct causes, up to 16 deep.
-fn format_aws_error(context: &str, err: &dyn std::error::Error) -> String {
-    const MAX_SOURCES: usize = 16;
-    let mut message = format!("{context}: {err}");
-    let mut seen = vec![err.to_string()];
-    let mut source = err.source();
-    let mut causes = Vec::new();
-    let mut depth = 0;
-    while let Some(cause) = source {
-        if depth == MAX_SOURCES {
-            causes.push("...".to_string());
-            break;
-        }
-        let text = cause.to_string();
-        if !text.is_empty() && !seen.contains(&text) {
-            seen.push(text.clone());
-            causes.push(text);
-        }
-        source = cause.source();
-        depth += 1;
-    }
-    if !causes.is_empty() {
-        message.push_str("; caused by: ");
-        message.push_str(&causes.join("; "));
-    }
-    message
 }
 
 #[cfg(test)]
@@ -936,7 +1035,8 @@ mod tests {
 
     use aws_sdk_cloudwatch::types::{CompositeAlarm, MetricAlarm, StateValue};
 
-    fn row(value: SendableValue) -> Vec<String> {
+    fn row(value: Result<SendableValue, Failure>) -> Vec<String> {
+        let value = value.unwrap();
         let SendableValue::Tuple(fields) = &value else {
             panic!("an alarm row is a tuple: {value:?}");
         };
@@ -944,6 +1044,17 @@ mod tests {
             .iter()
             .map(|field| match field {
                 SendableValue::String(s) => s.to_string(),
+                SendableValue::Data {
+                    tag: hiko_builtin_meta::OPTION_NONE_TAG,
+                    fields,
+                } if fields.is_empty() => "<absent>".into(),
+                SendableValue::Data {
+                    tag: hiko_builtin_meta::OPTION_SOME_TAG,
+                    fields,
+                } => match fields.as_slice() {
+                    [SendableValue::String(s)] => s.to_string(),
+                    _ => panic!("malformed option"),
+                },
                 other => panic!("an alarm field is a string: {other:?}"),
             })
             .collect()
@@ -980,7 +1091,13 @@ mod tests {
             .build();
         assert_eq!(
             row(metric_alarm_row(&math)),
-            ["error-rate", "INSUFFICIENT_DATA", "metric math", "", ""]
+            [
+                "error-rate",
+                "INSUFFICIENT_DATA",
+                "metric math",
+                "<absent>",
+                "<absent>"
+            ]
         );
         let composite = CompositeAlarm::builder()
             .alarm_name("service-down")
@@ -988,10 +1105,108 @@ mod tests {
             .build();
         assert_eq!(
             row(composite_alarm_row(&composite)),
-            ["service-down", "OK", "composite", "", ""]
+            ["service-down", "OK", "composite", "<absent>", "<absent>"]
         );
     }
 
+    #[test]
+    fn conversion_work_and_reservation_lifetime() {
+        for n in [256, 512, 1024] {
+            let mut heap = Heap::new();
+            heap.set_max_bytes(1024 * 1024);
+            let ctx = JobContext::new(&heap, None);
+            let budget = heap.memory_budget().unwrap();
+            let entry = budget.used();
+            let mut rows = Rows::new(&ctx);
+            for _ in 0..n {
+                rows.reserve(&[Some("url")]).unwrap();
+                rows.items.push(string("url"));
+            }
+            assert_eq!(budget.used() - entry, 515 * n);
+            assert_eq!(heap.host_work_used(), 515 * n);
+            println!(
+                "rows={n} reserved={} work={}",
+                budget.used() - entry,
+                heap.host_work_used()
+            );
+            drop(rows);
+            assert_eq!(budget.used(), entry);
+        }
+    }
+    #[test]
+    fn pages_preserve_metric_then_composite_and_stop_after_deadline() {
+        use aws_sdk_cloudwatch::operation::describe_alarms::DescribeAlarmsOutput;
+        let page = |m: &str, c: &str| {
+            DescribeAlarmsOutput::builder()
+                .composite_alarms(
+                    aws_sdk_cloudwatch::types::CompositeAlarm::builder()
+                        .alarm_name(c)
+                        .state_value(StateValue::Alarm)
+                        .build(),
+                )
+                .metric_alarms(
+                    aws_sdk_cloudwatch::types::MetricAlarm::builder()
+                        .alarm_name(m)
+                        .state_value(StateValue::Ok)
+                        .build(),
+                )
+                .build()
+        };
+        let ctx = JobContext::new(&Heap::new(), None);
+        let mut rows = Rows::new(&ctx);
+        append_page(&mut rows, &page("m1", "c1")).unwrap();
+        append_page(&mut rows, &page("m2", "c2")).unwrap();
+        assert_eq!(
+            rows.items
+                .into_iter()
+                .map(|r| row(Ok(r))[0].clone())
+                .collect::<Vec<_>>(),
+            ["m1", "c1", "m2", "c2"]
+        );
+        let expired = JobContext::new(&Heap::new(), Some(std::time::Instant::now()));
+        let mut rows = Rows::new(&expired);
+        assert!(matches!(
+            append_page(&mut rows, &page("m", "c")),
+            Err(Failure::Terminal(_))
+        ));
+        assert!(rows.items.is_empty());
+    }
+    #[test]
+    fn missing_required_fields_are_not_empty_successes() {
+        for name in [None, Some("")] {
+            assert!(matches!(
+                alarm_row(name, Some(&StateValue::Ok), "metric", None, None),
+                Err(Failure::Response)
+            ));
+        }
+        assert!(matches!(
+            alarm_row(Some("alarm"), None, "metric", None, None),
+            Err(Failure::Response)
+        ));
+        let fields = row(alarm_row(
+            Some("alarm"),
+            Some(&StateValue::from("NEW_STATE")),
+            "metric",
+            None,
+            Some(""),
+        ));
+        assert_eq!(fields, ["alarm", "NEW_STATE", "metric", "<absent>", ""]);
+    }
+    #[test]
+    fn classified_causes_use_the_declared_result_layout() {
+        let shape = hiko_vm::shape_check::parse_return_type(provider::AWS_S3_LIST_BUCKETS).unwrap();
+        for failure in [
+            Failure::Configuration,
+            Failure::Transport,
+            Failure::Service(None),
+            Failure::Service(Some("Denied".into())),
+            Failure::Response,
+        ] {
+            hiko_vm::shape_check::check_shape(&outcome(Err(failure)).unwrap(), &shape.shape)
+                .unwrap();
+        }
+        assert!(outcome(Err(Failure::Terminal("quota".into()))).is_err());
+    }
     #[test]
     fn requires_lists_every_library_import() {
         assert_eq!(AWS.undeclared_imports(), Ok(vec![]));

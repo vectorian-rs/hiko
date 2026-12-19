@@ -95,6 +95,33 @@ fn run_in(
     )
 }
 
+/// Check inferred collection domains through injected functions and Pid payloads without
+/// timing a benchmark, starting a server, or issuing a network request.
+#[cfg(all(
+    feature = "builtin-all",
+    feature = "cli-lock",
+    feature = "loader-named-imports"
+))]
+#[test]
+fn constrained_length_callers_typecheck() {
+    for path in [
+        "benchmarks/string_args.hml",
+        "benchmarks/read_sequential.hml",
+        "benchmarks/fanout_read.hml",
+        "benchmarks/fanout_read_sequential.hml",
+        "examples/http/http_client_test.hml",
+        "examples/filesystem/pipeline.hml",
+    ] {
+        let policy = if path.starts_with("benchmarks/") {
+            "benchmark"
+        } else {
+            "test-runner"
+        };
+        let (ok, stderr) = run_with(&["check"], path, policy, b"");
+        assert!(ok, "{path}: {stderr}");
+    }
+}
+
 #[test]
 fn should_fail_io_examples_fail_on_the_io_limit() {
     check_glob_io_limit();
@@ -874,7 +901,7 @@ val _ = case Env.get "HIKO_TEXT_BOUNDARY_TEST" of
             "fiber-all-10001",
             &["Fiber", "Either", "Result", "System"],
             &format!(
-                "{build}val result = case Fiber.all (build 10001 []) of Result.Err (Fiber.InvalidCount 10001) => 42 | _ => System.panic \"expected exact invalid count\"\n"
+                "{build}val result = case Fiber.all (build 10001 []) of Result.Err (Fiber.InvalidCount n) => if n = 10001 then 42 else 0 | _ => System.panic \"expected exact invalid count\"\n"
             ),
             &format!(
                 "{}{}[capabilities.fiber.join_all]\nenabled = true\n",

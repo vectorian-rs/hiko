@@ -17,7 +17,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "dict_get" => return poly_a("string * 'a BuiltinDict.t -> 'a Option.option"),
         "dict_insert" => return poly_a("string * 'a * 'a BuiltinDict.t -> 'a BuiltinDict.t"),
         "dict_remove" => return poly_a("string * 'a BuiltinDict.t -> 'a BuiltinDict.t"),
-        "dict_size" => return poly_a("'a BuiltinDict.t -> int"),
+        "dict_size" => return poly_a("'a BuiltinDict.t -> natural"),
         "dict_to_list" => return poly_a("'a BuiltinDict.t -> (string * 'a) list"),
         // I/O
         "print" | "println" | "eprint" | "eprintln" => {
@@ -73,9 +73,9 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         | "numeric_float32_div" => "float * float -> float",
 
         // String
-        "string_length" => "string -> int",
-        "string_byte_length" => "string -> int",
-        "substring" => "string * int * int -> (string, String.error) Result.result",
+        "string_length" => "string -> natural",
+        "string_byte_length" => "string -> natural",
+        "substring" => "string * natural * natural -> (string, String.error) Result.result",
         "string_contains" | "starts_with" | "ends_with" => "string * string -> bool",
         "trim" | "to_upper" | "to_lower" => "string -> string",
         "split" => "string * string -> string list",
@@ -117,16 +117,16 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         }
 
         // Bytes, hash, random
-        "bytes_length" => "bytes -> int",
+        "bytes_length" => "bytes -> natural",
         "bytes_to_string" => "bytes -> (string, Bytes.error) Result.result",
         "string_to_bytes" => "string -> bytes",
-        "bytes_get" => "bytes * int -> int Option.option",
-        "bytes_slice" => "bytes * int * int -> (bytes, Bytes.error) Result.result",
+        "bytes_get" => "bytes * natural -> int Option.option",
+        "bytes_slice" => "bytes * natural * natural -> (bytes, Bytes.error) Result.result",
         "blake3" => "bytes -> string",
-        "random_bytes" => "int -> (bytes, RandomError.error) Result.result",
+        "random_bytes" => "natural -> (bytes, RandomError.error) Result.result",
         "rng_seed" => "bytes -> rng",
-        "rng_bytes" => "rng * int -> (bytes * rng, RandomError.error) Result.result",
-        "rng_int" => "rng * int -> (int * rng, RandomError.error) Result.result",
+        "rng_bytes" => "rng * natural -> bytes * rng",
+        "rng_int" => "rng * positive -> natural * rng",
 
         // Regex and JSON
         "regex_match" => "string * string -> (bool, Regex.error) Result.result",
@@ -135,7 +135,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
             "BuiltinJson.json * Json.path_part list -> (BuiltinJson.json Option.option, Json.error) Result.result"
         }
         "json_keys" => "BuiltinJson.json -> (string list, Json.error) Result.result",
-        "json_length" => "BuiltinJson.json -> (int, Json.error) Result.result",
+        "json_length" => "BuiltinJson.json -> (natural, Json.error) Result.result",
         "json_parse" => "string -> (BuiltinJson.json, Json.error) Result.result",
         "json_to_string" => "BuiltinJson.json -> (string, Json.error) Result.result",
         "json_reader_of_string" => "string -> BuiltinJsonReader.reader",
@@ -178,7 +178,7 @@ pub fn builtin_type_signature(name: &str) -> Option<BuiltinTypeSignature> {
         "getenv" => "string -> (string Option.option, Env.error) Result.result",
         "epoch" | "monotonic_ms" => "unit -> int",
         "epoch_ms" => "unit -> (int, Time.error) Result.result",
-        "sleep" => "int -> (unit, Time.error) Result.result",
+        "sleep" => "natural -> (unit, Time.error) Result.result",
         "date_utc_tz" => "unit -> string",
         "date_local_tz" | "date_utc_now" => "unit -> (string, Date.error) Result.result",
         "date_timezone_of" | "date_now_in" | "date_to_timezone" => {
@@ -261,8 +261,15 @@ mod tests {
             let signature = super::builtin_type_signature(meta.name)
                 .unwrap_or_else(|| panic!("missing signature for {}", meta.name));
             let ty = crate::NativeType::parse(signature.ty).unwrap();
+            let domain = ty.result_domain();
             assert_eq!(
-                ty.result_domain().unwrap(),
+                domain.is_err(),
+                crate::nested_result_guard(meta.name),
+                "{}",
+                meta.name
+            );
+            assert_eq!(
+                domain.ok().flatten(),
                 crate::builtin_result_domain(meta.name),
                 "{}",
                 meta.name

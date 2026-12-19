@@ -12,7 +12,14 @@ pub struct Output {
     pub stderr: String,
 }
 
-pub type Completion = Result<(Result<Output, ExecError>, u64), String>;
+pub type Completion<T = Output> = Result<(Result<T, ExecError>, u64), String>;
+
+#[derive(Debug)]
+pub struct RawOutput {
+    pub status: ExecStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
 
 pub struct CommandSpec<'a> {
     pub path: &'a std::path::Path,
@@ -28,6 +35,20 @@ pub fn execute(
     check: impl Fn() -> Result<(), String>,
     started: impl FnOnce(u32),
 ) -> Completion {
+    let (result, bytes) = execute_raw(exec, check, started)?;
+    Ok((
+        result.and_then(|out| exec_output(out.status, out.stdout, out.stderr)),
+        bytes,
+    ))
+}
+
+/// Drain and account both pipes before the caller interprets the exit status
+/// and decides which streams are text payloads.
+pub fn execute_raw(
+    exec: CommandSpec<'_>,
+    check: impl Fn() -> Result<(), String>,
+    started: impl FnOnce(u32),
+) -> Completion<RawOutput> {
     use std::process::{Command, Stdio};
     let deadline = exec.deadline;
     check()?;
@@ -143,7 +164,14 @@ pub fn execute(
                 ExecStatus::Signalled(signal)
             }
         };
-        Ok((exec_output(status, stdout, stderr), bytes))
+        Ok((
+            Ok(RawOutput {
+                status,
+                stdout,
+                stderr,
+            }),
+            bytes,
+        ))
     })
 }
 
@@ -151,7 +179,7 @@ fn exec_failure(
     error: std::io::Error,
     case: fn(ExecIoKind) -> ExecError,
     bytes: u64,
-) -> Completion {
+) -> Completion<RawOutput> {
     let kind = ExecIoKind::operational(error.kind()).ok_or_else(|| format!("exec: {error}"))?;
     Ok((Err(case(kind)), bytes))
 }

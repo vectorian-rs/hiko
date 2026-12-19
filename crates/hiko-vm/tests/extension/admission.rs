@@ -61,7 +61,7 @@ static METER: Extension = Extension {
                 if text == "prepare" {
                     return Err("prepare failed".into());
                 }
-                Ok(Box::new(move || {
+                Ok(Box::new(move |_| {
                     probe.jobs.fetch_add(1, Ordering::SeqCst);
                     probe.wait_if_blocked();
                     if text == "error" {

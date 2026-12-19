@@ -26,7 +26,7 @@ external I/O, it must have an explicit exemption there with a reason.
 ## Notation
 
 Types use Hiko syntax. A builtin that takes several arguments takes one tuple,
-written `a * b`: `substring : String * Int * Int -> Result.Result(String, String.Error)` is called as
+written `a * b`: `substring : String * Natural * Natural -> Result.Result(String, String.Error)` is called as
 `substring (s, start, len)`. The authoritative list is
 `crates/hiko-builtin-meta/src/signatures.rs`; this page covers the common
 builtins and is not exhaustive.
@@ -55,6 +55,12 @@ for recoverable errors. Core native results declared as either domain must be
 in-range integers, including for host overrides. Nested domain results and
 async domain producers are unsupported.
 
+When changing an integer domain, check the [public contract](../language/numerics.md#standard-library-domain-policy),
+internal wrapper and native signature together. A range annotation is a
+promise about every producer, including overrides. Validate the returned
+value before exposing it to Hiko; checking only the outer Result tag cannot
+establish a property of a nested payload.
+
 ## Type Conversion
 
 | Builtin           | Type              | Description                                                             |
@@ -74,9 +80,9 @@ async domain producers are unsupported.
 
 | Builtin              | Type                                 | Description                            |
 | -------------------- | ------------------------------------ | -------------------------------------- |
-| `string_length`      | `String -> Int`                      | Number of Unicode scalar values        |
-| `string_byte_length` | `String -> Int`                      | Number of UTF-8 bytes                  |
-| `substring` | `String * Int * Int -> Result.Result(String, String.Error)` | Substring from start index with length |
+| `string_length`      | `String -> Natural`                  | Number of Unicode scalar values        |
+| `string_byte_length` | `String -> Natural`                  | Number of UTF-8 bytes                  |
+| `substring` | `String * Natural * Natural -> Result.Result(String, String.Error)` | Substring from start index with length |
 | `string_contains`    | `String * String -> Bool`            | Does haystack contain needle           |
 | `trim`               | `String -> String`                   | Strip leading/trailing whitespace      |
 | `split`              | `String * String -> List(String)`     | Split string by delimiter              |
@@ -184,7 +190,7 @@ Use `import Std.Json` for the typed JSON ADT (`JNull | JBool | JInt | JFloat | J
 | `Json.to_string` | `Json.Json -> Result.Result(String, Json.Error)` | Serialize a JSON value |
 | `json_get` | `Json.Json * List(Json.PathPart) -> Result.Result(Option.Option(Json.Json), Json.Error)` | Follow a typed path; None for a missing key or index |
 | `json_keys` | `Json.Json -> Result.Result(List(String), Json.Error)` | Object keys |
-| `json_length` | `Json.Json -> Result.Result(Int, Json.Error)` | Array or object size, or UTF-8 byte length |
+| `json_length` | `Json.Json -> Result.Result(Natural, Json.Error)` | Array or object size, or UTF-8 byte length |
 
 The JSON datatype is owned by the embedded `BuiltinJson` module. `Std.Json`
 re-exports its type and constructors, so values built with `Json.JInt`,
@@ -241,12 +247,12 @@ speed or complete physical-memory bound is established.
 
 | Builtin           | Type                         | Description                    |
 | ----------------- | ---------------------------- | ------------------------------ |
-| `bytes_length`    | `Bytes -> Int`               | Number of bytes                |
+| `bytes_length`    | `Bytes -> Natural`           | Number of bytes                |
 | `bytes_to_string` | `Bytes -> Result.Result(String, Bytes.Error)` | Decode UTF-8 |
 | `string_to_bytes` | `String -> Bytes`            | Encode UTF-8                   |
-| `bytes_get` | `Bytes * Int -> Option.Option(Int)` | Byte at index (0–255), or None |
-| `bytes_slice` | `Bytes * Int * Int -> Result.Result(Bytes, Bytes.Error)` | Slice from start with length |
-| `random_bytes` | `Int -> Result.Result(Bytes, RandomError.Error)` | Cryptographically random bytes |
+| `bytes_get` | `Bytes * Natural -> Option.Option(Int)` | Byte at index (0–255), or None |
+| `bytes_slice` | `Bytes * Natural * Natural -> Result.Result(Bytes, Bytes.Error)` | Slice from start with length |
+| `random_bytes` | `Natural -> Result.Result(Bytes, RandomError.Error)` | Cryptographically random bytes |
 
 ## Hash
 
@@ -261,8 +267,8 @@ Pure functional RNG (PCG-XSH-RR). State is threaded explicitly — no mutation.
 | Builtin     | Type                       | Description                                |
 | ----------- | -------------------------- | ------------------------------------------ |
 | `rng_seed`  | `Bytes -> Rng`             | Create RNG from seed bytes                 |
-| `rng_bytes` | `Rng * Int -> Result.Result(Bytes * Rng, RandomError.Error)` | Generate N random bytes, return new state |
-| `rng_int` | `Rng * Int -> Result.Result(Int * Rng, RandomError.Error)` | Random int in [0, bound), return new state |
+| `rng_bytes` | `Rng * Natural -> Bytes * Rng` | Generate N random bytes, return new state |
+| `rng_int` | `Rng * Positive -> Natural * Rng` | Random int in [0, bound), return new state |
 
 ## Regex
 
@@ -278,7 +284,7 @@ Pure functional RNG (PCG-XSH-RR). State is threaded explicitly — no mutation.
 | `epoch`        | `Unit -> Int` | Unix timestamp in seconds (wall clock)                                                                                                           |
 | `epoch_ms` | `Unit -> Result.Result(Int, Time.Error)` | Unix timestamp in milliseconds (wall clock) |
 | `monotonic_ms` | `Unit -> Int` | Monotonic clock in milliseconds since first call. Uses `Instant::now()` — never goes backward, not affected by NTP. Use for measuring durations. |
-| `sleep` | `Int -> Result.Result(Unit, Time.Error)` | Pause for N milliseconds. In threaded runtime, suspends the process instead of blocking. |
+| `sleep` | `Natural -> Result.Result(Unit, Time.Error)` | Pause for N milliseconds. In threaded runtime, suspends the process instead of blocking. |
 
 ## Environment & System
 

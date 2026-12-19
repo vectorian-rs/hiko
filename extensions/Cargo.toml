@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [features]
 ext-aws = ["dep:hiko-ext-aws", "dep:hiko-compile"]
-ext-github = ["dep:hiko-ext-github"]
+ext-github = ["dep:hiko-ext-github", "dep:hiko-compile"]
 
 [build-dependencies]
 hiko-common = { path = "../crates/hiko-common", default-features = false, features = ["hash"] }

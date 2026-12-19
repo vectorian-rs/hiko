@@ -192,12 +192,13 @@ fn stream_report_preserves_prefix_and_stops() {
         for fail_at in 0..=3 {
             run(
                 &format!(
-                    r#"import Sre.Health
+                    r#"import Std.Option
+                import Sre.Health
                 import Sre.Report
                 import Std.Stdio
                 import Std.Result
                 import Std.Testing
-                val _ = case {call} ("source", [("alarm",Health.Critical,"","details")]) of
+                val _ = case {call} ("source", [("alarm",Health.Critical,Option.None,"details")]) of
                     Result.Err (Report.Output (Stdio.Io Stdio.Other)) => ()
                   | _ => Testing.fail "missing output cause""#
                 ),

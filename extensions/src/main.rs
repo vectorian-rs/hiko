@@ -1,7 +1,7 @@
 fn main() {
-    #[cfg(feature = "ext-aws")]
+    #[cfg(any(feature = "ext-aws", feature = "ext-github"))]
     let bundled = Some(load_std as fn() -> _);
-    #[cfg(not(feature = "ext-aws"))]
+    #[cfg(not(any(feature = "ext-aws", feature = "ext-github")))]
     let bundled = None;
     static PROVIDERS: &[hiko_cli::Provider] = &[
         #[cfg(feature = "ext-aws")]
@@ -27,10 +27,10 @@ fn main() {
     );
 }
 
-#[cfg(feature = "ext-aws")]
+#[cfg(any(feature = "ext-aws", feature = "ext-github"))]
 mod bundle;
 
-#[cfg(feature = "ext-aws")]
+#[cfg(any(feature = "ext-aws", feature = "ext-github"))]
 fn load_std() -> hiko_compile::package::ModuleCatalog {
     use hiko_compile::package::{PackageOwner, PinnedSource};
     let (version, url, modules) = include!(concat!(env!("OUT_DIR"), "/std.rs"));

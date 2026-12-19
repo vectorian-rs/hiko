@@ -7,7 +7,7 @@ structure Filesystem = struct
      the script. *)
   datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other
 
-  datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern
+  datatype Error = Io of IoKind | InvalidUtf8 of Natural | InvalidPathEncoding | InvalidPattern
 
   (* Read a UTF-8 text file. Err (Io NotFound): no such file. Err (Io PermissionDenied):
      the operating system refused, with no sandbox policy in force.

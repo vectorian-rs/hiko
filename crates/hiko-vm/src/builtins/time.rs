@@ -52,7 +52,7 @@ pub(super) fn sleep(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
         return Err("sleep: expected Int".into());
     };
     let result = match u64::try_from(*ms) {
-        Err(_) => Err(TimeError::NegativeDuration),
+        Err(_) => return Err("sleep: invalid Natural duration".into()),
         Ok(ms) => crate::io_backend::blocking_sleep(std::time::Duration::from_millis(ms))
             .map(|()| Value::Unit),
     };

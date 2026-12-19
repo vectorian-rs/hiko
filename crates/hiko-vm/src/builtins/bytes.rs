@@ -27,7 +27,7 @@ pub(super) fn bytes_length(args: &[Value], heap: &mut Heap) -> Result<Value, Str
     charge(heap, "bytes_length", BYTES_CHEAP_HOST_WORK)?;
     match &args[0] {
         Value::Heap(r) => match heap.get(*r).map_err(|e| e.to_string())? {
-            HeapObject::Bytes(b) => Ok(Value::Int(b.len() as i64)),
+            HeapObject::Bytes(b) => natural_length(b.len()),
             _ => Err("bytes_length: expected Bytes".into()),
         },
         _ => Err("bytes_length: expected Bytes".into()),
@@ -103,6 +103,9 @@ pub(super) fn bytes_get(args: &[Value], heap: &mut Heap) -> Result<Value, String
     let Value::Int(index) = v1 else {
         return Err("bytes_get: expected Int for index".into());
     };
+    if index < 0 {
+        return Err("bytes_get: invalid Natural index".into());
+    }
     let byte = usize::try_from(index)
         .ok()
         .and_then(|i| bytes.get(i))
@@ -129,6 +132,9 @@ pub(super) fn bytes_slice(args: &[Value], heap: &mut Heap) -> Result<Value, Stri
     let (Value::Int(start), Value::Int(count)) = (v1, v2) else {
         return Err("bytes_slice: expected Int start and count".into());
     };
+    if start < 0 || count < 0 {
+        return Err("bytes_slice: invalid Natural range".into());
+    }
     let slice = usize::try_from(start)
         .ok()
         .and_then(|i| bytes.get(i..))
@@ -288,7 +294,7 @@ mod tests {
         let b = bytes_arg(&mut heap, &[10, 20]);
         let arg = tuple2(&mut heap, b, Value::Int(-1));
         let result = bytes_get(&[arg], &mut heap);
-        assert!(data_fields(result.unwrap(), &heap, hiko_builtin_meta::OPTION_NONE_TAG).is_empty());
+        assert!(result.unwrap_err().contains("Natural"));
     }
 
     #[test]
@@ -332,6 +338,10 @@ mod tests {
         let mut heap = Heap::new();
         let b = bytes_arg(&mut heap, &[1, 2, 3]);
         let arg = tuple3(&mut heap, b, Value::Int(-1), Value::Int(2));
-        failure(bytes_slice(&[arg], &mut heap).unwrap(), &heap, 1);
+        assert!(
+            bytes_slice(&[arg], &mut heap)
+                .unwrap_err()
+                .contains("Natural")
+        );
     }
 }

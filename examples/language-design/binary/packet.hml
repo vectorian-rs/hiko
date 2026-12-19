@@ -1,18 +1,19 @@
 (* The first byte gives the payload size in bytes, excluding the header. *)
 import Std.Bytes
+import Std.Natural
 import Std.Option (Some, None)
 import Std.Result
 import Std.Testing
 
 fun payload packet =
   let
-    val size = Bytes.length packet - 1
+    val size = Natural.sub (Bytes.length packet) 1
   in
-    case Bytes.get 0 packet of
-        Some declared =>
+    case (Bytes.get 0 packet, size) of
+        (Some declared, Some size) =>
           if declared = size then Result.fold Some (fn _ => None) (Bytes.slice 1 size packet)
           else None
-      | None => None
+      | _ => None
   end
 
 (* A tab is byte 9. *)

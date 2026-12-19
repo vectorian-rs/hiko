@@ -5,7 +5,7 @@ import __Builtin.Stdio
 structure Stdio = struct
   datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other
 
-  datatype Error = Io of IoKind | InvalidUtf8 of Int
+  datatype Error = Io of IoKind | InvalidUtf8 of Natural
 
   fun print text = BuiltinStdio.print text
 

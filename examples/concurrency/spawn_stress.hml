@@ -18,7 +18,7 @@ import Std.Time
 (* Milliseconds from the monotonic clock, for interval arithmetic. *)
 fun now_ms () = case Time.monotonic_now () of Time.Monotonic ms => ms
 
-val count = 6000
+val count : Natural = 6000
 
 fun spawn_many n acc = if n = 0 then acc else spawn_many (n - 1) (Fiber.spawn (fn () => n) :: acc)
 

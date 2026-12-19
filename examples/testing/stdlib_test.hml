@@ -1,7 +1,6 @@
 (* Std.List: folds, take, drop, append, all and any. *)
 import Std.List
 import Std.Option
-import Std.Result
 import Std.Int
 import Std.Stdio
 
@@ -29,13 +28,9 @@ val _ = show_number (List.nth 0 rev)
 
 val _ = show_number (List.last nums)
 
-val _ = case List.take 3 nums of
-    Result.Ok prefix => Stdio.println (Int.to_string (List.length prefix))
-  | Result.Err (List.InvalidCount _) => Stdio.println "invalid take count"
+val _ = Stdio.println (Int.to_string (List.length (List.take 3 nums)))
 
-val _ = case List.drop 2 nums of
-    Result.Ok suffix => show_number (List.nth 0 suffix)
-  | Result.Err (List.InvalidCount _) => Stdio.println "invalid drop count"
+val _ = show_number (List.nth 0 (List.drop 2 nums))
 
 val _ = Stdio.println (Int.to_string (List.length joined))
 

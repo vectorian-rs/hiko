@@ -87,7 +87,7 @@ fn counter_next(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
 /// Uppercases its argument on the I/O pool.
 fn shout(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
     let text = string_arg(args, heap)?;
-    Ok(Box::new(move || {
+    Ok(Box::new(move |_| {
         Ok(SendableValue::String(text.to_uppercase().into()))
     }))
 }
@@ -130,6 +130,42 @@ static TEST: Extension = Extension {
 };
 
 const LINKED: &[&Extension] = &[&TEST];
+
+#[test]
+fn provider_schema_requires_exact_owner_and_checked_dispatch() {
+    use hiko_vm::extension::provider::GITHUB_ISSUE_LIST;
+    static WRONG_OWNER: Extension = Extension {
+        name: "github_issue",
+        builtins: &[ExtensionBuiltin {
+            name: "github_issue_list",
+            signature: sig(GITHUB_ISSUE_LIST),
+            func: ExtensionFn::Async(shout),
+        }],
+        ..TEST
+    };
+    static WRONG_RESULT: Extension = Extension {
+        name: "github",
+        builtins: &[ExtensionBuiltin {
+            name: "github_issue_list",
+            signature: sig("string -> string"),
+            func: ExtensionFn::Async(shout),
+        }],
+        ..TEST
+    };
+    static SYNC: Extension = Extension {
+        name: "github",
+        builtins: &[ExtensionBuiltin {
+            name: "github_issue_list",
+            signature: sig(GITHUB_ISSUE_LIST),
+            func: ExtensionFn::Sync(greet),
+        }],
+        ..TEST
+    };
+    for extension in [&WRONG_OWNER, &WRONG_RESULT, &SYNC] {
+        let error = Extension::validate_linked(&[extension]).unwrap_err();
+        assert!(error.contains("invalid provider schema"), "{error}");
+    }
+}
 
 #[test]
 fn natural_positive_sync_and_async_declarations_cannot_be_configured() {

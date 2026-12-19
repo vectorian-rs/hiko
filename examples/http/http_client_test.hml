@@ -10,7 +10,7 @@ fun fetch get url =
   let
     val (status, _, body) = Result.unwrap_or_else (fn _ => System.panic "HTTP request failed") (get url)
   in
-    (url, status, String.length body)
+    (url, status, String.byte_length body)
   end
 
 fun fetch_all get =
@@ -26,7 +26,7 @@ fun fetch_all get =
 fun show xs =
   case xs of
       [] => ()
-    | (url, status, len) :: rest =>
+    | (url, status, len : Natural) :: rest =>
       let
         val _ = Stdio.println ("    " ^ url)
         val _ = Stdio.println ("      status: " ^ Int.to_string status ^ "  body: " ^ Int.to_string len ^ " bytes")

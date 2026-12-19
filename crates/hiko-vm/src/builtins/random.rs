@@ -45,7 +45,7 @@ fn entropy(
 ) -> Result<Value, String> {
     match &args[0] {
         Value::Int(n) if *n >= 0 => {
-            let n = *n as usize;
+            let n = usize::try_from(*n).map_err(|_| "random_bytes: count too large")?;
             charge(
                 heap,
                 "random_bytes",
@@ -77,7 +77,7 @@ fn entropy(
             let bytes = heap_alloc(heap, HeapObject::Bytes(buf.into()))?;
             outcome::alloc(heap, Ok::<_, RandomError>(bytes))
         }
-        Value::Int(n) => outcome::alloc(heap, Err(RandomError::InvalidCount(*n))),
+        Value::Int(_) => Err("random_bytes: invalid Natural count".into()),
         _ => Err("random_bytes: expected Int".into()),
     }
 }
@@ -140,8 +140,7 @@ pub(super) fn rng_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, String
         _ => return Err("rng_bytes: expected rng".into()),
     };
     let n = match v1 {
-        Value::Int(n) if n >= 0 => n as usize,
-        Value::Int(n) => return outcome::alloc(heap, Err(RandomError::InvalidCount(n))),
+        Value::Int(n) => usize::try_from(n).map_err(|_| "rng_bytes: invalid Natural count")?,
         _ => return Err("rng_bytes: expected Int".into()),
     };
     charge(
@@ -162,8 +161,7 @@ pub(super) fn rng_bytes(args: &[Value], heap: &mut Heap) -> Result<Value, String
     }
     let bytes_val = heap_alloc(heap, HeapObject::Bytes(output.into()))?;
     let rng_val = heap_alloc(heap, HeapObject::Rng { state, inc })?;
-    let pair = heap_alloc(heap, HeapObject::Tuple(smallvec![bytes_val, rng_val]))?;
-    outcome::alloc(heap, Ok::<_, RandomError>(pair))
+    heap_alloc(heap, HeapObject::Tuple(smallvec![bytes_val, rng_val]))
 }
 
 pub(super) fn rng_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -183,7 +181,7 @@ pub(super) fn rng_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> 
     };
     let bound = match v1 {
         Value::Int(n) if n > 0 => n,
-        Value::Int(n) => return outcome::alloc(heap, Err(RandomError::InvalidBound(n))),
+        Value::Int(_) => return Err("rng_int: invalid Positive bound".into()),
         _ => return Err("rng_int: expected Int".into()),
     };
     charge(heap, "rng_int", RNG_INT_HOST_WORK)?;
@@ -196,11 +194,10 @@ pub(super) fn rng_int(args: &[Value], heap: &mut Heap) -> Result<Value, String> 
             inc,
         },
     )?;
-    let pair = heap_alloc(
+    heap_alloc(
         heap,
         HeapObject::Tuple(smallvec![Value::Int(value), rng_val]),
-    )?;
-    outcome::alloc(heap, Ok::<_, RandomError>(pair))
+    )
 }
 
 #[cfg(test)]
@@ -212,7 +209,7 @@ mod tests {
         let mut heap = Heap::new();
         let args = [Value::Int(1)];
         let value = entropy(&args, &mut heap, |_| Err(getrandom::Error::UNSUPPORTED)).unwrap();
-        crate::builtins::test_helpers::failure(value, &heap, 2);
+        crate::builtins::test_helpers::failure(value, &heap, 0);
         assert!(entropy(&args, &mut heap, |_| Err(getrandom::Error::UNEXPECTED)).is_err());
         heap.set_max_bytes(1);
         assert!(entropy(&args, &mut heap, |_| panic!("must admit before entropy")).is_err());
