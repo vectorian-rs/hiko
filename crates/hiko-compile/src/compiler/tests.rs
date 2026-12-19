@@ -311,7 +311,6 @@ fn failed_source_phases_restore_visibility_without_publishing_partial_interfaces
         compiler
             .constructor_tags
             .insert("CallerConstructor".into(), 7);
-        compiler.effect_tags.insert("CallerEffect".into(), 9);
         compiler.global_protos.insert("caller_function".into(), 11);
         let owner = compiler.source_owner.clone();
         let import = compiler.resolve_named_import("Pkg.Greet").unwrap();
@@ -331,7 +330,6 @@ fn failed_source_phases_restore_visibility_without_publishing_partial_interfaces
         assert!(!compiler.infer_ctx.has_value("Greet.private_marker"));
         assert_eq!(compiler.global_slot("caller_marker").unwrap(), marker);
         assert_eq!(compiler.constructor_tags.get("CallerConstructor"), Some(&7));
-        assert_eq!(compiler.effect_tags.get("CallerEffect"), Some(&9));
         assert_eq!(compiler.global_protos.get("caller_function"), Some(&11));
         assert_eq!(compiler.source_owner, owner);
         assert!(compiler.codegen_source_id.is_none());
@@ -2658,7 +2656,7 @@ fn cached_imports_retain_owner_across_inference_and_codegen() {
     assert_eq!(
         compiler.chunk().code,
         emitted,
-        "repeated import emits no duplicate effects"
+        "repeated import emits no duplicate initialization code"
     );
     assert!(!root.join("unused-cache").exists());
     std::fs::remove_dir_all(root).unwrap();
@@ -3276,93 +3274,11 @@ fn tuple_with_more_than_255_elements_is_rejected() {
     }
 }
 
-/// Flags of the clauses of the first `InstallHandler` in function `r`:
-/// `HANDLER_CLAUSE_PROVIDER` for a provider clause, 0 for an abort.
-fn handler_clause_flags(source: &str) -> Vec<u8> {
-    use crate::decode::{HandlerClause, Operands, decode_chunk};
-    let (program, _) = Compiler::compile(parse_program(source)).expect("compile");
-    program
-        .functions
-        .iter()
-        .filter(|f| f.name.as_deref() == Some("r"))
-        .flat_map(|f| decode_chunk(&f.chunk).expect("decodes"))
-        .find_map(|instr| match instr.operands {
-            Operands::Handler(clauses) => Some(
-                clauses
-                    .iter()
-                    .map(|clause| match clause {
-                        HandlerClause::Provider { .. } => crate::op::HANDLER_CLAUSE_PROVIDER,
-                        HandlerClause::Abort { .. } => 0,
-                    })
-                    .collect(),
-            ),
-            _ => None,
-        })
-        .expect("function r with an InstallHandler")
-}
-
-#[test]
-fn handler_clause_is_a_provider_when_every_path_resumes() {
-    let effects = "effect A of Int\neffect B of Int\neffect C of Int\neffect D of Int\n";
-    let flags = handler_clause_flags(&format!(
-        "{effects}fun r u = handle perform A 1\n\
-             with return x => x\n\
-                | A n _ => n\n\
-                | B n k => n\n\
-                | C n k => resume k n\n\
-                | D n k => if n > 0 then resume k n else (case n of 0 => resume k 1 | _ => resume k 2)"
-    ));
-    assert_eq!(
-        flags,
-        vec![0, 0, HANDLER_CLAUSE_PROVIDER, HANDLER_CLAUSE_PROVIDER]
-    );
-}
-
 fn compile_error(source: &str) -> String {
     match Compiler::compile(parse_program(source)) {
         Err(CompileError::Type(TypeError { message, .. })) => message,
         other => panic!("expected a type error, got {other:?}"),
     }
-}
-
-#[test]
-fn continuation_is_not_a_value() {
-    let prefix = "effect A of Int\nval r = handle perform A 1 with return x => x\n";
-    for clause in [
-        // stored
-        "| A n k => let val saved = k in resume k n end",
-        // passed to a function
-        "| A n k => let val _ = (fn f => 0) k in resume k n end",
-        // captured by a closure
-        "| A n k => (fn u => resume k u) n",
-        // resumed twice
-        "| A n k => resume k (resume k n)",
-        // not in tail position
-        "| A n k => 1 + resume k n",
-        // only some paths resume
-        "| A n k => if n > 0 then resume k n else 0",
-        // inside a nested handle
-        "| A n k => handle resume k n with return x => x",
-    ] {
-        let message = compile_error(&format!("{prefix}{clause}"));
-        assert!(
-            message.contains("continuation") || message.contains("resume k e"),
-            "{clause}: unexpected error: {message}"
-        );
-    }
-}
-
-#[test]
-fn handler_clause_with_shadowed_continuation_does_not_resume() {
-    // The inner `k` is a new binding, so the clause never refers to the
-    // continuation.
-    let flags = handler_clause_flags(
-        "effect A of Int\n\
-             fun r u = handle perform A 1\n\
-             with return x => x\n\
-                | A n k => let val k = n + 1 in k end",
-    );
-    assert_eq!(flags, vec![0]);
 }
 
 #[test]

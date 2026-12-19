@@ -20,23 +20,11 @@
         "named": true
       },
       {
-        "type": "handle_expression",
-        "named": true
-      },
-      {
         "type": "if_expression",
         "named": true
       },
       {
         "type": "let_expression",
-        "named": true
-      },
-      {
-        "type": "perform_expression",
-        "named": true
-      },
-      {
-        "type": "resume_expression",
         "named": true
       }
     ]
@@ -47,10 +35,6 @@
     "subtypes": [
       {
         "type": "datatype_declaration",
-        "named": true
-      },
-      {
-        "type": "effect_declaration",
         "named": true
       },
       {
@@ -857,78 +841,6 @@
     }
   },
   {
-    "type": "effect_declaration",
-    "named": true,
-    "fields": {
-      "name": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "upper_identifier",
-            "named": true
-          }
-        ]
-      },
-      "payload": {
-        "multiple": false,
-        "required": false,
-        "types": [
-          {
-            "type": "_type_expression",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
-    "type": "effect_handler",
-    "named": true,
-    "fields": {
-      "body": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "_expression",
-            "named": true
-          }
-        ]
-      },
-      "continuation": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "handler_variable",
-            "named": true
-          }
-        ]
-      },
-      "effect": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "upper_identifier",
-            "named": true
-          }
-        ]
-      },
-      "payload": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "handler_variable",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
     "type": "exposed_import_name",
     "named": true,
     "fields": {},
@@ -1173,71 +1085,6 @@
     }
   },
   {
-    "type": "handle_expression",
-    "named": true,
-    "fields": {
-      "body": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "_expression",
-            "named": true
-          }
-        ]
-      },
-      "return_body": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "_expression",
-            "named": true
-          }
-        ]
-      },
-      "return_variable": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "handler_variable",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "effect_handler",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "handler_variable",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": false,
-      "required": true,
-      "types": [
-        {
-          "type": "identifier",
-          "named": true
-        },
-        {
-          "type": "wildcard",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "hole",
     "named": true,
     "fields": {
@@ -1252,6 +1099,11 @@
         ]
       }
     }
+  },
+  {
+    "type": "identifier",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "if_expression",
@@ -1648,40 +1500,6 @@
     }
   },
   {
-    "type": "perform_expression",
-    "named": true,
-    "fields": {
-      "argument": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "application_atom",
-            "named": true
-          },
-          {
-            "type": "field_projection",
-            "named": true
-          },
-          {
-            "type": "let_expression",
-            "named": true
-          }
-        ]
-      },
-      "effect": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "upper_identifier",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
     "type": "pipe_expression",
     "named": true,
     "fields": {
@@ -1935,48 +1753,6 @@
           "named": true
         }
       ]
-    }
-  },
-  {
-    "type": "resume_expression",
-    "named": true,
-    "fields": {
-      "argument": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "application_atom",
-            "named": true
-          },
-          {
-            "type": "field_projection",
-            "named": true
-          },
-          {
-            "type": "let_expression",
-            "named": true
-          }
-        ]
-      },
-      "continuation": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "application_atom",
-            "named": true
-          },
-          {
-            "type": "field_projection",
-            "named": true
-          },
-          {
-            "type": "let_expression",
-            "named": true
-          }
-        ]
-      }
     }
   },
   {
@@ -2644,10 +2420,6 @@
     "named": false
   },
   {
-    "type": "effect",
-    "named": false
-  },
-  {
     "type": "else",
     "named": false
   },
@@ -2674,14 +2446,6 @@
   {
     "type": "fun",
     "named": false
-  },
-  {
-    "type": "handle",
-    "named": false
-  },
-  {
-    "type": "identifier",
-    "named": true
   },
   {
     "type": "if",
@@ -2736,10 +2500,6 @@
     "named": false
   },
   {
-    "type": "perform",
-    "named": false
-  },
-  {
     "type": "range",
     "named": false
   },
@@ -2750,14 +2510,6 @@
   {
     "type": "record_label",
     "named": true
-  },
-  {
-    "type": "resume",
-    "named": false
-  },
-  {
-    "type": "return",
-    "named": false
   },
   {
     "type": "sig",
@@ -2810,10 +2562,6 @@
   {
     "type": "wildcard",
     "named": true
-  },
-  {
-    "type": "with",
-    "named": false
   },
   {
     "type": "word_literal",

@@ -26,7 +26,7 @@ const SHOW_READ: &str = "import Std.Filesystem\n\
     import Std.Stdio\n\
     fun show path =\n\
       Stdio.println (\n\
-        case Filesystem.run (fn () => Filesystem.read_text path) of\n\
+        case Filesystem.read_text path of\n\
             Result.Ok text => \"Ok \" ^ text\n\
           | Result.Err (Filesystem.Io Filesystem.NotFound) => \"Err NotFound\"\n\
           | Result.Err (Filesystem.Io Filesystem.PermissionDenied) => \"Err PermissionDenied\"\n\

@@ -115,24 +115,6 @@ pub enum HeapObject {
     },
 }
 
-/// One decoded `InstallHandler` clause.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HandlerClause {
-    pub effect_tag: u16,
-    pub action: ClauseAction,
-}
-
-/// What `Perform` does when a clause matches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClauseAction {
-    /// Call the closure in this absolute stack slot with the payload, at the
-    /// perform site. Its result is the result of `perform`.
-    Provide { closure_slot: usize },
-    /// Unwind to the handler and run the clause body at this absolute
-    /// instruction pointer in the handler's frame.
-    Abort { ip: usize },
-}
-
 impl HeapObject {
     /// Approximate bytes retained by this heap object.
     ///

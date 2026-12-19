@@ -10,14 +10,8 @@ import __Builtin.String
 
      2026-11-02T20:41:07Z INFO  app: message
 
-   Two ways to log:
-
-   - A logger value: `val log = Log.make (Log.Info, "app")`, then
-     `Log.info log "message"`. The logger is passed to the code that logs.
-   - The `LogEvent` effect: `Log.emit_info "app" "message"` anywhere, and a
-     handler around the code decides what happens to the line:
-     `Log.to_stderr Log.Info (fn () => ...)`, `Log.discard`, or
-     `Log.handle_with` and any function.
+   Pass `Log.make (Log.Info, "app")` to the code that logs, or pass
+   `Log.log_with sink logger` to supply a different destination.
 
    Code that logs needs the capabilities stdio.eprintln, time.epoch_ms,
    int.to_string, string.length and string.join, plus env.get, string.lower
@@ -135,29 +129,16 @@ structure Log = struct
   (* A logger for `target` that writes lines at `min` or above. *)
   fun make (min, target) = Logger (min, target)
 
-  effect LogEvent of Level * String * String
+  (* Filter before reading the clock. Return format and delivery errors to the caller. *)
+  fun log_with sink (Logger (min, target)) level message =
+    if enabled (min, level) then
+      case Time.now () of
+          Result.Err cause => Result.Err (Clock cause)
+        | Result.Ok now => Result.bind sink (format_line (Time.to_epoch_ms now, level, target, message))
+    else Result.Ok ()
 
-  local
-    fun write line = Result.map_err Output (Stdio.eprintln line)
-
-    fun deliver sink min (level, target, message) =
-      if enabled (min, level) then
-        case Time.now () of
-            Result.Err cause => Result.Err (Clock cause)
-          | Result.Ok now => Result.bind sink (format_line (Time.to_epoch_ms now, level, target, message))
-      else Result.Ok ()
-  in
-    fun log (Logger (min, target)) level message = deliver write min (level, target, message)
-
-    fun handle_with sink min f =
-      handle
-        f ()
-      with
-        return x => x
-      | LogEvent event k => resume k (deliver sink min event)
-
-    fun to_stderr min f = handle_with write min f
-  end
+  fun log logger level message =
+    log_with (fn line => Result.map_err Output (Stdio.eprintln line)) logger level message
 
   fun trace logger message = log logger Trace message
 
@@ -168,24 +149,4 @@ structure Log = struct
   fun warn logger message = log logger Warn message
 
   fun error logger message = log logger Error message
-
-
-  fun emit level target message = perform LogEvent (level, target, message)
-
-  fun emit_trace target message = emit Trace target message
-
-  fun emit_debug target message = emit Debug target message
-
-  fun emit_info target message = emit Info target message
-
-  fun emit_warn target message = emit Warn target message
-
-  fun emit_error target message = emit Error target message
-
-  fun discard f =
-    handle
-      f ()
-    with
-      return x => x
-    | LogEvent _ k => resume k (Result.Ok ())
 end

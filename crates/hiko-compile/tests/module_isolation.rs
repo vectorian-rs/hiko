@@ -434,20 +434,6 @@ fn selective_types_prefer_direct_exports_and_report_ambiguity() {
 }
 
 #[test]
-fn private_local_effects_are_not_module_exports() {
-    let error = compile(
-        "import Acme.Private\nval stolen = perform Hidden ()",
-        &[(
-            "Acme.Private",
-            "local effect Hidden of Unit in val visible = 42 end",
-            &[],
-        )],
-    )
-    .expect_err("private local effect escaped the source interface");
-    assert!(error.contains("undeclared effect: Hidden"), "{error}");
-}
-
-#[test]
 fn different_public_type_identities_conflict_even_when_constructors_do_not() {
     let error = compile(
         "import Acme.First\nimport Other.Second",

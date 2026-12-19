@@ -40,7 +40,7 @@ Execution-local state is owned by `VM`:
 
 - cancellation (`VM::request_cancellation`)
 - slice fuel, and the process tree's shared fuel budget
-- stack, call frames, handler frames
+- stack and call frames
 - per-process heap and string cache
 
 `Process` owns lifecycle metadata that the runtimes need:
@@ -78,17 +78,6 @@ read only by earlier main-chunk code, can give its slot to the next binding of
 the same name. This avoids retaining unread historical values and consuming a
 new global slot for every rebind. Identity suffixes can therefore have gaps in
 the program's global-name table; `VM::get_global` returns the latest defined one.
-
-## Effect metadata and host lookup
-
-`VM::effect_tag_by_name` resolves bare public effect names visible at the entry
-module, including directly imported public effects. It does not find a library's
-private `local effect` or a merely transitive dependency's effects by bare name.
-The compiled metadata retains every declaration's tag for translation and
-execution, but non-public entries use identity keys (`$effect<tag>:<name>`).
-These keys are not source-level names. Public entry effects keep their own tag
-even when a later private declaration has the same spelling. This changes host
-lookup visibility, not effect tags or within-source handler semantics.
 
 ## Execution Boundaries
 
@@ -151,7 +140,7 @@ insert is intentionally kept out of the VM layer.
 
 `VM::create_child`:
 
-- reuses compiled bytecode/functions/effects through `Arc`
+- reuses compiled bytecode/functions through `Arc`
 - shares the parent's builtin table (`Arc<BuiltinTable>`); the child's global
   table starts empty and caches a builtin or inherited global on first use
 - shares the parent's filesystem policy and its opened directory capabilities

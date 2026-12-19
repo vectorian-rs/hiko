@@ -10,10 +10,10 @@ fun require_fs result = Result.unwrap_or_else (fn _ => System.panic "filesystem 
 
 val path = "target/hiko_example.txt"
 
-val _ = require_fs (Filesystem.run (fn () => Filesystem.write_text path "Hello from Hiko!\nLine 2\n"))
+val _ = require_fs (Filesystem.write_text path "Hello from Hiko!\nLine 2\n")
 
 val contents =
-  case Filesystem.run (fn () => Filesystem.read_text path) of
+  case Filesystem.read_text path of
       Result.Ok text => text
     | Result.Err _ => Testing.fail ("cannot read " ^ path)
 
@@ -32,10 +32,10 @@ fun print_lines xs =
 
 val _ = print_lines lines
 
-val _ = Testing.check (require_fs (Filesystem.run (fn () => Filesystem.exists path))) "file should exist"
+val _ = Testing.check (require_fs (Filesystem.exists path)) "file should exist"
 
-val _ = require_fs (Filesystem.run (fn () => Filesystem.remove path))
+val _ = require_fs (Filesystem.remove path)
 
-val _ = Testing.check (not (require_fs (Filesystem.run (fn () => Filesystem.exists path)))) "file should be gone"
+val _ = Testing.check (not (require_fs (Filesystem.exists path))) "file should be gone"
 
 val _ = Stdio.println "file_io test passed"
