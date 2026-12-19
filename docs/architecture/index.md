@@ -5,7 +5,7 @@ Runtime, VM, crate structure, performance-sensitive layout, and architecture his
 | File | Status | Summary |
 |---|---|---|
 | [`system.md`](system.md) | Orientation | Crate map, dependency graph, compile pipeline, and a table pointing to the source-of-truth doc for each topic. |
-| [`runtime.md`](runtime.md) | Current source of truth | Isolated-process runtime model, process boundaries, sendable values, effects, async I/O, scheduler/process ownership, and structured concurrency surface. |
+| [`runtime.md`](runtime.md) | Current source of truth | Isolated-process runtime model, process boundaries, sendable values, async I/O, scheduler/process ownership, and structured concurrency surface. |
 | [`vm.md`](vm.md) | Current source of truth | VM ownership boundaries, execution/runtime transition contract, process creation path, current cost model, and benchmark command. |
 | [`call-paths.md`](call-paths.md) | Generated from tests | `hiko disasm --calls` and `hiko probe`, and the call path and allocations of common call patterns. |
 | [`performance.md`](performance.md) | Current baseline | Benchmark script, workloads, measured process-creation, runtime scaling and interpreter numbers. |

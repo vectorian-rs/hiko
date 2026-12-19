@@ -129,7 +129,6 @@ guarantees, and several are explicitly runtime concerns:
   - The verifier does not prove that bytecode halts.
 - Resource safety.
   - The verifier does not prove that memory or fuel limits will not be exceeded.
-- Full effect/resume protocol semantic correctness for arbitrary bytecode.
 
 Indirect `Call` and `TailCall` callable-ness and arity failures remain runtime
 errors.

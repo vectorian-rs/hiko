@@ -13,8 +13,8 @@ using these names as functions.
 - Replace `Filesystem.run (fn () => Filesystem.read_text path)` with
   `Filesystem.read_text path`. Check the same Result as before.
 - Replace `Log.emit_info target message` under a stderr handler with
-  `Log.info (Log.make (min, target)) message`. Pass an explicit function
-  instead if the caller needs to replace the sink. Handle delivery errors.
+  `Log.info (Log.make (min, target)) message`. For a custom sink, use
+  `Log.log_with sink logger Log.Info message`. Handle delivery errors.
 
 For example, the caller now supplies the answer directly:
 

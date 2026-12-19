@@ -25,7 +25,7 @@ This is deliberate. Hiko currently treats modules as a **single top-level namesp
 
 ## Imported nominal identity
 
-Imported nominal types, effect tags and binding storage belong to their
+Imported nominal types and binding storage belong to their
 resolved owner/source/declaration, not just their structure/member spelling.
 Two packages' private `Box.T` types coexist without becoming interchangeable.
 Repeated imports, diamonds and `Proj`/published-name aliases of the same source

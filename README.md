@@ -327,8 +327,6 @@ VM ──> Execution               (stack-based, mark-and-sweep GC)
 
 **Garbage Collector.** Mark-and-sweep with worklist-based marking (avoids stack overflow on deep object graphs), free-list reuse, and adaptive collection threshold.
 
-**Effect Handlers (research).** `perform` finds the nearest matching handler. A provider clause, whose every path ends in `resume k e`, is compiled to a closure that runs at the perform site with its handler hidden; nothing is copied or allocated per request. An abort clause, which does not use `k`, unwinds to the handler. Continuations are not values. See [docs/language/effects.md](docs/language/effects.md).
-
 **Tail-Call Optimization.** The `TailCall` opcode reuses the current call frame instead of pushing a new one. Propagated through `if`/`case`/`let` branches so tail-recursive functions run in constant stack space.
 
 **Runtime Limits.** Heap size and fuel are configurable through `VMBuilder` or run config files. The VM also has fixed hard limits of `hiko_vm::DEFAULT_MAX_STACK_SLOTS` (`65536` value-stack slots) and `hiko_vm::DEFAULT_MAX_CALL_FRAMES` (`65536` call frames). These are current runtime guards, not config knobs.

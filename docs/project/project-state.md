@@ -530,7 +530,7 @@ maximums.
    from `libraries/` (`782e44b`), and the sealed `build-vm` tests do too
    (#157). Checked by running the workspace tests with port 8000 blocked and
    an empty `HOME`.
-2. Done: effects reduced to provider and abort clauses (#121).
+2. Done: effects reduced to provider and abort clauses (#121), then removed (#383).
 3. Done: #80, #54 and #55 are closed, as are the out-of-focus issues.
 4. Done: removed the harness and Hashline (#138, #139), and AWS and GitHub
    with their policies, examples and libraries (#140). GitHub and AWS came

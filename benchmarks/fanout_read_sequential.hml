@@ -10,7 +10,7 @@ import Std.Testing
 
 (* A failed read stops the benchmark: timing the error path would be wrong. *)
 fun read_length path =
-  case Filesystem.run (fn () => Filesystem.read_text path) of
+  case Filesystem.read_text path of
       Result.Ok text => String.length text
     | Result.Err _ => let
         val _ = Testing.equal path "a readable file" "benchmark input must be readable"
