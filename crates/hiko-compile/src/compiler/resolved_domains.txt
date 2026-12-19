@@ -1,0 +1,119 @@
+Bytes.InvalidRange: {count : Natural, start : Natural} -> Bytes.Error
+Bytes.InvalidUtf8: Natural -> Bytes.Error
+Bytes.get: Natural -> Bytes -> Option.Option(Int)
+Bytes.length: Bytes -> Natural
+Bytes.slice: Natural -> Natural -> Bytes -> Result.Result(Bytes, Bytes.Error)
+Char.InvalidScalar: Int -> Char.Error
+Char.of_int: Int -> Result.Result(Char, Char.Error)
+Char.to_int: Char -> Int
+Client.HeaderInvalidUtf8: {byte_offset : Natural, value_index : Natural} -> Client.Error
+Client.InvalidUtf8: Natural -> Client.Error
+Client.JsonDecode: {column : Natural, line : Natural} -> Client.Error
+Client.get: String -> Result.Result(Int * List(String * Bytes) * String, Client.Error)
+Client.request: String * String * List(String * String) * String -> Result.Result(Int * List(String * Bytes) * String, Client.Error)
+Client.request_bytes: String * String * List(String * String) * String -> Result.Result(Int * List(String * Bytes) * Bytes, Client.Error)
+Client.request_json: String * String * List(String * String) * String -> Result.Result(Int * List(String * Bytes) * BuiltinJson.Json, Client.Error)
+Client.request_msgpack: String * String * List(String * String) * String -> Result.Result(Int * List(String * Bytes) * BuiltinJson.Json, Client.Error)
+Date.day: DateRep -> Int
+Date.fixed_offset: Int -> Result.Result(ZoneRep, Date.Error)
+Date.hour: DateRep -> Int
+Date.millisecond: DateRep -> Int
+Date.minute: DateRep -> Int
+Date.month: DateRep -> Int
+Date.second: DateRep -> Int
+Date.weekday: DateRep -> Int
+Date.year: DateRep -> Int
+Dict.size: BuiltinDict.T(t0) -> Natural
+Exec.Exited: Int -> Exec.Status
+Exec.InvalidUtf8: {offset : Natural, stream : Exec.Stream} -> Exec.Error
+Exec.Signalled: Option.Option(Int) -> Exec.Status
+Fiber.HeapObjectLimitExceeded: Natural * Natural -> BuiltinFiber.Error
+Fiber.InvalidCount: Int -> Fiber.Error
+Filesystem.InvalidUtf8: Natural -> Filesystem.Error
+Float.ceil: Float -> Result.Result(Int, Float.Error)
+Float.floor: Float -> Result.Result(Int, Float.Error)
+Float.of_int: Int -> Float
+Format.ExtraItems: Natural -> Format.Error
+Format.INT: Int -> Format.FmtItem
+Format.MissingItem: Natural -> Format.Error
+Format.UnknownSpecifier: Natural -> Format.Error
+Format.WrongItemKind: Natural -> Format.Error
+Format.clip: Natural -> String -> String
+Format.column: Natural -> String -> String
+Format.pad_left: Natural -> String -> String
+Format.pad_right: Natural -> String -> String
+Format.row_with_widths: List(Natural) -> List(String) -> Result.Result(List(String), Format.Error)
+Health.count: Health.Status -> List(t0 * Health.Status * t1 * t2) -> Natural
+Health.exit_code: Health.Status -> Int
+Health.urgency: Health.Status -> Int
+Int.InvalidSyntax: Int.Error
+Int.OutOfRange: Int.Error
+Int.Overflow: Int.Error
+Int.abs: Int -> Result.Result(Int, Int.Error)
+Int.compare: Int * Int -> Ordering.Ordering
+Int.of_string: String -> Result.Result(Int, Int.Error)
+Int.to_string: Int -> String
+Int32.of_int: Int -> Result.Result(Int32.T, Int32Error.Error)
+Int32.to_int: Int32.T -> Int
+Json.Index: Natural -> Json.PathPart
+Json.InvalidSyntax: {column : Natural, line : Natural} -> Json.Error
+Json.JInt: Int -> BuiltinJson.Json
+Json.length: BuiltinJson.Json -> Result.Result(Natural, Json.Error)
+JsonReader.Consumed: Natural -> JsonReader.Error
+JsonReader.IntegerTokenRequired: Natural -> JsonReader.Error
+JsonReader.NonFinite: Natural -> JsonReader.Error
+JsonReader.NumberRange: Natural -> JsonReader.Error
+JsonReader.Syntax: {offset : Natural, reason : JsonReader.SyntaxReason} -> JsonReader.Error
+JsonReader.UnconsumedChild: Natural -> JsonReader.Error
+JsonReader.Underflow: Natural -> JsonReader.Error
+JsonReader.WrongKind: Natural -> JsonReader.Error
+JsonReader.read_int: BuiltinJsonReader.Reader -> Result.Result(Int, JsonReader.Error)
+List.drop: Natural -> List(t0) -> List(t0)
+List.length: List(t0) -> Natural
+List.nth: Natural -> List(t0) -> Option.Option(t0)
+List.take: Natural -> List(t0) -> List(t0)
+Log.format_line: Int * Log.Level * String * String -> Result.Result(String, Log.Error)
+Log.severity: Log.Level -> Int
+Natural.OutOfRange: Int -> Natural.Error
+Natural.add: Natural -> Natural -> Natural
+Natural.div: Natural -> Positive -> Natural
+Natural.eq: Natural -> Natural -> Bool
+Natural.le: Natural -> Natural -> Bool
+Natural.lt: Natural -> Natural -> Bool
+Natural.mul: Natural -> Natural -> Natural
+Natural.of_int: Int -> Result.Result(Natural, Natural.Error)
+Natural.one: Natural
+Natural.rem: Natural -> Positive -> Natural
+Natural.sub: Natural -> Natural -> Option.Option(Natural)
+Natural.to_int: Natural -> Int
+Natural.zero: Natural
+Positive.OutOfRange: Int -> Positive.Error
+Positive.of_int: Int -> Result.Result(Positive, Positive.Error)
+Positive.one: Positive
+Positive.to_natural: Positive -> Natural
+Random.bytes: Natural -> Random.T -> Bytes * Random.T
+Random.entropy: Natural -> Result.Result(Bytes, RandomError.Error)
+Random.int_between: Positive -> Random.T -> Natural * Random.T
+Regex.InvalidPattern: Option.Option(Int) -> Regex.Error
+Report.pad_right: Natural -> String -> String
+Report.repeat: String * Natural -> String
+Report.wider: Natural * String -> Natural
+Set.size: Set.Set -> Natural
+Stdio.InvalidUtf8: Natural -> Stdio.Error
+String.InvalidRange: {count : Natural, start : Natural} -> String.Error
+String.byte_length: String -> Natural
+String.length: String -> Natural
+String.substring: Natural -> Natural -> String -> Result.Result(String, String.Error)
+System.exit: Int -> Unit
+Time.Instant: Int -> Time.Instant
+Time.Monotonic: Int -> Time.Monotonic
+Time.from_ms: Natural -> DurationRep
+Time.from_s: Natural -> Result.Result(DurationRep, Time.Error)
+Time.of_epoch_ms: Int -> Time.Instant
+Time.to_epoch_ms: Time.Instant -> Int
+Time.to_ms: DurationRep -> Natural
+Time.to_s: DurationRep -> Natural
+Word.of_int: Int -> Result.Result(Word, Word.Error)
+Word.to_int: Word -> Result.Result(Int, Word.Error)
+Word32.of_int: Int -> Result.Result(Word32.T, Word32Error.Error)
+Word32.to_int: Word32.T -> Int

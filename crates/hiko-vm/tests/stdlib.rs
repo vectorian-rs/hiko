@@ -62,6 +62,64 @@ fn test_stdlib_set() {
     run_hiko_file("../../tests/run/test_set.hml");
 }
 
+/// Whole fixtures, including input construction and validation. Compare each
+/// operation only with itself: these are VM counters, not elapsed times.
+#[cfg(feature = "builtin-all")]
+#[test]
+fn collection_and_report_growth() {
+    for op in ["list", "table", "padding", "set"] {
+        let mut previous = None;
+        for n in [256, 512, 1024] {
+            let expression = match op {
+                "list" => format!("List.length (List.take {n} (build ({n}, []))) = {n}"),
+                "table" => format!("List.length (Report.table (build ({n}, []))) = {}", n + 2),
+                "padding" => format!("String.length (Report.pad_right {n} \"é\") = {n}"),
+                _ => {
+                    // Fixed-width decimal keys in reverse order, with duplicates.
+                    format!(
+                        "let val keys = names ({n}, []) in same (Set.to_list (Set.from_list (List.append (List.reverse keys) keys)), keys) end"
+                    )
+                }
+            };
+            let source = format!(
+                r#"import Std.Int
+import Std.List
+import Std.Option
+import Std.Set
+import Std.String
+import Sre.Health
+import Sre.Report
+fun build (n,xs) = if n = 0 then xs else build (n-1,("db",Health.Healthy,Option.None,"ok")::xs)
+fun names (n,xs) = if n = 0 then xs else names (n-1,Int.to_string (10000+n)::xs)
+fun same (xs : List(String),ys) = case (xs,ys) of ([],[]) => true
+  | (x::xt,y::yt) => if x = y then same (xt,yt) else false
+  | _ => false
+val valid = {expression}"#
+            );
+            let mut vm = hiko_vm::vm::VM::new(common::compile_source_hermetic(&source));
+            vm.set_max_work(100_000_000);
+            vm.run().unwrap();
+            assert!(
+                matches!(
+                    vm.get_global("valid"),
+                    Some(hiko_vm::value::Value::Bool(true))
+                ),
+                "{op} n={n}"
+            );
+            let fuel = vm.fuel_budget().unwrap().used();
+            let host = vm.heap().host_work_used();
+            println!(
+                "growth {op} n={n} fuel={fuel} host={host} allocations={}",
+                vm.heap().successful_allocations()
+            );
+            if let Some(prior) = previous {
+                assert!(fuel + host <= 3 * prior, "{op} n={n}");
+            }
+            previous = Some(fuel + host);
+        }
+    }
+}
+
 #[test]
 fn test_stdlib_list() {
     run_hiko_file("../../tests/run/test_list.hml");
