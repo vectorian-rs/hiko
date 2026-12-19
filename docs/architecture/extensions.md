@@ -15,7 +15,7 @@ pub static GITHUB: Extension = Extension {
     types: &[],                          // opaque types, such as "aws_config"
     builtins: &[ /* ExtensionBuiltin */ ],
     modules: &[("Github.Issue", include_str!("Issue.hml"))],
-    requires: &[],                       // library modules they import, such as "Std.Result"
+    requires: &["Std.Result", "Std.List", "Std.Option"],
     configure,                           // fn(&toml::Value) -> Result<ExtensionState, String>
 };
 ```
@@ -34,7 +34,8 @@ as the core Rust builtin signatures, and a function:
   checks its arguments and policy on the VM thread and returns a job. Under
   the threaded runtime the job runs on the I/O pool and the process
   suspends, like `http_get`; otherwise it runs inline. The job gets no heap
-  and returns a `SendableValue`, which is charged as I/O.
+  and takes a `&JobContext` for cancellation, deadlines and shared budgets.
+  It returns a `SendableValue` or a terminal failure.
 
 Result type variables must come from argument data. Extensions can read
 values directly or inside tuples, lists, options and await results. They
@@ -202,8 +203,10 @@ one cumulative call and one unit of host work. The policy's `max_host_work`,
 when set, also covers these debits. Refusal starts no callback. Errors and
 cancellation after admission never refund work. Queued cancellation releases
 the slot; a running job holds it until exit even if its process stops waiting.
-Delivered async values incur a separate estimated I/O charge. A late result
-discarded after cancellation does not, but the admission debits stand.
+Delivered async values normally incur an estimated I/O charge, not a wire-byte
+measurement. A late result discarded after cancellation does not, but the
+admission debits stand. GitHub instead charges both process output streams,
+including discarded bytes and partial reads, without charging the result again.
 
 This is not a CPU or memory sandbox. Configuration runs outside the call
 budgets. The per-call debit does not measure arbitrary Rust CPU time, SDK
@@ -221,9 +224,28 @@ A host refusal is not a service error. For example, an AWS service can reject
 an authorized request; a denied Hiko capability must prevent dispatch. Do not
 infer a service failure class from a subprocess's diagnostic text.
 
+The AWS listing operations and GitHub issue operations have checked async
+signatures. Registration checks the provider name and signature; delivery
+checks the nested Result, tuples, lists and Option payloads. Malformed native
+values stop execution. Provider jobs check cancellation and the operation
+deadline between commands or pages, and reserve conversion space against
+the shared memory limit. SDK-internal allocations are outside this contract.
+
+- `Aws.S3` and `Aws.SQS` return one response. `Aws.CloudWatch` follows the
+  paginator, listing metric then composite alarms on each page. Missing
+  names, states or queue URLs are invalid responses. Optional fields retain
+  present empty strings. Each module owns its Configuration, Transport,
+  Service (optional bounded code) and InvalidResponse errors.
+- `Github.Issue.update repo number [Issue.set_title title, Issue.close]`
+  validates all actions before launching `gh`. The ordered commands and final
+  view share one exec deadline. Each stream has its own per-command output
+  limit. A failure stops the sequence; `Issue.Update {completed, cause}`
+  counts acknowledged actions, not the final view. This promises neither
+  rollback nor safe retry. An exit code is not an authentication diagnosis.
+
 ## Library modules an extension needs
 
-The project lock determines library identity. The AWS distribution embeds
+The project lock determines library identity. The AWS and GitHub distribution profiles embed
 verified Std sources for matching locks, so importing `Aws.S3` needs no
 module installation, service credentials or network. This does not bundle
 other project packages. Sealed artifacts resolve library imports only from
@@ -300,7 +322,7 @@ extension's `requires`. Compiler errors include:
   sources: `.
 
 The check is per module: `import Aws.Config`, which imports nothing, needs
-no lockfile. A project that uses `Aws.S3`, `Aws.SQS` or `Aws.CloudWatch`
+no lockfile. A project that uses `Github.Issue`, `Aws.S3`, `Aws.SQS` or `Aws.CloudWatch`
 should declare `Std` in `[dependencies]`. As for other named imports, a nonempty
 project dependency map must include it. With an empty map the compiler accepts
 the lockfile alone for dependency declarations. With a matching lock the distribution
@@ -348,7 +370,7 @@ aws_s3_client = 4
 2. Put Hiko modules and all other `include_str!` inputs under the provider’s
    `src/` so the source pin covers them. A module can use the extension's builtins directly. If
    the modules import library modules, list them in `requires` (the AWS
-   modules list `Std.Result`); see
+   listing modules list `Std.Result` and `Std.Option`); see
    [Library modules an extension needs](#library-modules-an-extension-needs). Test that the list is complete
    with `Extension::undeclared_imports`.
 3. Make `configure` reject unknown keys and default to no permissions.

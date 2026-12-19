@@ -283,6 +283,34 @@ In [the configuration example](#wrapping-lower-level-errors), each step maps
 its own error into `Config.Error`. The callback to `Result.bind` runs only
 when the file read succeeded, so a read error cannot become a parse error.
 
+For a dependent pipeline, give each failure a constructor at the point
+where its meaning is known. In this example from
+[the Result tests](../../tests/run/test_result.hml), malformed text never
+reaches the domain check. A parsed negative number retains its value in
+`Domain (Natural.OutOfRange n)`. Reporting runs only on success.
+
+```sml
+import Std.Int
+import Std.Natural
+import Std.Result
+
+datatype CountError = Parse of Int.Error | Domain of Natural.Error
+
+fun count_report text =
+  Int.of_string text
+  |> Result.map_err Parse
+  |> Result.bind (fn n => Natural.of_int n |> Result.map_err Domain)
+  |> Result.map (fn n => "count: " ^ Int.to_string (Natural.to_int n))
+```
+
+For a fallible lookup, keep absence inside success:
+`CloudWatch.alarms client |> Result.map (List.find predicate)` returns
+`Ok None` for an empty list or no match. A failed request skips the
+predicate and preserves its typed error. [Sre.CloudWatchAlarms](../../libraries/Sre-v0.1.0/modules/CloudWatchAlarms.hml)
+adds operation context with `Result.map_err DescribeAlarms`. Only the
+[command](../../examples/sre/cloudwatch_alarms.hml) renders that cause as
+an UNKNOWN check (exit 3); an empty successful listing stays healthy.
+
 ## Keeping Every Error
 
 `bind` stops at the first error, which suits steps that depend on each other.

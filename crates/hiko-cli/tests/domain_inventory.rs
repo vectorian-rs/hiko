@@ -40,6 +40,8 @@ import Std.String
 import Std.Bytes
 import Std.Json
 import Std.Format
+import Std.Time
+import Std.Fiber
 import Std.Random
 import Std.Natural
 import Std.Positive
@@ -64,6 +66,12 @@ val _ : Natural -> Result(Bytes, RandomError.Error) = Random.entropy
 val _ : Natural -> Random.T -> Bytes * Random.T = Random.bytes
 val _ : Positive -> Random.T -> Natural * Random.T = Random.int_between
 val _ : Json.Json -> Result(Natural, Json.Error) = Json.length
+val _ : Natural -> Time.Duration = Time.from_ms
+val _ : Natural -> Result(Time.Duration, Time.Error) = Time.from_s
+val _ : Time.Duration -> Natural = Time.to_ms
+val _ : Time.Duration -> Natural = Time.to_s
+val _ : Time.Instant -> Int = Time.to_epoch_ms
+val _ : Natural * Natural -> Fiber.ChildError = Fiber.HeapObjectLimitExceeded
 val _ : Health.Status -> List(Health.Check) -> Natural = Health.count
 val _ : Natural -> Positive -> Natural = Natural.div
 val _ : Int -> Result(Positive, Positive.Error) = Positive.of_int

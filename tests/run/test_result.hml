@@ -1,4 +1,5 @@
 (* Tests for Std-v0.1.0/modules/Result.hml *)
+import Std.Int
 import Std.List
 import Std.Natural
 import Std.Option (type Option)
@@ -24,6 +25,18 @@ val _ = Testing.check (Result.is_err (Result.map (fn x => x + 1) (Result.Err "bo
 val answer : Result(Int, String) = Ok 42
 val count : Option(Int) = Option.Some 42
 val _ = Testing.equal (Result.unwrap_or 0 answer) (Option.get_or 0 count) "selective type imports"
+
+datatype CountError = Parse of Int.Error | Domain of Natural.Error
+
+fun count_report text =
+  Int.of_string text
+  |> Result.map_err Parse
+  |> Result.bind (fn n => Natural.of_int n |> Result.map_err Domain)
+  |> Result.map (fn n => "count: " ^ Int.to_string (Natural.to_int n))
+
+val _ = Testing.equal (count_report "3") (Result.Ok "count: 3") "valid count"
+val _ = Testing.equal (count_report "bad") (Result.Err (Parse Int.InvalidSyntax)) "parse cause"
+val _ = Testing.equal (count_report "-1") (Result.Err (Domain (Natural.OutOfRange ~1))) "domain cause"
 
 val search = Result.map (List.find (fn x => x > 1))
 val _ = Testing.equal (search (Result.Ok [1])) (Result.Ok Option.None) "search absent"

@@ -14,7 +14,11 @@
 - Random.int_between takes a Positive exclusive bound. Random.bytes and
   Random.int_between now return the value and next state directly. Entropy
   remains fallible. Recompile callers against the new native error layouts.
-
+- Breaking: Github.Issue uses Std.Result and ordered Action values, not JSON
+  update specifications. Update errors include the acknowledged action count.
+  AWS listings expose typed errors and optional fields. Sre.Health.Check now
+  takes an optional timestamp, and CloudWatchAlarms preserves the AWS cause.
+  Pin Std for both providers. Rust async extension jobs now take a JobContext.
 - Document how to choose between signed integers, counts and positive bounds,
   including where to validate dynamic input. See the [numeric policy](docs/language/numerics.md#standard-library-domain-policy).
 
