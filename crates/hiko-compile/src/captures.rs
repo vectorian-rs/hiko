@@ -65,16 +65,14 @@ impl<'a> PrivateCaptures<'a> {
             ExprKind::Record(fields) => fields.iter().any(|field| self.expr(&field.value)),
             ExprKind::Project(e, ..) => self.expr(e),
             ExprKind::Tuple(items) | ExprKind::List(items) => items.iter().any(|e| self.expr(e)),
-            ExprKind::Cons(a, b)
-            | ExprKind::BinOp(_, a, b)
-            | ExprKind::App(a, b)
-            | ExprKind::Resume(a, b) => self.expr(a) || self.expr(b),
+            ExprKind::Cons(a, b) | ExprKind::BinOp(_, a, b) | ExprKind::App(a, b) => {
+                self.expr(a) || self.expr(b)
+            }
             ExprKind::UnaryNeg(e)
             | ExprKind::Not(e)
             | ExprKind::Ann(e, _)
             | ExprKind::Paren(e)
-            | ExprKind::Template { lowered: e, .. }
-            | ExprKind::Perform(_, e) => self.expr(e),
+            | ExprKind::Template { lowered: e, .. } => self.expr(e),
             ExprKind::Fn(pat, body) => {
                 let mark = self.added.len();
                 self.pattern(pat);
@@ -96,28 +94,6 @@ impl<'a> PrivateCaptures<'a> {
                         let mark = self.added.len();
                         self.pattern(pat);
                         let captures = self.expr(body);
-                        self.restore(mark);
-                        captures
-                    })
-            }
-            ExprKind::Handle {
-                body,
-                return_var,
-                return_body,
-                handlers,
-            } => {
-                if self.expr(body) {
-                    return true;
-                }
-                let mark = self.added.len();
-                self.bind(*return_var);
-                let captures = self.expr(return_body);
-                self.restore(mark);
-                captures
-                    || handlers.iter().any(|handler| {
-                        self.bind(handler.payload_var);
-                        self.bind(handler.cont_var);
-                        let captures = self.expr(&handler.body);
                         self.restore(mark);
                         captures
                     })
@@ -200,7 +176,6 @@ impl<'a> PrivateCaptures<'a> {
             }
             DeclKind::TypeAlias(_)
             | DeclKind::AbstractType(_)
-            | DeclKind::Effect(_, _)
             | DeclKind::Import(_)
             | DeclKind::ImportWithNames(_, _)
             | DeclKind::Signature(_)

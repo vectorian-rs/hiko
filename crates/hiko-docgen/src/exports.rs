@@ -96,7 +96,6 @@ pub(super) fn extract_exports(
                 let export_kind = match kind {
                     "value_rec_declaration" => "val rec",
                     "type_alias_declaration" => "type",
-                    "effect_declaration" => "effect",
                     _ => continue,
                 };
                 if let Some(name) = field_text(child, "name", source) {

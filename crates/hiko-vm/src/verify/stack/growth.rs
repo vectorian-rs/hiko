@@ -1,5 +1,5 @@
 //! Deterministic work counters for the stack pass only, not wall time.
-use crate::verify::tests::{effect_zero, empty_program, program_with_effects};
+use crate::verify::tests::empty_program;
 use crate::verify::{CompiledProgram, VerificationError, verify_program};
 use hiko_compile::op::Op;
 use std::cell::Cell;
@@ -9,8 +9,6 @@ pub(super) struct Counts {
     pub nodes: usize,
     pub peak: usize,
     pub edges: usize,
-    // Includes the full abort iterator input even if verification stops early.
-    pub clauses: usize,
     pub sweeps: usize,
     pub transfers: usize,
 }
@@ -35,9 +33,7 @@ fn measure(program: CompiledProgram, limit: usize) -> Result<(), VerificationErr
         "{c:?}; limit {limit}"
     );
     assert!(c.peak <= c.nodes && c.nodes <= program.main.code.len());
-    // At most two ordinary edges per instruction, plus the handler clauses.
-    assert!(c.edges <= 2 * (2 * c.nodes + c.transfers) + c.clauses);
-    assert!(c.clauses <= 4 * program.main.code.len());
+    assert!(c.edges <= 2 * (2 * c.nodes + c.transfers));
     result
 }
 
@@ -104,24 +100,6 @@ fn independent_loops_and_backward_acyclic_edges() {
 }
 
 #[test]
-fn wide_handler_does_not_restart_the_clause_scan() {
-    for n in [256_u16, 512, 1024] {
-        let mut code = vec![Op::InstallHandler as u8];
-        code.extend(n.to_le_bytes());
-        for i in 0..n {
-            code.extend([0, 0, 0]);
-            // Relative to the end of this clause, not the instruction.
-            code.extend(((n - i - 1) * 5 + i + 1).to_le_bytes());
-        }
-        let n = usize::from(n);
-        code.extend(std::iter::repeat_n(Op::Halt as u8, n + 1));
-        let program = program_with_effects(code, 0, vec![effect_zero()]);
-        measure(program, n + 2).unwrap();
-        assert_eq!(COUNTS.get().clauses, 4 * n);
-    }
-}
-
-#[test]
 fn distinct_feedback_targets_bound_repeated_sweeps() {
     // A single component: n neutral inner loops, one draining outer loop.
     // Deliberately grow F. This is not a linear case.
@@ -141,7 +119,7 @@ fn deep_chain_and_cleanup_fit_a_small_stack() {
         .stack_size(256 * 1024)
         .spawn(|| {
             for terminal in [Op::Halt, Op::Return] {
-                let mut code = vec![Op::RemoveHandler as u8; 99_999];
+                let mut code = [Op::Jump as u8, 0, 0].repeat(99_999);
                 code.push(terminal as u8);
                 let result = measure(empty_program(code), 100_000);
                 assert_eq!(result.is_ok(), terminal == Op::Halt);

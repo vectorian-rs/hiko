@@ -29,22 +29,37 @@ fn record_projection_precedence() {
 
 #[test]
 fn let_projections_are_postfix_operands() {
-    let program = parse(
-        "effect E of Int\n\
-             val a = perform E let val r = {x = 1} in r end.x\n\
-             val b = f not let val r = {x = true} in r end.x\n\
-             val c = resume let val r = {k = cont} in r end.k let val r = {x = 1} in r end.x",
-    );
+    let program = parse("val b = f not let val r = {x = true} in r end.x");
     let value = |i: usize| match &program.decls[i].kind {
         DeclKind::Val(_, expr) => &expr.kind,
         other => panic!("expected value declaration: {other:?}"),
     };
     let projected_let = |expr: &Expr| matches!(&expr.kind, ExprKind::Project(receiver, ..) if matches!(receiver.kind, ExprKind::Let(..)));
-    assert!(matches!(value(1), ExprKind::Perform(_, arg) if projected_let(arg)));
-    assert!(matches!(value(2), ExprKind::App(_, arg)
+    assert!(matches!(value(0), ExprKind::App(_, arg)
             if matches!(&arg.kind, ExprKind::Not(inner) if projected_let(inner))));
-    assert!(matches!(value(3), ExprKind::Resume(cont, arg)
-            if projected_let(cont) && projected_let(arg)));
+}
+
+#[test]
+fn retired_effect_syntax_points_at_the_keyword() {
+    for (input, word) in [
+        ("effect E of Int", "effect"),
+        ("val x = (handle 1 with return y => y)", "handle"),
+        ("val x = f (perform E 1)", "perform"),
+        ("val x = let val y = resume k 1 in y end", "resume"),
+        ("val x = f with", "with"),
+        ("val return = 1", "return"),
+    ] {
+        let tokens = Lexer::new(input, 0).tokenize().unwrap();
+        let error = Parser::new(tokens).parse_program().unwrap_err();
+        assert_eq!(
+            error.message, "local algebraic effects have been removed",
+            "{input}"
+        );
+        assert_eq!(
+            &input[error.span.start as usize..error.span.end as usize],
+            word
+        );
+    }
 }
 
 #[test]
@@ -879,7 +894,6 @@ fn test_open_ended_forms_are_not_applied() {
         "val f = fn x => x : Int [2]",
         "val f = if a then b else c : Int 2",
         "val f = case a of _ => b : Int [1]",
-        "val f = handle a with return x => x : Int ~1",
         "val f = fn x => x : Int + 1",
         "val f = if a then b else c < d < e",
         "val f = 1 + fn x => x : Int - 2",
@@ -887,7 +901,7 @@ fn test_open_ended_forms_are_not_applied() {
     ] {
         assert_eq!(
             parse_err(src),
-            "expected declaration (val, fun, datatype, type, local, import, signature, structure, or effect)",
+            "expected declaration (val, fun, datatype, type, local, import, signature, or structure)",
             "{src}"
         );
     }

@@ -1,7 +1,6 @@
 {
   "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/grammar.schema.json",
   "name": "hiko",
-  "word": "identifier",
   "rules": {
     "source_file": {
       "type": "REPEAT",
@@ -64,10 +63,6 @@
         {
           "type": "SYMBOL",
           "name": "structure_declaration"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "effect_declaration"
         }
       ]
     },
@@ -843,48 +838,6 @@
         }
       ]
     },
-    "effect_declaration": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "effect"
-        },
-        {
-          "type": "FIELD",
-          "name": "name",
-          "content": {
-            "type": "SYMBOL",
-            "name": "upper_identifier"
-          }
-        },
-        {
-          "type": "CHOICE",
-          "members": [
-            {
-              "type": "SEQ",
-              "members": [
-                {
-                  "type": "STRING",
-                  "value": "of"
-                },
-                {
-                  "type": "FIELD",
-                  "name": "payload",
-                  "content": {
-                    "type": "SYMBOL",
-                    "name": "_type_expression"
-                  }
-                }
-              ]
-            },
-            {
-              "type": "BLANK"
-            }
-          ]
-        }
-      ]
-    },
     "_expression": {
       "type": "SYMBOL",
       "name": "annotated_expression"
@@ -1466,18 +1419,6 @@
         {
           "type": "SYMBOL",
           "name": "fn_expression"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "perform_expression"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "handle_expression"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "resume_expression"
         },
         {
           "type": "SYMBOL",
@@ -2071,162 +2012,6 @@
           "content": {
             "type": "SYMBOL",
             "name": "_expression"
-          }
-        }
-      ]
-    },
-    "perform_expression": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "perform"
-        },
-        {
-          "type": "FIELD",
-          "name": "effect",
-          "content": {
-            "type": "SYMBOL",
-            "name": "upper_identifier"
-          }
-        },
-        {
-          "type": "FIELD",
-          "name": "argument",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_postfix_operand"
-          }
-        }
-      ]
-    },
-    "handle_expression": {
-      "type": "PREC_RIGHT",
-      "value": 0,
-      "content": {
-        "type": "SEQ",
-        "members": [
-          {
-            "type": "STRING",
-            "value": "handle"
-          },
-          {
-            "type": "FIELD",
-            "name": "body",
-            "content": {
-              "type": "SYMBOL",
-              "name": "_expression"
-            }
-          },
-          {
-            "type": "STRING",
-            "value": "with"
-          },
-          {
-            "type": "STRING",
-            "value": "return"
-          },
-          {
-            "type": "FIELD",
-            "name": "return_variable",
-            "content": {
-              "type": "SYMBOL",
-              "name": "handler_variable"
-            }
-          },
-          {
-            "type": "STRING",
-            "value": "=>"
-          },
-          {
-            "type": "FIELD",
-            "name": "return_body",
-            "content": {
-              "type": "SYMBOL",
-              "name": "_expression"
-            }
-          },
-          {
-            "type": "REPEAT",
-            "content": {
-              "type": "SEQ",
-              "members": [
-                {
-                  "type": "STRING",
-                  "value": "|"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "effect_handler"
-                }
-              ]
-            }
-          }
-        ]
-      }
-    },
-    "effect_handler": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "FIELD",
-          "name": "effect",
-          "content": {
-            "type": "SYMBOL",
-            "name": "upper_identifier"
-          }
-        },
-        {
-          "type": "FIELD",
-          "name": "payload",
-          "content": {
-            "type": "SYMBOL",
-            "name": "handler_variable"
-          }
-        },
-        {
-          "type": "FIELD",
-          "name": "continuation",
-          "content": {
-            "type": "SYMBOL",
-            "name": "handler_variable"
-          }
-        },
-        {
-          "type": "STRING",
-          "value": "=>"
-        },
-        {
-          "type": "FIELD",
-          "name": "body",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_expression"
-          }
-        }
-      ]
-    },
-    "resume_expression": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "resume"
-        },
-        {
-          "type": "FIELD",
-          "name": "continuation",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_postfix_operand"
-          }
-        },
-        {
-          "type": "FIELD",
-          "name": "argument",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_postfix_operand"
           }
         }
       ]
@@ -3202,19 +2987,6 @@
         }
       ]
     },
-    "handler_variable": {
-      "type": "CHOICE",
-      "members": [
-        {
-          "type": "SYMBOL",
-          "name": "identifier"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "wildcard"
-        }
-      ]
-    },
     "_import_package_name": {
       "type": "CHOICE",
       "members": [
@@ -3246,8 +3018,8 @@
       ]
     },
     "identifier": {
-      "type": "PATTERN",
-      "value": "([a-z][a-zA-Z0-9_]*|_[a-zA-Z0-9_]+)"
+      "type": "SYMBOL",
+      "name": "_binder"
     },
     "internal_package_identifier": {
       "type": "PATTERN",

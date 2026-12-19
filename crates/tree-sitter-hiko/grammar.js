@@ -28,8 +28,6 @@ module.exports = grammar({
     $.comment,
   ],
 
-  word: $ => $.identifier,
-
   // _error_sentinel is never used: it is valid only during error recovery.
   externals: $ => [
     $.record_label, $._hole_open, $.type_variable, $._binder, $._comment_body,
@@ -60,7 +58,6 @@ module.exports = grammar({
       $.import_declaration,
       $.signature_declaration,
       $.structure_declaration,
-      $.effect_declaration,
     ),
 
     value_declaration: $ => seq(
@@ -194,12 +191,6 @@ module.exports = grammar({
       "end",
     ),
 
-    effect_declaration: $ => seq(
-      "effect",
-      field("name", $.upper_identifier),
-      optional(seq("of", field("payload", $._type_expression))),
-    ),
-
     _expression: $ => $.annotated_expression,
 
     annotated_expression: $ => choice(
@@ -329,9 +320,6 @@ module.exports = grammar({
       alias($._let_projection, $.field_projection),
       $.case_expression,
       $.fn_expression,
-      $.perform_expression,
-      $.handle_expression,
-      $.resume_expression,
       $.application_atom,
     ),
 
@@ -435,37 +423,6 @@ module.exports = grammar({
       field("parameter", $._pattern),
       "=>",
       field("body", $._expression),
-    ),
-
-    perform_expression: $ => seq(
-      "perform",
-      field("effect", $.upper_identifier),
-      field("argument", $._postfix_operand),
-    ),
-
-    handle_expression: $ => prec.right(seq(
-      "handle",
-      field("body", $._expression),
-      "with",
-      "return",
-      field("return_variable", $.handler_variable),
-      "=>",
-      field("return_body", $._expression),
-      repeat(seq("|", $.effect_handler)),
-    )),
-
-    effect_handler: $ => seq(
-      field("effect", $.upper_identifier),
-      field("payload", $.handler_variable),
-      field("continuation", $.handler_variable),
-      "=>",
-      field("body", $._expression),
-    ),
-
-    resume_expression: $ => seq(
-      "resume",
-      field("continuation", $._postfix_operand),
-      field("argument", $._postfix_operand),
     ),
 
     tuple_expression: $ => seq(
@@ -652,11 +609,6 @@ module.exports = grammar({
       repeat1(seq(".", field("tail", $.upper_identifier))),
     ),
 
-    handler_variable: $ => choice(
-      $.identifier,
-      $.wildcard,
-    ),
-
     _import_package_name: $ => choice(
       $.upper_identifier,
       $.internal_package_identifier,
@@ -666,7 +618,8 @@ module.exports = grammar({
 
     boolean_literal: _ => choice("true", "false"),
 
-    identifier: _ => /([a-z][a-zA-Z0-9_]*|_[a-zA-Z0-9_]+)/,
+    // Reuse the scanner’s keyword check even where only a name is legal.
+    identifier: $ => $._binder,
     internal_package_identifier: _ => /__[A-Za-z][a-zA-Z0-9_]*/,
     upper_identifier: _ => /[A-Z][a-zA-Z0-9_]*/,
     string_literal: _ => token(seq('"', repeat(choice(/[^"\\]+/, escape)), '"')),

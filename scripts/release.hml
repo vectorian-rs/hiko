@@ -33,7 +33,7 @@ fun find_version xs = case xs of
 
 (* A Cargo.toml that cannot be read stops the release. *)
 fun read path =
-  case Filesystem.run (fn () => Filesystem.read_text path) of
+  case Filesystem.read_text path of
       Result.Ok text => text
     | Result.Err _ => let
         val _ = Stdio.eprintln ("cannot read " ^ path)
@@ -62,7 +62,7 @@ fun replace_version content = String.replace old_str new_str content
 
 fun update_file path = let
     val updated = read path |> replace_version
-    val _ = require_fs (Filesystem.run (fn () => Filesystem.write_text path updated))
+    val _ = require_fs (Filesystem.write_text path updated)
   in
     Stdio.println ("  updated " ^ path)
   end

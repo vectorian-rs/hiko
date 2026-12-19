@@ -301,7 +301,6 @@ fn translate(chunk: &Chunk, insts: &[VerifiedInst], arity: u8) -> Option<RegFunc
 
     // Offsets that jumps land on.
     let mut is_target = vec![false; chunk.code.len() + 1];
-    // Branch targets only: abort clauses enter through the VM's handler.
     for target in insts
         .iter()
         .filter_map(|inst| inst.instr.operands.jump_target())

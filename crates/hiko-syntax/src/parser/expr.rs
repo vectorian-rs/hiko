@@ -231,7 +231,6 @@ impl Parser {
             TokenKind::If => return self.parse_open_ended(Self::parse_if_expr),
             TokenKind::Case => return self.parse_open_ended(Self::parse_case_expr),
             TokenKind::Fn => return self.parse_open_ended(Self::parse_fn_expr),
-            TokenKind::Handle => return self.parse_open_ended(Self::parse_handle_expr),
             _ => {}
         }
         let chain = self.begin_chain(true);
@@ -452,8 +451,6 @@ impl Parser {
                     span,
                 })
             }
-            TokenKind::Perform => self.parse_perform_expr(),
-            TokenKind::Resume => self.parse_resume_expr(),
             _ => Err(self.err("expected expression")),
         }
     }
@@ -471,69 +468,6 @@ impl Parser {
         let expr = parse(self)?;
         self.closed = true;
         Ok(expr)
-    }
-
-    fn parse_handle_expr(&mut self) -> Result<Expr, ParseError> {
-        let start = self.span();
-        self.advance(); // consume `handle`
-        let body = self.parse_expr()?;
-        self.expect(&TokenKind::With, "with")?;
-        self.expect(&TokenKind::Return, "return")?;
-        let (return_var, _) = self.expect_ident_or_wildcard()?;
-        self.expect(&TokenKind::Arrow, "=>")?;
-        let return_body = self.parse_expr()?;
-        let mut handlers = Vec::new();
-        while self.eat(&TokenKind::Bar).is_some() {
-            let hstart = self.span();
-            let (effect_name, _) = self.expect_upper_ident()?;
-            let (payload_var, _) = self.expect_ident_or_wildcard()?;
-            let (cont_var, _) = self.expect_ident_or_wildcard()?;
-            self.expect(&TokenKind::Arrow, "=>")?;
-            let hbody = self.parse_expr()?;
-            let hspan = hstart.merge(hbody.span);
-            handlers.push(EffectHandler {
-                effect_name,
-                payload_var,
-                cont_var,
-                body: hbody,
-                span: hspan,
-            });
-        }
-        let end_span = handlers.last().map(|h| h.span).unwrap_or(return_body.span);
-        let span = start.merge(end_span);
-        Ok(Expr {
-            kind: ExprKind::Handle {
-                body: Box::new(body),
-                return_var,
-                return_body: Box::new(return_body),
-                handlers,
-            },
-            span,
-        })
-    }
-
-    fn parse_perform_expr(&mut self) -> Result<Expr, ParseError> {
-        let start = self.span();
-        self.advance(); // consume `perform`
-        let (name, _) = self.expect_upper_ident()?;
-        let arg = self.parse_postfix_expr()?;
-        let span = start.merge(arg.span);
-        Ok(Expr {
-            kind: ExprKind::Perform(name, Box::new(arg)),
-            span,
-        })
-    }
-
-    fn parse_resume_expr(&mut self) -> Result<Expr, ParseError> {
-        let start = self.span();
-        self.advance(); // consume `resume`
-        let cont = self.parse_postfix_expr()?;
-        let arg = self.parse_postfix_expr()?;
-        let span = start.merge(arg.span);
-        Ok(Expr {
-            kind: ExprKind::Resume(Box::new(cont), Box::new(arg)),
-            span,
-        })
     }
 
     fn parse_if_expr(&mut self) -> Result<Expr, ParseError> {

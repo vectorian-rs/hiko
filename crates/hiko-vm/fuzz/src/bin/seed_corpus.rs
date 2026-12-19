@@ -58,8 +58,8 @@ fn main() {
         };
         // Named imports resolve from the repository's libraries/.
         let options = ModuleLoaderOptions {
-            cache_dir: None,
             local_package_root: Some(root.join("libraries")),
+            ..Default::default()
         };
         if let Ok((compiled, _)) = Compiler::compile_file_with_options(program, path, options) {
             write("fuzz_verify", &name, &hiko_vm_fuzz::encode(&compiled));

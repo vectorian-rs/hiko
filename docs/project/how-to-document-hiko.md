@@ -21,10 +21,9 @@ A useful initial outline is:
 4. Static Semantics of the Core
 5. Static Semantics of Modules
 6. Dynamic Semantics of the Core
-7. Dynamic Semantics of Effects
-8. Dynamic Semantics of Processes and Runtime
-9. Programs
-10. Appendices
+7. Dynamic Semantics of Processes and Runtime
+8. Programs
+9. Appendices
 
 Appendices should cover:
 
@@ -42,23 +41,6 @@ Unlike the SML Definition, Hiko needs a formal VM/runtime seam. Document these r
 - capability boundaries
 - sendable-value transfer
 - runtime states such as `Done`, `Yielded`, `Failed`, `Spawn`, `Await`, `AwaitResult`, `Cancel`, `WaitAny`, `Io`, and `Cancelled`
-
-## Effects and mathematics
-
-Hiko has mathematically definable effect semantics, but it does not yet have a full static type-and-effect system. Avoid calling it an academic "effect system" unless that distinction is clear.
-
-The formal effects section should define:
-
-- algebraic operations, such as `perform Op v`
-- handlers, such as `handle e with ...`
-- provider clauses, which answer at the perform site, and abort clauses, which unwind to the handler
-- the boundary between local effect semantics and VM scheduling
-
-Important effect-semantics questions include:
-
-- where handler search stops, and which handlers are hidden while a provider clause runs
-- whether effects are local or can cross process boundaries
-- where effect semantics stops and runtime scheduling begins
 
 ## Suggested formal judgments
 
@@ -78,11 +60,6 @@ Use these to separate:
 - pattern typing
 - module and signature elaboration
 - local dynamic semantics
-- effect handling
 - runtime transitions over process tables, waiters, tombstones, and I/O registrations
 
-## Key design distinction
-
-Effects are local control semantics. Async is runtime transition semantics.
-
-Do not model async as effect interpretation. Model it as a labeled transition system at the VM/runtime layer.
+Model asynchronous execution as a labeled transition system at the VM/runtime layer.

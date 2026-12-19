@@ -577,14 +577,6 @@ impl VM {
                     })?;
                     self.stack.truncate(frame.base);
                     self.push(result)?;
-                    if self
-                        .hidden_handlers
-                        .last()
-                        .is_some_and(|h| h.clause_frame_idx == self.frames.len())
-                        && let Some(hidden) = self.hidden_handlers.pop()
-                    {
-                        self.handlers.extend(hidden.handlers);
-                    }
                     if self.frames.is_empty() {
                         return Ok(Flow::Done);
                     }
@@ -594,138 +586,6 @@ impl VM {
                     let idx = u16::from_le_bytes(operand!(fi, 2)) as usize;
                     let msg = self.read_const_string(proto_idx, idx)?.to_string();
                     return Err(RuntimeError { message: msg });
-                }
-
-                Op::InstallHandler => {
-                    if self.handlers.len() >= DEFAULT_MAX_HANDLER_FRAMES {
-                        return Err(RuntimeError {
-                            message: "too many installed effect handlers".into(),
-                        });
-                    }
-                    let n_clauses = u16::from_le_bytes(operand!(fi, 2)) as usize;
-                    let mut clauses = Vec::with_capacity(n_clauses);
-                    for _ in 0..n_clauses {
-                        let effect_tag = u16::from_le_bytes(operand!(fi, 2));
-                        let flags = u8::from_le_bytes(operand!(fi, 1));
-                        let action = match flags {
-                            HANDLER_CLAUSE_PROVIDER => {
-                                let slot = u16::from_le_bytes(operand!(fi, 2)) as usize;
-                                let closure_slot =
-                                    self.local_stack_index(fi, slot, "InstallHandler provider")?;
-                                ClauseAction::Provide { closure_slot }
-                            }
-                            0 => {
-                                let offset = i16::from_le_bytes(operand!(fi, 2));
-                                let ip = jump_target(
-                                    self.frames[fi].ip,
-                                    offset,
-                                    code.len(),
-                                    "InstallHandler clause",
-                                )?;
-                                ClauseAction::Abort { ip }
-                            }
-                            _ => {
-                                return Err(RuntimeError {
-                                    message: format!(
-                                        "InstallHandler clause: invalid flags {flags:#04x}"
-                                    ),
-                                });
-                            }
-                        };
-                        clauses.push(HandlerClause { effect_tag, action });
-                    }
-                    self.handlers.push(HandlerFrame {
-                        call_frame_idx: fi,
-                        stack_base: self.stack.len(),
-                        clauses,
-                        proto_idx: self.frames[fi].proto_idx,
-                        captures: self.frames[fi].captures.clone(),
-                    });
-                }
-
-                Op::RemoveHandler => {
-                    self.handlers.pop();
-                }
-
-                Op::Perform => {
-                    let effect_tag = u16::from_le_bytes(operand!(fi, 2));
-                    let payload = self.pop()?;
-
-                    let user_handler =
-                        self.handlers.iter().enumerate().rev().find_map(|(hi, h)| {
-                            h.clauses
-                                .iter()
-                                .find(|c| c.effect_tag == effect_tag)
-                                .map(|c| (hi, c.action))
-                        });
-
-                    let (h_idx, action) = user_handler.ok_or_else(|| RuntimeError {
-                        message: format!("unhandled effect (tag {effect_tag})"),
-                    })?;
-
-                    // The verifier does not prove handler install/remove
-                    // balance, so a handler may outlive the frame or stack
-                    // range it was installed in. Check before using it.
-                    let handler_frame_idx = self.handlers[h_idx].call_frame_idx;
-                    let save_from = self.handlers[h_idx].stack_base;
-                    let handler_frame_active = self
-                        .frames
-                        .get(handler_frame_idx)
-                        .is_some_and(|frame| frame.base <= save_from);
-                    if !handler_frame_active || save_from > self.stack.len() {
-                        return Err(RuntimeError {
-                            message: "perform: handler frame is no longer active".into(),
-                        });
-                    }
-
-                    match action {
-                        ClauseAction::Provide { closure_slot } => {
-                            if closure_slot >= save_from {
-                                return Err(RuntimeError {
-                                    message: "perform: invalid provider closure slot".into(),
-                                });
-                            }
-                            // The clause runs at the perform site, outside
-                            // the handler: hide the handler and every handler
-                            // inside it until the clause frame returns.
-                            let hidden = self.handlers.split_off(h_idx);
-                            self.hidden_handlers.push(HiddenHandlers {
-                                clause_frame_idx: self.frames.len(),
-                                handlers: hidden,
-                            });
-                            let callee_pos = self.stack.len();
-                            self.push(self.stack[closure_slot])?;
-                            self.push(payload)?;
-                            // The clause's continuation slot.
-                            self.push(Value::Unit)?;
-                            self.enter_closure(callee_pos, 2)?;
-                        }
-                        ClauseAction::Abort { ip } => {
-                            // Unwind to the handler frame. Nothing here
-                            // allocates, so the popped payload cannot be
-                            // collected before it is pushed back.
-                            self.handlers.truncate(h_idx + 1);
-                            let Some(handler) = self.handlers.pop() else {
-                                unreachable!("h_idx indexes an installed handler");
-                            };
-                            self.stack.truncate(save_from);
-                            self.frames.truncate(handler_frame_idx + 1);
-                            while self
-                                .hidden_handlers
-                                .last()
-                                .is_some_and(|h| h.clause_frame_idx > handler_frame_idx)
-                            {
-                                self.hidden_handlers.pop();
-                            }
-                            let frame = &mut self.frames[handler_frame_idx];
-                            frame.proto_idx = handler.proto_idx;
-                            frame.captures = handler.captures;
-                            frame.ip = ip;
-                            self.push(payload)?;
-                            // The clause's continuation slot.
-                            self.push(Value::Unit)?;
-                        }
-                    }
                 }
             }
         }
@@ -1041,14 +901,6 @@ impl VM {
         })?;
         self.stack.truncate(frame.base);
         self.push(result)?;
-        if self
-            .hidden_handlers
-            .last()
-            .is_some_and(|h| h.clause_frame_idx == self.frames.len())
-            && let Some(hidden) = self.hidden_handlers.pop()
-        {
-            self.handlers.extend(hidden.handlers);
-        }
         Ok(self.frames.is_empty())
     }
 

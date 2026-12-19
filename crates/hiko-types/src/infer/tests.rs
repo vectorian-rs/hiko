@@ -425,18 +425,6 @@ fn test_weak_type_variable_inside_a_let_is_not_generalized() {
 }
 
 #[test]
-fn test_effect_result_type_is_never_generalized() {
-    // One unknown type shared by every `perform` and handler.
-    let msg = infer_err(
-        "effect Ask of Unit
-             fun ask () = perform Ask ()
-             val a = ask () + 1
-             val b = ask () ^ \"s\"",
-    );
-    assert!(msg.contains("mismatch"), "got: {msg}");
-}
-
-#[test]
 fn test_inner_function_generalizes_over_its_own_variables_only() {
     let ctx = infer(
         "fun pair x =
@@ -460,21 +448,6 @@ fn test_bindings_sharing_one_variable_do_not_chain() {
     );
     let ctx = infer(&src);
     assert!(ctx.type_work() < 50_000, "{}", ctx.type_work());
-}
-
-#[test]
-fn test_effect_payload_row_is_never_generalized() {
-    // A function-typed payload has a row variable that every `perform`
-    // and handler shares, wherever the effect is declared.
-    let ctx = infer(
-        "effect E of Int -> Int
-             fun g f = perform E f",
-    );
-    assert!(type_of(&ctx, "g").starts_with("(Int -> Int) -> "));
-    infer(
-        "fun h u = let effect E of Int -> Int in u end
-             fun g f = perform E f",
-    );
 }
 
 #[test]
@@ -808,62 +781,6 @@ fn test_opaque_ascription_hides_constructors() {
              val bad = Box.Box 1",
     );
     assert!(msg.contains("unknown constructor: Box.Box"), "got: {msg}");
-}
-
-/// Rows unify as sets with a tail. Stage 1 adds no labels, so these
-/// cases are checked here directly.
-#[test]
-fn rows_unify_as_sets_with_a_tail() {
-    let span = Span::dummy();
-    let labels = |ls: &[&str]| ls.iter().map(|l| l.to_string()).collect::<Vec<_>>();
-    let mut ctx = InferCtx::new();
-    let (a, b) = (ctx.fresh_id(), ctx.fresh_id());
-    let r1 = Type::row(labels(&["A"]), Some(Type::Var(a)));
-    let r2 = Type::row(labels(&["B"]), Some(Type::Var(b)));
-    ctx.unify(&r1, &r2, span).unwrap();
-    assert_eq!(ctx.apply(&r1), ctx.apply(&r2));
-    let Type::Row(both, Some(_)) = ctx.apply(&r1) else {
-        panic!("an open row with A and B")
-    };
-    assert_eq!(both, labels(&["A", "B"]));
-
-    // A closed row gives an open one its extra labels, and closes it.
-    let mut ctx = InferCtx::new();
-    let b = ctx.fresh_id();
-    let closed = Type::row(labels(&["A", "B"]), None);
-    let open = Type::row(labels(&["A"]), Some(Type::Var(b)));
-    ctx.unify(&closed, &open, span).unwrap();
-    assert_eq!(ctx.apply(&open), closed);
-
-    // A closed row cannot take labels.
-    let mut ctx = InferCtx::new();
-    let b = ctx.fresh_id();
-    let closed = Type::row(labels(&["A"]), None);
-    let open = Type::row(labels(&["B"]), Some(Type::Var(b)));
-    assert!(ctx.unify(&closed, &open, span).is_err());
-    assert!(ctx.unify(&open, &closed, span).is_err());
-
-    // The same tail: the labels must agree.
-    let mut ctx = InferCtx::new();
-    let a = ctx.fresh_id();
-    let r1 = Type::row(labels(&["A"]), Some(Type::Var(a)));
-    let r2 = Type::row(labels(&["B"]), Some(Type::Var(a)));
-    assert!(ctx.unify(&r1, &r2, span).is_err());
-    assert!(ctx.unify(&r1, &r1.clone(), span).is_ok());
-}
-
-#[test]
-fn extend_row_merges_sorted_labels() {
-    let labels = |ls: &[&str]| ls.iter().map(|l| l.to_string()).collect::<Vec<_>>();
-    let tail = Type::row(labels(&["B", "D"]), Some(Type::Var(7)));
-    assert_eq!(
-        extend_row(&labels(&["A", "B", "C"]), tail),
-        Type::row(labels(&["A", "B", "C", "D"]), Some(Type::Var(7)))
-    );
-    assert_eq!(
-        extend_row(&labels(&["A"]), Type::Var(3)),
-        Type::row(labels(&["A"]), Some(Type::Var(3)))
-    );
 }
 
 #[test]
@@ -1478,121 +1395,6 @@ fn test_pipeline_desugars_before_inference() {
     assert_eq!(type_of(&ctx, "y"), "Int");
 }
 
-// ── Algebraic effects ────────────────────────────────────────────
-
-#[test]
-fn test_perform_undeclared_effect_rejected() {
-    let msg = infer_err("val x = perform Missing ()");
-    assert!(msg.contains("undeclared effect: Missing"), "got: {msg}");
-}
-
-#[test]
-fn test_perform_payload_type_checked() {
-    let msg = infer_err("effect Log of String val x = perform Log 1");
-    assert!(msg.contains("type mismatch"), "got: {msg}");
-}
-
-#[test]
-fn test_perform_result_type_flows_to_context() {
-    let ctx = infer(
-        "effect Get of Unit
-             val x = (perform Get ()) + 1",
-    );
-    assert_eq!(type_of(&ctx, "x"), "Int");
-}
-
-#[test]
-fn test_handler_undeclared_effect_rejected() {
-    let msg = infer_err(
-        "val x = handle
-               1
-             with
-               return y => y
-             | Missing payload k => 0",
-    );
-    assert!(msg.contains("undeclared effect: Missing"), "got: {msg}");
-}
-
-#[test]
-fn test_handler_body_return_type_checked() {
-    let msg = infer_err(
-        "effect Fail of String
-             val x = handle
-               1
-             with
-               return y => y
-             | Fail message k => true",
-    );
-    assert!(msg.contains("type mismatch"), "got: {msg}");
-}
-
-#[test]
-fn test_resume_argument_type_checked() {
-    let msg = infer_err(
-        "effect Get of Unit
-             val x = handle
-               (perform Get ()) + 1
-             with
-               return y => y
-             | Get _ k => resume k true",
-    );
-    assert!(msg.contains("type mismatch"), "got: {msg}");
-}
-
-#[test]
-fn test_resume_result_matches_handled_body_type() {
-    let ctx = infer(
-        "effect Get of Unit
-             val x = handle
-               (perform Get ()) + 1
-             with
-               return y => y
-             | Get _ k => resume k 41",
-    );
-    assert_eq!(type_of(&ctx, "x"), "Int");
-}
-
-#[test]
-fn test_resume_result_allows_generator_wrapper() {
-    let ctx = infer(
-        "effect Yield of Int
-             fun collect f = handle
-               f ()
-             with
-               return _ => []
-             | Yield n k => n :: collect (fn _ => resume k ())
-             val xs = collect (fn _ => perform Yield 1)",
-    );
-    assert_eq!(type_of(&ctx, "xs"), "List(Int)");
-}
-
-#[test]
-fn test_effect_result_type_not_generalized() {
-    // The handler resumes Get with an int, so `f ()` must not also be
-    // usable as a string.
-    let msg = infer_err(
-        "effect Get of Unit
-             val f = fn () => perform Get ()
-             val s : String = f ()
-             val r = handle string_length (f ()) with
-                 return x => x
-               | Get _ k => resume k 42",
-    );
-    assert!(msg.contains("type mismatch"), "got: {msg}");
-}
-
-#[test]
-fn test_effect_payload_type_variable_rejected() {
-    let msg = infer_err(
-        "effect Put of a
-             val f = fn x => perform Put x
-             val r = handle f \"str\" with
-                 return _ => 0
-               | Put v k => v + 1",
-    );
-    assert!(msg.contains("unbound type variable"), "got: {msg}");
-}
-
 // ── Exhaustiveness checking ──────────────────────────────────────
 
 #[test]
@@ -1900,7 +1702,7 @@ fn alias_definition_is_not_cloned_after_refusal() {
     let mut ctx = InferCtx::new();
     ctx.names.type_aliases.insert(
         "large".into(),
-        (vec![], None, Type::Tuple(vec![Type::int(); 100])),
+        (vec![], Type::Tuple(vec![Type::int(); 100])),
     );
     ctx.work.set(0);
     ctx.set_max_type_work(0);
@@ -1918,14 +1720,7 @@ fn unused_alias_arguments_and_mapped_subtrees_are_still_paid() {
     ctx.work.set(0);
     ctx.set_max_type_work(10);
     // Even an unused parameter would otherwise hide a deep arg clone.
-    ctx.instantiate_alias(
-        &Type::unit(),
-        &[0],
-        None,
-        std::slice::from_ref(&big),
-        &mut Annotation::default(),
-        span,
-    );
+    ctx.instantiate_alias(&Type::unit(), &[0], std::slice::from_ref(&big), span);
     assert!(ctx.work_exhausted());
     assert_eq!(ctx.budget_error(Span::dummy()).span, span);
     let mut ctx = InferCtx::new();

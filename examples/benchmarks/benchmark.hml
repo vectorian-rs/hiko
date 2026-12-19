@@ -35,11 +35,11 @@ fun print_hashes_count files count =
 
 val t0 = now_ms ()
 
-val count = Filesystem.run (fn () => let
+val count = let
   val files = require_fs (Filesystem.walk target_dir)
 in
   print_hashes_count files 0
-end)
+end
 
 val elapsed = now_ms () - t0
 

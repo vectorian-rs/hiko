@@ -19,7 +19,7 @@ The runner uses Bun (pinned in `mise.toml`) and
 | Benchmark | What it measures |
 |---|---|
 | `process_creation_cost` example | Time and allocations to create a child VM, with and without a filesystem policy. |
-| `benchmarks/{ack,tak,nqueens,primes,ec_ack,ec_fib,early_exit}.hml` | Single-process interpreter speed. |
+| `benchmarks/{ack,tak,nqueens,primes}.hml` | Single-process interpreter speed. |
 | `benchmarks/global_builtin.hml` | A loop calling a builtin through a global 3,000,000 times. |
 | `benchmarks/list_length.hml` | The length of a 100,000-element list, 100 times: constructor pattern matches. |
 | `benchmarks/spawn_await.hml` | Spawn and await 6,000 trivial children through the threaded runtime, at 1 and 8 workers. |
