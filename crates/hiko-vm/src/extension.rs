@@ -386,7 +386,7 @@ impl Extension {
                     && (builtin.signature.ty != sig
                         || !builtin.signature.vars.is_empty()
                         || !matches!(builtin.func, ExtensionFn::Async(_))
-                        || !builtin.name.starts_with(&format!("{}_", extension.name)))
+                        || builtin.name.split('_').next() != Some(extension.name))
                 {
                     return Err(format!("invalid provider schema for {}", builtin.name));
                 }

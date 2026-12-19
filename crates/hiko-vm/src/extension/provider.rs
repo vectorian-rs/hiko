@@ -42,19 +42,21 @@ pub(super) fn validate(name: &str, value: &SendableValue) -> Result<(), String> 
         let S::Tuple(parts) = &fields[0] else {
             return Err("invalid provider failure".into());
         };
-        match parts.as_slice() {
-            [S::Int(kind @ 0..=3), S::Data { tag, .. }]
-                if name.starts_with("aws_")
-                    && (*kind == 2 || *tag == hiko_builtin_meta::OPTION_NONE_TAG) =>
-            {
-                ()
+        let valid = match parts.as_slice() {
+            [S::Int(kind @ 0..=3), S::Data { tag, .. }] => {
+                name.starts_with("aws_")
+                    && (*kind == 2 || *tag == hiko_builtin_meta::OPTION_NONE_TAG)
             }
-            [S::Int(0..=6), S::Int(_), S::Int(done)]
-                if *done >= 0 && (*done == 0 || name == "github_issue_update") =>
-            {
-                ()
+            [S::Int(kind @ 0..=6), S::Int(detail), S::Int(done)] => {
+                name.starts_with("github_")
+                    && (*detail == 0 || matches!(kind, 3 | 4))
+                    && *done >= 0
+                    && (*done == 0 || name == "github_issue_update")
             }
-            _ => return Err("invalid provider failure".into()),
+            _ => false,
+        };
+        if !valid {
+            return Err("invalid provider failure".into());
         }
     }
     Ok(())
@@ -134,14 +136,25 @@ impl JobContext {
     }
     pub fn reserve(&self, n: u64) -> Result<Reservation, String> {
         self.work(n)?;
-        if let Some(b) = &self.memory {
+        Reservation::new(self.memory.as_ref(), n)
+    }
+}
+
+pub struct Reservation(Option<Arc<SharedBudget>>, u64);
+impl Reservation {
+    /// Charge preparation directly on the VM thread, before copying arguments.
+    pub fn prepare(heap: &mut Heap, n: u64) -> Result<Self, String> {
+        heap.charge_host_work(n)?;
+        Self::new(heap.memory_budget(), n)
+    }
+    fn new(memory: Option<&Arc<SharedBudget>>, n: u64) -> Result<Self, String> {
+        if let Some(b) = memory {
             b.try_charge(n)
                 .map_err(|_| "provider conversion exceeds memory budget")?;
         }
-        Ok(Reservation(self.memory.clone(), n))
+        Ok(Self(memory.cloned(), n))
     }
 }
-pub struct Reservation(Option<Arc<SharedBudget>>, u64);
 impl Drop for Reservation {
     fn drop(&mut self) {
         if let Some(b) = &self.0 {

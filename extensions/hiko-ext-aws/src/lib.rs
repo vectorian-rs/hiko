@@ -1110,6 +1110,30 @@ mod tests {
     }
 
     #[test]
+    fn conversion_work_and_reservation_lifetime() {
+        for n in [256, 512, 1024] {
+            let mut heap = Heap::new();
+            heap.set_max_bytes(1024 * 1024);
+            let ctx = JobContext::new(&heap, None);
+            let budget = heap.memory_budget().unwrap();
+            let entry = budget.used();
+            let mut rows = Rows::new(&ctx);
+            for _ in 0..n {
+                rows.reserve(&[Some("url")]).unwrap();
+                rows.items.push(string("url"));
+            }
+            assert_eq!(budget.used() - entry, 515 * n);
+            assert_eq!(heap.host_work_used(), 515 * n);
+            println!(
+                "rows={n} reserved={} work={}",
+                budget.used() - entry,
+                heap.host_work_used()
+            );
+            drop(rows);
+            assert_eq!(budget.used(), entry);
+        }
+    }
+    #[test]
     fn pages_preserve_metric_then_composite_and_stop_after_deadline() {
         use aws_sdk_cloudwatch::operation::describe_alarms::DescribeAlarmsOutput;
         let page = |m: &str, c: &str| {

@@ -161,12 +161,12 @@ fn invalid() -> AsyncJob {
 
 // Hold argv storage through cancellation or the last command, including
 // copies of the repository name for each separate edit.
-fn argv_storage(heap: &Heap, args: &[&str]) -> Result<Reservation, String> {
+fn argv_storage(heap: &mut Heap, args: &[&str]) -> Result<Reservation, String> {
     let size = args
         .iter()
         .try_fold(512_u64, |size, s| size.checked_add(s.len() as u64))
         .ok_or("GitHub argument size overflow")?;
-    JobContext::new(heap, None).reserve(size)
+    Reservation::prepare(heap, size)
 }
 const FIELDS: &str = "number,title,state,url";
 fn view(repo: &str, n: i64) -> Vec<String> {
@@ -190,9 +190,10 @@ fn issue_create(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
     if title.is_empty() {
         return Ok(invalid());
     }
+    let storage = vec![argv_storage(heap, &[&repo, &title, &body])?];
     prepare(
         heap,
-        vec![argv_storage(heap, &[&repo, &title, &body])?],
+        storage,
         vec![vec![
             "issue".into(),
             "create".into(),
@@ -208,9 +209,10 @@ fn issue_create(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
 fn issue_list(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
     let repo = text(heap, args[0])?;
     check_repo(heap, "github_issue_list", &repo)?;
+    let storage = vec![argv_storage(heap, &[&repo])?];
     prepare(
         heap,
-        vec![argv_storage(heap, &[&repo])?],
+        storage,
         vec![
             vec![
                 "issue", "list", "--repo", &repo, "--state", "open", "--limit", "100", "--json",
@@ -233,11 +235,8 @@ fn issue_view(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
     if n <= 0 {
         return Ok(invalid());
     }
-    prepare(
-        heap,
-        vec![argv_storage(heap, &[&repo])?],
-        vec![view(&repo, n)],
-    )
+    let storage = vec![argv_storage(heap, &[&repo])?];
+    prepare(heap, storage, vec![view(&repo, n)])
 }
 fn issue_update(args: &[Value], heap: &mut Heap) -> Result<AsyncJob, String> {
     let name = "github_issue_update";
@@ -398,6 +397,34 @@ mod tests {
             status,
             stdout: body.into(),
             stderr: "private authentication message".into(),
+        }
+    }
+    #[test]
+    fn ordered_action_work_counts_one_launch_per_step() {
+        for n in [256, 512, 1024] {
+            let mut heap = Heap::new();
+            let steps = vec![vec!["issue".into(), "close".into()]; n];
+            let held: Vec<_> = (0..n)
+                .map(|_| argv_storage(&mut heap, &["a/b", ""]).unwrap())
+                .collect();
+            let ctx = JobContext::new(&heap, None);
+            let mut calls = 0;
+            let value = run(&ctx, &steps, |_| {
+                calls += 1;
+                Ok(Ok(output(
+                    ExecStatus::Exited(if calls == n { 1 } else { 0 }),
+                    "",
+                )))
+            })
+            .unwrap();
+            assert!(matches!(value, S::Data { tag: 1, .. }));
+            assert_eq!(calls, n);
+            assert_eq!(heap.host_work_used(), 516 * n as u64);
+            println!(
+                "argv+launch actions={n} calls={calls} host_work={}",
+                heap.host_work_used()
+            );
+            drop(held);
         }
     }
     #[test]
