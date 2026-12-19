@@ -164,6 +164,9 @@ impl Drop for Reservation {
 }
 
 #[cfg(test)]
+mod cancellation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use SendableValue as S;

@@ -1176,6 +1176,14 @@ fn extension_result(job: &crate::extension::ExtensionJob) -> IoResult {
             io_bytes: job.estimated_io(&value),
             value,
         },
+        // Provider transfers are already metered by JobContext. As inline,
+        // never charge the terminal diagnostic or mask it at the byte cap.
+        Err(message) if crate::extension::provider::signature(&job.builtin).is_some() => {
+            IoResult::CountedErr {
+                message,
+                io_bytes: 0,
+            }
+        }
         Err(message) => IoResult::Err(message),
     }
 }

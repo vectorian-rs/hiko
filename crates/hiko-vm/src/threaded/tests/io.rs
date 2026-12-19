@@ -88,11 +88,20 @@ fn cancel_during_registration(request: crate::io_backend::IoRequest) {
     impl IoBackend for DuringRegistration<'_> {
         fn register(&self, _: IoToken, request: IoRequest) -> Result<(), String> {
             with_ctx(self.0, |cx, pending| cancel_pid(cx, self.1, pending));
+            let provider = matches!(&request, IoRequest::Extension(job)
+                if crate::extension::provider::signature(&job.builtin).is_some());
             let result = execute_io_request(request);
-            assert!(
-                matches!(result, IoResult::Err(_) | IoResult::Upload(_)),
-                "{result:?}"
-            );
+            if provider {
+                assert!(
+                    matches!(result, IoResult::CountedErr { io_bytes: 0, .. }),
+                    "{result:?}"
+                );
+            } else {
+                assert!(
+                    matches!(result, IoResult::Err(_) | IoResult::Upload(_)),
+                    "{result:?}"
+                );
+            }
             Ok(())
         }
         fn poll(&self) -> Vec<(IoToken, IoResult)> {
@@ -269,7 +278,7 @@ fn check_cancelled_job(name: &'static str) {
         assert!(matches!(result, IoResult::Estimated { .. }));
     } else {
         assert!(
-            matches!(&result, IoResult::Err(e) if e == "provider cancelled"),
+            matches!(&result, IoResult::CountedErr { message, io_bytes: 0 } if message == "provider cancelled"),
             "{result:?}"
         );
     }
