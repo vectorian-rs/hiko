@@ -11,7 +11,8 @@
  * - Named imports are two or more upper-case segments: Package.Module or
  *   Package.Nested.Module. `Proj` names the importing source's own package.
  * - Imports are top-level only and must come before the first declaration.
- * - `use` is a reserved word; the parser reports removal guidance.
+ * - `use`, `effect`, `perform`, `handle`, `resume`, `with` and `return`
+ *   remain reserved; the parser reports removal guidance.
  *)
 
 program            ::= { import_decl } { decl } ;

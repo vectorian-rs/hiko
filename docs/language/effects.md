@@ -23,6 +23,13 @@ fun greet ask_name = "hello " ^ ask_name ()
 val message = greet (fn () => "alice")
 ```
 
+## Embedders
+
+Recompile migrated sources. Bytecode values 53, 54 and 56 are rejected;
+55 remains unused. Other opcode numbers are unchanged. Remove uses of
+`CompiledProgram.effects`, `VM::effect_metadata` and `VM::effect_tag_by_name`.
+Arrow types no longer carry an internal effect row.
+
 ## Non-guarantees
 
 Passing a function does not grant authority. The [runtime](../architecture/runtime.md)
