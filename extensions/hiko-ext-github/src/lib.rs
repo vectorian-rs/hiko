@@ -321,7 +321,7 @@ fn prepare(
         let _storage = storage;
         run(ctx, &steps, |args| {
             let bytes = std::sync::atomic::AtomicU64::new(0);
-            let result = exec::execute(
+            let result = exec::execute_raw(
                 CommandSpec {
                     path: "gh".as_ref(),
                     display_command: "gh",
@@ -341,7 +341,7 @@ fn prepare(
 fn run(
     ctx: &JobContext,
     steps: &[Vec<String>],
-    mut execute: impl FnMut(&[String]) -> Result<Result<exec::Output, ExecError>, String>,
+    mut execute: impl FnMut(&[String]) -> Result<Result<exec::RawOutput, ExecError>, String>,
 ) -> Result<S, String> {
     for (index, args) in steps.iter().enumerate() {
         ctx.work(1)?;
@@ -361,11 +361,13 @@ fn run(
         }
         if index + 1 == steps.len() {
             let _reservation = ctx.reserve(out.stdout.len() as u64)?;
-            let body = out
-                .stdout
+            let Ok(stdout) = std::str::from_utf8(&out.stdout) else {
+                return Ok(failure(5, 0, done));
+            };
+            let body = stdout
                 .strip_suffix("\r\n")
-                .or_else(|| out.stdout.strip_suffix('\n'))
-                .unwrap_or(&out.stdout);
+                .or_else(|| stdout.strip_suffix('\n'))
+                .unwrap_or(stdout);
             let valid = match args[1].as_str() {
                 "create" => body.starts_with("https://") && !body.contains(char::is_whitespace),
                 op => serde_json::from_str::<serde_json::Value>(body).is_ok_and(|v| {
@@ -392,8 +394,8 @@ fn run(
 mod tests {
     use super::*;
 
-    fn output(status: ExecStatus, body: &str) -> exec::Output {
-        exec::Output {
+    fn output(status: ExecStatus, body: &str) -> exec::RawOutput {
+        exec::RawOutput {
             status,
             stdout: body.into(),
             stderr: "private authentication message".into(),
@@ -448,7 +450,15 @@ mod tests {
         let ctx = JobContext::new(&Heap::new(), None);
         let steps = [view("a/b", 1)];
         use hiko_builtin_meta::ExecIoKind;
+        let binary = |status| exec::RawOutput {
+            status,
+            stdout: vec![255],
+            stderr: vec![255],
+        };
         for (out, kind, detail) in [
+            (Ok(binary(ExecStatus::Exited(0))), 5, 0),
+            (Ok(binary(ExecStatus::Exited(17))), 3, 17),
+            (Ok(binary(ExecStatus::Signalled(Some(9)))), 4, 9),
             (Err(ExecError::Spawn(ExecIoKind::NotFound)), 1, 0),
             (Err(ExecError::Io(ExecIoKind::Other)), 2, 0),
             (Ok(output(ExecStatus::Signalled(Some(9)), "")), 4, 9),

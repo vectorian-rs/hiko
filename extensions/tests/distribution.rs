@@ -229,17 +229,15 @@ fn fake_gh_orders_actions_and_stops_at_first_failure() {
     use std::os::unix::fs::PermissionsExt;
     let p = github_project("fake-gh", false);
     p.write("policy.toml", "[extensions.github]\nupdate=['a/b']");
-    p.write(
-        "gh",
-        r#"#!/bin/sh
+    let script = r#"#!/bin/sh
 printf '%s\n' "$2" >> calls
 case "$2" in
  close) exit 0;;
  reopen) printf 'secret' >&2; exit 17;;
  *) exit 99;;
 esac
-"#,
-    );
+"#;
+    p.write("gh", script);
     fs::set_permissions(p.0.join("gh"), fs::Permissions::from_mode(0o700)).unwrap();
     p.write(
         "main.hml",
@@ -267,6 +265,59 @@ val _ = case Issue.update "a/b" 1 [Issue.close,Issue.reopen,Issue.close] of
     assert!(!String::from_utf8_lossy(&out.stderr).contains("secret"));
     let calls = p.0.join("calls");
     assert_eq!(fs::read_to_string(&calls).unwrap(), "close\nreopen\n");
+    // Discarded diagnostics must not mask a failed action or invalidate
+    // the preceding acknowledgement, even when they aren't UTF-8.
+    fs::remove_file(&calls).unwrap();
+    p.write(
+        "gh",
+        r#"#!/bin/sh
+echo "$2" >> calls
+printf '\377' >&2
+case "$2" in
+ close) exit 0;;
+ reopen) printf 'secret' >&2; exit 17;;
+ *) exit 99;;
+esac
+"#,
+    );
+    let out = run();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "close\nreopen\n");
+    // Both streams are counted even when neither is returned to Hiko.
+    p.write(
+        "gh",
+        r#"#!/bin/sh
+echo "$2" >> calls
+printf '1234'
+printf 'abcd' >&2
+case "$2" in close) exit 0;; reopen) exit 17;; *) exit 99;; esac
+"#,
+    );
+    for (limit, success) in [
+        ("max_exec_output_bytes=4", true),
+        ("max_exec_output_bytes=3", false),
+        ("max_io_bytes=16", true),
+        ("max_io_bytes=15", false),
+    ] {
+        fs::remove_file(&calls).unwrap();
+        p.write(
+            "policy.toml",
+            &format!("[limits]\n{limit}\n[extensions.github]\nupdate=['a/b']"),
+        );
+        let out = run();
+        assert_eq!(out.status.success(), success, "{limit}: {out:?}");
+        let expected = if limit == "max_exec_output_bytes=3" {
+            "close\n"
+        } else {
+            "close\nreopen\n"
+        };
+        assert_eq!(fs::read_to_string(&calls).unwrap(), expected);
+    }
+    p.write("gh", script);
     for limit in [
         "max_host_work=0",
         "max_exec_output_bytes=4",
