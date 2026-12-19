@@ -36,6 +36,49 @@ These are three explicit references, **not an ordered search**. Local and
 project files share an owner. A library's `Proj` still means that library, never
 the consuming project. Locality neither enforces privacy nor grants privileges.
 
+### External libraries: share the download, not the dependency decision
+
+Keep the existing [cache model](../language/imports.md#cache-model). Sibling
+helpers should use the importing project's dependencies, not get their own
+installations. Separate projects can pin different versions without activating
+an environment. A cache hit cannot add a dependency, authorize an import or
+grant a runtime permission.
+
+For registry modules, the default is one source cache per user at
+`$HOME/.hiko/lib-cache/`. The [repository manifest](../../hiko.toml) explicitly
+sets `[defaults] lib_cache = ".hiko-cache"`, so separate checkouts of Hiko do
+**not** share that default. Omit the setting for normal per-user sharing, or
+point projects at the same trusted cache directory. Relative paths start at
+the manifest, not the calling shell's working directory. Changing `HOME` may
+change availability, not which bytes satisfy a pin.
+
+The [cache key](../../crates/hiko-compile/src/compiler/cache.rs) combines the
+resolved module URL's hash and the expected source hash. Equal content at two
+URLs gets two entries. This shares source files, not compiled modules, live
+state or policy. [Install](../../crates/hiko-cli/src/install.rs) still checks
+registry metadata; a verified hit skips the module download. Ordinary checks
+verify cached bytes against the project's lock and never fetch repairs.
+
+**Three-project probe on c5368a0.** Give A, B and C separate manifests and
+locks but one empty temporary home. Serve a one-module Std 0.1.0 package on
+loopback using the repository's Result source and pin. Declare Std in A and B;
+in C declare only Other, serving identical bytes under its own package URL.
+Run `hiko install` in order, then `hiko check --strict --policy core main.hml`
+with `import Std.Result` in each. Observed registry requests and results:
+
+| Project | Manifest requests | Module downloads | Check |
+|---|---:|---:|---|
+| A | 1 | 1 | OK |
+| B | 1 | 0 | OK |
+| C | 1 | 1 | Refused: Std absent from C's lock |
+
+Two cache entries remained. Replacing the shared Std entry with invalid bytes
+made both A and B fail BLAKE3 verification. Reinstalling A fetched the module
+again; B then passed without reinstalling. No check contacted the registry.
+Sharing also shares the impact of deletion or corruption: use a private cache
+when independent availability matters. This sequential probe did not test
+concurrent writers or native provider installation.
+
 ### Why not simply reserve Local?
 
 [Package validation](../../crates/hiko-compile/src/package.rs) permits a package
