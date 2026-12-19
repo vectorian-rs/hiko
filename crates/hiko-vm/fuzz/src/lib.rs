@@ -153,7 +153,9 @@ pub fn decode(data: &[u8]) -> Option<CompiledProgram> {
             chunk: r.chunk()?,
         });
     }
-    if r.u16()? != 0 { return None; }
+    if r.u16()? != 0 {
+        return None;
+    }
     let mut globals = Vec::new();
     for _ in 0..r.u16()? {
         globals.push(Arc::<str>::from(r.string()?));
@@ -164,6 +166,21 @@ pub fn decode(data: &[u8]) -> Option<CompiledProgram> {
         functions: functions.into(),
         globals: globals.into(),
     })
+}
+
+#[test]
+fn old_effect_free_seeds_keep_their_global_table() {
+    // Zero locals, empty code, no constants, no functions.
+    let mut seed = vec![0; 10];
+    let reserved = seed.len();
+    put_len16(&mut seed, 0);
+    put_len16(&mut seed, 1);
+    put_str(&mut seed, "example");
+    let program = decode(&seed).unwrap();
+    assert_eq!(&*program.globals[0], "example");
+    assert_eq!(encode(&program), seed);
+    seed[reserved] = 1;
+    assert!(decode(&seed).is_none());
 }
 
 struct Reader<'a> {
