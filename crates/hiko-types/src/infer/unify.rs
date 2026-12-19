@@ -133,11 +133,7 @@ impl InferCtx {
                 Some(t) => apply(t),
                 None => ty.clone(),
             },
-            Type::Arrow(a, b, row) => Type::arrow(apply(a), apply(b), apply(row)),
-            Type::Row(labels, tail) => match tail {
-                None => ty.clone(),
-                Some(tail) => extend_row(labels, apply(tail)),
-            },
+            Type::Arrow(a, b) => Type::arrow(apply(a), apply(b)),
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(apply).collect()),
             Type::Record(fields) => {
                 let mut result = Vec::with_capacity(fields.len());
@@ -178,19 +174,8 @@ impl InferCtx {
         let substitute = |ty| self.substitute_vars_checked(ty, mapping);
         Ok(match ty {
             Type::Var(v) => self.copy_type(mapping.get(v).unwrap_or(ty), context)?,
-            Type::Arrow(a, b, row) => Type::arrow(substitute(a)?, substitute(b)?, substitute(row)?),
-            Type::Row(labels, Some(tail)) => {
-                let tail = substitute(tail)?;
-                // extend_row copies labels from BOTH rows, not just the row node.
-                for label in labels.iter().chain(match &tail {
-                    Type::Row(more, _) => more.iter(),
-                    _ => [].iter(),
-                }) {
-                    self.charge_at(context, 1 + label.len())?;
-                }
-                extend_row(labels, tail)
-            }
-            Type::Row(_, None) | Type::Con(_) | Type::Range(_) => self.copy_type(ty, context)?,
+            Type::Arrow(a, b) => Type::arrow(substitute(a)?, substitute(b)?),
+            Type::Con(_) | Type::Range(_) => self.copy_type(ty, context)?,
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(substitute).collect::<Result<_, _>>()?),
             Type::Record(fields) => Self::map_record(fields, |label, ty| {
                 self.charge_at(context, 1 + label.len())?;
@@ -332,12 +317,10 @@ impl InferCtx {
             }
             (Type::Con(a), Type::Con(b)) if a == b => Ok(()),
             (Type::Range(a), Type::Range(b)) if a == b => Ok(()),
-            (Type::Arrow(a1, b1, r1), Type::Arrow(a2, b2, r2)) => {
+            (Type::Arrow(a1, b1), Type::Arrow(a2, b2)) => {
                 self.unify(a1, a2, span)?;
-                self.unify(b1, b2, span)?;
-                self.unify(r1, r2, span)
+                self.unify(b1, b2, span)
             }
-            (Type::Row(l1, t1), Type::Row(l2, t2)) => self.unify_rows(l1, t1, l2, t2, span),
             (Type::Record(left), Type::Record(right)) => {
                 self.unify_records(left, right, span, mismatch)
             }
@@ -394,72 +377,6 @@ impl InferCtx {
         }
     }
 
-    /// Unify the rows `{l1 | t1}` and `{l2 | t2}` (labels sorted and
-    /// distinct, tails resolved). Each side's tail takes the labels only the
-    /// other side has; when both are open they share a fresh tail. A closed
-    /// side cannot take labels.
-    fn unify_rows(
-        &mut self,
-        l1: &[String],
-        t1: &Option<Box<Type>>,
-        l2: &[String],
-        t2: &Option<Box<Type>>,
-        span: Span,
-    ) -> Result<(), TypeError> {
-        let only1: Vec<String> = l1.iter().filter(|l| !l2.contains(l)).cloned().collect();
-        let only2: Vec<String> = l2.iter().filter(|l| !l1.contains(l)).cloned().collect();
-        let mismatch = |this: &Self| {
-            this.err(
-                &format!(
-                    "effect mismatch: {} and {}",
-                    Type::Row(l1.to_vec(), t1.clone()),
-                    Type::Row(l2.to_vec(), t2.clone())
-                ),
-                span,
-            )
-        };
-        let tail_var = |tail: &Option<Box<Type>>| match tail.as_deref() {
-            None => None,
-            Some(Type::Var(v)) => Some(*v),
-            Some(_) => unreachable!("an applied row's tail is a variable or absent"),
-        };
-        match (tail_var(t1), tail_var(t2)) {
-            // The same tail, or both closed: the labels must agree.
-            (a, b) if a == b => {
-                if only1.is_empty() && only2.is_empty() {
-                    Ok(())
-                } else {
-                    Err(mismatch(self))
-                }
-            }
-            (Some(a), Some(b)) => {
-                if only1.is_empty() && only2.is_empty() {
-                    // Same labels: the tails stand for the same effects.
-                    self.link_vars(a, b);
-                } else {
-                    let tail = self.fresh();
-                    self.bind_var(a, Type::row(only2, Some(tail.clone())));
-                    self.bind_var(b, Type::row(only1, Some(tail)));
-                }
-                Ok(())
-            }
-            // One side is closed: the open side may not have labels the
-            // closed side lacks, and its tail takes the closed side's extra
-            // labels.
-            (open_tail, _) => {
-                let (open, open_only, closed_only) = match open_tail {
-                    Some(a) => (a, &only1, only2),
-                    None => (tail_var(t2).expect("one side is open"), &only2, only1),
-                };
-                if !open_only.is_empty() {
-                    return Err(mismatch(self));
-                }
-                self.bind_var(open, Type::row(closed_only, None));
-                Ok(())
-            }
-        }
-    }
-
     fn occurs(&self, v: u32, ty: &Type) -> bool {
         if !self.charge() {
             return false;
@@ -472,38 +389,10 @@ impl InferCtx {
                     v == *u
                 }
             }
-            Type::Arrow(a, b, row) => self.occurs(v, a) || self.occurs(v, b) || self.occurs(v, row),
-            Type::Row(_, tail) => tail.as_ref().is_some_and(|tail| self.occurs(v, tail)),
+            Type::Arrow(a, b) => self.occurs(v, a) || self.occurs(v, b),
             Type::Tuple(ts) | Type::App(_, ts) => ts.iter().any(|t| self.occurs(v, t)),
             Type::Record(fields) => fields.iter().any(|(_, t)| self.occurs(v, t)),
             Type::Con(_) | Type::Range(_) => false,
         }
-    }
-}
-
-/// `{labels | tail}` with an applied `tail`: a row tail is merged in, so
-/// the result's tail is a variable or absent. Both label lists are sorted,
-/// so they merge without sorting again.
-pub(super) fn extend_row(labels: &[String], tail: Type) -> Type {
-    match tail {
-        Type::Row(more, rest) => {
-            let mut all = Vec::with_capacity(labels.len() + more.len());
-            let (mut i, mut j) = (0, 0);
-            while i < labels.len() || j < more.len() {
-                let take_left = j == more.len() || (i < labels.len() && labels[i] <= more[j]);
-                let next = if take_left {
-                    i += 1;
-                    &labels[i - 1]
-                } else {
-                    j += 1;
-                    &more[j - 1]
-                };
-                if all.last() != Some(next) {
-                    all.push(next.clone());
-                }
-            }
-            Type::Row(all, rest)
-        }
-        tail => Type::Row(labels.to_vec(), Some(Box::new(tail))),
     }
 }

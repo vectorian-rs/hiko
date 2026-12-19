@@ -108,27 +108,6 @@ fn fold_expr(expr: Expr) -> Expr {
             ExprKind::Cons(Box::new(fold_expr(*hd)), Box::new(fold_expr(*tl)))
         }
         ExprKind::Ann(e, ty) => ExprKind::Ann(Box::new(fold_expr(*e)), ty),
-        ExprKind::Perform(name, arg) => ExprKind::Perform(name, Box::new(fold_expr(*arg))),
-        ExprKind::Handle {
-            body,
-            return_var,
-            return_body,
-            handlers,
-        } => ExprKind::Handle {
-            body: Box::new(fold_expr(*body)),
-            return_var,
-            return_body: Box::new(fold_expr(*return_body)),
-            handlers: handlers
-                .into_iter()
-                .map(|h| EffectHandler {
-                    body: fold_expr(h.body),
-                    ..h
-                })
-                .collect(),
-        },
-        ExprKind::Resume(cont, arg) => {
-            ExprKind::Resume(Box::new(fold_expr(*cont)), Box::new(fold_expr(*arg)))
-        }
 
         // Leaves
         other => other,

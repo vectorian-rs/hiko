@@ -24,4 +24,4 @@ and walk_entries dir entries =
         walk_entries dir rest
       end
 
-val _ = Filesystem.run (fn () => walk "examples")
+val _ = walk "examples"

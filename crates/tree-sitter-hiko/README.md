@@ -20,7 +20,6 @@ Tree-sitter grammar for the Hiko language.
 - `val`, `val rec`, and `fun`
 - `datatype` and `type`
 - `signature` and `structure`
-- `effect`, `perform`, `handle`, and `resume`
 - the `|>` pipeline operator in expressions
 - closed records, record patterns and `.label` projection
 - `$"..."` string templates with named holes

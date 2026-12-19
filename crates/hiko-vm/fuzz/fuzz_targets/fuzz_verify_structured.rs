@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use arbitrary::Arbitrary;
-use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, EffectMeta, FunctionProto};
+use hiko_compile::chunk::{Chunk, CompiledProgram, Constant, FunctionProto};
 use hiko_vm::verify::verify_program;
 use libfuzzer_sys::fuzz_target;
 
@@ -46,7 +46,6 @@ struct FuzzProgram {
     main: FuzzChunk,
     main_n_locals: u8,
     functions: Vec<FuzzFunction>,
-    effect_tags: Vec<u16>,
     globals: Vec<String>,
 }
 
@@ -82,19 +81,10 @@ fuzz_target!(|fuzz: FuzzProgram| {
             chunk: chunk(f.chunk),
         })
         .collect();
-    let effects: Vec<_> = fuzz
-        .effect_tags
-        .into_iter()
-        .map(|tag| EffectMeta {
-            name: format!("E{tag}"),
-            tag,
-        })
-        .collect();
     let program = CompiledProgram {
         main: Arc::new(chunk(fuzz.main)),
         main_n_locals: fuzz.main_n_locals.into(),
         functions: functions.into(),
-        effects: effects.into(),
         globals: fuzz.globals.into_iter().map(Arc::from).collect(),
     };
     if verify_program(&program).is_ok() {

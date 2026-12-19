@@ -88,7 +88,7 @@ impl InferCtx {
                     Some(payload_pat) => {
                         let result = self.fresh();
                         let (payload_ty, bindings) = self.infer_pat_inner(payload_pat)?;
-                        let expected = self.arrow(payload_ty, result.clone());
+                        let expected = Type::arrow(payload_ty, result.clone());
                         self.unify(&con_ty, &expected, pat.span)?;
                         Ok((result, bindings))
                     }

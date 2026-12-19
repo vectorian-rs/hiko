@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Breaking: local algebraic effects removed (#383)
+
+- Replace handlers with explicit functions and results. Call `Std.Filesystem` directly
+  and pass a logger or sink instead of emitting `LogEvent`. See the [migration guide](docs/language/effects.md).
+- VM-managed I/O, fibers and capability checks remain.
+
 ### Integer subranges (#315)
 
 - Add nullary aliases such as `type Octet = Int range 0 .. 255` and two-arm

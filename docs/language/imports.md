@@ -61,7 +61,7 @@ closures retain their earlier bindings. Each source initializes once per
 compilation, in dependency/source order.
 
 Inference and codegen share source identity and public interfaces, but retain
-one compilation-wide type-variable/work arena and slot/proto/effect-tag arenas.
+one compilation-wide type-variable/work arena and slot/proto arenas.
 Expression typing metadata is source-local: identical spans from different
 imported lexers cannot choose one another's numeric bytecode instructions.
 Failed compilation publishes no program; restoring source visibility does not

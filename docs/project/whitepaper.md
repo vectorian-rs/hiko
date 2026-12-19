@@ -20,18 +20,12 @@ implementation stands against these aims.
    fail-closed resource limits, bytecode verification, and integrity-checked
    module loading.
 
-**Research track: effects.** Local algebraic effect handlers stay in the
-language as a small, isolated experiment, not as a stable surface. Two uses
-are supported: providers (a handler answers a request and resumes at once)
-and aborts (early exit). Generators and state use closures instead.
-
 ## Principles
 
 - Prefer fewer semantic mechanisms. A reader should be able to tell what code
   does without expanding hidden dispatch.
 - Recoverable failure is data (`Result`, `Option`), not exceptions.
-- Effects are local to a process. The runtime, not guest code, owns
-  suspension, scheduling, and capabilities.
+- The runtime, not guest code, owns suspension, scheduling, and capabilities.
 - Heaps are isolated per process, and data crosses process boundaries only
   through explicit, typed transfer.
 - Docs state what is implemented, what is intended, and what is open, and
@@ -58,11 +52,6 @@ and aborts (early exit). Generators and state use closures instead.
 - Add per-operation I/O limits and make policies less verbose.
 - Bundle modules and policy into auditable artifacts.
 
-**Effects (research)**
-
-- Explore effect rows in types, and capabilities as runtime-handled effects,
-  for the two clause forms that remain: provider and abort.
-
 **Scope**
 
 - Move the agent harness, cloud providers, and other out-of-focus tooling out
@@ -87,4 +76,3 @@ and aborts (early exit). Generators and state use closures instead.
 | VM and runtime | [vm.md](../architecture/vm.md), [runtime.md](../architecture/runtime.md), [execution-bounds.md](../architecture/execution-bounds.md) |
 | Builtins and capabilities | [builtin-domains.md](../builtins/builtin-domains.md) |
 | Verification | [verification.md](../verification/verification.md) |
-| Effects | [effects.md](../language/effects.md), [effects-design.md](../rnd/effects-design.md) |

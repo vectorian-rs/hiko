@@ -231,23 +231,6 @@ fn root_fixture() -> (VM, GcRef, Arc<crate::sendable::SendableValue>) {
         base: 0,
         captures: Captures::Closure(vec![Value::Unit, Value::Heap(leaf), Value::Heap(leaf)].into()),
     });
-    vm.handlers.push(HandlerFrame {
-        call_frame_idx: 0,
-        stack_base: 0,
-        clauses: Vec::new(),
-        proto_idx: usize::MAX,
-        captures: Captures::Closure(vec![Value::Unit, Value::Heap(root)].into()),
-    });
-    vm.hidden_handlers.push(HiddenHandlers {
-        clause_frame_idx: 0,
-        handlers: vec![HandlerFrame {
-            call_frame_idx: 0,
-            stack_base: 0,
-            clauses: Vec::new(),
-            proto_idx: usize::MAX,
-            captures: Captures::Closure(vec![Value::Unit, Value::Heap(leaf)].into()),
-        }],
-    });
     vm.string_cache.rows = vec![vec![None, Some(leaf), None], vec![]];
     let (cached, fresh) =
         crate::sendable::serialize_shared(Value::Heap(root), &mut vm.heap).unwrap();
@@ -268,14 +251,6 @@ fn raw_root_containers_scalar_none_duplicate_edges_and_scalar_cached_nodes_are_p
     assert_eq!(
         trace
             .iter()
-            .filter(|(s, n)| *s == GcStage::Captures && *n == Some(3))
-            .count(),
-        2
-    );
-    assert!(trace.contains(&(GcStage::HiddenHandlers, Some(2))));
-    assert_eq!(
-        trace
-            .iter()
             .filter(|(s, _)| *s == GcStage::Cache)
             .map(|(_, n)| *n)
             .collect::<Vec<_>>(),
@@ -287,7 +262,7 @@ fn raw_root_containers_scalar_none_duplicate_edges_and_scalar_cached_nodes_are_p
             .iter()
             .filter(|(s, _)| *s == GcStage::Reference)
             .count(),
-        12
+        10
     );
     assert_eq!(
         trace
@@ -320,8 +295,6 @@ fn every_checked_scan_fault_is_atomic_and_first_cause_terminal() {
         GcStage::Globals,
         GcStage::Frames,
         GcStage::Captures,
-        GcStage::Handlers,
-        GcStage::HiddenHandlers,
         GcStage::Cache,
         GcStage::ExtraRoots,
         GcStage::ClearMarks,

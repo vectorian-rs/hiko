@@ -1,0 +1,43 @@
+(* Inject an HTTP function. The example runs offline; call live () for actual HTTP. *)
+import Http.Client
+import Std.Int
+import Std.Result
+import Std.System
+import Std.Stdio
+import Std.String
+(* ── Business logic ────────────────────────────────────────── *)
+fun fetch get url =
+  let
+    val (status, _, body) = Result.unwrap_or_else (fn _ => System.panic "HTTP request failed") (get url)
+  in
+    (url, status, String.length body)
+  end
+
+fun fetch_all get =
+  let
+    val a = fetch get "http://127.0.0.1:8000/index.html"
+    val b = fetch get "http://127.0.0.1:8000/Std-v0.1.0/package.toml"
+    val c = fetch get "http://127.0.0.1:8000/Std-v0.1.0/modules/Result.hml"
+  in
+    [a, b, c]
+  end
+
+(* ── Display ───────────────────────────────────────────────── *)
+fun show xs =
+  case xs of
+      [] => ()
+    | (url, status, len) :: rest =>
+      let
+        val _ = Stdio.println ("    " ^ url)
+        val _ = Stdio.println ("      status: " ^ Int.to_string status ^ "  body: " ^ Int.to_string len ^ " bytes")
+      in
+        show rest
+      end
+
+fun mock url = Result.Ok (200, [], "fake body from " ^ url)
+fun live () = fetch_all Client.get
+
+val _ = Stdio.println "Mock HTTP (no network)"
+
+val mock_results = fetch_all mock
+val _ = show mock_results

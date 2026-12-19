@@ -208,7 +208,6 @@ val thunk = fn () => List.length (Report.ordered input) = 64
             assert_eq!(vm.frames.len(), 1);
             assert_eq!(vm.frames[0].proto_idx, usize::MAX);
             assert!(vm.pending_runtime_request.is_none());
-            assert!(vm.handlers.is_empty() && vm.hidden_handlers.is_empty());
             vm.frames.clear();
             vm.stack.clear();
             vm.gc_collect_with_extra_roots(std::iter::empty()).unwrap();

@@ -84,17 +84,6 @@ fn compare(source: &str, expr: &Expr, mut node: Node<'_>) {
             compare(source, yes, field("consequence"));
             compare(source, no, field("alternative"));
         }
-        E::Resume(cont, arg) => {
-            check("resume_expression");
-            compare(source, cont, field("continuation"));
-            compare(source, arg, field("argument"));
-        }
-        E::Perform(_, arg) => {
-            check("perform_expression");
-            compare(source, arg, field("argument"));
-        }
-        E::FloatLit(_) => check("float_literal"),
-        E::StringLit(_) => check("string_literal"),
         E::IntLit(_) => check("integer_literal"),
         E::BoolLit(_) => check("boolean_literal"),
         E::Var(_) => check("identifier"),
@@ -106,14 +95,6 @@ fn compare(source: &str, expr: &Expr, mut node: Node<'_>) {
 fn grouping_matches_compiler() {
     let mut editor = editor();
     for input in [
-        "resume fn y => 2 perform E x",
-        "resume (fn y => 2) perform E x y",
-        r#"resume fn y => 2.0 fn y => "s""#,
-        r#"resume (fn y => 2.0) fn y => "s" .x"#,
-        "resume fn y => 2 perform E (x).a y",
-        "resume fn y => 2 fn y => (x).a y |> g",
-        "f ~resume fn y => 2 resume k perform E (x) y",
-        "resume fn y => 2 if a then b x else c.d",
         "~f 2",
         "not g true",
         "f ~1",
@@ -175,15 +156,6 @@ fn open_ended_operands_do_not_restart_outer_chains() {
         ("f not if a then b else 1 < 2", "< 3"),
         ("1 + fn x => x : Int", "- 2"),
         ("g ~case a of _ => b : Int", "[1]"),
-        ("g not handle a with return x => x : Int", "~1"),
-        ("perform E if a then b else c : Int", "1"),
-        ("resume k fn x => x : Int", "|> f"),
-        ("resume fn y => 2 perform E x", ".a"),
-        ("resume fn y => 2 perform E ()", "|> f"),
-        ("resume fn y => 2 resume k x", "y"),
-        ("resume fn y => 2 fn y => ~x", "y"),
-        ("resume fn y => 2 perform E []", "y"),
-        ("resume fn y => 2 perform E [x] y : T", "z"),
     ] {
         let valid = format!("val f = {input}");
         let tokens = Lexer::new(&valid, 0).tokenize().unwrap();
@@ -198,75 +170,6 @@ fn open_ended_operands_do_not_restart_outer_chains() {
         let tree = editor.parse(&source, None).unwrap();
         assert!(tree.root_node().has_error(), "editor accepted {source}");
     }
-}
-
-#[test]
-fn only_the_first_nested_expression_inherits_closed() {
-    let mut parser = editor();
-    for argument in [
-        "perform E (x@).a y",
-        "perform E [x@, f y].a",
-        "perform E {a = x@, b = f y}.a",
-        "perform E (x@, f y).a",
-        "case x@ of _ => f y",
-        "handle x@ with return z => f z",
-        "if x@ then f y else g y",
-        "let in x@ end.a",
-        "let val a = x@ in a y end",
-        "let local type T = Int in fun f z = x@ end in f y end",
-    ] {
-        for extra in ["", " y"] {
-            let source = format!("val v = resume fn y => 2 {}", argument.replace('@', extra));
-            let tokens = Lexer::new(&source, 0).tokenize().unwrap();
-            let rust = Parser::new(tokens).parse_program();
-            assert_eq!(rust.is_ok(), extra.is_empty(), "{source}: {rust:?}");
-            let tree = parser.parse(&source, None).unwrap();
-            assert_eq!(tree.root_node().has_error(), rust.is_err(), "{source}");
-        }
-    }
-}
-
-fn check_resume_edit(prefix: &str, suffix: &str, valid: bool) {
-    let mut parser = editor();
-    let mut old = parser.parse(prefix, None).unwrap();
-    // Complete an incomplete operand, or extend a valid operand past its boundary.
-    assert_eq!(old.root_node().has_error(), valid, "{prefix}");
-    let source = format!("{prefix}{suffix}");
-    let tokens = Lexer::new(&source, 0).tokenize().unwrap();
-    let result = Parser::new(tokens).parse_program();
-    if valid {
-        result.unwrap();
-    } else {
-        assert_eq!(result.unwrap_err().span.start as usize, prefix.len() + 1);
-    }
-    old.edit(&InputEdit {
-        start_byte: prefix.len(),
-        old_end_byte: prefix.len(),
-        new_end_byte: source.len(),
-        start_position: Point::new(0, prefix.len()),
-        old_end_position: Point::new(0, prefix.len()),
-        new_end_position: Point::new(0, source.len()),
-    });
-    let fresh = parser.parse(&source, None).unwrap();
-    let edited = parser.parse(&source, Some(&old)).unwrap();
-    assert_eq!(fresh.root_node().has_error(), !valid, "{source}");
-    assert_eq!(fresh.root_node().to_sexp(), edited.root_node().to_sexp());
-}
-
-#[test]
-fn resume_after_open_continuation_blocks_application() {
-    check_resume_edit("val v = resume fn y => 2 perform E x", " y", false);
-}
-
-#[test]
-fn resume_after_open_continuation_blocks_projection() {
-    check_resume_edit(r#"val v = resume fn y => 2.0 fn y => "s""#, " .x", false);
-}
-
-#[test]
-fn resume_recovers_missing_operand() {
-    check_resume_edit("val v = resume fn y => 2 perform E", " x", true);
-    check_resume_edit("val v = resume fn y => 2 fn y =>", " y", true);
 }
 
 #[test]

@@ -11,7 +11,7 @@ Public names use semantic nouns and module-owned `of_x`/`to_x` conversions.
 The module column is the intended owner, not a claim that every wrapper exists:
 math members, Fiber.wait_any and Time.epoch remain
 proposed; no extra primitive or wrapper is authorized by an inventory row. Primitive means the existing Rust
-or runtime operation is retained; wrappers may reorder arguments, handle effects
+or runtime operation is retained; wrappers may reorder arguments, map outcomes
 or compose cleanup. A new primitive requires irreducible behavior or measured
 justification; no new primitive is introduced here.
 
@@ -51,7 +51,7 @@ Features are unchanged; availability never implies runtime permission.
 | cancel | builtin-process | capabilities.fiber.cancel | Std.Fiber.cancel | capabilities.fiber.cancel | primitive: runtime lifecycle; wrappers compose cleanup |
 | ceil | builtin-math | capabilities.float.ceil | Std.Float.ceil | capabilities.float.ceil | primitive: existing scalar/codec operation |
 | char_to_int | builtin-convert | capabilities.char.to_int | Std.Char.to_int | capabilities.char.to_int | primitive: existing scalar/codec operation |
-| create_dir | builtin-filesystem | capabilities.filesystem.create_directory | Std.Filesystem.create_directory | capabilities.filesystem.create_directory | primitive: host I/O; effect wrapper composes handling |
+| create_dir | builtin-filesystem | capabilities.filesystem.create_directory | Std.Filesystem.create_directory | capabilities.filesystem.create_directory | primitive: host I/O; direct Std wrapper |
 | date_day | builtin-date | - | Std.Date.day | - | primitive: timezone/calendar representation |
 | date_fixed_offset | builtin-date | - | Std.Date.fixed_offset | - | primitive: timezone/calendar representation |
 | date_format | builtin-date | - | Std.Date.format | - | primitive: timezone/calendar representation |
@@ -82,11 +82,11 @@ Features are unchanged; availability never implies runtime permission.
 | eprintln | builtin-stdio | capabilities.stdio.eprintln | Std.Stdio.eprintln | capabilities.stdio.eprintln | primitive: host stream boundary |
 | exec | builtin-exec | capabilities.exec.run | Std.Exec.run | capabilities.exec.run | primitive: pinned subprocess boundary |
 | exit | builtin-system | capabilities.system.exit | Std.System.exit | capabilities.system.exit | primitive: host exit boundary |
-| file_exists | builtin-filesystem | capabilities.filesystem.exists | Std.Filesystem.exists | capabilities.filesystem.exists | primitive: host I/O; effect wrapper composes handling |
+| file_exists | builtin-filesystem | capabilities.filesystem.exists | Std.Filesystem.exists | capabilities.filesystem.exists | primitive: host I/O; direct Std wrapper |
 | float_to_string | builtin-convert | capabilities.float.to_string | Std.Float.to_string | capabilities.float.to_string | primitive: existing scalar/codec operation |
 | floor | builtin-math | capabilities.float.floor | Std.Float.floor | capabilities.float.floor | primitive: existing scalar/codec operation |
 | getenv | builtin-env | capabilities.env.get | Std.Env.get | capabilities.env.get | primitive: host environment read |
-| glob | builtin-filesystem | capabilities.filesystem.glob_matches | Std.Filesystem.glob_matches | capabilities.filesystem.glob_matches | primitive: host I/O; effect wrapper composes handling |
+| glob | builtin-filesystem | capabilities.filesystem.glob_matches | Std.Filesystem.glob_matches | capabilities.filesystem.glob_matches | primitive: host I/O; direct Std wrapper |
 | http | builtin-http | capabilities.http.client.request | Http.Client.request | capabilities.http.client.request | primitive: host protocol/codec boundary |
 | http_bytes | builtin-http | capabilities.http.client.request_bytes | Http.Client.request_bytes | capabilities.http.client.request_bytes | primitive: host protocol/codec boundary |
 | http_get | builtin-http | capabilities.http.client.get | Http.Client.get | capabilities.http.client.get | primitive: host protocol/codec boundary |
@@ -98,8 +98,8 @@ Features are unchanged; availability never implies runtime permission.
 | int_to_float | builtin-convert | capabilities.float.of_int | Std.Float.of_int | capabilities.float.of_int | primitive: existing scalar/codec operation |
 | int_to_string | builtin-convert | capabilities.int.to_string | Std.Int.to_string | capabilities.int.to_string | primitive: existing scalar/codec operation |
 | int_to_word | builtin-convert | capabilities.word.of_int | Std.Word.of_int | capabilities.word.of_int | primitive: existing scalar/codec operation |
-| is_dir | builtin-filesystem | capabilities.filesystem.is_directory | Std.Filesystem.is_directory | capabilities.filesystem.is_directory | primitive: host I/O; effect wrapper composes handling |
-| is_file | builtin-filesystem | capabilities.filesystem.is_regular_file | Std.Filesystem.is_regular_file | capabilities.filesystem.is_regular_file | primitive: host I/O; effect wrapper composes handling |
+| is_dir | builtin-filesystem | capabilities.filesystem.is_directory | Std.Filesystem.is_directory | capabilities.filesystem.is_directory | primitive: host I/O; direct Std wrapper |
+| is_file | builtin-filesystem | capabilities.filesystem.is_regular_file | Std.Filesystem.is_regular_file | capabilities.filesystem.is_regular_file | primitive: host I/O; direct Std wrapper |
 | json_get | builtin-json | capabilities.json.get | Std.Json.get | capabilities.json.get | primitive: existing scalar/codec operation |
 | json_keys | builtin-json | capabilities.json.keys | Std.Json.keys | capabilities.json.keys | primitive: existing scalar/codec operation |
 | json_length | builtin-json | capabilities.json.length | Std.Json.length | capabilities.json.length | primitive: existing scalar/codec operation |
@@ -125,7 +125,7 @@ Features are unchanged; availability never implies runtime permission.
 | json_reader_finish | builtin-json-reader | capabilities.json_reader | Std.JsonReader.finish | capabilities.json_reader | primitive: bounded forward native cursor |
 | json_reader_close | builtin-json-reader | capabilities.json_reader | Std.JsonReader.close | capabilities.json_reader | primitive: bounded forward native cursor |
 | json_reader_read_json_text | builtin-json-reader | capabilities.json_reader | Std.JsonReader.read_json_text | capabilities.json_reader | primitive: source-preserving validated value copy |
-| list_dir | builtin-filesystem | capabilities.filesystem.list_entries | Std.Filesystem.list_entries | capabilities.filesystem.list_entries | primitive: host I/O; effect wrapper composes handling |
+| list_dir | builtin-filesystem | capabilities.filesystem.list_entries | Std.Filesystem.list_entries | capabilities.filesystem.list_entries | primitive: host I/O; direct Std wrapper |
 | monotonic_ms | builtin-time | capabilities.time.monotonic_now | Std.Time.monotonic_now | capabilities.time.monotonic_now | primitive: host clock/scheduler boundary |
 | natural_of_int | always | - | Std.Natural.of_int | - | primitive: checked integer domain bridge |
 | natural_to_int | always | - | Std.Natural.to_int | - | primitive: checked integer domain bridge |
@@ -167,13 +167,13 @@ Features are unchanged; availability never implies runtime permission.
 | print | builtin-stdio | capabilities.stdio.print | Std.Stdio.print | capabilities.stdio.print | primitive: host stream boundary |
 | println | builtin-stdio | capabilities.stdio.println | Std.Stdio.println | capabilities.stdio.println | primitive: host stream boundary |
 | random_bytes | builtin-random | capabilities.random.entropy | Std.Random.entropy | capabilities.random.entropy | primitive: entropy or opaque RNG state |
-| read_file | builtin-filesystem | capabilities.filesystem.read_text | Std.Filesystem.read_text | capabilities.filesystem.read_text | primitive: host I/O; effect wrapper composes handling |
-| read_file_bytes | builtin-filesystem | capabilities.filesystem.read_bytes | Std.Filesystem.read_bytes | capabilities.filesystem.read_bytes | primitive: host I/O; effect wrapper composes handling |
+| read_file | builtin-filesystem | capabilities.filesystem.read_text | Std.Filesystem.read_text | capabilities.filesystem.read_text | primitive: host I/O; direct Std wrapper |
+| read_file_bytes | builtin-filesystem | capabilities.filesystem.read_bytes | Std.Filesystem.read_bytes | capabilities.filesystem.read_bytes | primitive: host I/O; direct Std wrapper |
 | read_line | builtin-stdio | capabilities.stdio.read_line | Std.Stdio.read_line | capabilities.stdio.read_line | primitive: host stream boundary |
 | read_stdin | builtin-stdio | capabilities.stdio.read_stdin | Std.Stdio.read_stdin | capabilities.stdio.read_stdin | primitive: host stream boundary |
 | regex_match | builtin-regex | capabilities.regex.matches | Std.Regex.matches | capabilities.regex.matches | primitive: existing scalar/codec operation |
 | regex_replace | builtin-regex | capabilities.regex.replace | Std.Regex.replace | capabilities.regex.replace | primitive: existing scalar/codec operation |
-| remove_file | builtin-filesystem | capabilities.filesystem.remove | Std.Filesystem.remove | capabilities.filesystem.remove | primitive: host I/O; effect wrapper composes handling |
+| remove_file | builtin-filesystem | capabilities.filesystem.remove | Std.Filesystem.remove | capabilities.filesystem.remove | primitive: host I/O; direct Std wrapper |
 | rng_bytes | builtin-random | capabilities.random.bytes | Std.Random.bytes | capabilities.random.bytes | primitive: entropy or opaque RNG state |
 | rng_int | builtin-random | capabilities.random.int_between | Std.Random.int_between | capabilities.random.int_between | primitive: entropy or opaque RNG state |
 | dict_empty | builtin-dict | - | Std.Dict.empty | - | primitive: immutable ordered dictionary |
@@ -201,7 +201,7 @@ Features are unchanged; availability never implies runtime permission.
 | to_upper | builtin-string | capabilities.string.upper | Std.String.upper | capabilities.string.upper | primitive: existing scalar/codec operation |
 | trim | builtin-string | capabilities.string.trim | Std.String.trim | capabilities.string.trim | primitive: existing scalar/codec operation |
 | wait_any | builtin-process | capabilities.fiber.wait_any | Std.Fiber.wait_any | capabilities.fiber.wait_any | primitive: runtime lifecycle; wrappers compose cleanup |
-| walk_dir | builtin-filesystem | capabilities.filesystem.walk | Std.Filesystem.walk | capabilities.filesystem.walk | primitive: host I/O; effect wrapper composes handling |
+| walk_dir | builtin-filesystem | capabilities.filesystem.walk | Std.Filesystem.walk | capabilities.filesystem.walk | primitive: host I/O; direct Std wrapper |
 | word_to_int | builtin-convert | capabilities.word.to_int | Std.Word.to_int | capabilities.word.to_int | primitive: existing scalar/codec operation |
 | word_to_string | builtin-convert | capabilities.word.to_string | Std.Word.to_string | capabilities.word.to_string | primitive: existing scalar/codec operation |
-| write_file | builtin-filesystem | capabilities.filesystem.write_text | Std.Filesystem.write_text | capabilities.filesystem.write_text | primitive: host I/O; effect wrapper composes handling |
+| write_file | builtin-filesystem | capabilities.filesystem.write_text | Std.Filesystem.write_text | capabilities.filesystem.write_text | primitive: host I/O; direct Std wrapper |

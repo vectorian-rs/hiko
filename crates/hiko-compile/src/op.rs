@@ -1,13 +1,3 @@
-/// `InstallHandler` encodes each clause as `u16 effect_tag, u8 flags,
-/// u16 operand`. When this flag bit is set the clause is a provider: the
-/// operand is the local slot of a closure taking (payload, Unit), and
-/// `Perform` calls it at the perform site; its result is the result of
-/// `perform`. When it is clear the clause aborts: the operand is an `i16`
-/// relative offset to the clause body, and `Perform` unwinds to the handler
-/// and passes the payload and a Unit continuation slot. All other flag bits
-/// are reserved and must be zero.
-pub const HANDLER_CLAUSE_PROVIDER: u8 = 0b0000_0001;
-
 /// Closure capture source (`MakeClosure` and `MakeRecClosures`): an upvalue
 /// of the current function.
 pub const REC_CAPTURE_UPVALUE: u8 = 0;
@@ -91,15 +81,11 @@ pub enum Op {
     Panic = 51,
 
     Halt = 52,
-
+    // 53, 54 and 56 are retired; 55 remains unused.
     CallDirect = 57,
     TailCallDirect = 58,
 
     GeWord = 59,
-
-    InstallHandler = 53,
-    Perform = 54,
-    RemoveHandler = 56,
 
     GetLocal0 = 60,
     GetLocal1 = 61,
@@ -212,9 +198,6 @@ impl TryFrom<u8> for Op {
             50 => Ok(Op::Return),
             51 => Ok(Op::Panic),
             52 => Ok(Op::Halt),
-            53 => Ok(Op::InstallHandler),
-            54 => Ok(Op::Perform),
-            56 => Ok(Op::RemoveHandler),
             57 => Ok(Op::CallDirect),
             58 => Ok(Op::TailCallDirect),
             59 => Ok(Op::GeWord),

@@ -25,15 +25,9 @@ impl InferCtx {
                 let l = &mut self.levels[*u as usize];
                 *l = (*l).min(level);
             }
-            Type::Arrow(a, b, row) => {
+            Type::Arrow(a, b) => {
                 self.lower_levels(a, level);
                 self.lower_levels(b, level);
-                self.lower_levels(row, level);
-            }
-            Type::Row(_, tail) => {
-                if let Some(tail) = tail {
-                    self.lower_levels(tail, level);
-                }
             }
             Type::Record(fields) => fields.iter().for_each(|(_, t)| self.lower_levels(t, level)),
             Type::Tuple(ts) | Type::App(_, ts) => {
@@ -116,10 +110,6 @@ impl InferCtx {
                     }
                 }
             }
-        }
-        for (arg_ty, result_ty) in self.names.effect_sigs.values() {
-            vars.extend(self.apply_with(arg_ty, false).free_vars());
-            vars.extend(self.apply_with(result_ty, false).free_vars());
         }
         // Undecided operators' operands are not generalized: `overload`
         // lowers them to the top level. Counting them here keeps this walk

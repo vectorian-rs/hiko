@@ -188,17 +188,6 @@ impl VM {
                 for frame in &self.frames {
                     debit.container(GcStage::Captures, frame.captures.len())?;
                 }
-                debit.container(GcStage::Handlers, self.handlers.len())?;
-                for handler in &self.handlers {
-                    debit.container(GcStage::Captures, handler.captures.len())?;
-                }
-                debit.container(GcStage::HiddenHandlers, self.hidden_handlers.len())?;
-                for hidden in &self.hidden_handlers {
-                    debit.container(GcStage::Handlers, hidden.handlers.len())?;
-                    for handler in &hidden.handlers {
-                        debit.container(GcStage::Captures, handler.captures.len())?;
-                    }
-                }
                 debit.container(GcStage::Cache, self.string_cache.rows.len())?;
                 for row in &self.string_cache.rows {
                     debit.container(GcStage::Cache, row.len())?;
@@ -210,13 +199,6 @@ impl VM {
                 .iter()
                 .chain(self.frames.iter().flat_map(|f| f.captures.iter()))
                 .chain(self.globals.iter().flatten())
-                .chain(self.handlers.iter().flat_map(|h| h.captures.iter()))
-                .chain(
-                    self.hidden_handlers
-                        .iter()
-                        .flat_map(|h| &h.handlers)
-                        .flat_map(|h| h.captures.iter()),
-                )
                 .filter_map(|v| {
                     if let Value::Heap(r) = v {
                         Some(*r)

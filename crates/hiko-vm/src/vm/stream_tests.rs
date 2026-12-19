@@ -66,57 +66,22 @@ fn run(source: &str, fail_at: usize, prefix: usize, verify: impl Fn(&[String])) 
     }
 }
 
-/// Effects declared inside a structure are private. Compile the real facade
-/// with a test provider in the same scope, not a second set of effect tags.
 #[test]
-fn filesystem_provider_resumes_public_operations_without_io() {
-    use hiko_compile::compiler::{Compiler, EmbeddedModule, EmbeddedSources, ModuleLoaderOptions};
-    use hiko_syntax::{lexer::Lexer, parser::Parser};
-    const FS: &str = include_str!("../../../../libraries/Std-v0.1.0/modules/Filesystem.hml");
-    const RESULT: &str = include_str!("../../../../libraries/Std-v0.1.0/modules/Result.hml");
-    let facade = format!(
-        r#"import Std.Result
-{}
-    fun fake f = handle f () with
-        return x => x
-      | ReadText path k => resume k (Result.Ok ("read:" ^ path))
-      | WriteText _ k => resume k (Result.Err (Io Interrupted))
-end"#,
-        FS.trim_end().strip_suffix("end").unwrap()
-    );
-    let modules =
-        [("Std.Result", RESULT), ("Std.Filesystem", facade.leak())].map(|(import_name, source)| {
-            EmbeddedModule {
-                import_name,
-                source,
-                version: "0.1.0",
-                dependencies: &[],
-                base_url: "https://example.invalid/Std-v0.1.0",
-                blake3: hiko_common::blake3_hex(source.as_bytes()).leak(),
-            }
-        });
-    let source = r#"import Std.Filesystem
+fn injected_filesystem_functions_need_no_io() {
+    let program = compile_source_hermetic(
+        r#"import Std.Filesystem
 import Std.Result
-val result = Filesystem.fake (fn () =>
-  case Filesystem.read_text "virtual" of
+fun copy read write =
+  case read "virtual" of
       Result.Ok "read:virtual" =>
-        (case Filesystem.write_text "virtual" "data" of
+        (case write "virtual" "data" of
             Result.Err (Filesystem.Io Filesystem.Interrupted) => true
           | _ => false)
-    | _ => false)"#;
-    let program = Parser::new(Lexer::new(source, 0).tokenize().unwrap())
-        .parse_program()
-        .unwrap();
-    let (program, _) = Compiler::compile_embedded(
-        program,
-        ModuleLoaderOptions {
-            embedded: Some(Box::leak(Box::new(EmbeddedSources {
-                modules: Box::leak(Box::new(modules)),
-            }))),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    | _ => false
+fun fake_read path = Result.Ok ("read:" ^ path)
+fun fake_write _ _ = Result.Err (Filesystem.Io Filesystem.Interrupted)
+val result = copy fake_read fake_write"#,
+    );
     for (engine, mut vm) in vms(&program) {
         vm.set_max_io_bytes(0);
         vm.run().unwrap();
@@ -254,15 +219,15 @@ fn stream_report_preserves_prefix_and_stops() {
 }
 
 #[test]
-fn stream_log_preserves_sink_error_at_emit() {
+fn stream_log_preserves_sink_error() {
     run(
         r#"import Std.Log
         import Std.Result
         import Std.Testing
         import Std.Stdio
-        val result = Log.to_stderr Log.Info (fn () => let
-          val _ = Testing.check (Result.is_ok (Log.emit_debug "app" "hidden")) "filtered"
-        in Log.emit_info "app" "shown" end)
+        val logger = Log.make (Log.Info, "app")
+        val _ = Testing.check (Result.is_ok (Log.debug logger "hidden")) "filtered"
+        val result = Log.info logger "shown"
         val _ = case result of Result.Err (Log.Output (Stdio.Io Stdio.Other)) => ()
           | _ => Testing.fail "wrong log error""#,
         0,

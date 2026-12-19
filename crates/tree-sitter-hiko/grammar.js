@@ -20,60 +20,17 @@ const PREC = {
   type_application: 3,
 };
 
-// A trailing if/fn/case/handle closes the enclosing chain. In resume, the
-// continuation's exit state is also the argument's entry state. Rust clears
-// closed on return from parse_expr, not on entry. Only the first operand
-// inherits it: once a chain can continue, its right side starts normally.
-//
-//                        exits bounded     exits open
-//   normal entry         ordinary          open
-//   inherited closed     reset             stopped
-function variant($, prefix) {
-  return name => prefix ? alias($[prefix + name], $[name]) : $[name];
+// An unparenthesized if/fn/case owns the rest of the expression.
+// Propagate that distinction up the right edge only: a left operand or
+// function must be bounded. Both variants expose the same node names.
+function openTail($, name) {
+  return alias($[`_open_${name}`], $[name]);
 }
 
 function withTail(name, build) {
-  function rule(first, left, right, operand) {
-    return $ => build($, variant($, first), variant($, left), variant($, right), $[operand]);
-  }
   return {
-    [name]: rule("", "", "", "_bounded_operand"),
-    [`_open_${name}`]: rule("_open_", "", "_open_", "_open_operand"),
-    [`_reset_${name}`]: rule("_reset_", "_reset_", "", "_reset_operand"),
-    [`_stopped_${name}`]: rule("_stopped_", "_reset_", "_open_", "_stopped_operand"),
-  };
-}
-
-function resume(bounded, open, normalArg, closedArg) {
-  return seq("resume", choice(
-    seq(field("continuation", bounded), field("argument", normalArg)),
-    seq(field("continuation", open), field("argument", closedArg)),
-  ));
-}
-
-function projection($, base, chain) {
-  return prec.left(seq(
-    field("receiver", choice(base, alias(chain, $.field_projection))),
-    ".", field("label", $.record_label),
-  ));
-}
-
-function prefixed(argument) {
-  return prec(PREC.unary, seq(
-    field("operator", choice("~", "not")), field("argument", argument),
-  ));
-}
-
-function annotated(expression, type) {
-  return choice(prec.right(PREC.annotation, seq(
-    field("expression", expression), ":", field("type", type),
-  )), expression);
-}
-
-function withFirst(name, build, child = null) {
-  return {
-    [name]: $ => build($, child ? $[child] : $._expression),
-    [`_inherited_${name}`]: $ => build($, child ? variant($, "_inherited_")(child) : $._inherited_expression),
+    [name]: $ => build($, key => $[key], $._bounded_operand),
+    [`_open_${name}`]: $ => build($, key => openTail($, key), $._open_operand),
   };
 }
 
@@ -84,8 +41,6 @@ module.exports = grammar({
     /\s+/,
     $.comment,
   ],
-
-  word: $ => $.identifier,
 
   // _error_sentinel is never used: it is valid only during error recovery.
   externals: $ => [
@@ -116,41 +71,40 @@ module.exports = grammar({
       $.import_declaration,
       $.signature_declaration,
       $.structure_declaration,
-      $.effect_declaration,
     ),
 
-    ...withFirst("value_declaration", ($, first) => seq(
+    value_declaration: $ => seq(
       "val",
       field("pattern", $._pattern),
       "=",
-      field("value", first),
-    )),
+      field("value", $._expression),
+    ),
 
-    ...withFirst("value_rec_declaration", ($, first) => seq(
+    value_rec_declaration: $ => seq(
       "val",
       "rec",
       field("name", $.identifier),
       "=",
-      field("value", first),
-    ), "fn_expression"),
+      field("value", $.fn_expression),
+    ),
 
-    ...withFirst("function_declaration", ($, first) => seq(
+    function_declaration: $ => seq(
       "fun",
-      first,
+      $.function_binding,
       repeat(seq("and", $.function_binding)),
-    ), "function_binding"),
+    ),
 
-    ...withFirst("function_binding", ($, first) => seq(
+    function_binding: $ => seq(
       field("name", $.identifier),
-      first,
+      $.function_clause,
       repeat(seq("|", field("name", $.identifier), $.function_clause)),
-    ), "function_clause"),
+    ),
 
-    ...withFirst("function_clause", ($, first) => seq(
+    function_clause: $ => seq(
       repeat1(field("parameter", $.atomic_pattern)),
       "=",
-      field("body", first),
-    )),
+      field("body", $._expression),
+    ),
 
     datatype_declaration: $ => seq(
       "datatype",
@@ -250,52 +204,53 @@ module.exports = grammar({
       "end",
     ),
 
-    effect_declaration: $ => seq(
-      "effect",
-      field("name", $.upper_identifier),
-      optional(seq("of", field("payload", $._type_expression))),
-    ),
-
     _expression: $ => $.annotated_expression,
 
-    _pipe_tail: $ => choice($.pipe_expression, alias($._open_pipe_expression, $.pipe_expression)),
+    _pipe_tail: $ => choice($.pipe_expression, openTail($, "pipe_expression")),
 
-    annotated_expression: $ => annotated($._pipe_tail, $._type_expression),
+    annotated_expression: $ => choice(
+      prec.right(PREC.annotation, seq(
+        field("expression", $._pipe_tail),
+        ":",
+        field("type", $._type_expression),
+      )),
+      $._pipe_tail,
+    ),
 
-    ...withTail("pipe_expression", ($, first, left, right) => choice(
+    ...withTail("pipe_expression", ($, tail) => choice(
       prec.left(PREC.pipe, seq(
-        field("left", left("pipe_expression")),
+        field("left", $.pipe_expression),
         "|>",
-        field("right", right("orelse_expression")),
+        field("right", tail("orelse_expression")),
       )),
-      first("orelse_expression"),
+      tail("orelse_expression"),
     )),
 
-    ...withTail("orelse_expression", ($, first, left, right) => choice(
+    ...withTail("orelse_expression", ($, tail) => choice(
       prec.right(PREC.orelse, seq(
-        field("left", left("andalso_expression")),
+        field("left", $.andalso_expression),
         "orelse",
-        field("right", right("orelse_expression")),
+        field("right", tail("orelse_expression")),
       )),
-      first("andalso_expression"),
+      tail("andalso_expression"),
     )),
 
-    ...withTail("andalso_expression", ($, first, left, right) => choice(
+    ...withTail("andalso_expression", ($, tail) => choice(
       prec.right(PREC.andalso, seq(
-        field("left", left("comparison_expression")),
+        field("left", $.comparison_expression),
         "andalso",
-        field("right", right("andalso_expression")),
+        field("right", tail("andalso_expression")),
       )),
-      first("comparison_expression"),
+      tail("comparison_expression"),
     )),
 
-    ...withTail("comparison_expression", ($, first, left, right) => choice(
+    ...withTail("comparison_expression", ($, tail) => choice(
       prec.left(PREC.compare, seq(
-        field("left", left("cons_expression")),
+        field("left", $.cons_expression),
         field("operator", $.comparison_operator),
-        field("right", right("cons_expression")),
+        field("right", tail("cons_expression")),
       )),
-      first("cons_expression"),
+      tail("cons_expression"),
     )),
 
     comparison_operator: _ => choice(
@@ -307,41 +262,41 @@ module.exports = grammar({
       ">=",
     ),
 
-    ...withTail("cons_expression", ($, first, left, right) => choice(
+    ...withTail("cons_expression", ($, tail) => choice(
       prec.right(PREC.cons, seq(
-        field("head", left("additive_expression")),
+        field("head", $.additive_expression),
         "::",
-        field("tail", right("cons_expression")),
+        field("tail", tail("cons_expression")),
       )),
-      first("additive_expression"),
+      tail("additive_expression"),
     )),
 
-    ...withTail("additive_expression", ($, first, left, right) => choice(
+    ...withTail("additive_expression", ($, tail) => choice(
       prec.left(PREC.add, seq(
-        field("left", left("additive_expression")),
+        field("left", $.additive_expression),
         field("operator", $.additive_operator),
-        field("right", right("multiplicative_expression")),
+        field("right", tail("multiplicative_expression")),
       )),
-      first("multiplicative_expression"),
+      tail("multiplicative_expression"),
     )),
 
     additive_operator: _ => choice("+", "-", "^"),
 
-    ...withTail("multiplicative_expression", ($, first, left, right) => choice(
+    ...withTail("multiplicative_expression", ($, tail) => choice(
       prec.left(PREC.mul, seq(
-        field("left", left("multiplicative_expression")),
+        field("left", $.multiplicative_expression),
         field("operator", $.multiplicative_operator),
-        field("right", right("unary_expression")),
+        field("right", tail("unary_expression")),
       )),
-      first("unary_expression"),
+      tail("unary_expression"),
     )),
 
     multiplicative_operator: _ => choice("*", "/", "mod"),
 
-    ...withTail("application_expression", ($, first, left, right, operand) => choice(
+    ...withTail("application_expression", ($, tail, operand) => choice(
       prec.left(PREC.application, seq(
-        field("function", left("application_expression")),
-        field("argument", right("application_argument")),
+        field("function", $.application_expression),
+        field("argument", tail("application_argument")),
       )),
       operand,
     )),
@@ -351,71 +306,31 @@ module.exports = grammar({
       $.application_atom,
     ),
 
-    _open_application_argument: $ => alias($._open_prefixed_argument, $.prefixed_argument),
+    _open_application_argument: $ => openTail($, "prefixed_argument"),
 
     // Unlike a leading prefix, an argument prefix takes just one postfix operand.
-    prefixed_argument: $ => prefixed($._bounded_operand),
-    _open_prefixed_argument: $ => prefixed($._open_operand),
+    ...withTail("prefixed_argument", ($, tail, operand) => prec(PREC.unary, seq(
+      field("operator", choice("~", "not")),
+      field("argument", operand),
+    ))),
 
-    ...withTail("unary_expression", ($, first) => choice(
-      prefixed(first("unary_expression")),
-      first("application_expression"),
+    ...withTail("unary_expression", ($, tail) => choice(
+      prec(PREC.unary, seq(
+        field("operator", choice("~", "not")),
+        field("argument", tail("unary_expression")),
+      )),
+      tail("application_expression"),
     )),
-
-    _inherited_expression: $ => alias($._inherited_annotated_expression, $.annotated_expression),
-    _inherited_annotated_expression: $ => annotated(choice(
-      alias($._reset_pipe_expression, $.pipe_expression),
-      alias($._stopped_pipe_expression, $.pipe_expression),
-    ), $._type_expression),
-
-    _stopped_operand: $ => choice(
-      alias($._stopped_atom, $.application_atom),
-      alias($._inherited_fn_expression, $.fn_expression),
-      alias($._inherited_if_expression, $.if_expression),
-      alias($._inherited_case_expression, $.case_expression),
-      alias($._inherited_handle_expression, $.handle_expression),
-      alias($._stopped_perform_expression, $.perform_expression),
-      alias($._stopped_resume_expression, $.resume_expression),
-    ),
-
-    _stopped_atom: $ => choice(
-      $._simple_base, $.upper_identifier,
-      alias($.qualified_constructor, $.qualified_name),
-      alias($._empty_list, $.list_expression), alias($._empty_record, $.record_expression),
-    ),
-    _empty_list: _ => seq("[", "]"),
-    _empty_record: _ => seq("{", "}"),
-
-    _reset_operand: $ => choice(
-      alias($._inherited_let_expression, $.let_expression),
-      alias($._reset_let_projection, $.field_projection),
-      alias($._reset_perform_expression, $.perform_expression),
-      alias($._reset_resume_expression, $.resume_expression),
-      alias($._reset_atom, $.application_atom),
-    ),
-    _reset_atom: $ => choice($._reset_base, alias($._reset_projection, $.field_projection)),
-    _reset_base: $ => choice(
-      alias($._inherited_parenthesized_expression, $.parenthesized_expression),
-      alias($._inherited_tuple_expression, $.tuple_expression),
-      alias($._inherited_list_expression, $.list_expression),
-      alias($._inherited_record_expression, $.record_expression),
-    ),
-    _reset_projection: $ => projection($, $._reset_base, $._reset_projection),
 
     _open_operand: $ => choice(
       $.if_expression,
       $.case_expression,
       $.fn_expression,
-      $.handle_expression,
-      alias($._open_perform_expression, $.perform_expression),
-      alias($._open_resume_expression, $.resume_expression),
     ),
 
     _bounded_operand: $ => choice(
       $.let_expression,
       alias($._let_projection, $.field_projection),
-      $.perform_expression,
-      $.resume_expression,
       $.application_atom,
     ),
 
@@ -426,8 +341,17 @@ module.exports = grammar({
       $.field_projection,
     ),
 
-    field_projection: $ => projection($, $._projection_base, $.field_projection),
-    _let_projection: $ => projection($, $.let_expression, $._let_projection),
+    field_projection: $ => prec.left(seq(
+      field("receiver", choice($._projection_base, $.field_projection)),
+      ".",
+      field("label", $.record_label),
+    )),
+
+    _let_projection: $ => prec.left(seq(
+      field("receiver", choice($.let_expression, alias($._let_projection, $.field_projection))),
+      ".",
+      field("label", $.record_label),
+    )),
 
     _literal: $ => choice(
       $.integer_literal,
@@ -438,16 +362,12 @@ module.exports = grammar({
       $.boolean_literal,
     ),
 
-    _simple_base: $ => choice(
+    _projection_base: $ => choice(
       $._literal,
       $.template,
       $.unit_expression,
       $.identifier,
       alias($._qualified_value, $.qualified_name),
-    ),
-
-    _projection_base: $ => choice(
-      $._simple_base,
       $.tuple_expression,
       $.list_expression,
       $.record_expression,
@@ -461,55 +381,18 @@ module.exports = grammar({
       field("tail", $.identifier),
     ),
 
-    _inherited_list_expression: $ => seq(
-      "[", field("element", $._inherited_expression), repeat(seq(",", field("element", $._expression))), "]",
-    ),
-    _inherited_record_expression: $ => seq(
-      "{", alias($._inherited_expression_field, $.expression_field), repeat(seq(",", $.expression_field)), "}",
-    ),
     record_expression: $ => record($.expression_field),
-    ...withFirst("expression_field", ($, first) => seq(
-      field("label", $.record_label), "=", field("value", first),
-    )),
+    expression_field: $ => seq(
+      field("label", $.record_label), "=", field("value", $._expression),
+    ),
 
-    ...withFirst("if_expression", ($, first) => seq(
+    if_expression: $ => seq(
       "if",
-      field("condition", first),
+      field("condition", $._expression),
       "then",
       field("consequence", $._expression),
       "else",
       field("alternative", $._expression),
-    )),
-
-    // In a let, the first value or function body clears closed. Declarations
-    // without an expression (including nested locals) pass it through.
-    _stopped_declaration: $ => choice(
-      $.datatype_declaration, $.type_alias_declaration, $.import_declaration, $.effect_declaration,
-      alias($._stopped_local, $.local_declaration),
-    ),
-    _stopped_local: $ => seq(
-      "local", repeat($._stopped_declaration), "in", repeat($._stopped_declaration), "end",
-    ),
-    _reset_declarations: $ => seq(
-      repeat($._stopped_declaration),
-      choice(
-        alias($._inherited_value_declaration, $.value_declaration),
-        alias($._inherited_value_rec_declaration, $.value_rec_declaration),
-        alias($._inherited_function_declaration, $.function_declaration),
-        alias($._reset_local, $.local_declaration),
-      ),
-      repeat($._declaration),
-    ),
-    _reset_local: $ => seq("local", choice(
-      seq($._reset_declarations, "in", repeat($._declaration)),
-      seq(repeat($._stopped_declaration), "in", $._reset_declarations),
-    ), "end"),
-    _inherited_let_expression: $ => seq("let", choice(
-      seq($._reset_declarations, "in", field("body", $._expression)),
-      seq(repeat($._stopped_declaration), "in", field("body", $._inherited_expression)),
-    ), "end"),
-    _reset_let_projection: $ => projection(
-      $, alias($._inherited_let_expression, $.let_expression), $._reset_let_projection,
     ),
 
     let_expression: $ => seq(
@@ -520,16 +403,16 @@ module.exports = grammar({
       "end",
     ),
 
-    ...withFirst("case_expression", ($, first) => prec.right(seq(
+    case_expression: $ => prec.right(seq(
       "case",
-      field("scrutinee", first),
+      field("scrutinee", $._expression),
       "of",
       optional("|"),
       choice(
         seq($.case_arm, repeat(seq("|", $.case_arm))),
         seq($.range_arm, "|", $.range_fallback),
       ),
-    ))),
+    )),
 
     range_arm: $ => seq(
       field("binder", alias($._binder, $.identifier)), "in", field("target", $.type_name),
@@ -546,59 +429,21 @@ module.exports = grammar({
       field("body", $._expression),
     ),
 
-    ...withFirst("fn_expression", ($, first) => seq(
+    fn_expression: $ => seq(
       "fn",
       field("parameter", $._pattern),
-      "=>",
-      field("body", first),
-    )),
-
-    ...withTail("perform_expression", ($, first, left, right, operand) => seq(
-      "perform",
-      field("effect", $.upper_identifier),
-      field("argument", operand),
-    )),
-
-    ...withFirst("handle_expression", ($, first) => prec.right(seq(
-      "handle",
-      field("body", first),
-      "with",
-      "return",
-      field("return_variable", $.handler_variable),
-      "=>",
-      field("return_body", $._expression),
-      repeat(seq("|", $.effect_handler)),
-    ))),
-
-    effect_handler: $ => seq(
-      field("effect", $.upper_identifier),
-      field("payload", $.handler_variable),
-      field("continuation", $.handler_variable),
       "=>",
       field("body", $._expression),
     ),
 
-    resume_expression: $ => resume(
-      $._bounded_operand, $._open_operand, $._bounded_operand, $._reset_operand,
-    ),
-    _open_resume_expression: $ => resume(
-      $._bounded_operand, $._open_operand, $._open_operand, $._stopped_operand,
-    ),
-    _reset_resume_expression: $ => resume(
-      $._reset_operand, $._stopped_operand, $._bounded_operand, $._reset_operand,
-    ),
-    _stopped_resume_expression: $ => resume(
-      $._reset_operand, $._stopped_operand, $._open_operand, $._stopped_operand,
-    ),
-
-    ...withFirst("tuple_expression", ($, first) => seq(
+    tuple_expression: $ => seq(
       "(",
-      field("first", first),
+      field("first", $._expression),
       ",",
       field("second", $._expression),
       repeat(seq(",", field("rest", $._expression))),
       ")",
-    )),
+    ),
 
     list_expression: $ => seq(
       "[",
@@ -609,11 +454,11 @@ module.exports = grammar({
       "]",
     ),
 
-    ...withFirst("parenthesized_expression", ($, first) => seq(
+    parenthesized_expression: $ => seq(
       "(",
-      first,
+      $._expression,
       ")",
-    )),
+    ),
 
     unit_expression: _ => seq("(", ")"),
 
@@ -775,11 +620,6 @@ module.exports = grammar({
       repeat1(seq(".", field("tail", $.upper_identifier))),
     ),
 
-    handler_variable: $ => choice(
-      $.identifier,
-      $.wildcard,
-    ),
-
     _import_package_name: $ => choice(
       $.upper_identifier,
       $.internal_package_identifier,
@@ -789,7 +629,8 @@ module.exports = grammar({
 
     boolean_literal: _ => choice("true", "false"),
 
-    identifier: _ => /([a-z][a-zA-Z0-9_]*|_[a-zA-Z0-9_]+)/,
+    // Reuse the scanner’s keyword check even where only a name is legal.
+    identifier: $ => $._binder,
     internal_package_identifier: _ => /__[A-Za-z][a-zA-Z0-9_]*/,
     upper_identifier: _ => /[A-Z][a-zA-Z0-9_]*/,
     string_literal: _ => token(seq('"', repeat(choice(/[^"\\]+/, escape)), '"')),

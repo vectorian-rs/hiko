@@ -90,8 +90,7 @@ fn desugar_decl(decl: Decl, interner: &mut StringInterner) -> Decl {
         | DeclKind::Import(_)
         | DeclKind::ImportWithNames(_, _)
         | DeclKind::AbstractType(_)
-        | DeclKind::ExportVal { .. }
-        | DeclKind::Effect(_, _)) => kind,
+        | DeclKind::ExportVal { .. }) => kind,
     };
     Decl { kind, span }
 }
@@ -258,30 +257,6 @@ fn desugar_expr(expr: Expr, interner: &mut StringInterner) -> Expr {
             Box::new(desugar_expr(*tl, interner)),
         ),
         ExprKind::Ann(expr, ty) => ExprKind::Ann(Box::new(desugar_expr(*expr, interner)), ty),
-        ExprKind::Perform(name, arg) => {
-            ExprKind::Perform(name, Box::new(desugar_expr(*arg, interner)))
-        }
-        ExprKind::Handle {
-            body,
-            return_var,
-            return_body,
-            handlers,
-        } => ExprKind::Handle {
-            body: Box::new(desugar_expr(*body, interner)),
-            return_var,
-            return_body: Box::new(desugar_expr(*return_body, interner)),
-            handlers: handlers
-                .into_iter()
-                .map(|handler| EffectHandler {
-                    body: desugar_expr(handler.body, interner),
-                    ..handler
-                })
-                .collect(),
-        },
-        ExprKind::Resume(cont, arg) => ExprKind::Resume(
-            Box::new(desugar_expr(*cont, interner)),
-            Box::new(desugar_expr(*arg, interner)),
-        ),
         other => other,
     };
     Expr { kind, span }

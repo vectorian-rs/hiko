@@ -5,13 +5,12 @@
 For the VM/runtime boundary and current process-creation cost model, see
 [vm.md](vm.md).
 
-Hiko's runtime executes many **isolated processes** on a fixed pool of worker threads. Each process has its own VM, heap, stack, and effect handlers. No mutable state is shared between processes.
+Hiko's runtime executes many **isolated processes** on a fixed pool of worker threads. Each process has its own VM, heap and stack. No mutable state is shared between processes.
 
 The system exposes **runtime-managed async I/O with structured concurrency**, without function coloring.
 
 This design combines:
 
-- **Algebraic effects** for process-local control flow
 - **Process isolation** for safety and simple GC
 - **Per-process heaps and GC**
 - **Arc-shared immutable leaves** for efficient data transfer at process boundaries
@@ -24,7 +23,7 @@ This design combines:
 | Communication model   | Structured (`spawn` / `await`) | Shared memory          | Message passing          |
 | GC                    | Per-process, independent       | Global, stop-the-world | Per-process, independent |
 | Async style           | Runtime-managed suspension     | Effects (no coloring)  | Receive loops            |
-| Effect handlers       | Local to process               | Local to fiber         | None                     |
+| Effect handlers       | None                           | Local to fiber         | None                     |
 | Large payload passing | Zero-copy via `Arc<str>`       | Zero-copy (same heap)  | Deep copy                |
 
 We borrow from Eio: direct-style async ergonomics.
@@ -53,7 +52,7 @@ struct Process {
 
 Each process owns:
 
-- VM state (heap, stack, frames, effect handlers)
+- VM state (heap, stack, frames)
 - lifecycle metadata (`pid`, `status`, `parent`, scope membership)
 
 There is **no mailbox** and no general inter-process messaging.
@@ -119,14 +118,6 @@ compile-time one.
 
 ---
 
-## Effects
-
-Effects are **process-local** and used for **user-defined control flow** (state, generators, error handling).
-
-Effects are NOT the I/O surface. I/O uses builtins/stdlib functions.
-
----
-
 ## I/O Model
 
 I/O operations are exposed as ordinary builtins:
@@ -139,7 +130,7 @@ import Std.Time
 
 val response = Client.get "https://api.example.com"
 val delay = Time.from_ms 1000 |> Result.bind Time.sleep
-val content = Filesystem.run (fn () => Filesystem.read_text "data.txt")
+val content = Filesystem.read_text "data.txt"
 ```
 
 The same source code works in both runtimes:
@@ -147,8 +138,7 @@ The same source code works in both runtimes:
 - **Single-threaded runtime**: builtins block the thread
 - **Threaded runtime**: builtins suspend the process via `RuntimeRequest::Io`, the I/O backend handles the operation, and the process resumes when complete
 
-The VM handles suspension. Library wrappers such as `Filesystem.run` can
-provide local effects without changing how the runtime schedules I/O.
+The VM owns suspension. A guest cannot capture or resume a suspended I/O request.
 
 `exec` follows the same split. The VM resolves and authorizes the executable
 and arguments before suspending. A threaded runtime submits the owned,
@@ -177,7 +167,6 @@ Use a mock I/O backend (`MockIoBackend`) for deterministic testing. The backend 
 ### One-shot I/O suspensions
 
 - A process suspended on a builtin I/O request is resumed **exactly once**, by the runtime, when the I/O completes
-- This applies to runtime I/O suspensions only. Local algebraic effects (`perform`/`resume`) are a separate mechanism without first-class continuations; see [`../language/effects.md`](../language/effects.md)
 
 ### Error handling
 
@@ -259,7 +248,6 @@ Includes:
 
 - stack
 - frames
-- handlers, including handlers hidden while a provider clause runs
 
 ### Invariant
 
@@ -499,13 +487,12 @@ I/O there and a sleeping process cannot be cancelled mid-sleep.
 
 1. Isolation over sharing
 2. Copy structure, share immutable data
-3. Effects are control flow, not I/O
-4. Runtime interprets effects as I/O
-5. GC is local
-6. Structured concurrency over unstructured messaging
+3. The runtime schedules I/O
+4. GC is local
+5. Structured concurrency over unstructured messaging
 
 ---
 
 ## Summary
 
-> Hiko provides effect-based asynchronous programming with isolated processes, enabling direct-style concurrency without shared memory, function coloring, or complex global GC.
+> Hiko provides runtime-managed asynchronous programming with isolated processes, enabling direct-style concurrency without shared memory, function coloring, or complex global GC.

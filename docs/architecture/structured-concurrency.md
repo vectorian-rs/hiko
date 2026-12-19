@@ -118,7 +118,6 @@ struct Process {
 * cancellation does not immediately terminate execution
 * instead, it is observed at:
 
-  * effect suspension points
   * `await`
   * I/O boundaries
 
@@ -164,7 +163,7 @@ datatype Result(a) =
 1. **Ownership is explicit** — scopes define lifetime boundaries
 2. **No orphan work** — all tasks belong to a scope
 3. **Cancellation is cooperative** — no arbitrary interruption
-4. **Effects remain the suspension mechanism** — no new control primitives
+4. **The runtime owns suspension** — no new control primitives
 5. **Runtime stays simple** — cancellation handled at well-defined points
 
 ---
@@ -178,5 +177,5 @@ Structured scopes and cooperative cancellation ensure:
 * predictable shutdown behavior
 * safe composition of concurrent tasks
 
-Together, they complete the runtime model for effect-based asynchronous execution.
+Together, they complete the runtime model for asynchronous execution.
 
