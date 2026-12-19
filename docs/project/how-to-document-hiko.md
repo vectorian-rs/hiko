@@ -22,6 +22,8 @@ A useful initial outline is:
 5. Static Semantics of Modules
 6. Dynamic Semantics of the Core
 7. Dynamic Semantics of Processes and Runtime
+8. Programs
+9. Appendices
 
 Appendices should cover:
 

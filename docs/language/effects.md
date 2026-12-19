@@ -16,7 +16,11 @@ using these names as functions.
   `Log.info (Log.make (min, target)) message`. For a custom sink, use
   `Log.log_with sink logger Log.Info message`. Handle delivery errors.
 
-For example, the caller now supplies the answer directly:
+For [generators](../../examples/functional/generator.hml), a closure computes
+the next item. Pass [state](../../examples/functional/state.hml) as an argument
+and return its new value alongside the result.
+
+For example, the caller can supply a name without installing a provider:
 
 ```hiko
 fun greet ask_name = "hello " ^ ask_name ()
