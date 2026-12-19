@@ -22,8 +22,6 @@ use annotation::Annotation;
 pub use interface::SourceInterface;
 use overload::PendingOverload;
 use unify::RecordSite;
-#[cfg(test)]
-use unify::extend_row;
 
 // ── Errors ───────────────────────────────────────────────────────────
 
@@ -66,16 +64,12 @@ pub struct SourceNames {
     constructors: HashMap<String, Scheme>,
     type_arities: HashMap<String, usize>,
     opaque_types: Vec<String>,
-    /// Name -> (parameters, arrow row variable, body).
-    type_aliases: HashMap<String, (Vec<u32>, Option<u32>, Type)>,
+    /// Name -> (parameters, body).
+    type_aliases: HashMap<String, (Vec<u32>, Type)>,
     /// Signature abstract type -> its locally visible implementation name.
     abstract_impls: HashMap<String, String>,
     constructor_tags: HashMap<String, u16>,
     constructor_aliases: HashMap<String, String>,
-    effect_sigs: HashMap<String, (Type, Type)>,
-    /// Source-local declaration identity: a later private effect with the
-    /// same spelling must not replace the public declaration's interface.
-    effect_declarations: HashMap<Span, (Type, Type)>,
     source_id: Option<u64>,
     /// The verified Std module this source is, if it declares native layouts.
     canonical_module: Option<&'static str>,
@@ -83,7 +77,6 @@ pub struct SourceNames {
     type_identities: HashMap<String, String>,
     value_origins: HashMap<String, u64>,
     type_origins: HashMap<String, u64>,
-    effect_origins: HashMap<String, u64>,
     basis_values: HashSet<String>,
 }
 
@@ -107,15 +100,12 @@ impl Default for SourceNames {
             abstract_impls: HashMap::new(),
             constructor_tags: HashMap::new(),
             constructor_aliases: HashMap::new(),
-            effect_sigs: HashMap::new(),
-            effect_declarations: HashMap::new(),
             source_id: None,
             canonical_module: None,
             runtime_module: None,
             type_identities,
             value_origins: HashMap::new(),
             type_origins: HashMap::new(),
-            effect_origins: HashMap::new(),
             basis_values: HashSet::new(),
         }
     }
@@ -179,10 +169,6 @@ pub struct InferCtx {
 /// source file can stall the compiler.
 pub const DEFAULT_MAX_TYPE_WORK: u64 = 10_000_000;
 
-/// The level of type variables that are never generalized: an effect's
-/// result type and the row variables of its payload, shared by every
-/// `perform` and handler of the effect.
-const NEVER_GENERALIZED: u32 = 0;
 /// The level between top-level declarations.
 const TOP_LEVEL: u32 = 1;
 
@@ -197,10 +183,9 @@ pub struct SuspendedDeclaration {
 fn lower_native_type(
     ty: &NativeType<'_>,
     vars: &HashMap<&str, u32>,
-    row: u32,
     opaque: &[String],
 ) -> Result<Type, String> {
-    let lower = |ty: &NativeType<'_>| lower_native_type(ty, vars, row, opaque);
+    let lower = |ty: &NativeType<'_>| lower_native_type(ty, vars, opaque);
     match *ty {
         NativeType::Named(name) => {
             if opaque.iter().any(|opaque_name| opaque_name == name)
@@ -221,11 +206,7 @@ fn lower_native_type(
             .copied()
             .map(Type::Var)
             .ok_or_else(|| format!("unknown type variable '{name}'")),
-        NativeType::Arrow(ref arg, ref result) => Ok(Type::arrow(
-            lower(arg)?,
-            lower(result)?,
-            Type::open_row(row),
-        )),
+        NativeType::Arrow(ref arg, ref result) => Ok(Type::arrow(lower(arg)?, lower(result)?)),
         NativeType::Tuple(ref fields) => Ok(Type::Tuple(
             fields.iter().map(lower).collect::<Result<_, _>>()?,
         )),
@@ -350,9 +331,7 @@ impl InferCtx {
             vars.insert(*name, var);
             scheme_vars.push(var);
         }
-        let row = self.fresh_id();
-        scheme_vars.push(row);
-        let ty = lower_native_type(ty, &vars, row, &self.names.opaque_types)?;
+        let ty = lower_native_type(ty, &vars, &self.names.opaque_types)?;
         Ok(Scheme {
             vars: scheme_vars,
             ty,
@@ -370,17 +349,6 @@ impl InferCtx {
 
     fn fresh(&mut self) -> Type {
         Type::Var(self.fresh_id())
-    }
-
-    /// A fresh open row `{| e}`.
-    fn fresh_row(&mut self) -> Type {
-        Type::open_row(self.fresh_id())
-    }
-
-    /// `from -> to` with a fresh open row.
-    fn arrow(&mut self, from: Type, to: Type) -> Type {
-        let row = self.fresh_row();
-        Type::arrow(from, to, row)
     }
 
     // ── Work limit ───────────────────────────────────────────────────
@@ -508,22 +476,12 @@ impl InferCtx {
                     args.iter().map(copy).collect::<Result<_, _>>()?,
                 )
             }
-            Type::Arrow(a, b, row) => Type::arrow(copy(a)?, copy(b)?, copy(row)?),
+            Type::Arrow(a, b) => Type::arrow(copy(a)?, copy(b)?),
             Type::Tuple(items) => Type::Tuple(items.iter().map(copy).collect::<Result<_, _>>()?),
             Type::Record(fields) => Self::map_record(fields, |label, ty| {
                 self.charge_at(context, 1 + label.len())?;
                 self.copy_type(ty, context)
             })?,
-            Type::Row(labels, tail) => {
-                let labels = labels
-                    .iter()
-                    .map(|label| {
-                        self.charge_at(context, 1 + label.len())?;
-                        Ok(label.clone())
-                    })
-                    .collect::<Result<_, TypeError>>()?;
-                Type::Row(labels, tail.as_deref().map(copy).transpose()?.map(Box::new))
-            }
         })
     }
 
@@ -826,36 +784,6 @@ impl InferCtx {
             DeclKind::Structure { .. } => {
                 unreachable!("structures must be flattened before inference")
             }
-            DeclKind::Effect(sym, payload) => {
-                let name = self.interner.resolve(*sym).to_string();
-                // Payload types are closed: a type variable here would be
-                // generalized at each `perform` site while handlers see a
-                // single unknown type.
-                let arg_type = if let Some(ty_expr) = payload {
-                    self.resolve_type_expr_strict(ty_expr, &mut Annotation::default())?
-                } else {
-                    Type::unit()
-                };
-                // The payload has no type variables, but a function type in
-                // it has a row variable, which every `perform` and handler
-                // shares like the result type.
-                self.lower_levels(&arg_type, NEVER_GENERALIZED);
-                let result_id = self.fresh_id();
-                self.levels[result_id as usize] = NEVER_GENERALIZED;
-                let context = WorkContext {
-                    construct: WorkConstruct::Inference,
-                    span: decl.span,
-                };
-                let declared_arg = self.copy_type(&arg_type, context)?;
-                self.names
-                    .effect_declarations
-                    .insert(decl.span, (declared_arg, Type::Var(result_id)));
-                self.names.effect_origins.remove(&name);
-                self.names
-                    .effect_sigs
-                    .insert(name, (arg_type, Type::Var(result_id)));
-                Ok(())
-            }
         }
     }
 
@@ -967,7 +895,7 @@ impl InferCtx {
         // Build the curried function type: arg1 -> arg2 -> ... -> result
         let mut ty = result_var;
         for arg in arg_vars.into_iter().rev() {
-            ty = self.arrow(arg, ty);
+            ty = Type::arrow(arg, ty);
         }
         Ok(ty)
     }
@@ -1046,14 +974,8 @@ impl InferCtx {
             )
         };
 
-        let mut all_vars: Vec<u32> = param_vars.iter().map(|(_, v)| *v).collect();
-        // Strict resolution adds no type variables, so one copy serves all
-        // constructors. It does add the annotation row of function types in
-        // payloads, which is quantified with the parameters: for now each
-        // use of a constructor gets its own (effect typing, stage 1).
+        let all_vars: Vec<u32> = param_vars.iter().map(|(_, v)| *v).collect();
         let mut ann = Annotation::with_tyvars(param_vars.into_iter().collect());
-        let payload_row = self.annotation_row(&mut ann);
-        all_vars.push(payload_row);
 
         // Only a native layout's declaration keeps its resolved payloads.
         let mut payloads = abi.map(|_| Vec::with_capacity(dt.constructors.len()));
@@ -1062,7 +984,7 @@ impl InferCtx {
             if self.names.constructors.contains_key(&con_name) {
                 return Err(self.err(&format!("duplicate constructor name: {con_name}"), con.span));
             }
-            let mut vars = all_vars.clone();
+            let vars = all_vars.clone();
             let payload_ty = con
                 .payload
                 .as_ref()
@@ -1072,11 +994,7 @@ impl InferCtx {
                 payloads.push(payload_ty.clone());
             }
             let con_ty = if let Some(payload_ty) = payload_ty {
-                // A constructor performs nothing: its own row is open and
-                // quantified, separate from the rows inside the payload.
-                let row = self.fresh_id();
-                vars.push(row);
-                Type::arrow(payload_ty, result_ty.clone(), Type::open_row(row))
+                Type::arrow(payload_ty, result_ty.clone())
             } else {
                 result_ty.clone()
             };
@@ -1134,7 +1052,7 @@ impl InferCtx {
         };
         self.names
             .type_aliases
-            .insert(ta_name.clone(), (param_vars, ann.row, body));
+            .insert(ta_name.clone(), (param_vars, body));
         self.names.type_arities.insert(ta_name, ta.tyvars.len());
         Ok(())
     }
@@ -1187,7 +1105,7 @@ impl InferCtx {
         span: Span,
     ) -> Result<(), TypeError> {
         // A leading quote marks an internal rigid variable, never a source
-        // type name. The annotation's row remains flexible.
+        // type name.
         let rigid: HashMap<u32, Type> = spec
             .tyvars
             .iter()
@@ -1202,7 +1120,7 @@ impl InferCtx {
         // in it (for example, a weak type variable).
         let (unified, escaped) = self.at_inner_level(|this| {
             let revealed = this
-                .reveal_abstract_types(spec_ty, spec, span)
+                .reveal_abstract_types(spec_ty, span)
                 .unwrap_or_else(|_| Type::unit());
             let expected = this.substitute_vars(&revealed, &rigid);
             let actual = this.instantiate(scheme);
@@ -1243,14 +1161,8 @@ impl InferCtx {
     }
 
     /// Replace abstract types introduced by signature ascription with their
-    /// implementation types. An implementation that is an alias takes the
-    /// row of the annotation `ann`, as a use of the alias would.
-    fn reveal_abstract_types(
-        &mut self,
-        ty: &Type,
-        ann: &mut Annotation,
-        span: Span,
-    ) -> Result<Type, TypeError> {
+    /// implementation types.
+    fn reveal_abstract_types(&mut self, ty: &Type, span: Span) -> Result<Type, TypeError> {
         let context = WorkContext {
             construct: WorkConstruct::Alias,
             span,
@@ -1258,37 +1170,37 @@ impl InferCtx {
         self.charge_at(context, 1)?;
         Ok(match ty {
             Type::Con(name) => match self.names.abstract_impls.get(name).cloned() {
-                Some(impl_name) => self.named_type(&impl_name, vec![], ann, span),
+                Some(impl_name) => self.named_type(&impl_name, vec![], span),
                 None => self.copy_type(ty, context)?,
             },
             Type::App(name, args) => {
                 let args = args
                     .iter()
-                    .map(|a| self.reveal_abstract_types(a, ann, span))
+                    .map(|a| self.reveal_abstract_types(a, span))
                     .collect::<Result<_, _>>()?;
                 match self.names.abstract_impls.get(name).cloned() {
-                    Some(impl_name) => self.named_type(&impl_name, args, ann, span),
+                    Some(impl_name) => self.named_type(&impl_name, args, span),
                     None => {
                         self.charge_at(context, name.len())?;
                         Type::App(name.clone(), args)
                     }
                 }
             }
-            Type::Arrow(a, b, row) => {
-                let a = self.reveal_abstract_types(a, ann, span)?;
-                let b = self.reveal_abstract_types(b, ann, span)?;
-                Type::arrow(a, b, self.copy_type(row, context)?)
+            Type::Arrow(a, b) => {
+                let a = self.reveal_abstract_types(a, span)?;
+                let b = self.reveal_abstract_types(b, span)?;
+                Type::arrow(a, b)
             }
             Type::Record(fields) => Self::map_record(fields, |label, ty| {
                 self.charge_at(context, 1 + label.len())?;
-                self.reveal_abstract_types(ty, ann, span)
+                self.reveal_abstract_types(ty, span)
             })?,
             Type::Tuple(ts) => Type::Tuple(
                 ts.iter()
-                    .map(|t| self.reveal_abstract_types(t, ann, span))
+                    .map(|t| self.reveal_abstract_types(t, span))
                     .collect::<Result<_, _>>()?,
             ),
-            Type::Range(_) | Type::Row(..) | Type::Var(_) => self.copy_type(ty, context)?,
+            Type::Range(_) | Type::Var(_) => self.copy_type(ty, context)?,
         })
     }
 
@@ -1320,7 +1232,7 @@ impl InferCtx {
             Type::Tuple(elems) => TypeInfo::tuple_type(elems.len()),
             Type::Record(fields) => TypeInfo::tuple_type(fields.len()),
             Type::Var(_) => TypeInfo::infinite(), // unconstrained, assume infinite
-            Type::Range(_) | Type::Arrow(..) | Type::Row(..) => TypeInfo::infinite(),
+            Type::Range(_) | Type::Arrow(..) => TypeInfo::infinite(),
         }
     }
 
@@ -1458,8 +1370,7 @@ fn mentions_rigid_var(ty: &Type) -> bool {
     match ty {
         Type::Con(name) => name.starts_with('\''),
         Type::Var(_) | Type::Range(_) => false,
-        Type::Arrow(a, b, _) => mentions_rigid_var(a) || mentions_rigid_var(b),
-        Type::Row(..) => false,
+        Type::Arrow(a, b) => mentions_rigid_var(a) || mentions_rigid_var(b),
         Type::Tuple(ts) | Type::App(_, ts) => ts.iter().any(mentions_rigid_var),
         Type::Record(fields) => fields.iter().any(|(_, t)| mentions_rigid_var(t)),
     }

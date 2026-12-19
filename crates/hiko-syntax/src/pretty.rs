@@ -391,14 +391,6 @@ fn pretty_decl(
             write_indent(buf, indent);
             buf.push_str("end");
         }
-        DeclKind::Effect(name, payload) => {
-            write_indent(buf, indent);
-            write!(buf, "effect {}", interner.resolve(*name)).unwrap();
-            if let Some(ty) = payload {
-                buf.push_str(" of ");
-                pretty_type(buf, ty, interner);
-            }
-        }
         DeclKind::AbstractType(dt) => {
             write_indent(buf, indent);
             buf.push_str("(* abstract type ");
@@ -467,10 +459,7 @@ fn pretty_fun_binding(
 fn is_multiline_expr(expr: &Expr) -> bool {
     matches!(
         expr.kind,
-        ExprKind::Case(_, _)
-            | ExprKind::Let(_, _)
-            | ExprKind::Handle { .. }
-            | ExprKind::BinOp(BinOp::Pipe, _, _)
+        ExprKind::Case(_, _) | ExprKind::Let(_, _) | ExprKind::BinOp(BinOp::Pipe, _, _)
     )
 }
 
@@ -653,45 +642,6 @@ fn pretty_expr(buf: &mut String, expr: &Expr, indent: usize, interner: &StringIn
             pretty_expr(buf, e, indent, interner);
             buf.push(')');
         }
-        ExprKind::Perform(sym, arg) => {
-            write!(buf, "perform {} ", interner.resolve(*sym)).unwrap();
-            pretty_atom_expr(buf, arg, indent, interner);
-        }
-        ExprKind::Handle {
-            body,
-            return_var,
-            return_body,
-            handlers,
-        } => {
-            buf.push_str("handle\n");
-            write_indent(buf, indent + 2);
-            pretty_expr(buf, body, indent + 2, interner);
-            buf.push('\n');
-            write_indent(buf, indent);
-            buf.push_str("with\n");
-            write_indent(buf, indent + 2);
-            write!(buf, "return {} => ", interner.resolve(*return_var)).unwrap();
-            pretty_expr(buf, return_body, indent + 2, interner);
-            for handler in handlers {
-                buf.push('\n');
-                write_indent(buf, indent);
-                write!(
-                    buf,
-                    "| {} {} {} => ",
-                    interner.resolve(handler.effect_name),
-                    interner.resolve(handler.payload_var),
-                    interner.resolve(handler.cont_var),
-                )
-                .unwrap();
-                pretty_expr(buf, &handler.body, indent + 2, interner);
-            }
-        }
-        ExprKind::Resume(cont, arg) => {
-            buf.push_str("resume ");
-            pretty_atom_expr(buf, cont, indent, interner);
-            buf.push(' ');
-            pretty_atom_expr(buf, arg, indent, interner);
-        }
     }
 }
 
@@ -729,13 +679,7 @@ fn pretty_app_arg(buf: &mut String, expr: &Expr, indent: usize, interner: &Strin
             !needs_parens_as_atom(operand)
                 || matches!(
                     &operand.kind,
-                    ExprKind::If(..)
-                        | ExprKind::Let(..)
-                        | ExprKind::Case(..)
-                        | ExprKind::Fn(..)
-                        | ExprKind::Handle { .. }
-                        | ExprKind::Perform(..)
-                        | ExprKind::Resume(..)
+                    ExprKind::If(..) | ExprKind::Let(..) | ExprKind::Case(..) | ExprKind::Fn(..)
                 )
         }
         _ => false,
@@ -773,18 +717,12 @@ fn collect_pipe_parts<'a>(expr: &'a Expr, parts: &mut Vec<&'a Expr>) {
 }
 
 /// The function in an application. Atoms and the forms that end in a
-/// closing keyword or an atom (`let ... end`, `perform E x`, `resume k x`)
+/// closing keyword (`let ... end`)
 /// print bare; anything whose last part would absorb the arguments
-/// (`fn`, `if`, `case`, `handle`, operators) needs parentheses.
+/// (`fn`, `if`, `case`, operators) needs parentheses.
 fn pretty_app_func(buf: &mut String, expr: &Expr, indent: usize, interner: &StringInterner) {
     let bare = !needs_parens_as_atom(expr)
-        || matches!(
-            &expr.kind,
-            ExprKind::App(_, _)
-                | ExprKind::Let(_, _)
-                | ExprKind::Perform(_, _)
-                | ExprKind::Resume(_, _)
-        );
+        || matches!(&expr.kind, ExprKind::App(_, _) | ExprKind::Let(_, _));
     if bare {
         pretty_expr(buf, expr, indent, interner);
     } else {

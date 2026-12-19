@@ -129,8 +129,8 @@ import Std.Result
 import Std.Time
 
 val response = Client.get "https://api.example.com"
+val delay = Time.from_ms 1000 |> Result.bind Time.sleep
 val content = Filesystem.read_text "data.txt"
-val content = Filesystem.run (fn () => Filesystem.read_text "data.txt")
 ```
 
 The same source code works in both runtimes:

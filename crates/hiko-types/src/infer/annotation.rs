@@ -6,58 +6,34 @@ use hiko_syntax::span::Span;
 use super::{InferCtx, TypeError, WorkConstruct, WorkContext};
 use crate::ty::Type;
 
-/// What one type annotation has bound so far: its type variables by name,
-/// and the row variable its unmarked arrows share.
+/// Type variables bound so far in one annotation.
 #[derive(Default)]
 pub(super) struct Annotation {
     pub(super) tyvars: HashMap<String, u32>,
-    pub(super) row: Option<u32>,
 }
 
 impl Annotation {
     pub(super) fn with_tyvars(tyvars: HashMap<String, u32>) -> Self {
-        Self { tyvars, row: None }
+        Self { tyvars }
     }
 }
 
 impl InferCtx {
-    /// The row variable that every unmarked arrow in one annotation shares.
-    pub(super) fn annotation_row(&mut self, ann: &mut Annotation) -> u32 {
-        match ann.row {
-            Some(v) => v,
-            None => {
-                let v = self.fresh_id();
-                ann.row = Some(v);
-                v
-            }
-        }
-    }
-
-    pub(super) fn alias_definition(
-        &self,
-        name: &str,
-        span: Span,
-    ) -> Option<(Vec<u32>, Option<u32>, Type)> {
-        let (params, row, body) = self.names.type_aliases.get(name)?;
+    pub(super) fn alias_definition(&self, name: &str, span: Span) -> Option<(Vec<u32>, Type)> {
+        let (params, body) = self.names.type_aliases.get(name)?;
         let context = WorkContext {
             construct: WorkConstruct::Alias,
             span,
         };
         self.charge_at(context, params.len()).ok()?;
         let body = self.copy_type(body, context).ok()?;
-        Some((params.clone(), *row, body))
+        Some((params.clone(), body))
     }
 
     /// The type named `name` applied to `args`, expanding type aliases.
-    pub(super) fn named_type(
-        &mut self,
-        name: &str,
-        args: Vec<Type>,
-        ann: &mut Annotation,
-        span: Span,
-    ) -> Type {
-        if let Some((params, row, body)) = self.alias_definition(name, span) {
-            self.instantiate_alias(&body, &params, row, &args, ann, span)
+    pub(super) fn named_type(&mut self, name: &str, args: Vec<Type>, span: Span) -> Type {
+        if let Some((params, body)) = self.alias_definition(name, span) {
+            self.instantiate_alias(&body, &params, &args, span)
         } else {
             let canonical = self
                 .names
@@ -74,15 +50,12 @@ impl InferCtx {
 
     // ── Type expression resolution ───────────────────────────────────
 
-    /// An alias body with its parameters replaced by `args` and its row
-    /// variable by the using annotation's.
+    /// An alias body with its parameters replaced by `args`.
     pub(super) fn instantiate_alias(
         &mut self,
         body: &Type,
         params: &[u32],
-        row: Option<u32>,
         args: &[Type],
-        ann: &mut Annotation,
         span: Span,
     ) -> Type {
         let context = WorkContext {
@@ -91,7 +64,7 @@ impl InferCtx {
         };
         let previous = self.work_context.replace(Some(context));
         let result = (|| {
-            let mut mapping: HashMap<u32, Type> = params
+            let mapping: HashMap<u32, Type> = params
                 .iter()
                 .copied()
                 .zip(args)
@@ -100,10 +73,6 @@ impl InferCtx {
                     Ok((param, self.copy_type(arg, context)?))
                 })
                 .collect::<Result<_, TypeError>>()?;
-            if let Some(row) = row {
-                self.charge_at(context, 1)?;
-                mapping.insert(row, Type::Var(self.annotation_row(ann)));
-            }
             if mapping.is_empty() {
                 self.copy_type(body, context)
             } else {
@@ -146,9 +115,9 @@ impl InferCtx {
                     return Ok(primitive);
                 }
                 // Check type aliases (0-arg)
-                if let Some((params, row, body)) = self.alias_definition(name, ty_expr.span) {
+                if let Some((params, body)) = self.alias_definition(name, ty_expr.span) {
                     if params.is_empty() {
-                        return Ok(self.instantiate_alias(&body, &[], row, &[], ann, ty_expr.span));
+                        return Ok(self.instantiate_alias(&body, &[], &[], ty_expr.span));
                     }
                     return Err(self.err(
                         &format!("type {name} expects {} argument(s)", params.len()),
@@ -205,7 +174,7 @@ impl InferCtx {
                     .map(|a| self.resolve_type_expr_inner(a, ann, strict_tyvars))
                     .collect::<Result<_, _>>()?;
                 // Check alias
-                if let Some((param_vars, row, body)) = self.alias_definition(&name, ty_expr.span) {
+                if let Some((param_vars, body)) = self.alias_definition(&name, ty_expr.span) {
                     if param_vars.len() != resolved_args.len() {
                         return Err(self.err(
                             &format!(
@@ -219,9 +188,7 @@ impl InferCtx {
                     return Ok(self.instantiate_alias(
                         &body,
                         &param_vars,
-                        row,
                         &resolved_args,
-                        ann,
                         ty_expr.span,
                     ));
                 }
@@ -249,8 +216,7 @@ impl InferCtx {
             TypeExprKind::Arrow(a, b) => {
                 let a = self.resolve_type_expr_inner(a, ann, strict_tyvars)?;
                 let b = self.resolve_type_expr_inner(b, ann, strict_tyvars)?;
-                let row = self.annotation_row(ann);
-                Ok(Type::arrow(a, b, Type::open_row(row)))
+                Ok(Type::arrow(a, b))
             }
             TypeExprKind::Record(fields) => {
                 self.infer_record(fields, ty_expr.span, |this, field| {

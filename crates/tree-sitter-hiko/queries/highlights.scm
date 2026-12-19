@@ -16,7 +16,6 @@
 "sig" @keyword
 "structure" @keyword
 "struct" @keyword
-"effect" @keyword
 "of" @keyword
 "if" @keyword
 "then" @keyword
@@ -24,11 +23,6 @@
 "let" @keyword
 "case" @keyword
 "fn" @keyword
-"handle" @keyword
-"with" @keyword
-"return" @keyword
-"perform" @keyword
-"resume" @keyword
 "as" @keyword
 
 (comment) @comment
@@ -55,9 +49,6 @@
 (atomic_pattern
   (identifier) @variable)
 
-(handler_variable
-  (identifier) @variable)
-
 (type_name (upper_identifier) @type)
 (qualified_type_name (upper_identifier) @type)
 
@@ -77,15 +68,6 @@
 
 (atomic_pattern
   (upper_identifier) @constructor)
-
-(effect_declaration
-  name: (upper_identifier) @function.special)
-
-(perform_expression
-  effect: (upper_identifier) @function.special)
-
-(effect_handler
-  effect: (upper_identifier) @function.special)
 
 (structure_declaration
   name: (upper_identifier) @module)

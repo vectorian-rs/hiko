@@ -44,7 +44,7 @@ pub struct Parser {
     /// started, including the levels that finished chains add below their
     /// operands. See `Chain`.
     peak: u32,
-    /// Set after an `fn`, `if`, `case` or `handle` expression. These extend
+    /// Set after an `fn`, `if` or `case` expression. These extend
     /// as far right as they can, so nothing may follow one as an operand:
     /// no operator and no argument, until the enclosing `parse_expr` ends.
     closed: bool,
@@ -173,19 +173,6 @@ impl Parser {
         }
     }
 
-    fn expect_ident_or_wildcard(&mut self) -> Result<(Symbol, Span), ParseError> {
-        if matches!(self.peek(), TokenKind::Ident(_)) {
-            let span = self.span();
-            Ok((self.take_symbol(), span))
-        } else if matches!(self.peek(), TokenKind::Underscore) {
-            let span = self.span();
-            self.advance();
-            Ok((self.interner.intern("_"), span))
-        } else {
-            Err(self.err("expected identifier or _"))
-        }
-    }
-
     fn expect_upper_ident(&mut self) -> Result<(Symbol, Span), ParseError> {
         if matches!(self.peek(), TokenKind::UpperIdent(_)) {
             let span = self.span();
@@ -225,6 +212,15 @@ impl Parser {
     }
 
     fn err(&self, message: &str) -> ParseError {
+        let message = match self.peek() {
+            TokenKind::Effect
+            | TokenKind::Perform
+            | TokenKind::Handle
+            | TokenKind::Resume
+            | TokenKind::With
+            | TokenKind::Return => "local algebraic effects have been removed",
+            _ => message,
+        };
         ParseError {
             message: message.to_string(),
             span: self.span(),
@@ -483,7 +479,6 @@ fn check_decl_nesting(decl: &Decl, depth: u32) -> Result<(), ParseError> {
             .iter()
             .try_for_each(|decl| check_decl_nesting(decl, inner)),
         DeclKind::ExportVal { ty, .. } => check_type_nesting(ty, inner),
-        DeclKind::Effect(_, ty) => ty.iter().try_for_each(|ty| check_type_nesting(ty, inner)),
         DeclKind::Import(_) | DeclKind::ImportWithNames(_, _) => {
             if depth > 1 {
                 Err(ParseError {
@@ -518,18 +513,14 @@ fn check_expr_nesting(expr: &Expr, depth: u32) -> Result<(), ParseError> {
             .iter()
             .try_for_each(|f| check_expr_nesting(&f.value, inner)),
         ExprKind::Project(e, _, _) => check_expr_nesting(e, inner),
-        ExprKind::Cons(lhs, rhs)
-        | ExprKind::BinOp(_, lhs, rhs)
-        | ExprKind::App(lhs, rhs)
-        | ExprKind::Resume(lhs, rhs) => {
+        ExprKind::Cons(lhs, rhs) | ExprKind::BinOp(_, lhs, rhs) | ExprKind::App(lhs, rhs) => {
             check_expr_nesting(lhs, inner)?;
             check_expr_nesting(rhs, inner)
         }
         ExprKind::UnaryNeg(e)
         | ExprKind::Not(e)
         | ExprKind::Paren(e)
-        | ExprKind::Template { lowered: e, .. }
-        | ExprKind::Perform(_, e) => check_expr_nesting(e, inner),
+        | ExprKind::Template { lowered: e, .. } => check_expr_nesting(e, inner),
         ExprKind::Fn(pat, body) => {
             check_pat_nesting(pat, inner)?;
             check_expr_nesting(body, inner)
@@ -556,18 +547,6 @@ fn check_expr_nesting(expr: &Expr, depth: u32) -> Result<(), ParseError> {
         ExprKind::Ann(e, ty) => {
             check_expr_nesting(e, inner)?;
             check_type_nesting(ty, inner)
-        }
-        ExprKind::Handle {
-            body,
-            return_body,
-            handlers,
-            ..
-        } => {
-            check_expr_nesting(body, inner)?;
-            check_expr_nesting(return_body, inner)?;
-            handlers
-                .iter()
-                .try_for_each(|handler| check_expr_nesting(&handler.body, inner))
         }
     }
 }

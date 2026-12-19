@@ -124,11 +124,11 @@ impl InferCtx {
             ExprKind::App(func, arg) => {
                 let func_ty = self.infer_expr(func)?;
                 let mut arg_ty = self.infer_expr(arg)?;
-                if let Type::Arrow(param, _, _) = self.type_head(&func_ty, func.span)? {
+                if let Type::Arrow(param, _) = self.type_head(&func_ty, func.span)? {
                     self.fit_expr(arg, &mut arg_ty, param)?;
                 }
                 let result = self.fresh();
-                let expected = self.arrow(arg_ty, result.clone());
+                let expected = Type::arrow(arg_ty, result.clone());
                 self.unify(&func_ty, &expected, expr.span)?;
                 Ok(result)
             }
@@ -144,7 +144,7 @@ impl InferCtx {
                 // Check exhaustiveness for the fn pattern
                 let resolved = self.apply(&param_ty);
                 self.check_exhaustiveness(&[pat], &resolved, expr.span)?;
-                Ok(self.arrow(param_ty, body_ty))
+                Ok(Type::arrow(param_ty, body_ty))
             }
 
             ExprKind::If(cond, then_br, else_br) => {
@@ -220,63 +220,6 @@ impl InferCtx {
             }
 
             ExprKind::Paren(e) => self.infer_expr(e),
-
-            ExprKind::Perform(sym, arg) => {
-                let name = self.interner.resolve(*sym).to_string();
-                let arg_ty = self.infer_expr(arg)?;
-                if let Some((declared_arg, declared_res)) =
-                    self.names.effect_sigs.get(&name).cloned()
-                {
-                    self.unify(&arg_ty, &declared_arg, expr.span)?;
-                    Ok(declared_res)
-                } else {
-                    Err(self.err(&format!("undeclared effect: {name}"), expr.span))
-                }
-            }
-
-            ExprKind::Handle {
-                body,
-                return_var,
-                return_body,
-                handlers,
-            } => {
-                let body_ty = self.infer_expr(body)?;
-                self.push_scope();
-                let return_var_name = self.interner.resolve(*return_var).to_string();
-                self.bind(return_var_name, Scheme::mono(body_ty.clone()));
-                let return_ty = self.infer_expr(return_body)?;
-                self.pop_scope();
-                for handler in handlers {
-                    self.push_scope();
-                    let effect_name = self.interner.resolve(handler.effect_name).to_string();
-                    let (payload_ty, effect_result_ty) = self
-                        .names
-                        .effect_sigs
-                        .get(&effect_name)
-                        .cloned()
-                        .ok_or_else(|| {
-                            self.err(&format!("undeclared effect: {effect_name}"), handler.span)
-                        })?;
-                    let payload_var_name = self.interner.resolve(handler.payload_var).to_string();
-                    self.bind(payload_var_name, Scheme::mono(payload_ty));
-                    let cont_ty = self.arrow(effect_result_ty, body_ty.clone());
-                    let cont_var_name = self.interner.resolve(handler.cont_var).to_string();
-                    self.bind(cont_var_name, Scheme::mono(cont_ty));
-                    let handler_ty = self.infer_expr(&handler.body)?;
-                    self.unify(&handler_ty, &return_ty, handler.body.span)?;
-                    self.pop_scope();
-                }
-                Ok(return_ty)
-            }
-
-            ExprKind::Resume(cont, arg) => {
-                let cont_ty = self.infer_expr(cont)?;
-                let arg_ty = self.infer_expr(arg)?;
-                let result_ty = self.fresh();
-                let expected = self.arrow(arg_ty, result_ty.clone());
-                self.unify(&cont_ty, &expected, expr.span)?;
-                Ok(result_ty)
-            }
         }
     }
 
