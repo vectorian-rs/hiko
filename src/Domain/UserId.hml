@@ -1,0 +1,21 @@
+import Std.Result (type Result)
+
+structure UserIdError = struct
+  datatype Error = NonPositive
+end
+
+signature USER_ID = sig
+  type UserId
+  val create : Int -> Result(UserId, UserIdError.Error)
+  val value : UserId -> Int
+end
+
+structure UserId :> USER_ID = struct
+  datatype UserId = CheckedUserId of Int
+
+  fun create n =
+    if n > 0 then Result.Ok (CheckedUserId n)
+    else Result.Err UserIdError.NonPositive
+
+  fun value (CheckedUserId n) = n
+end
