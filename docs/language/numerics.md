@@ -16,6 +16,11 @@ target. A computed constant such as `2 + 1` is not a literal. Ranges use the
 signed Int representation, including in messages. The names Natural and
 Positive need no import.
 
+A checked case evaluates its input once. Only the success binder receives the
+proper subrange type; the fallback sees the original input. See the
+[integer range evidence](../verification/verification.md#integer-ranges)
+for the distinction between model laws and implementation tests.
+
 Import `Std.Natural` or `Std.Positive` for checked operations:
 
 - Each module defines `one`, its own `datatype Error = OutOfRange of Int` and

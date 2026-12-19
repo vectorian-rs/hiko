@@ -139,6 +139,18 @@ Formal specs live under [`specs/`](../../specs). They are small bounded models f
 specific runtime or semantic questions. They should be read as executable design
 contracts and regression tools, not as full proofs of the Rust implementation.
 
+### Integer ranges
+
+[Ranges.lean](../../verification/hiko-ranges/Ranges.lean) models nonempty inclusive
+intervals within −2⁶³ through 2⁶³−1. The full interval is top. Widening transports
+a member into a containing interval. Narrowing compares a bounded value with a
+proper target and returns either a member or the original input. These laws do
+not prove anything about Rust execution, aliases, bytecode, storage or evaluation count.
+
+With Lean 4.35.0 and Lake on PATH, run `lake build` then `lake env lean Audit.lean`
+in [verification/hiko-ranges](../../verification/hiko-ranges). The named audit
+allows axiom-free proofs or dependencies only on propext, Classical.choice and Quot.sound.
+
 ### TLA+
 
 Current TLA+ files:
