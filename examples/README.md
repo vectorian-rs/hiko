@@ -54,6 +54,20 @@ needs `builtin-json`. The examples use fixed inputs, not live services or the sy
 | [Algorithms](language-design/algorithms/) | A page size, histogram boundary or matrix shape |
 | [Domain types](language-design/domain/) | A cent remainder, percentage boundary or identifier type |
 
+### Validated identifiers
+
+[Identifiers](language-design/domain/identifiers.hml) keeps users and orders distinct,
+but its public constructors accept any integer. [Validated identifiers](language-design/domain/validated_identifiers.hml)
+imports [UserId](../src/Domain/UserId.hml) and [OrderId](../src/Domain/OrderId.hml)
+from the root project. Each opaque structure hides its constructor. Call `create` to
+check an integer and match the result; use `value` to read back a checked ID.
+Even when both IDs contain 42, they are not interchangeable.
+
+```sh
+target/debug/hiko-cli check --strict --policy core examples/language-design/domain/validated_identifiers.hml
+target/debug/hiko-cli run --strict --policy core examples/language-design/domain/validated_identifiers.hml
+```
+
 ## Examples by topic
 
 | Topic | Programs | What to try |

@@ -1,0 +1,30 @@
+import Proj.Domain.UserId (type UserId)
+import Proj.Domain.OrderId (type OrderId)
+import Std.Result (Ok, Err)
+import Std.Testing
+
+type Order = {id : OrderId, owner : UserId}
+
+fun check_order n =
+  case (UserId.create n, OrderId.create n) of
+      (Ok owner, Ok id) =>
+      let
+        val order : Order = {id = id, owner = owner}
+        val _ = Testing.equal (UserId.value order.owner) n "owner round trip"
+      in
+        Testing.equal (OrderId.value order.id) n "order round trip"
+      end
+    | _ => Testing.fail "expected valid identifiers"
+
+fun check_invalid n =
+  case (UserId.create n, OrderId.create n) of
+      (Err UserIdError.NonPositive, Err OrderIdError.NonPositive) => ()
+    | _ => Testing.fail "expected two non-positive errors"
+
+val _ = check_order 1
+
+val _ = check_order 42
+
+val _ = check_invalid 0
+
+val _ = check_invalid ~1
