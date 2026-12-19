@@ -1,0 +1,8 @@
+name = "rangeproof"
+defaultTargets = ["Ranges"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "Ranges"

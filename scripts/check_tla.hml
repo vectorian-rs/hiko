@@ -76,6 +76,22 @@ fun run_all_expected_failures xs = case xs of
         run_all_expected_failures rest
       end
 
+(* Inspect this invocation, not an earlier trace file. tla-checker 0.24.11
+ * visits [-2,-2] with -1 as the first erroneous upper-bound success. *)
+fun check_ranges config expected_code required =
+  let
+    val args = ["specs/tla/IntegerRanges.tla", "--config", config, "--allow-deadlock"]
+    val (code, stdout, stderr) = run "tla" args
+    val report = stdout ^ stderr
+    val _ = Stdio.println ("TLA  " ^ config ^ "\n" ^ report)
+  in
+    if code = expected_code andalso List.all (fn s => String.contains s report) required then Stdio.println ("PASS " ^ config) else System.panic ("unexpected integer range evidence: " ^ config)
+  end
+
+val _ = check_ranges "specs/tla/IntegerRanges.cfg" 0 ["Invariants: 3", "Model checking complete. No errors found.", "Reachable states: 70\n"]
+
+val _ = check_ranges "specs/tla/broken/IntegerRanges.cfg" 1 ["Invariant 0 (NarrowingMatchesMembership) violated!", "Counterexample trace (1 states)", "lo       = -2\n  hi       = -2\n  x        = -1\n  accepted = true"]
+
 val _ = run_all checks
 
 val _ = run_all_expected_failures negative_checks

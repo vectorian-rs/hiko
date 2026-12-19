@@ -139,6 +139,62 @@ Formal specs live under [`specs/`](../../specs). They are small bounded models f
 specific runtime or semantic questions. They should be read as executable design
 contracts and regression tools, not as full proofs of the Rust implementation.
 
+### Integer ranges
+
+Run `bun scripts/verify-ranges.ts` at the repository root. This is opt-in. Use
+Bun 1.3.10, Cargo +1.99.1 with locked dependencies cached, Lean 4.35.0 with Lake,
+and the Rust tla-checker 0.24.11 binary named `tla` (not Java TLC) on PATH. Select
+installed toolchain binaries rather than auto-installing shims. The runner reports
+failures by check and continues independent checks. No report, ignored test or
+unrelated successful test substitutes for a required result.
+
+**Mathematics.** [Ranges.lean](../../verification/hiko-ranges/Ranges.lean) models
+all nonempty inclusive intervals within −2⁶³ through 2⁶³−1. The full interval is
+top. Widening transports a member into a containing interval. Narrowing compares a
+bounded value with a proper target and returns either a member or the original input.
+Run `lake build` then `lake env lean Audit.lean` in
+[verification/hiko-ranges](../../verification/hiko-ranges). The eight named reports
+must be axiom-free or depend only on propext, Classical.choice and Quot.sound.
+
+**Finite decisions.** From the root, run:
+
+    tla specs/tla/IntegerRanges.tla --config specs/tla/IntegerRanges.cfg --allow-deadlock
+    tla specs/tla/IntegerRanges.tla --config specs/tla/broken/IntegerRanges.cfg --allow-deadlock
+    tla specs/tla/NumericWidthSemantics.tla --config specs/tla/NumericWidthSemantics.cfg --allow-deadlock
+
+[IntegerRanges](../../specs/tla/IntegerRanges.tla) lists independent member sets for
+all 15 intervals over {−2,−1,0,1,2}. The [positive config](../../specs/tla/IntegerRanges.cfg)
+checks the 225 ordered containment pairs and widening of each contained member
+inside invariants. Its 70 initial states are the five inputs × 14 proper targets,
+not execution steps. There are no transitions. The [broken config](../../specs/tla/broken/IntegerRanges.cfg)
+disables only the upper check. Require exit 1 and a NarrowingMatchesMembership
+trace accepting −1 in [−2,−2]. Both runners check this specific first witness;
+recheck trace order and formatting when changing checker versions. A parse error
+is not a counterexample. The separate width model checks SafetyInvariant in two
+states, not these range decisions or concrete Result constructors.
+
+**Implementation examples.** Run the following filters; the runner checks individual
+passing test names. The register comparison needs its explicit feature.
+
+    cargo +1.99.1 test --locked -p hiko-types -p hiko-compile -p hiko-vm range
+    cargo +1.99.1 test --locked -p hiko-vm natural_positive
+    cargo +1.99.1 test --locked -p hiko-vm --features register-vm --lib checked_ranges_translate_and_agree
+
+| Property | Lean theorem | TLA+ invariant | Rust witness | Limit |
+| --- | --- | --- | --- | --- |
+| Equal bounds, full Int | same_members, top_contains | ContainmentMatchesInclusion (includes finite top) | structural_equality_survives_exact_unification | Alias normalization and target rejection only tested |
+| Containment | contains_iff, contains_refl, contains_trans | ContainmentMatchesInclusion | widening_is_directional_and_only_at_known_scalar_sites | No general subtyping |
+| Widening | widen_value | WideningPreservesMembers | natural_positive_arithmetic_and_fiber_transfer | Not a representation proof |
+| Checked decision | narrow_success | NarrowingMatchesMembership | checked_case_narrows_one_binder_and_preserves_input, checked_ranges_translate_and_agree | Register parity for one window |
+| Original input, one evaluation | narrow_value (value only) | None for evaluation or binder payload | compile_range_pattern_checks_both_bounds_on_one_scrutinee, range_case_evaluates_once_and_preserves_values | Captured output on four calls; singleton extrema tested separately in the same VM test |
+| Octet 255 + 1 | None | None | operators_use_int_without_narrowing_the_result, range_case_evaluates_once_and_preserves_values | Inferred Int and observed 256, not all arithmetic |
+
+These are separate checks, not a proof of Rust, parser or VM equivalence. See the
+[language contract](../language/numerics.md#integer-subranges). The full Hiko
+harness below also checks unrelated models. Use tla-checker 0.3.9 for that run:
+0.24.11 reports a liveness counterexample in WaitAnyLeftmostLive even when the
+range and width checks pass.
+
 ### TLA+
 
 Current TLA+ files:

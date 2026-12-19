@@ -188,6 +188,35 @@ fn natural_positive_arithmetic_and_fiber_transfer() {
         .expect("integer domain assertions");
 }
 
+#[cfg(feature = "builtin-stdio")]
+#[test]
+fn range_case_evaluates_once_and_preserves_values() {
+    let program = common::compile_source_hermetic(
+        r#"import Std.Stdio
+        type Least = Int range Int.min .. Int.min
+        type Greatest = Int range Int.max .. Int.max
+        type Octet = Int range 0 .. 255
+        val hi = 9223372036854775807
+        val lo = ~hi - 1
+        fun observe label n = let val _ = Stdio.println label in n end
+        fun add label n = case observe label n of b in Octet => (true, b + 1) | bad => (false, bad)
+        fun least n = case n of b in Least => b = lo | _ => false
+        fun greatest n = case n of b in Greatest => b = hi | _ => false
+        val values = (add "low" 0, add "high" 255, add "below" lo, add "above" 256)
+        val correct = values = ((true, 1), (true, 256), (false, lo), (false, 256))
+          andalso least lo andalso greatest hi
+          andalso not (least (lo + 1)) andalso not (greatest (hi - 1))"#,
+    );
+    let mut vm = hiko_vm::vm::VM::new(program);
+    vm.enable_output_capture();
+    vm.run().unwrap();
+    assert_eq!(vm.get_output(), ["low\n", "high\n", "below\n", "above\n"]);
+    assert!(matches!(
+        vm.get_global("correct"),
+        Some(hiko_vm::value::Value::Bool(true))
+    ));
+}
+
 #[test]
 fn natural_positive_arithmetic_stops_on_overflow() {
     for (op, rhs, reason) in [("add", 1, "addition"), ("mul", 2, "multiplication")] {

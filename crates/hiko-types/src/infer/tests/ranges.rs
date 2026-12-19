@@ -88,6 +88,14 @@ fn structural_equality_survives_exact_unification() {
         val b : Byte = 1 val same : List(Octet) = [b]
         val all : List(Whole) = [1] val n : Count = 2 val ns : List(Natural) = [n]"
     ));
+    let msg = infer_err(
+        "type Whole = Int range Int.min .. Int.max
+         val x = case 1 of b in Whole => b | bad => bad",
+    );
+    assert!(
+        msg.contains("expected a constrained integer range"),
+        "{msg}"
+    );
     let msg = infer_err(&format!("{OCTET} type Byte = Octet val b : Byte = ~1"));
     assert_eq!(msg, "~1 does not fit Byte (0 .. 255)");
     for name in ["Natural", "Positive"] {
