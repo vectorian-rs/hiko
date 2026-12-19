@@ -10,6 +10,7 @@
 //!
 //! See `docs/architecture/extensions.md`.
 
+pub mod provider;
 use std::any::Any;
 use std::collections::HashSet;
 use std::fmt;
@@ -210,7 +211,7 @@ pub type ExtensionState = Arc<dyn Any + Send + Sync>;
 
 /// Work an async builtin hands to the I/O pool. It runs off the VM thread,
 /// so it gets no heap; it returns plain data.
-pub type AsyncJob = Box<dyn FnOnce() -> Result<SendableValue, String> + Send>;
+pub type AsyncJob = Box<dyn FnOnce(&provider::JobContext) -> Result<SendableValue, String> + Send>;
 
 /// The VM-thread half of an async builtin: check the arguments and the
 /// policy, then return the job to run.
@@ -381,6 +382,14 @@ impl Extension {
             }
             // Generated hosts enable builtin-all. A disabled family still owns its names.
             for builtin in extension.builtins {
+                if let Some(sig) = provider::signature(builtin.name)
+                    && (builtin.signature.ty != sig
+                        || !builtin.signature.vars.is_empty()
+                        || !matches!(builtin.func, ExtensionFn::Async(_))
+                        || builtin.name.split('_').next() != Some(extension.name))
+                {
+                    return Err(format!("invalid provider schema for {}", builtin.name));
+                }
                 if builtin.name.starts_with(|c: char| c.is_ascii_uppercase()) {
                     return Err(format!(
                         "invalid extension builtin '{}': expected a value name, not a constructor",
@@ -493,12 +502,19 @@ impl fmt::Debug for Extension {
 #[derive(Clone)]
 pub struct ExtensionJob {
     pub builtin: Arc<str>,
+    context: provider::JobContext,
     job: Arc<Mutex<Option<(AsyncJob, BudgetSlot)>>>,
 }
 
 impl ExtensionJob {
-    pub(crate) fn new(builtin: Arc<str>, job: AsyncJob, slot: BudgetSlot) -> Self {
+    pub(crate) fn new(
+        builtin: Arc<str>,
+        job: AsyncJob,
+        slot: BudgetSlot,
+        context: provider::JobContext,
+    ) -> Self {
         Self {
+            context,
             builtin,
             job: Arc::new(Mutex::new(Some((job, slot)))),
         }
@@ -509,6 +525,7 @@ impl ExtensionJob {
     }
 
     pub(crate) fn cancel_before_dispatch(&self) {
+        self.context.cancel();
         drop(self.take());
     }
 
@@ -518,7 +535,25 @@ impl ExtensionJob {
         let (job, _slot) = self
             .take()
             .ok_or_else(|| format!("{}: job already ran", self.builtin))?;
-        job()
+        self.context.check()?;
+        let value = job(&self.context)?;
+        // Ordinary native callbacks may still complete after cancellation;
+        // their waiting process discards that completion. Provider adapters
+        // must never publish a late outcome, even to the backend.
+        if provider::signature(&self.builtin).is_some() {
+            self.context.check()?;
+            provider::validate(&self.builtin, &value)?;
+            self.context.check()?;
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn estimated_io(&self, value: &SendableValue) -> u64 {
+        if provider::signature(&self.builtin).is_some() && self.builtin.starts_with("github_") {
+            0
+        } else {
+            value.estimated_bytes() as u64
+        }
     }
 }
 

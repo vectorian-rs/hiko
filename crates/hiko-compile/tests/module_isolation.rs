@@ -506,24 +506,25 @@ fn canonical_option_requires_the_exact_validated_representation_without_raw_priv
 fn http_native_layout_checks_resolved_record_fields_and_nested_owners() {
     const EXACT: &str = "structure Client = struct
         datatype TransportCause = Connect | Tls | Protocol | OtherTransport
-        datatype Error = InvalidRequest | Transport of TransportCause | InvalidUtf8 of Int
-            | InvalidHeader | JsonDecode of {line: Int, column: Int} | MessagePackDecode
-            | HeaderInvalidUtf8 of {value_index: Int, byte_offset: Int}
+        datatype Error = InvalidRequest | Transport of TransportCause | InvalidUtf8 of Natural
+            | InvalidHeader | JsonDecode of {line: Natural, column: Natural} | MessagePackDecode
+            | HeaderInvalidUtf8 of {value_index: Natural, byte_offset: Natural}
         val refused = Transport Connect end";
     let load = |source| compile("import Http.Client", &[("Http.Client", source, &[])]);
     load(EXACT).unwrap();
     // Record source order is immaterial. Field names, types and the resolved
     // (not just structurally identical) TransportCause are not.
-    load(leak(
-        EXACT.replace("line: Int, column: Int", "column: Int, line: Int"),
-    ))
+    load(leak(EXACT.replace(
+        "line: Natural, column: Natural",
+        "column: Natural, line: Natural",
+    )))
     .unwrap();
     for (before, after) in [
         ("Connect | Tls", "Tls | Connect"),
         ("Transport of TransportCause", "Transport of Int"),
-        ("line: Int", "row: Int"),
-        ("byte_offset: Int", "byte_offset: String"),
-        ("value_index: Int, ", ""),
+        ("line: Natural", "row: Natural"),
+        ("byte_offset: Natural", "byte_offset: String"),
+        ("value_index: Natural, ", ""),
         ("datatype Error", "datatype Error(a)"),
     ] {
         let error = load(leak(EXACT.replace(before, after))).unwrap_err();
@@ -541,13 +542,13 @@ val _ = Client.Transport Connect",
 
 #[test]
 fn native_error_layouts_reject_drift_and_lookalikes() {
-    const EXACT: &str = "structure Filesystem = struct datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern val missing = Io NotFound end";
+    const EXACT: &str = "structure Filesystem = struct datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other datatype Error = Io of IoKind | InvalidUtf8 of Natural | InvalidPathEncoding | InvalidPattern val missing = Io NotFound end";
     compile("import Std.Filesystem", &[("Std.Filesystem", EXACT, &[])]).unwrap();
     for (before, after) in [
         ("NotFound | PermissionDenied", "PermissionDenied | NotFound"),
         ("Io of IoKind", "Io of Int"),
-        ("InvalidUtf8 of Int", "InvalidUtf8 of String"),
-        ("InvalidUtf8 of Int", "InvalidUtf8"),
+        ("InvalidUtf8 of Natural", "InvalidUtf8 of String"),
+        ("InvalidUtf8 of Natural", "InvalidUtf8"),
         (" | InvalidPattern", ""),
         ("InvalidPathEncoding", "OtherEncoding"),
         ("datatype Error =", "datatype Error(a) ="),
@@ -578,7 +579,7 @@ fn native_error_layouts_reject_drift_and_lookalikes() {
     )
     .unwrap();
     let error = compile(
-        "import Std.Filesystem\ndatatype Error = NotFound | PermissionDenied | InvalidUtf8 of Int\nval e : Error = Filesystem.missing",
+        "import Std.Filesystem\ndatatype Error = NotFound | PermissionDenied | InvalidUtf8 of Natural\nval e : Error = Filesystem.missing",
         &[("Std.Filesystem", EXACT, &[])],
     )
     .expect_err("lookalike datatype accepted as the native error");

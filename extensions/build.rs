@@ -1,9 +1,9 @@
-#[cfg(feature = "ext-aws")]
+#[cfg(any(feature = "ext-aws", feature = "ext-github"))]
 #[path = "src/bundle.rs"]
 mod bundle;
 
-// AWS imports Std.Result. Embed only its locked package; Std has no dependencies.
-#[cfg(feature = "ext-aws")]
+// Both providers import Std.Result. Embed only its locked package; Std has no dependencies.
+#[cfg(any(feature = "ext-aws", feature = "ext-github"))]
 fn bundle_std() {
     use hiko_compile::package::{PackageOwner, PinnedSource};
     use std::{env, fs, path::PathBuf};
@@ -54,6 +54,6 @@ fn main() {
             println!("cargo:rustc-env={key}={hash}");
         }
     }
-    #[cfg(feature = "ext-aws")]
+    #[cfg(any(feature = "ext-aws", feature = "ext-github"))]
     bundle_std();
 }

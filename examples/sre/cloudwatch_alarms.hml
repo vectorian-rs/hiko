@@ -17,6 +17,7 @@
    To use another profile, change it below, in the login command and in
    policies/sre-cloudwatch.policy.toml. *)
 import Std.Result
+import Std.Option
 import Aws.Config
 import Aws.CloudWatch
 import Sre.Health
@@ -31,7 +32,15 @@ val client = CloudWatch.client (Config.sso_profile profile)
 val status =
   case CloudWatchAlarms.checks client of
       Result.Ok checks => Report.print ("cloudwatch", checks)
-    | Result.Err message =>
-        Report.print ("cloudwatch", [("cloudwatch", Health.Unknown, "", message)])
+    | Result.Err (CloudWatchAlarms.DescribeAlarms cause) =>
+        let
+          val message = case cause of
+              CloudWatch.Configuration => "configuration failed"
+            | CloudWatch.Transport => "transport failed"
+            | CloudWatch.Service _ => "service failed"
+            | CloudWatch.InvalidResponse => "invalid response"
+        in
+          Report.print ("cloudwatch", [("cloudwatch", Health.Unknown, Option.None, message)])
+        end
 
 val _ = System.exit (Result.fold Health.exit_code (fn _ => 1) status)

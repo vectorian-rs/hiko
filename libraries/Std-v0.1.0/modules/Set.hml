@@ -1,0 +1,38 @@
+import Std.Dict
+import Std.List
+import Std.Option
+
+(* Immutable sets of strings. Equality and ordering use exact UTF-8 bytes. *)
+signature SET = sig
+  type Set
+  val empty : Unit -> Set
+  val insert : String -> Set -> Set
+  val remove : String -> Set -> Set
+  val contains : String -> Set -> Bool
+  val size : Set -> Natural
+  val from_list : List(String) -> Set
+  val to_list : Set -> List(String)
+end
+
+structure Set :> SET = struct
+  type Set = Dict.T(Unit)
+
+  fun empty () = Dict.empty ()
+
+  fun insert key set = Dict.insert key () set
+
+  fun remove key set = Dict.remove key set
+
+  fun contains key set =
+    case Dict.get key set of
+        Option.Some () => true
+      | Option.None => false
+
+  fun size set = Dict.size set
+
+  (* Repeated keys contribute only once. *)
+  fun from_list keys = List.foldl (fn (set, key) => insert key set) (empty ()) keys
+
+  (* Return distinct keys in ascending order. *)
+  fun to_list set = List.map (fn (key, ()) => key) (Dict.to_list set)
+end

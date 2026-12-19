@@ -2,6 +2,7 @@ import Std.Either
 import Std.Result (Ok, Err)
 import __Builtin.Fiber
 import __Builtin.Int
+import __Builtin.IntegerDomain
 import __Builtin.SystemPanic
 
 structure Fiber = struct
@@ -15,7 +16,7 @@ structure Fiber = struct
   val AlreadyJoined = BuiltinFiber.AlreadyJoined
   val HeapObjectLimitExceeded = BuiltinFiber.HeapObjectLimitExceeded
 
-  datatype Error = Child of ChildError | InvalidCount of Int | EmptyInput
+  datatype Error = Child of ChildError | InvalidCount of Natural | EmptyInput
 
   fun render_error err =
     case err of
@@ -87,7 +88,7 @@ structure Fiber = struct
             | _ :: rest => length rest (n + 1)
         val count = length fs 0
       in
-        if count > 10000 then Err (InvalidCount count)
+        if count > 10000 then Err (InvalidCount (BuiltinIntegerDomain.natural_of_int count))
         else Fiber.join_all (spawn_all fs)
       end
 

@@ -6,6 +6,74 @@ fn parse_program(source: &str) -> Program {
     Parser::new(tokens).parse_program().expect("parse")
 }
 
+/// Inventory what clients actually import, including unannotated helpers.
+/// The provider-dependent SRE adapter is checked in the AWS policy suite.
+#[cfg(all(feature = "builtin-all", feature = "loader-all"))]
+#[test]
+fn resolved_library_domains() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let entry = root.join("inventory.hml");
+    let options = ModuleLoaderOptions {
+        local_package_root: Some(root.join("libraries")),
+        cache_dir: Some(std::env::temp_dir().join(format!("hiko-resolved-{}", std::process::id()))),
+        ..Default::default()
+    };
+    let modules = Compiler::locked_module_sources(&entry, options.clone()).unwrap();
+    let source = modules
+        .iter()
+        .filter(|m| m.import_name != "Sre.CloudWatchAlarms")
+        .map(|m| format!("import {}\n", m.import_name))
+        .collect::<String>();
+    let (mut compiler, decls) =
+        Compiler::prepare_entry(parse_program(&source), root, Some(entry), options);
+    compiler.compile_entry(&decls).unwrap();
+    let mut inventory = std::collections::BTreeSet::new();
+    for (key, module) in &compiler.imported_programs {
+        if matches!(key.source, ImportSourceKey::Synthetic(_)) {
+            continue;
+        }
+        for name in module.interface.value_names() {
+            let scheme = compiler
+                .infer_ctx
+                .lookup_type(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            let ty = scheme.ty.to_string();
+            if ty
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| matches!(word, "Int" | "Natural" | "Positive"))
+            {
+                // Inference IDs depend on unrelated declarations. Rename by
+                // first occurrence, retaining repeated-variable constraints.
+                let mut normalized = String::new();
+                let mut vars = HashMap::new();
+                for token in ty.split_inclusive(|c: char| !c.is_alphanumeric()) {
+                    let word = token.trim_end_matches(|c: char| !c.is_alphanumeric());
+                    if scheme
+                        .vars
+                        .iter()
+                        .any(|id| hiko_types::ty::Type::Var(*id).to_string() == word)
+                    {
+                        let next = vars.len();
+                        normalized.push_str(&format!(
+                            "t{}{}",
+                            vars.entry(word).or_insert(next),
+                            &token[word.len()..]
+                        ));
+                    } else {
+                        normalized.push_str(token);
+                    }
+                }
+                inventory.insert(format!("{name}: {normalized}"));
+            }
+        }
+    }
+    let actual = inventory.into_iter().collect::<Vec<_>>().join("\n");
+    assert_eq!(actual, include_str!("resolved_domains.txt").trim());
+}
+
 fn import_budget_source(prefix: &str) -> String {
     let mut source = format!("type {prefix}dup(a) = a * a\ntype {prefix}a0 = Int\n");
     for i in 1..=8 {

@@ -354,15 +354,20 @@ fn bad_response_length_is_a_protocol_failure_not_a_request_error() {
 #[cfg(feature = "builtin-testing")]
 #[test]
 fn malformed_bodies_keep_the_decoder_error() {
-    for (format, body, pattern) in [
-        ("json", &b"{"[..], "Client.JsonDecode {line=1,column=1}"),
-        ("msgpack", b"\xc1", "Client.MessagePackDecode"),
-        ("json", b"x\xff", "Client.InvalidUtf8 1"),
-        ("get", b"x\xff", "Client.InvalidUtf8 1"),
-        ("text", b"x\xff", "Client.InvalidUtf8 1"),
+    for (format, body, pattern, condition) in [
+        (
+            "json",
+            &b"{"[..],
+            "Client.JsonDecode {line=l,column=c}",
+            "l = 1 andalso c = 1",
+        ),
+        ("msgpack", b"\xc1", "Client.MessagePackDecode", "true"),
+        ("json", b"x\xff", "Client.InvalidUtf8 n", "n = 1"),
+        ("get", b"x\xff", "Client.InvalidUtf8 n", "n = 1"),
+        ("text", b"x\xff", "Client.InvalidUtf8 n", "n = 1"),
     ] {
         let check = format!(
-            "import Std.Testing\nfun check r = case r of Result.Err ({pattern}) => () | _ => Testing.fail \"wrong error\""
+            "import Std.Testing\nfun check r = case r of Result.Err ({pattern}) => if {condition} then () else Testing.fail \"wrong position\" | _ => Testing.fail \"wrong error\""
         );
         for mode in [Mode::Sync, Mode::Threaded] {
             request(mode, format, body, &check, |_| {}).unwrap();
@@ -393,7 +398,7 @@ fn status_and_raw_header_matrix() {
                   val _ = case Client.header_text "x-empty" h of Result.Ok [""] => () | _ => Testing.fail "empty"
                   val _ = case Client.header_text "missing" h of Result.Ok [] => () | _ => Testing.fail "absent"
                   val _ = case Client.header_bytes "X-RAW" h of [_, _] => () | _ => Testing.fail "raw"
-                in case Client.header_text "x-raw" h of Result.Err (Client.HeaderInvalidUtf8 {{value_index=1,byte_offset=1}}) => () | _ => Testing.fail "offset" end
+                in case Client.header_text "x-raw" h of Result.Err (Client.HeaderInvalidUtf8 {{value_index=i,byte_offset=b}}) => if i = 1 andalso b = 1 then () else Testing.fail "wrong position" | _ => Testing.fail "offset" end
               | _ => Testing.fail "status""#
         );
         for mode in [Mode::Sync, Mode::Threaded] {

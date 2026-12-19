@@ -185,10 +185,20 @@ const INTEGER_DOMAINS: &[BuiltinMeta] = &[
 /// registry test checks this dispatch table against every native signature.
 pub fn builtin_result_domain(name: &str) -> Option<IntegerDomain> {
     match name {
-        "natural_of_int" | "positive_to_natural" => Some(IntegerDomain::Natural),
+        "natural_of_int"
+        | "positive_to_natural"
+        | "string_length"
+        | "string_byte_length"
+        | "bytes_length"
+        | "dict_size" => Some(IntegerDomain::Natural),
         "positive_of_int" => Some(IntegerDomain::Positive),
         _ => None,
     }
+}
+
+/// Composite returns with constrained fields require the complete native shape.
+pub fn nested_result_guard(name: &str) -> bool {
+    matches!(name, "json_length" | "rng_int")
 }
 
 const BUILTIN_FAMILIES: &[&[BuiltinMeta]] = &[

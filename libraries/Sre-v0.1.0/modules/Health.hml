@@ -1,4 +1,6 @@
 import Std.List
+import Std.Option
+import Std.Natural
 
 (* Health checks: what every Sre source produces and Sre.Report prints.
 
@@ -8,8 +10,8 @@ import Std.List
 structure Health = struct
   datatype Status = Healthy | Warning | Critical | Unknown
 
-  (* name, status, since, detail *)
-  type Check = String * Status * String * String
+  (* name, status, optional time since transition, detail *)
+  type Check = String * Status * Option.Option(String) * String
 
   fun status_name status =
     case status of
@@ -51,5 +53,5 @@ structure Health = struct
 
   (* How many of `checks` have `status`. *)
   fun count status checks =
-    List.foldl (fn (n, check) => if has_status status check then n + 1 else n) 0 checks
+    List.foldl (fn (n, check) => if has_status status check then Natural.add n Natural.one else n) Natural.zero checks
 end

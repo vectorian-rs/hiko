@@ -54,13 +54,13 @@ pub(super) fn string_length(args: &[Value], heap: &mut Heap) -> Result<Value, St
         "string_length",
         host_work(STRING_CHEAP_HOST_WORK, LENGTH_PER_KIB_HOST_WORK, s.len()),
     )?;
-    Ok(Value::Int(s.chars().count() as i64))
+    natural_length(s.chars().count())
 }
 
 pub(super) fn string_byte_length(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
     charge(heap, "string_byte_length", STRING_CHEAP_HOST_WORK)?;
     let s = extract_string_arg(args, heap, "string_byte_length")?;
-    Ok(Value::Int(s.len() as i64))
+    natural_length(s.len())
 }
 
 pub(super) fn substring(args: &[Value], heap: &mut Heap) -> Result<Value, String> {
@@ -83,6 +83,9 @@ pub(super) fn substring(args: &[Value], heap: &mut Heap) -> Result<Value, String
         (Value::Int(start), Value::Int(len)) => {
             use crate::outcome::alloc;
             use hiko_builtin_meta::{InvalidRange, StringError};
+            if start < 0 || len < 0 {
+                return Err("substring: invalid Natural range".into());
+            }
             let invalid = StringError::InvalidRange(InvalidRange { start, count: len });
             let (Ok(start), Ok(len)) = (usize::try_from(start), usize::try_from(len)) else {
                 return alloc(heap, Err(invalid));
@@ -505,7 +508,11 @@ mod tests {
         let mut heap = Heap::new();
         let s = string_arg(&mut heap, "hello");
         let arg = tuple3(&mut heap, s, Value::Int(-1), Value::Int(2));
-        failure(substring(&[arg], &mut heap).unwrap(), &heap, 0);
+        assert!(
+            substring(&[arg], &mut heap)
+                .unwrap_err()
+                .contains("Natural")
+        );
     }
 
     #[test]

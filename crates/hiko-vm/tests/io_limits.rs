@@ -341,7 +341,7 @@ fn exec_invalid_output_counts_both_streams_and_quota_wins() {
         import Std.System
         val offset = case Exec.run {:?} [] of
             Result.Err (Exec.InvalidUtf8 {{stream=Exec.Stderr,offset=n}}) => n
-          | _ => ~1
+          | _ => System.panic "expected stderr decode failure"
         val _ = if offset = 1 then () else System.panic "unexpected Exec decode outcome""#,
         script.to_string_lossy()
     ));

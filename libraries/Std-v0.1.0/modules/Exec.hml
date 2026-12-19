@@ -7,7 +7,7 @@ structure Exec = struct
 
   datatype Stream = Stdout | Stderr
   datatype Status = Exited of Int | Signalled of Option.Option(Int)
-  datatype Error = InvalidArguments | Spawn of IoKind | Io of IoKind | InvalidUtf8 of {offset: Int, stream: Stream}
+  datatype Error = InvalidArguments | Spawn of IoKind | Io of IoKind | InvalidUtf8 of {offset: Natural, stream: Stream}
 
   (* Nonzero exits and signals are completed executions, not launch errors. *)
   fun run command args = BuiltinExec.exec (command, args)

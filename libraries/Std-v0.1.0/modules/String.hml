@@ -2,7 +2,7 @@ import __Builtin.String
 import Std.Result
 
 structure String = struct
-  datatype Error = InvalidRange of {start: Int, count: Int}
+  datatype Error = InvalidRange of {start: Natural, count: Natural}
 
   fun length text = BuiltinString.length text
 

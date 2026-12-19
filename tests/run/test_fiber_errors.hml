@@ -12,7 +12,7 @@ val fuel : Fiber.ChildError = Fiber.FuelExhausted
 val _ = Testing.equal (Fiber.render_error (Fiber.Child fuel)) "fuel exhausted" "fuel cause"
 
 val cancelled = Fiber.spawn (fn () => let
-  val _ = Result.bind Time.sleep (Time.from_ms 999999)
+  val _ = Time.sleep (Time.from_ms 999999)
 in
   42
 end)

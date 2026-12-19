@@ -69,12 +69,13 @@ import Sre.Report
 import Sre.Health
 import Std.List
 import Std.Int
+import Std.Option
 fun same_records ((left, right) : List(Health.Check) * List(Health.Check)) =
   case (left, right) of
       ([], []) => true
     | ((a, sa, ta, da) :: xs, (b, sb, tb, db) :: ys) =>
         a = b andalso Health.urgency sa = Health.urgency sb andalso
-        ta = tb andalso da = db andalso same_records (xs, ys)
+        Option.with_default "" ta = Option.with_default "" tb andalso da = db andalso same_records (xs, ys)
     | _ => false
 fun same checks = same_records (Report.ordered checks,
   List.foldl (fn (sorted, check) => Report.insert (check, sorted)) [] checks)
@@ -83,13 +84,13 @@ fun visit (checks, depth) =
     if depth = 0 then true else
       let
         val name = Int.to_string depth
-        val since = "since\n" ^ name
+        val since = Option.Some ("since\n" ^ name)
         val detail = "é\"λ" ^ name
         fun next status = visit ((name, status, since, detail) :: checks, depth - 1)
       in next Health.Critical andalso next Health.Unknown andalso
          next Health.Warning andalso next Health.Healthy end
   else false
-val duplicate = ("duplicate", Health.Warning, "", "")
+val duplicate = ("duplicate", Health.Warning, Option.None, "")
 val result = visit ([], 4) andalso same [duplicate, duplicate, duplicate]
 "#,
     );
@@ -162,10 +163,11 @@ fn report_ordered_needs_no_runtime_capability() {
         r#"
 import Sre.Report
 import Sre.Health
-val checks = [("h1", Health.Healthy, "", ""), ("w1", Health.Warning, "", ""),
-              ("u1", Health.Unknown, "", ""), ("c1", Health.Critical, "", ""),
-              ("h2", Health.Healthy, "", ""), ("c2", Health.Critical, "", ""),
-              ("u2", Health.Unknown, "", ""), ("w2", Health.Warning, "", "")]
+import Std.Option
+val checks = [("h1", Health.Healthy, Option.None, ""), ("w1", Health.Warning, Option.None, ""),
+              ("u1", Health.Unknown, Option.None, ""), ("c1", Health.Critical, Option.None, ""),
+              ("h2", Health.Healthy, Option.None, ""), ("c2", Health.Critical, Option.None, ""),
+              ("u2", Health.Unknown, Option.None, ""), ("w2", Health.Warning, Option.None, "")]
 fun names ((checks, expected) : List(Health.Check) * List(String)) =
   case (checks, expected) of
       ([], []) => true

@@ -557,24 +557,29 @@ impl InferCtx {
 fn abi_primitive(primitive: AbiPrimitive) -> Type {
     match primitive {
         AbiPrimitive::Int => Type::int(),
+        AbiPrimitive::Natural => Type::primitive("natural").unwrap(),
         AbiPrimitive::String => Type::string(),
         AbiPrimitive::Enum(abi) => Type::Con(abi.type_key.into()),
         AbiPrimitive::OffsetEnum(name, abi) => Type::Record(
             [
-                ("offset".into(), Type::int()),
+                ("offset".into(), Type::primitive("natural").unwrap()),
                 (name.into(), Type::Con(abi.type_key.into())),
             ]
             .into_iter()
             .collect(),
         ),
+        AbiPrimitive::OptionalNatural => Type::App(
+            hiko_builtin_meta::OPTION_DATATYPE.type_key.into(),
+            vec![Type::primitive("natural").unwrap()],
+        ),
         AbiPrimitive::OptionalInt => Type::App(
             hiko_builtin_meta::OPTION_DATATYPE.type_key.into(),
             vec![Type::int()],
         ),
-        AbiPrimitive::IntRecord(names) => Type::Record(
+        AbiPrimitive::NaturalRecord(names) => Type::Record(
             names
                 .into_iter()
-                .map(|name| (name.into(), Type::int()))
+                .map(|name| (name.into(), Type::primitive("natural").unwrap()))
                 .collect(),
         ),
     }

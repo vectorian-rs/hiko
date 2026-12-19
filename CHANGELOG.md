@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Standard library domains and collections (#316)
+
+- Breaking: List, String and Bytes lengths, Dict.size and Health.count return
+  Natural. List.nth, take and drop take Natural. Use Natural.of_int for dynamic
+  counts. Take and drop return lists directly; remove matches on List.InvalidCount.
+- Add Std.Set for immutable sets of strings with ordered enumeration.
+- Breaking: use Natural for slice coordinates, JSON indices and lengths,
+  formatting widths, byte offsets and duration magnitudes. Time.from_ms is
+  direct; Time.from_s still reports overflow. Signed instants are unchanged.
+- Random.int_between takes a Positive exclusive bound. Random.bytes and
+  Random.int_between now return the value and next state directly. Entropy
+  remains fallible. Recompile callers against the new native error layouts.
+- Breaking: Github.Issue uses Std.Result and ordered Action values, not JSON
+  update specifications. Update errors include the acknowledged action count.
+  AWS listings expose typed errors and optional fields. Sre.Health.Check now
+  takes an optional timestamp, and CloudWatchAlarms preserves the AWS cause.
+  Pin Std for both providers. Rust async extension jobs now take a JobContext.
+- Document how to choose between signed integers, counts and positive bounds,
+  including where to validate dynamic input. See the [numeric policy](docs/language/numerics.md#standard-library-domain-policy).
+
 ### Integer subranges (#315)
 
 - Add nullary aliases such as `type Octet = Int range 0 .. 255` and two-arm
@@ -117,10 +137,7 @@ declare the package dependency. Runtime capability grants are unchanged.
 ### Composable Std List, Option and Result Outcomes (#279)
 
 - **Absence returns `Option`**: `List.nth index xs` (index first),
-  `List.last` and `List.find` return `Option` instead of panicking. A
-  negative index returns `None`.
-- **Invalid counts return `Result`**: `List.take` and `List.drop` return
-  `Result.Ok`, or `Result.Err (List.InvalidCount count)` for a negative count.
+  `List.last` and `List.find` return `Option` instead of panicking.
 - **Option fallbacks**: `Option.get_or default opt` takes the default first,
   like `with_default`. New `Option.or_else` and `Option.unwrap_or_else` call
   their fallback only on `None`.

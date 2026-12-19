@@ -231,7 +231,7 @@ const PROCESS_SOURCE: &str = r#"structure BuiltinFiber = struct
     | FuelExhausted
     | AlreadyJoined
     (* HeapObjectLimitExceeded (live, limit) *)
-    | HeapObjectLimitExceeded of Int * Int
+    | HeapObjectLimitExceeded of Natural * Natural
 
   datatype AwaitResult(a) =
       Ok of a

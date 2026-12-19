@@ -21,11 +21,17 @@ fn compile(source: &str, config: &RunConfig) -> CompiledProgram {
         .parse_program()
         .expect("parse");
     let configured = config.configured_extensions(LINKED).expect("linked");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
     let options = ModuleLoaderOptions {
+        local_package_root: Some(root.join("libraries")),
+        cache_dir: Some(std::env::temp_dir().join("hiko-github-test-cache")),
         extensions: Extension::compile_surface(&configured),
         ..Default::default()
     };
-    Compiler::compile_with_options(program, options)
+    Compiler::compile_file_with_options(program, &root.join("script.hml"), options)
         .expect("compile")
         .0
 }
@@ -45,23 +51,43 @@ fn a_repo_outside_the_allowlist_is_refused() {
         r#"val _ = github_issue_create ("evil-org/nope", "title", "body")"#,
         "[extensions.github]\ncreate = [\"vectorian-rs/hiko\"]\n",
     );
-    assert!(
-        err.contains("repo 'evil-org/nope' is not in the allowed repos"),
-        "{err}"
-    );
+    assert!(err.contains("repo is not in the allowed repos"), "{err}");
 }
 
 #[test]
 fn an_operation_without_a_list_may_use_no_repo() {
     let err = run_error(
         r#"import Github.Issue
-val _ = Issue.update "vectorian-rs/hiko" 1 (Issue.update_spec [Issue.Close])"#,
+val _ = Issue.update "vectorian-rs/hiko" 1 [Issue.close]"#,
         "[extensions.github]\nview = [\"vectorian-rs/hiko\"]\n",
     );
     assert!(
-        err.contains("github_issue_update: repo 'vectorian-rs/hiko'"),
+        err.contains("github_issue_update: repo is not in the allowed repos"),
         "{err}"
     );
+}
+
+#[test]
+fn invalid_last_action_never_launches_and_reports_zero_completion() {
+    let config = RunConfig::from_toml("[extensions.github]\nupdate=['a/b']").unwrap();
+    let program = compile(
+        r#"import Github.Issue
+import Std.Result
+val _ : String -> Int -> List(Issue.Action) -> Result.Result(String, Issue.Error) = Issue.update
+val result = Issue.update "a/b" 1 [Issue.close, Issue.reopen, Issue.set_title ""]
+val ok = case result of
+    Result.Err (Issue.Update {completed=n,cause=Issue.InvalidInput}) => n = 0
+  | _ => false"#,
+        &config,
+    );
+    let mut vm = config
+        .build_vm_with_extensions(program, LINKED, TRUSTED)
+        .unwrap();
+    vm.run().unwrap();
+    assert!(matches!(
+        vm.get_global("ok"),
+        Some(hiko_vm::value::Value::Bool(true))
+    ));
 }
 
 #[test]

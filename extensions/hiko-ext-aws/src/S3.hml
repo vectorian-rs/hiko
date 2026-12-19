@@ -1,21 +1,26 @@
 import Std.Result
+import Std.Option
 
 (*!
  * Amazon S3, from the hiko-ext-aws extension. Needs `s3 = true` in
  * `[extensions.aws]`.
  *)
 structure S3 = struct
+  datatype Error = Configuration | Transport | Service of Option.Option(String) | InvalidResponse
   type Client = AwsS3Client
 
   (*! Bucket name, creation date and ARN. *)
-  type Bucket = String * String * String
+  type Bucket = String * Option.Option(String) * Option.Option(String)
 
   (*! A reusable client. *)
   fun client config = aws_s3_client config
 
-  (*! Every bucket in the account. *)
+  (*! Buckets in one SDK response. *)
   fun list_buckets client =
-    case aws_s3_list_buckets client of
-        (true, buckets, _) => Result.Ok buckets
-      | (false, _, message) => Result.Err message
+    Result.map_err (fn (kind, code) =>
+      case kind of
+          0 => Configuration
+        | 1 => Transport
+        | 2 => Service code
+        | _ => InvalidResponse) (aws_s3_list_buckets client)
 end

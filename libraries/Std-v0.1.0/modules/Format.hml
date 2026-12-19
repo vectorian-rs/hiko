@@ -1,16 +1,18 @@
 import __Builtin.Int
+import Std.Natural
+import Std.Option
 import __Builtin.Float
 import __Builtin.String
 import Std.Result (Ok, Err)
 
 structure Format = struct
   datatype FmtItem = INT of Int | BOOL of Bool | STR of String | REAL of Float
-  datatype Error = UnknownSpecifier of Int | WrongItemKind of Int
-                 | MissingItem of Int | ExtraItems of Int | WidthCountMismatch
+  datatype Error = UnknownSpecifier of Natural | WrongItemKind of Natural
+                 | MissingItem of Natural | ExtraItems of Natural | WidthCountMismatch
 
   fun format fmt items = let
     val len = BuiltinString.length fmt
-    fun count xs n = case xs of [] => n | _ :: rest => count rest (n + 1)
+    fun count xs n = case xs of [] => n | _ :: rest => count rest (Natural.add n 1)
     fun render index spec item =
       case (spec, item) of
           ("d", INT value) => Ok (BuiltinInt.to_string value)
@@ -18,8 +20,8 @@ structure Format = struct
         | ("s", STR value) => Ok value
         | ("f", REAL value) => Ok (BuiltinFloat.to_string value)
         | _ => Err (WrongItemKind index)
-    fun loop index args acc =
-      if index >= len then (case args of [] => Ok acc | _ => Err (ExtraItems (count args 0)))
+    fun loop (index : Natural) args acc =
+      if index >= len then (case args of [] => Ok acc | _ => Err (ExtraItems (count args Natural.zero)))
       else case BuiltinString.substring (fmt, index, 1) of
           Err _ => Err (UnknownSpecifier index)
         | Ok ch => if ch = "%" then let
@@ -27,31 +29,31 @@ structure Format = struct
                 [] => Err (MissingItem index)
               | item :: rest => (case render index spec item of
                     Err e => Err e
-                  | Ok text => loop (index + 2) rest (acc ^ text))
+                  | Ok text => loop (Natural.add index 2) rest (acc ^ text))
           in
-            case BuiltinString.substring (fmt, index + 1, 1) of
-                Ok "%" => loop (index + 2) args (acc ^ "%")
+            case BuiltinString.substring (fmt, Natural.add index 1, 1) of
+                Ok "%" => loop (Natural.add index 2) args (acc ^ "%")
               | Ok "s" => consume "s"
               | Ok "d" => consume "d"
               | Ok "b" => consume "b"
               | Ok "f" => consume "f"
               | _ => Err (UnknownSpecifier index)
-          end else loop (index + 1) args (acc ^ ch)
+          end else loop (Natural.add index 1) args (acc ^ ch)
   in
-    loop 0 items ""
+    loop Natural.zero items ""
   end
 
-  fun pad_right width text =
+  fun pad_right (width : Natural) text =
     if BuiltinString.length text >= width then text else pad_right width (text ^ " ")
 
-  fun pad_left width text =
+  fun pad_left (width : Natural) text =
     if BuiltinString.length text >= width then text else pad_left width (" " ^ text)
 
   (* The substring is in bounds: 0 < count <= width < scalar length. *)
-  fun clip width text =
+  fun clip (width : Natural) text =
     if width <= 0 then "" else
     if BuiltinString.length text <= width then text else let
-      val count = if width <= 3 then width else width - 3
+      val count = if width <= 3 then width else Option.get_or Natural.zero (Natural.sub width 3)
     in
       case BuiltinString.substring (text, 0, count) of
           Ok prefix => if width <= 3 then prefix else prefix ^ "..."

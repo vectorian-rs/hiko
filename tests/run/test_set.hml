@@ -1,0 +1,16 @@
+import Std.Set
+import Std.Testing
+
+val empty = Set.empty ()
+val old = Set.insert "é" empty
+val current = Set.insert "a" old
+val unique = Set.from_list ["é", "a", "a"]
+val count : Natural = Set.size unique
+val _ = Testing.equal count 2 "duplicate keys collapse"
+val _ = Testing.equal (Set.to_list empty) [] "initial snapshot"
+val _ = Testing.equal (Set.to_list old) ["é"] "insert preserves previous snapshot"
+val _ = Testing.equal (Set.to_list current) ["a", "é"] "ascending UTF-8 order"
+val _ = Testing.equal (Set.to_list unique) (Set.to_list current) "insertion order independent"
+val _ = Testing.equal (Set.to_list (Set.remove "absent" old)) ["é"] "missing removal"
+val _ = Testing.check (not (Set.contains "a" (Set.remove "a" current))) "removed"
+val _ = Testing.check (Set.contains "a" current) "remove preserves previous snapshot"

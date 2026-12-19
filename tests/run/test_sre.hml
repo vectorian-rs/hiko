@@ -1,4 +1,5 @@
 import Sre.Health
+import Std.Option
 import Sre.Report
 import Std.Int
 import Std.List
@@ -12,16 +13,16 @@ fun check_int (actual, expected) =
   Testing.equal (Int.to_string actual) (Int.to_string expected) "exit code"
 
 val checks = [
-  ("db", Health.Healthy, "2026-11-03T09:00:00Z", "fine"),
-  ("api-5xx", Health.Critical, "2026-11-03T10:00:00Z", "AWS/ELB/5XX: Threshold | crossed"),
-  ("lag", Health.Unknown, "", ""),
-  ("disk", Health.Warning, "2026-11-03T08:00:00Z", "line1\nline2")
+  ("db", Health.Healthy, Option.Some "2026-11-03T09:00:00Z", "fine"),
+  ("api-5xx", Health.Critical, Option.Some "2026-11-03T10:00:00Z", "AWS/ELB/5XX: Threshold | crossed"),
+  ("lag", Health.Unknown, Option.None, ""),
+  ("disk", Health.Warning, Option.Some "2026-11-03T08:00:00Z", "line1\nline2")
 ]
 
 (* Overall status and exit codes: CRIT beats UNKNOWN beats WARN beats OK. *)
 val _ = check (Health.status_name (Health.overall checks), "CRIT")
 val _ = check (Health.status_name (Health.overall []), "OK")
-val _ = check (Health.status_name (Health.overall [("a", Health.Warning, "", ""), ("b", Health.Unknown, "", "")]), "UNKNOWN")
+val _ = check (Health.status_name (Health.overall [("a", Health.Warning, Option.None, ""), ("b", Health.Unknown, Option.None, "")]), "UNKNOWN")
 val _ = check_int (Health.exit_code Health.Healthy, 0)
 val _ = check_int (Health.exit_code Health.Warning, 1)
 val _ = check_int (Health.exit_code Health.Critical, 2)
@@ -45,7 +46,7 @@ val _ = check (String.join "\n" (Report.table checks), String.join "\n" ([
 ]))
 
 (* Checks with the same status keep their order. *)
-val _ = check (String.join "\n" (Report.table [("b", Health.Critical, "", ""), ("a", Health.Critical, "", "")]),
+val _ = check (String.join "\n" (Report.table [("b", Health.Critical, Option.None, ""), ("a", Health.Critical, Option.None, "")]),
   String.join "\n" ([
     "| STATUS | NAME | SINCE | DETAIL |",
     "| ------ | ---- | ----- | ------ |",
@@ -63,9 +64,9 @@ val _ = check (Report.cell "a\r\nb\rc\nd", "a b c d")
    checks of one status keep their order. *)
 val _ =
   check (String.join " " (List.map (fn (name, _, _, _) => name)
-    (Report.ordered [("ok1", Health.Healthy, "", ""), ("warn", Health.Warning, "", ""),
-      ("unk", Health.Unknown, "", ""), ("crit1", Health.Critical, "", ""),
-      ("ok2", Health.Healthy, "", ""), ("crit2", Health.Critical, "", "")])),
+    (Report.ordered [("ok1", Health.Healthy, Option.None, ""), ("warn", Health.Warning, Option.None, ""),
+      ("unk", Health.Unknown, Option.None, ""), ("crit1", Health.Critical, Option.None, ""),
+      ("ok2", Health.Healthy, Option.None, ""), ("crit2", Health.Critical, Option.None, "")])),
     "crit1 crit2 unk warn ok1 ok2")
 
 (* The source is one word, so the summary stays one line of key=value

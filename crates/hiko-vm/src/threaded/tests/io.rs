@@ -116,14 +116,17 @@ fn cancellation_during_registration_prevents_native_dispatch() {
     use crate::io_backend::IoRequest;
 
     let live = SharedBudget::new(1);
-    let job = ExtensionJob::new(
-        "test".into(),
-        Box::new(|| panic!("started after cancellation")),
-        BudgetSlot::acquire(&live).unwrap(),
-    );
-    cancel_during_registration(IoRequest::Extension(job.clone()));
-    assert_eq!(live.used(), 0);
-    assert!(job.run().is_err());
+    for name in ["test", "github_issue_list", "aws_sqs_list_queues"] {
+        let job = ExtensionJob::new(
+            name.into(),
+            Box::new(|_| panic!("started after cancellation")),
+            BudgetSlot::acquire(&live).unwrap(),
+            crate::extension::provider::JobContext::new(&crate::heap::Heap::new(), None),
+        );
+        cancel_during_registration(IoRequest::Extension(job.clone()));
+        assert_eq!(live.used(), 0);
+        assert!(job.run().is_err());
+    }
 }
 
 #[cfg(feature = "builtin-http")]
@@ -181,6 +184,16 @@ val _ = BuiltinExec.exec ("/bin/echo", [])"#,
 
 #[test]
 fn cancelled_native_child_drops_late_completion_without_refunding_admission() {
+    check_cancelled_job("test");
+}
+
+#[test]
+fn cancelled_provider_rejects_late_outcome_and_holds_slot_until_exit() {
+    check_cancelled_job("github_issue_list");
+    check_cancelled_job("aws_sqs_list_queues");
+}
+
+fn check_cancelled_job(name: &'static str) {
     use crate::extension::{ExtensionJob, NativeHost};
     use crate::io_backend::{IoRequest, execute_io_request};
     use crate::sync::atomic::AtomicU64;
@@ -216,13 +229,25 @@ fn cancelled_native_child_drops_late_completion_without_refunding_admission() {
     let (entered, started) = mpsc::channel();
     let (release, wait) = mpsc::channel();
     let job = ExtensionJob::new(
-        "test".into(),
-        Box::new(move || {
+        name.into(),
+        Box::new(move |ctx| {
+            use crate::sendable::SendableValue as S;
             entered.send(()).unwrap();
-            wait.recv().unwrap();
-            Ok(crate::sendable::SendableValue::Unit)
+            wait.recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            let payload = match name {
+                "github_issue_list" => S::String("[]".into()),
+                "aws_sqs_list_queues" => S::List(vec![]),
+                _ => return Ok(S::Unit),
+            };
+            assert!(ctx.work(1).is_err());
+            Ok(S::Data {
+                tag: hiko_builtin_meta::RESULT_OK_TAG,
+                fields: vec![payload],
+            })
         }),
         budgets.admit(&mut child.heap).unwrap(),
+        crate::extension::provider::JobContext::new(&child.heap, None),
     );
     cx.table.insert(Process::new(pid, child, Some(root)));
     let process = cx.table.take_runnable(pid).unwrap();
@@ -240,7 +265,14 @@ fn cancelled_native_child_drops_late_completion_without_refunding_admission() {
     assert!(matches!(budgets.admit(&mut sibling.heap), Err(e) if e.contains("live call")));
     release.send(()).unwrap();
     let result = worker.join().unwrap();
-    assert!(matches!(result, IoResult::Estimated { .. }));
+    if name == "test" {
+        assert!(matches!(result, IoResult::Estimated { .. }));
+    } else {
+        assert!(
+            matches!(&result, IoResult::Err(e) if e == "provider cancelled"),
+            "{result:?}"
+        );
+    }
     drop(budgets.admit(&mut sibling.heap).unwrap());
     handle_io_completion(cx, token, result);
     assert!(!cx.table.processes().contains_key(&pid));

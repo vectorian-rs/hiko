@@ -26,6 +26,29 @@ Import `Std.Natural` or `Std.Positive` for checked operations:
 - `Natural.div n p` and `rem n p` use a Positive divisor and return a Natural.
   `Natural.eq`, `lt` and `le` compare two Naturals in argument order.
 
+## Standard library domain policy
+
+Choose a domain by meaning, not by whether a sample happens to be positive.
+
+| Meaning | Public contract |
+| --- | --- |
+| Length, count, zero-based index, physical byte offset, width, duration magnitude | `Natural` |
+| Nonzero divisor of a Natural, exclusive upper bound of a random draw | `Positive` |
+| Epoch reading, signed zone offset, general numeric payload | `Int` |
+| Calendar date or duration with units | Keep the abstract type; constrain its components separately. |
+
+A status, ID or calendar field is not a count. Keep its existing representation
+unless the API defines a more specific domain. Document the unit: the length of
+`"é"` is one Unicode scalar but two UTF-8 bytes. A Natural index can still be
+past the end. Use Option for a missing element and Result for a required slice
+that does not fit, including when both arguments are individually valid.
+
+Accept Int at validation boundaries. Narrow once with a range case or
+`Natural.of_int` and propagate the failure; never clamp or reinterpret the sign.
+A fitting literal at a known scalar target needs no conversion. A bound Int
+or the result of ordinary arithmetic does. Test function signatures as well as
+calls: scalar widening can hide an overly broad parameter in a call test.
+
 ## Core Numeric Representations
 
 Hiko has three core numeric primitives:

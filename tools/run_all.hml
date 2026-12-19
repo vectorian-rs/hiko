@@ -25,6 +25,7 @@
 
 import Std.Result
 import Std.List
+import Std.Natural
 import Std.Env
 import Std.Option
 import Std.Exec
@@ -46,7 +47,14 @@ val cwd = Env.get "PWD" |> Result.unwrap_or Option.None |> Option.get_or "."
 
 val cwd_prefix = cwd ^ "/"
 
-fun display_name file = if String.starts_with cwd_prefix file then Result.unwrap_or file (String.substring (String.length cwd_prefix) (String.length file - String.length cwd_prefix) file) else file
+fun display_name file =
+  if String.starts_with cwd_prefix file then
+    let val start = String.length cwd_prefix in
+      case Natural.sub (String.length file) start of
+          Option.Some count => Result.unwrap_or file (String.substring start count file)
+        | Option.None => file
+    end
+  else file
 
 fun failure_suffix stderr = let
     val msg = String.trim stderr

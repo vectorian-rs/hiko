@@ -1,12 +1,10 @@
 import Std.Option
-import Std.Result
+import __Builtin.IntegerDomain
 (* List traversals use bounded VM call stack. Output-producing helpers build
    a reversed accumulator and reverse it; foldr reverses its input first.
    These temporary lists consume GC objects/estimated heap bytes: constant
    stack does not mean constant heap or unchanged low-limit success. *)
 structure List = struct
-  datatype Error = InvalidCount of Int
-
   fun foldl f acc xs =
     case xs of
         [] => acc
@@ -39,6 +37,7 @@ structure List = struct
   (* Calls f right-to-left, preserving the right fold's result and effects. *)
   fun foldr f init xs = foldl (fn (acc, x) => f (x, acc)) init (reverse xs)
 
+  (* Number of elements, as a Natural. *)
   fun length xs =
     let
       fun loop (rest, count) =
@@ -46,17 +45,21 @@ structure List = struct
             [] => count
           | _ :: tail => loop (tail, count + 1)
     in
-      loop (xs, 0)
+      BuiltinIntegerDomain.natural_of_int (loop (xs, 0))
     end
 
   fun append xs ys = foldl (fn (acc, x) => x :: acc) ys (reverse xs)
 
-  (* Zero-based lookup. Negative indices and missing elements return None. *)
-  fun nth index xs =
-    if index < 0 then Option.None else
-      case xs of
-          [] => Option.None
-        | x :: tail => if index = 0 then Option.Some x else nth (index - 1) tail
+  (* Zero-based lookup; a missing element returns None. *)
+  fun nth (index : Natural) xs =
+    let
+      fun loop (n, rest) =
+        case rest of
+            [] => Option.None
+          | x :: tail => if n = 0 then Option.Some x else loop (n - 1, tail)
+    in
+      loop (BuiltinIntegerDomain.natural_to_int index, xs)
+    end
 
   fun last xs =
     case xs of
@@ -64,8 +67,8 @@ structure List = struct
       | _ :: rest => last rest
       | [] => Option.None
 
-  (* Take up to count elements; only a negative count is invalid. *)
-  fun take count xs =
+  (* Take at most count elements. An oversized count keeps the whole list. *)
+  fun take (count : Natural) xs =
     let
       fun loop (n, rest, acc) =
         if n = 0 then reverse acc else
@@ -73,17 +76,20 @@ structure List = struct
               [] => reverse acc
             | x :: tail => loop (n - 1, tail, x :: acc)
     in
-      if count < 0 then Result.Err (InvalidCount count)
-      else Result.Ok (loop (count, xs, []))
+      loop (BuiltinIntegerDomain.natural_to_int count, xs, [])
     end
 
   (* Drop up to count elements, sharing the remaining suffix. *)
-  fun drop count xs =
-    if count < 0 then Result.Err (InvalidCount count)
-    else if count = 0 then Result.Ok xs else
-      case xs of
-          [] => Result.Ok []
-        | _ :: tail => drop (count - 1) tail
+  fun drop (count : Natural) xs =
+    let
+      fun loop (n, rest) =
+        if n = 0 then rest else
+          case rest of
+              [] => []
+            | _ :: tail => loop (n - 1, tail)
+    in
+      loop (BuiltinIntegerDomain.natural_to_int count, xs)
+    end
 
   (* Stops at the shorter input. *)
   fun zip xs ys =

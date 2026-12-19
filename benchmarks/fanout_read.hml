@@ -12,16 +12,12 @@ import Std.Testing
 fun read_length path =
   case Filesystem.run (fn () => Filesystem.read_text path) of
       Result.Ok text => String.length text
-    | Result.Err _ => let
-        val _ = Testing.equal path "a readable file" "benchmark input must be readable"
-      in
-        0
-      end
+    | Result.Err _ => Testing.fail "benchmark input must be readable"
 
 fun spawn_all (n, acc) =
   if n = 0 then acc else spawn_all (n - 1, Fiber.spawn (fn () => read_length "README.md") :: acc)
 
-fun await_all (pids, acc : Int) =
+fun await_all (pids : List(Pid(Natural)), acc : Int) =
   case pids of
       [] => acc
     | pid :: rest => await_all (rest, acc + Fiber.join_or_fail pid)
