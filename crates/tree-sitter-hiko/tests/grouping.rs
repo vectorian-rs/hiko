@@ -8,10 +8,15 @@ use tree_sitter::{InputEdit, Node, Point};
 mod common;
 use common::editor;
 
-// Skip transparent precedence wrappers, but not a literal with an anonymous token.
+// Projection receivers are already inside the enclosing application atom.
 fn compare(source: &str, expr: &Expr, mut node: Node<'_>) {
-    while node.child_count() == 1 && node.named_child_count() == 1 {
-        node = node.child(0).unwrap();
+    use ExprKind as E;
+    if matches!(
+        expr.kind,
+        E::IntLit(_) | E::BoolLit(_) | E::Var(_) | E::Paren(_) | E::Project(..)
+    ) && node.parent().unwrap().kind() != "field_projection"
+    {
+        node = unwrap_named(source, node, "application_atom");
     }
     let range = expr.span.start as usize..expr.span.end as usize;
     assert_eq!(node.byte_range(), range, "{source}: {}", node.kind());
@@ -20,12 +25,12 @@ fn compare(source: &str, expr: &Expr, mut node: Node<'_>) {
             .unwrap_or_else(|| panic!("{source}: missing {name} in {}", node.kind()))
     };
     let check = |kind: &str| assert_eq!(node.kind(), kind, "{source}: bytes {range:?}");
-    use ExprKind as E;
     match &expr.kind {
         E::App(f, x) => {
             check("application_expression");
             compare(source, f, field("function"));
-            compare(source, x, field("argument"));
+            let argument = unwrap_named(source, field("argument"), "application_argument");
+            compare(source, x, argument);
         }
         E::UnaryNeg(x) | E::Not(x) => {
             check(if node.parent().unwrap().kind() == "application_argument" {
@@ -47,12 +52,20 @@ fn compare(source: &str, expr: &Expr, mut node: Node<'_>) {
         E::BinOp(op, left, right) => {
             check(match op {
                 BinOp::Pipe => "pipe_expression",
+                BinOp::Add | BinOp::Sub => "additive_expression",
+                BinOp::Mul | BinOp::Div => "multiplicative_expression",
+                BinOp::Andalso => "andalso_expression",
                 BinOp::Orelse => "orelse_expression",
                 BinOp::Eq | BinOp::Lt => "comparison_expression",
                 _ => panic!("unexpected operator {op:?}"),
             });
             compare(source, left, field("left"));
             compare(source, right, field("right"));
+        }
+        E::Cons(head, tail) => {
+            check("cons_expression");
+            compare(source, head, field("head"));
+            compare(source, tail, field("tail"));
         }
         E::Ann(x, ty) => {
             check("annotated_expression");
@@ -91,10 +104,22 @@ fn compare(source: &str, expr: &Expr, mut node: Node<'_>) {
     }
 }
 
+fn unwrap_named<'a>(source: &str, node: Node<'a>, expected: &str) -> Node<'a> {
+    assert_eq!(node.kind(), expected, "{source}");
+    assert_eq!(node.child_count(), 1, "{source}");
+    let child = node.named_child(0).unwrap();
+    assert_eq!(node.byte_range(), child.byte_range(), "{source}");
+    child
+}
+
 #[test]
 fn grouping_matches_compiler() {
     let mut editor = editor();
     for input in [
+        "1",
+        "f x",
+        "a + b * c / d - e :: f :: g",
+        "a andalso b andalso c orelse d",
         "~f 2",
         "not g true",
         "f ~1",
@@ -170,6 +195,18 @@ fn open_ended_operands_do_not_restart_outer_chains() {
         let tree = editor.parse(&source, None).unwrap();
         assert!(tree.root_node().has_error(), "editor accepted {source}");
     }
+}
+
+#[test]
+fn incomplete_expression_recovers_at_next_declaration() {
+    let source = "val x = 1 +\nval y = 2";
+    let tree = editor().parse(source, None).unwrap();
+    let root = tree.root_node();
+    assert!(root.has_error());
+    let next = root.named_child(root.named_child_count() - 1).unwrap();
+    assert_eq!(next.kind(), "value_declaration");
+    assert!(!next.has_error());
+    assert_eq!(&source[next.byte_range()], "val y = 2");
 }
 
 #[test]
