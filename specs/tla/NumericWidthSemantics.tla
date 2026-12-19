@@ -5,14 +5,17 @@
 \*
 \* This is a focused semantic model for Hiko's width-specific numeric stdlib
 \* modules. The Rust implementation is the executable source of truth, but this
-\* model states the runtime invariants directly:
+\* model describes bounded examples. Succeeds is an abstract decision, not
+\* an Option constructor or a separate checked API. Std conversions into
+\* Int32.T and Word32.T and their add operations return Result. The modular
+\* Word32 arithmetic below is illustrative, not the public Result API:
 \*
-\* - `Int32.t` values stored in `Value::Int` must fit in i32.
-\* - `Word32.t` values stored in `Value::Word` must fit in u32.
+\* - `Int32.T` values stored in `Value::Int` must fit in i32.
+\* - `Word32.T` values stored in `Value::Word` must fit in u32.
 \* - checked conversions and checked operations must not return successful
 \*   values outside those bounds.
 \* - wrapping and saturating variants must preserve the module invariant.
-\* - `Float32.t` operations must re-enter the rounded f32 representation, while
+\* - `Float32.T` operations must re-enter the rounded f32 representation, while
 \*   `Float32.to_float` is identity widening of the stored value.
 \*
 \* ## What we intentionally abstract
@@ -48,17 +51,17 @@ IsI32(x) == I32Min <= x /\ x <= I32Max
 IsU32(x) == U32Min <= x /\ x <= U32Max
 
 Int32OfIntSucceeds(x) == IsI32(x)
-Int32CheckedOfIntSome(x) == IsI32(x)
+Int32CheckedOfIntSucceeds(x) == IsI32(x)
 Int32ToIntValue(x) == x
 
 Word32OfWordSucceeds(x) == IsU32(x)
-Word32CheckedOfWordSome(x) == IsU32(x)
+Word32CheckedOfWordSucceeds(x) == IsU32(x)
 Word32OfIntSucceeds(x) == IsU32(x)
-Word32CheckedOfIntSome(x) == IsU32(x)
+Word32CheckedOfIntSucceeds(x) == IsU32(x)
 Word32ToWordValue(x) == x
 Word32ToIntValue(x) == x
 
-Int32CheckedAddSome(a, b) == IsI32(a) /\ IsI32(b) /\ IsI32(a + b)
+Int32CheckedAddSucceeds(a, b) == IsI32(a) /\ IsI32(b) /\ IsI32(a + b)
 Int32CheckedAddValue(a, b) == a + b
 
 Int32WrappingAddValue(a, b) ==
@@ -71,7 +74,7 @@ Int32SaturatingAddValue(a, b) ==
     ELSE IF a + b > I32Max THEN I32Max
     ELSE a + b
 
-Word32CheckedAddSome(a, b) == IsU32(a) /\ IsU32(b) /\ IsU32(a + b)
+Word32CheckedAddSucceeds(a, b) == IsU32(a) /\ IsU32(b) /\ IsU32(a + b)
 Word32CheckedAddValue(a, b) == a + b
 
 Word32AddValue(a, b) ==
@@ -135,12 +138,12 @@ TypeOK == done \in BOOLEAN
 
 Int32ConversionInvariant ==
     /\ \A x \in Int32Inputs : Int32OfIntSucceeds(x) = IsI32(x)
-    /\ \A x \in Int32Inputs : Int32CheckedOfIntSome(x) = IsI32(x)
-    /\ \A x \in Int32Inputs : Int32CheckedOfIntSome(x) => IsI32(Int32ToIntValue(x))
+    /\ \A x \in Int32Inputs : Int32CheckedOfIntSucceeds(x) = IsI32(x)
+    /\ \A x \in Int32Inputs : Int32CheckedOfIntSucceeds(x) => IsI32(Int32ToIntValue(x))
 
 Int32AddInvariant ==
     /\ \A a, b \in Int32Operands :
-        Int32CheckedAddSome(a, b) => IsI32(Int32CheckedAddValue(a, b))
+        Int32CheckedAddSucceeds(a, b) => IsI32(Int32CheckedAddValue(a, b))
     /\ \A a, b \in Int32Operands :
         IsI32(a) /\ IsI32(b) => IsI32(Int32WrappingAddValue(a, b))
     /\ \A a, b \in Int32Operands :
@@ -152,15 +155,15 @@ Int32AddInvariant ==
 
 Word32ConversionInvariant ==
     /\ \A x \in Word32Inputs : Word32OfWordSucceeds(x) = IsU32(x)
-    /\ \A x \in Word32Inputs : Word32CheckedOfWordSome(x) = IsU32(x)
+    /\ \A x \in Word32Inputs : Word32CheckedOfWordSucceeds(x) = IsU32(x)
     /\ \A x \in Word32Inputs : Word32OfIntSucceeds(x) = IsU32(x)
-    /\ \A x \in Word32Inputs : Word32CheckedOfIntSome(x) = IsU32(x)
+    /\ \A x \in Word32Inputs : Word32CheckedOfIntSucceeds(x) = IsU32(x)
     /\ \A x \in Word32Operands : IsU32(Word32ToWordValue(x))
     /\ \A x \in Word32Operands : Word32ToIntValue(x) <= I64Max
 
 Word32ArithmeticInvariant ==
     /\ \A a, b \in Word32Operands :
-        Word32CheckedAddSome(a, b) => IsU32(Word32CheckedAddValue(a, b))
+        Word32CheckedAddSucceeds(a, b) => IsU32(Word32CheckedAddValue(a, b))
     /\ \A a, b \in Word32Operands :
         IsU32(a) /\ IsU32(b) => IsU32(Word32AddValue(a, b))
     /\ \A a, b \in Word32Operands :
