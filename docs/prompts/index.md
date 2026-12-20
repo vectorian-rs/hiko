@@ -38,6 +38,17 @@ Task prompts do not change delivery authority, required passes or human gates.
 | `performance-audit` | [Measure costs and growth](performance-audit.md) |
 | `docs-reviewer` | [Verify documentation](docs-audit.md) |
 
+## Optional standalone audits
+
+These complement, not replace or expand, the six required PR audits.
+
+| Task | Prompt |
+| --- | --- |
+| Public API consistency and migration | [Public API](public-api-audit.md) |
+| Scripting tasks and developer friction | [Ergonomics](ergonomics-audit.md) |
+| Offline installation and compatibility | [Release rehearsal](release-audit.md) |
+| Technical debt and milestone decisions | [Maintenance and roadmap](maintenance-audit.md) |
+
 ## Required PR skills
 
 Every PR, including docs: use the [host commands](../project/agent-workflow.md#pr-skills)
