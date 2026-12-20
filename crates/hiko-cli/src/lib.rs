@@ -10,6 +10,8 @@ use host::Host;
 pub use host::Provider;
 
 mod args;
+#[cfg(feature = "cli-hash")]
+mod bench;
 mod build_vm;
 mod check;
 mod compile;
@@ -68,6 +70,10 @@ pub fn run(
         );
         #[cfg(feature = "cli-hash")]
         eprintln!("  hash <file>...  Print BLAKE3 hashes for files");
+        #[cfg(feature = "cli-hash")]
+        eprintln!(
+            "  bench <plan.json> <slot.json> <local_tuple.hml>  Measure one prepared call (S1)"
+        );
         eprintln!(
             "  build-vm <config.toml> [--lock <hiko.lock.toml>] [--script <entry.hml>]  Generate a custom VM from a run config"
         );
@@ -91,6 +97,15 @@ pub fn run(
         }
         "disasm" => inspect::disasm_command(&host, &args[2..]),
         "probe" => inspect::probe_command(&host, &args[2..]),
+        "bench" => {
+            #[cfg(feature = "cli-hash")]
+            bench::command(&args[2..]);
+            #[cfg(not(feature = "cli-hash"))]
+            {
+                eprintln!("FEATURE_MISMATCH: bench requires cli-hash");
+                process::exit(2);
+            }
+        }
         "install" => {
             #[cfg(feature = "cli-lock")]
             install::install_command(&args[2..]);

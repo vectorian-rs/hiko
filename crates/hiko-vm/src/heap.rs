@@ -131,8 +131,8 @@ pub struct Heap {
     metrics_overflow: bool,
     #[cfg(feature = "heap-metrics")]
     metrics_registration: Option<crate::heap_metrics::HeapRegistration>,
-    /// Independent test window; never resets the lifetime high-water mark.
-    #[cfg(test)]
+    /// Independent measurement window; never resets the lifetime high-water mark.
+    #[cfg(any(test, feature = "heap-metrics"))]
     phase_peak_bytes: Option<usize>,
     host_resources: HashMap<HostHandleId, HostResource>,
     #[cfg(all(test, feature = "builtin-json-reader"))]
@@ -269,7 +269,7 @@ impl Heap {
             metrics_overflow: false,
             #[cfg(feature = "heap-metrics")]
             metrics_registration: crate::heap_metrics::register_heap(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "heap-metrics"))]
             phase_peak_bytes: None,
             host_resources: HashMap::new(),
             #[cfg(all(test, feature = "builtin-json-reader"))]
@@ -698,14 +698,21 @@ impl Heap {
         self.successful_allocations
     }
 
-    #[cfg(test)]
+    #[cfg(feature = "heap-metrics")]
+    pub(crate) fn metrics_overflow(&self) -> bool {
+        self.metrics_overflow
+    }
+
+    #[cfg(any(test, feature = "heap-metrics"))]
     pub(crate) fn begin_test_phase(&mut self) {
         self.phase_peak_bytes = Some(self.current_bytes);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "heap-metrics"))]
     pub(crate) fn end_test_phase(&mut self) -> usize {
-        self.phase_peak_bytes.take().expect("active test phase")
+        self.phase_peak_bytes
+            .take()
+            .expect("active measurement phase")
     }
 
     pub fn set_max_io_bytes(&mut self, max: u64) {
@@ -1168,7 +1175,7 @@ impl Heap {
             Some(count) => self.successful_allocations = count,
             None => self.metrics_overflow = true,
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "heap-metrics"))]
         if let Some(peak) = &mut self.phase_peak_bytes {
             *peak = (*peak).max(self.current_bytes);
         }
