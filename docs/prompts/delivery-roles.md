@@ -14,15 +14,15 @@ reuse or remove, specify observable checks and select plan and implementation
 maintainer decisions; settle details from the [standard](../project/dev-standard.md).
 
 Resolve findings and update the stage. Stop work for [material revisions](../project/delivery.md#invariants).
-Verify [Gate 1](../project/delivery.md#who-approved), grant [claims](../project/delivery.md#messages)
-in order and prevent overlapping writers. Do not build as lead; switch to a
-claimed worker role first. Check [Ready](../project/delivery.md#ready) and send
+Verify [Gate 1](../project/delivery.md#who-approved) and prevent overlapping
+writers. Direct assignments need no further authorization from the lead.
+Switch to the worker role before implementing. Check [Ready](../project/delivery.md#ready) and send
 `ready #<pr> <head sha>`. Confirm merge before [closing out](../project/delivery.md#rollout).
 
 ## Worker
 
-Check [authority](../project/delivery.md#roles) and your claim. Implement only
-the assigned section using its paths, patterns and checks. Document new decisions
+Follow the [assignment](../project/delivery.md#assignments) through Ready.
+Implement the assigned scope using its paths, patterns and checks. Document new decisions
 in the first commit. Open or reuse one PR against main. Never change the plan.
 
 Coordinate [all six audits](../project/delivery.md#required-pr-audits) during

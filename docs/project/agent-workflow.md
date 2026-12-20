@@ -96,8 +96,9 @@ the next pass, never transfer a verdict, approval or evidence to a new head.
 
 ## Run or resume an issue
 
-Ask: “Use [issue-cycle.md](../prompts/issue-cycle.md) for issue #191. Resume its
-[checkpoint](delivery.md#verification-checkpoint).” Follow the [claim rules](delivery.md#messages).
+Ask: “Implement #191 through a review-ready PR. Resume from its
+[checkpoint](delivery.md#verification-checkpoint).” This is the
+[assignment](delivery.md#assignments); follow the [issue cycle](../prompts/issue-cycle.md).
 
 ## Choosing a role
 

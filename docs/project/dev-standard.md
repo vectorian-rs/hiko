@@ -213,7 +213,7 @@ To intentionally update generated files, run
 
 - Use one branch/PR per implementation issue, reusing an existing PR when present.
 - Keep an [issue checkpoint](delivery.md#verification-checkpoint) with the plan
-  revision/approval, phase/claim, PR head, acceptance evidence, findings, and
+  revision/approval, phase/owner, PR head, acceptance evidence, findings, and
   next action. Evidence names the exact head; refresh affected checks after edits.
 - Keep unrelated local changes untouched.
 - Mention unrelated dirty files before committing if they exist.

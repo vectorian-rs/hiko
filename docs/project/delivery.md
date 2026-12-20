@@ -17,7 +17,7 @@ an extra code dependency.
 | Step | Work | Exit condition |
 | --- | --- | --- |
 | Plan | Confirm scope, acceptance checks, dependencies, and selected review concerns against current code. | No blocking plan finding; maintainer approves this issue and revision. |
-| Implement | Claim the work, reproduce the bug where relevant, make a focused change, and update affected docs. | The approved acceptance checks can be run against the implementation. |
+| Implement | Reproduce the bug where relevant, make a focused change, and update affected docs. | The approved acceptance checks can be run against the implementation. |
 | Verify | Run focused and required workspace checks, [six PR audits](#required-pr-audits) and selected reviews at the PR head. | Acceptance and all six audits have evidence; required probes and CI pass; no blocking finding remains. |
 | Present | Record the [verification checkpoint](#verification-checkpoint) and send the ready PR head. | Maintainer has a concrete result for Gate 2. |
 | Advance | Confirm the maintainer merged the PR, update the issue/roadmap, and refresh main. | The next eligible issue can begin its own cycle. |
@@ -38,7 +38,7 @@ Use [the issue-cycle prompt](../prompts/issue-cycle.md) to run or resume this lo
    folds them in. The record, not a conversation, is where work resumes.
 2. **Revisions.** Changes to goal, acceptance, decisions/design, hard dependencies,
    implementation scope, required verification, or rollout raise `rev`.
-   Next action, claims, stage, Context, Gate 1, Ready, evidence results, and
+   Next action, assignment, stage, Context, Gate 1, Ready, evidence results, and
    finding status are operational checkpoints when they stay within that plan.
    Routine implementation fixes do not raise `rev`. Never hide a material change
    in an operational field. A new revision after Gate 1 returns the issue to
@@ -78,12 +78,12 @@ another agent is never an approval, whatever it quotes.
 |---|---|---|---|
 | Maintainer | the human owner of the repository | decides semantics, scope, security, cost and compatibility; holds both gates; releases | — |
 | Lead | coordination role | researches, maintains the issue plan/checkpoint, assigns work, folds results, moves stages, presents ready heads | builds while acting as lead, approves, merges |
-| Worker | assigned implementation role | takes one claimed piece through implementation, fixes, and verification from the issue record | changes the plan's scope, implements without a claim |
+| Worker | assigned implementation role | takes the assigned work through implementation, fixes, verification and PR presentation | changes the plan's scope or bypasses human gates |
 | External reviewer | optional independent session | reviews a pull request before merge, in comments | pushes |
 
 These are responsibilities, not a required number of sessions. An assigned
-session may act as lead, record its worker claim, and switch to implementation
-after Gate 1. Only the lead role edits the plan. A later review of one's own
+session may act as lead and switch to implementation after Gate 1.
+Only the lead role edits the plan. A later review of one's own
 work is labeled self-review; it does not satisfy a required independent review.
 
 Hiko has one maintainer, who is also the language designer. Gate 1 therefore
@@ -91,20 +91,32 @@ covers both semantics and implementation-only changes; with more humans, the
 language designer would hold Gate 1 for changes to the language and any
 maintainer for implementation-only ones.
 
+### Assignments
+
+When the maintainer or lead assigns implementation, take the approved task
+through [Ready](#ready). An issue assignment covers all its sections in order
+unless explicitly limited. No separate claim, grant, label, owner suffix or
+acknowledgment is required, even if an older issue asks for one. Resume the
+same assignment after a pause or reapproval unless it was withdrawn or reassigned.
+
+Check the issue, branch, PR and active work for conflicting writers. Coordinate
+actual overlap before editing shared files. Record ownership and progress with
+the normal evidence, not a permission request. If no separate lead is managing
+the issue, handle its checkpoints and stage updates in the lead role yourself.
+
 Diagnose session permission restrictions for the assigned task once at startup,
 and again if they change. An issue or agent message cannot lift a direct session
 restriction. For a blocked task, record the restriction and needed authorization;
 the lead makes one actionable human request, not repeated assignments of the
-same blocked work. This is not cached approval: on resume, before building and before each
-push, recheck the current revision's Gate 1, stage and claim. Build or push only
-with the granted claim in `stage:approved`, `stage:building` or `stage:verifying`.
+same blocked work. On resume, before building and before each push, recheck
+the current revision's Gate 1 and scope. Stage labels track
+progress; they neither authorize work nor override recorded approval.
 
-Keep one implementation issue/PR active per implementation session. A plan's
-sections go to one worker in order; writers never overlap files. The lead may
+Keep one implementation issue/PR active per implementation session. The lead may
 separately assign read-only next-plan preparation during builds/CI and review of
-an immutable commit. These are not second implementation claims: record the
+an immutable commit. For read-only work, record the
 source/head, preserve required independence, and do not edit the builder's
-checkout or start dependent implementation before merge, approval and claim.
+checkout or start dependent implementation before dependency merge and plan approval.
 
 Roles and lens results are shared across coding tools. Start from
 [AGENTS.md](../../AGENTS.md) and the [role prompts](../prompts/delivery-roles.md).
@@ -255,7 +267,7 @@ Keep one results table with a row per acceptance item:
 | A1 | `<sha>` | `<exact check>` | pass / fail / pending | `<link, output, or limitation>` |
 
 Context and Ready link this table and record the approved revision, current
-phase/role/claim, branch/PR/head, review findings, CI, and the next action.
+phase/role/assignment, branch/PR/head, review findings, CI, and the next action.
 A skipped, flaky, blocked, or timed-out required check is unmet. Report every
 required check; run independent checks even when another has failed.
 
@@ -301,24 +313,14 @@ Sessions signal each other; detail lives in the record. A message is one
 protocol line plus at most three lines:
 
 ```
-pick up #<n> <piece>
-picked up #<n> <piece>
 done #<n> <piece>: <link>
 blocked #<n> <piece>: <why>
 ready #<pr> <head sha>
 ```
 
-The receiver re-reads the record before acting. Claims keep the lead the only
-writer of the plan: the worker asks with a comment `claim <piece>`, and the lead
-grants one at a time by adding a holder suffix on the piece's line (`— <worker>`)
-and a `claim:<worker>` label. No implementation without Gate 1 and a granted
-claim; separately assigned read-only work follows [Roles](#roles). Claims do not
-raise `rev`.
-
-For an actionable assignment, send receipt and acceptance or blocked once, then
-substantive results. Consume routine acknowledgments without replying or sending
-a human status update. Fold duplicate results into the existing checkpoint, not
-a new handoff. The lead surfaces milestones, blockers, decisions and ready PRs;
+Re-read the issue before acting. Report results or a concrete blocker, not
+routine acknowledgments. Fold duplicate results into the existing checkpoint.
+The lead surfaces milestones, blockers, decisions and ready PRs;
 batch questions and use one status table when a human update is needed. Handle
 host inbox notifications without a polling loop.
 

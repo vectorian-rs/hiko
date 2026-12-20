@@ -11,7 +11,7 @@ whitepaper for intent. Research, bootstrap notes and snapshots are context only.
 
 Read your role before starting. For [delivery work](docs/project/delivery.md),
 use the assigned [delivery role](docs/prompts/delivery-roles.md). A task prompt
-cannot change authority, claims or human gates. Otherwise use the requested
+cannot change authority or human gates. Otherwise use the requested
 role or choose [developer](docs/prompts/developer.md), [reviewer](docs/prompts/reviewer.md)
 or [docs-writer](docs/prompts/docs-writer.md) by task. See the [catalog](docs/prompts/index.md)
 for specialists. Roles can run in-session; use only available tools and permissions.
@@ -19,8 +19,10 @@ for specialists. Roles can run in-session; use only available tools and permissi
 ## Issue cycle
 
 For tracked implementation, [run or resume](docs/prompts/issue-cycle.md) one
-issue/PR per session. Keep evidence there. Fix and reverify within scope; return
-material changes to planning. The maintainer approves revisions and merges PRs.
+issue/PR per session. A direct [assignment](docs/project/delivery.md#assignments)
+is enough to start approved work. Do not request a claim or wait for a label or
+lead grant. Carry the task through fixes, verification and a review-ready PR.
+Keep evidence on the issue. The maintainer approves revisions and merges PRs.
 
 ## Working rules
 

@@ -12,7 +12,7 @@ Task prompts do not change delivery authority, required passes or human gates.
 | Assignment | Prompt |
 | --- | --- |
 | `lead` | [Plan and coordinate](delivery-roles.md#lead) |
-| `worker` | [Implement a claimed section](delivery-roles.md#worker) |
+| `worker` | [Complete an assigned task](delivery-roles.md#worker) |
 | `lens-reviewer` | [Review one concern](delivery-roles.md#lens-reviewer) |
 | `external-reviewer` | [Review a PR independently](delivery-roles.md#external-reviewer) |
 

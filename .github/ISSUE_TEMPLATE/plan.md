@@ -73,7 +73,7 @@ Not ready. PR #<n> at `<head sha>`; acceptance table: <link>; six audit results,
 
 ## Context
 
-- Phase/role/claim: <current phase and owner>; sequence with: <shared-file work>
+- Phase/owner: <progress and assigned worker, for context only>; sequence with: <shared-file work>
 - Branch/PR/head: …; latest results/open findings: …; next action: …
 <!-- Resume here. In-scope failures return to Implement then Verify, without new approval.
      After confirmed maintainer merge: record merge SHA, close/update records, refresh main. -->
