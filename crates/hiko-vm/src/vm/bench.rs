@@ -5,7 +5,8 @@ use hiko_compile::compiler::Compiler;
 use hiko_syntax::{lexer::Lexer, parser::Parser};
 use std::time::Instant;
 
-pub const FIXTURE: &str = include_str!("../../../../tests/calls/local_tuple.hml");
+/// Pin S1 independently of the checkout; Cargo packages only crate-local files.
+pub const FIXTURE: &str = include_str!("bench/local_tuple.hml");
 pub const POLICY: &str = "[limits]
 max_work=50000000
 max_host_work=1000000

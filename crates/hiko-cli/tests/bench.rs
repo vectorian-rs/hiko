@@ -85,7 +85,8 @@ fn scalar_contract_or_explicit_refusal() {
     let mut missing = slot.clone();
     missing.as_object_mut().unwrap().remove("pair");
     refuse(run(plan, &missing.to_string(), ""), "INVALID_JSON");
-    let source = bench::FIXTURE;
+    let source = include_str!("../../../tests/calls/local_tuple.hml");
+    assert_eq!(source, bench::FIXTURE, "S1 client drift");
     let output = run(plan, &text, source);
     if bench::OPCODES || register != bench::REGISTER || metrics != bench::METRICS {
         refuse(output, "FEATURE_MISMATCH");
