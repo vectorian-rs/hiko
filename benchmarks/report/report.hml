@@ -187,3 +187,23 @@ in List.map (checkRow timing read) (List.zip sizes rows) end
 fun paired timing read = List.zip (load "A" timing read) (load "B" timing read)
 val times = paired true elapsed
 val allocations = if timeOnly then List.map (fn _ => Option.None) sizes else List.map Option.Some (paired false counters)
+
+(* Merge runs of at most 101 samples. Twice a median is at most 2*(2^53-1).
+   Keep that scale for subtraction; never multiply two measurements. *)
+fun merge (xs,ys) = case xs of [] => ys | (x:Int)::xt => (case ys of [] => xs | y::yt => if x <= y then x::merge (xt,ys) else y::merge (xs,yt))
+fun round xs = case xs of a::b::rest => merge (a,b)::round rest | _ => xs
+fun sort xs = case xs of [] => [] | [x] => x | _ => sort (round xs)
+fun at (xs,i) = case xs of [] => fail "invalid rank" | y::ys => if i = 0 then y else at (ys,i-1)
+fun stats xs = let val ys = sort (List.map (fn x => [x]) xs) val n = List.length ys in (at (ys,(n-1)/2) + at (ys,n/2),at (ys,n-1-n/20)) end
+
+type Metric = Int * Int
+type Row = {size:Int,median:Metric,p95:Metric,objects:Option.Option(Metric)}
+fun summarize (size,((xs,ys),objects)) = let
+  val (a,p) = stats xs
+  val (b,q) = stats ys
+in {size=size,median=(a,b),p95=(p,q),objects=objects} end
+val rows = List.map summarize (List.zip sizes (List.zip times allocations))
+fun gcd (x,y) = if y = 0 then x else gcd (y,x mod y)
+fun ratio (a,b) = if a = 0 then Option.None else let val d = gcd (a,b) in Option.Some (b/d,a/d) end
+fun half n = if n < 0 then "-" ^ half (0-n) else show (n/2) ^ (if n mod 2 = 1 then ".5" else "")
+fun optional missing render x = case x of Option.None => missing | Option.Some value => render value
