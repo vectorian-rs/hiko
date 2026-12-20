@@ -7,6 +7,7 @@ Experimental ideas and design sketches that are not necessarily implemented.
 | [`rust-source-layout.md`](rust-source-layout.md) | Partially implemented | Merged Rust module splits and remaining proposals by crate (#339). |
 | [`type-syntax.md`](type-syntax.md) | Proposal, not implemented | Uppercase named types, bare type variables, prefix application, and a single repository-wide cutover (#287). |
 | [`thread-per-core.md`](thread-per-core.md) | Research proposal | Compare one shared scheduler with independent scheduler groups at a fixed VM worker count, before testing CPU affinity, work stealing or alternative I/O backends. |
+| [Code Mode strings](code-mode-strings.md) | Investigation and runnable task | Test interpolation, literal backslashes and structured search requests on macOS and Linux. |
 | [`agent-scripting.md`](agent-scripting.md) | R&D/design-only | Sketch for using Hiko as a typed, policy-limited scripting layer for coding agents. |
 | [`json-reader.md`](json-reader.md) | Experimental forward reader | Borrowed/owned jiter frontends and default-off `Std.JsonReader`; source-preserving value copies, explicit validation, native admission and one separate runtime grant (#264–#266). |
 | [`json-reader-evaluation.md`](json-reader-evaluation.md) | Untimed evaluation/protocol | Equivalent text/ADT/reader fixtures, phase/work/storage accounting and a separate unapproved timing gate (#266). |
