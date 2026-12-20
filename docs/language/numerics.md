@@ -113,7 +113,7 @@ fun square (x : Int) = x * x                        (* int *)
 ```
 
 Width-specific numeric types must not add new meanings to core operators. For
-example, `Int32.T` values must use `Int32.add`, not `+`.
+example, `Int32.Int32` values must use `Int32.add`, not `+`.
 
 ## Option A: Width-Specific Stdlib Modules
 
@@ -139,11 +139,11 @@ The initial stdlib module set is:
 
 These modules reuse existing immediate VM values:
 
-| Module type | Runtime representation | Required invariant                     |
-| ----------- | ---------------------- | -------------------------------------- |
-| `Int32.T`   | `Value::Int(i64)`      | Stored value fits `i32`                |
-| `Word32.T`  | `Value::Word(u64)`     | Stored value fits `u32`                |
-| `Float32.T` | `Value::Float(f64)`    | Stored value was rounded through `f32` |
+| Module type       | Runtime representation | Required invariant                     |
+| ----------------- | ---------------------- | -------------------------------------- |
+| `Int32.Int32`     | `Value::Int(i64)`      | Stored value fits `i32`                |
+| `Word32.Word32`   | `Value::Word(u64)`     | Stored value fits `u32`                |
+| `Float32.Float32` | `Value::Float(f64)`    | Stored value was rounded through `f32` |
 
 Rust builtins validate inputs and canonicalize outputs at every boundary. The
 payload uses the existing value representation, including inside a Result.
@@ -191,7 +191,7 @@ Float width modules follow IEEE-754 behavior for their width:
 
 - `Float32.of_float` rounds through `f32`
 - overflow, underflow, subnormals, infinity, NaN, and signed zero are valid
-  `Float32.T` values
+  `Float32.Float32` values
 - arithmetic must operate in `f32` precision and then store the canonical widened
   `f64` value
 
@@ -209,7 +209,7 @@ The incorrect implementation shape is:
 Value::Float(lhs_f64 + rhs_f64)
 ```
 
-The latter silently accumulates `f64` precision and violates `Float32.T`
+The latter silently accumulates `f64` precision and violates `Float32.Float32`
 semantics.
 
 ## Verification Expectations

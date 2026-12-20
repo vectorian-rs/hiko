@@ -6,7 +6,7 @@ import __Builtin.Dict
    Compare exact UTF-8 bytes without normalization. Every update returns a
    dictionary; existing versions remain valid, including across Fiber sends. *)
 structure Dict = struct
-  type T(a) = BuiltinDict.T(a)
+  type Dict(a) = BuiltinDict.T(a)
 
   (* Start with no entries. *)
   fun empty () = BuiltinDict.empty ()

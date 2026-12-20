@@ -216,6 +216,13 @@ If internal organization becomes painful later, this can be revisited. Right now
 
 ## Imports And Packages
 
+Std names public types so they make sense when imported alone. A primary
+value type usually shares its module's name: `import Std.Dict (type Dict)`
+lets callers write `Dict(Int)` instead of `Dict.Dict(Int)`. Use descriptive
+names for distinct concepts, such as `Random.Generator`, `Log.Level` and
+`Log.Logger`. Use built-in types such as `Bytes` directly. This convention
+does not restrict names in user modules.
+
 Modules provide namespacing and abstraction inside a program. Composing
 programs from files and packages uses `use` and `import`, described in
 [imports.md](imports.md).

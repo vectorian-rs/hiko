@@ -47,7 +47,7 @@ fn dict_persistence_order_and_polymorphism() {
     let vm = run(
         r#"import Std.Dict
 import Std.Option
-val before : Dict.T(Int) = Dict.from_list [("b", 1), ("a", 4), ("b", 2)]
+val before : Dict.Dict(Int) = Dict.from_list [("b", 1), ("a", 4), ("b", 2)]
 val after = Dict.insert "b" 7 before
 val removed = Dict.remove "a" after
 val first = case Dict.get "b" before of Option.Some v => v | Option.None => 0

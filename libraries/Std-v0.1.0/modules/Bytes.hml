@@ -5,8 +5,6 @@ import Std.Result
 structure Bytes = struct
   datatype Error = InvalidUtf8 of Natural | InvalidRange of {start: Natural, count: Natural}
 
-  type T = Bytes
-
   fun length value = BuiltinBytes.length value
 
   fun to_string value = BuiltinBytes.to_string value

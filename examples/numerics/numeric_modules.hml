@@ -1,7 +1,7 @@
 (* Fixed-width numbers: Std.Int32, Std.Word32 and Std.Float32. *)
-import Std.Int32
-import Std.Word32
-import Std.Float32
+import Std.Int32 (type Int32)
+import Std.Word32 (type Word32)
+import Std.Float32 (type Float32)
 import Std.Result
 import Std.Stdio
 import Std.Testing
@@ -9,7 +9,7 @@ import Std.System
 
 fun expect result = Result.unwrap_or_else (fn _ => System.panic "unexpected input error") result
 
-val int32_max = expect (Int32.of_int 2147483647)
+val int32_max : Int32 = expect (Int32.of_int 2147483647)
 
 val int32_one = expect (Int32.of_int 1)
 
@@ -33,7 +33,7 @@ val int32_saturated = Int32.saturating_add int32_one int32_max
 
 val _ = Testing.equal (Int32.to_int int32_saturated) 2147483647 "Int32.saturating_add saturates"
 
-val word32_max = expect (Word32.of_word 0w4294967295)
+val word32_max : Word32 = expect (Word32.of_word 0w4294967295)
 
 val word32_one = expect (Word32.of_word 0w1)
 
@@ -56,7 +56,7 @@ val _ =
       Result.Err _ => ()
     | Result.Ok _ => Testing.check false "Word32.add detects overflow"
 
-val f32_large = Float32.of_float 16777216.0
+val f32_large : Float32 = Float32.of_float 16777216.0
 
 val f32_plus_one = Float32.add (Float32.of_float 1.0) f32_large
 

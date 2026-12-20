@@ -60,11 +60,11 @@
     <section class="panel">
       <h2>Public surface</h2>
       <ul class="siglist">
-        <li><code>spawn : (Unit -&gt; a) -&gt; Fiber.T(a)</code></li>
-        <li><code>join : Fiber.T(a) -&gt; Result.Result(a, Fiber.Error)</code></li>
-        <li><code>join_or_fail : Fiber.T(a) -&gt; a</code></li>
-        <li><code>join_all : List(Fiber.T(a)) -&gt; Result.Result(List(a), Fiber.Error)</code></li>
-        <li><code>cancel : Fiber.T(a) -&gt; Unit</code></li>
+        <li><code>spawn : (Unit -&gt; a) -&gt; Fiber.Fiber(a)</code></li>
+        <li><code>join : Fiber.Fiber(a) -&gt; Result.Result(a, Fiber.Error)</code></li>
+        <li><code>join_or_fail : Fiber.Fiber(a) -&gt; a</code></li>
+        <li><code>join_all : List(Fiber.Fiber(a)) -&gt; Result.Result(List(a), Fiber.Error)</code></li>
+        <li><code>cancel : Fiber.Fiber(a) -&gt; Unit</code></li>
         <li><code>render_error : Fiber.Error -&gt; String</code></li>
         <li><code>both : ((Unit -&gt; a) * (Unit -&gt; b)) -&gt; Result.Result((a * b), Fiber.Error)</code></li>
         <li><code>all : List((Unit -&gt; a)) -&gt; Result.Result(List(a), Fiber.Error)</code></li>

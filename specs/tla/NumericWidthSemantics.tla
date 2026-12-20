@@ -7,15 +7,15 @@
 \* modules. The Rust implementation is the executable source of truth, but this
 \* model describes bounded examples. Succeeds is an abstract decision, not
 \* an Option constructor or a separate checked API. Std conversions into
-\* Int32.T and Word32.T and their add operations return Result. The modular
+\* Int32.Int32 and Word32.Word32 and their add operations return Result. The modular
 \* Word32 arithmetic below is illustrative, not the public Result API:
 \*
-\* - `Int32.T` values stored in `Value::Int` must fit in i32.
-\* - `Word32.T` values stored in `Value::Word` must fit in u32.
+\* - `Int32.Int32` values stored in `Value::Int` must fit in i32.
+\* - `Word32.Word32` values stored in `Value::Word` must fit in u32.
 \* - checked conversions and checked operations must not return successful
 \*   values outside those bounds.
 \* - wrapping and saturating variants must preserve the module invariant.
-\* - `Float32.T` operations must re-enter the rounded f32 representation, while
+\* - `Float32.Float32` operations must re-enter the rounded f32 representation, while
 \*   `Float32.to_float` is identity widening of the stored value.
 \*
 \* ## What we intentionally abstract
