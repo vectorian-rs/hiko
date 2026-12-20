@@ -27,7 +27,9 @@ for m in Filesystem Int Json JsonReader List Option Ordering Result Stdio String
 done
 ```
 
-Only Hiko is needed to generate reports. Stage an immutable input set under
+Only Hiko is needed to generate reports. Use ordinary run, not strict
+whole-import checking: the policy intentionally denies unused wrappers
+such as Json.parse. Stage an immutable input set under
 `results/` in a fresh directory. The working directory determines the read
 root. Select one format per invocation; do not redirect over an input.
 
@@ -39,7 +41,7 @@ cd "$work"
 for format in json md svg; do
   printf '%s' "$format" > results/format
   "$h" run --config "$tool/report.toml" --policy replay "$tool/report.hml" > "$format.tmp" &&
-    mv "$format.tmp" "report.$format" || break
+    mv "$format.tmp" "report.$format" || { rm -f "$format.tmp"; break; }
 done
 ```
 
@@ -74,3 +76,15 @@ not bytes or peaks. Missing counters are unavailable, never zero.
 Report signed B−A and reduced B/A (null if A is zero). Derived integers are
 decimal strings; median2 and its delta use half-ns units. The example has
 120 → 96 ns median (−24, 4/5), 130 → 104 ns p95 and 1 → 1 objects.
+In hiko.comparison v1 each ratio is [numerator, denominator] or null;
+allocations itself is null for time-only plans. The SVG uses a separate
+zero-based scale per metric. Close sizes can share pixels; use the table
+or JSON for exact values.
+
+## Verification
+
+From the repository root after the release build, run
+`bun test benchmarks/report/replay.test.ts` with b3sum, Bash and xmllint installed.
+The [policy](replay.policy.toml) limits aggregate I/O to 16 MiB, VM and host
+work to 100 million units each, heap to 500000 slots, accounted memory to
+64 MiB and live host resources to four. These are not CPU or RSS limits.

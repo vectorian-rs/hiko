@@ -211,7 +211,11 @@ in
   end
 end)
 
-fun sidePlan side = field expected side (object ["revision", "time", "counters"])
+val sideFields = object ["revision", "time", "counters"]
+
+val planA = field expected "A" sideFields
+
+val planB = field expected "B" sideFields
 
 fun slot plan mode = field plan mode (object ["nonce", "binary_hash"])
 
@@ -227,13 +231,12 @@ fun nonces plan =
     end else [t, str (slot plan "counters") "nonce"]
   end
 
-val _ = require (unique (List.append (nonces (sidePlan "A")) (nonces (sidePlan "B")))) "reused nonce"
+val _ = require (unique (List.append (nonces planA) (nonces planB))) "reused nonce"
 
 fun matchKeys get actual frozen keys = List.foldl (fn ((), k) => require ((get actual k : String) = get frozen k) (k ^ ": identity mismatch")) () keys
 
-fun checkIdentity doc side mode timing =
+fun checkIdentity doc (side, plan) mode timing =
   let
-    val plan = sidePlan side
     val pinned = slot plan mode
     val _ = equalText doc "schema" "hiko.bench"
     val _ = equalNum doc "version" 1
@@ -322,19 +325,19 @@ fun checkRow timing read (size, row) =
     read row
   end
 
-fun load side timing read =
+fun load (side, plan) timing read =
   let
     val mode = if timing then "time" else "counters"
     val name = side ^ "-" ^ mode ^ ".json"
     val doc = parse name (object ["schema", "version", "complete", "mode", "experiment", "attempt", "pair", "side", "order", "nonce", "plan_hash", "runner_hash", "host_id", "build", "policy", "workload", "protocol", "units", "rows"]) (file name)
-    val _ = checkIdentity doc side mode timing
+    val _ = checkIdentity doc (side, plan) mode timing
     val rows = field doc "rows" (array count (object ["size", "expected", "observed", "elapsed", "counters", "preflight", "warmup_observed"]))
     val _ = require (List.length rows = count) (name ^ ": missing rows")
   in
     List.map (checkRow timing read) (List.zip sizes rows)
   end
 
-fun paired timing read = List.zip (load "A" timing read) (load "B" timing read)
+fun paired timing read = List.zip (load ("A", planA) timing read) (load ("B", planB) timing read)
 
 val times = paired true elapsed
 
@@ -424,7 +427,15 @@ fun metric (a, b) = Json.JObject [("A", decimal a), ("B", decimal b), ("delta", 
 
 fun jsonRow (row : Row) = Json.JObject [("size", Json.JInt row.size), ("median2", metric row.median), ("p95", metric row.p95), ("allocations", optional Json.JNull metric row.objects)]
 
-fun json () = need "cannot encode comparison" (Json.to_string (Json.JObject [("schema", Json.JStr "hiko.comparison"), ("version", Json.JInt 1), ("descriptive_only", Json.JBool true), ("label", Json.JStr label), ("workload", Json.JStr (str workload "id")), ("vm", Json.JStr engine), ("plan_hash", Json.JStr (hash expected "plan_hash")), ("attempt", Json.JInt (num expected "attempt")), ("pair", Json.JInt (num expected "pair")), ("order", Json.JStr order), ("revision_a", Json.JStr (str (sidePlan "A") "revision")), ("revision_b", Json.JStr (str (sidePlan "B") "revision")), ("units", Json.JObject [("median2", Json.JStr "half_ns/batch"), ("p95", Json.JStr "ns/batch"), ("allocations", Json.JStr "gc_objects/batch")]), ("rows", Json.JArray (List.map jsonRow rows))]))
+fun json () =
+  let
+    val units = Json.JObject [("median2", Json.JStr "half_ns/batch"), ("p95", Json.JStr "ns/batch"), ("allocations", Json.JStr "gc_objects/batch")]
+    val header = [("schema", Json.JStr "hiko.comparison"), ("version", Json.JInt 1), ("descriptive_only", Json.JBool true), ("label", Json.JStr label), ("workload", Json.JStr (str workload "id")), ("vm", Json.JStr engine)]
+    val block = [("plan_hash", Json.JStr (hash expected "plan_hash")), ("attempt", Json.JInt (num expected "attempt")), ("pair", Json.JInt (num expected "pair")), ("order", Json.JStr order), ("revision_a", Json.JStr (str planA "revision")), ("revision_b", Json.JStr (str planB "revision"))]
+    val data = [("units", units), ("rows", Json.JArray (List.map jsonRow rows))]
+  in
+    need "cannot encode comparison" (Json.to_string (Json.JObject (List.append header (List.append block data))))
+  end
 
 fun mdRow (row : Row) =
   let

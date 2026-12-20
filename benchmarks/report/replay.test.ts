@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -37,9 +37,10 @@ beforeEach(() => {
   setPolicy(policy);
   for (const key of keys) save(key, fixture("full/" + key));
 });
+const command = [cli, "run", "--config", "report.toml", "--policy", "replay", "report.hml"];
 function run(format = "json") {
   writeFileSync(join(cwd, "results/format"), format);
-  const p = Bun.spawnSync([cli, "run", "--config", "report.toml", "--policy", "replay", "report.hml"], { cwd, timeout: 120_000 });
+  const p = Bun.spawnSync(command, { cwd, timeout: 120_000 });
   return { status: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
 }
 function report(format = "json") {
@@ -223,6 +224,19 @@ test("selector, manifest and denied capabilities", () => {
     reject();
   }
 });
+test("broken output pipe is not a successful report", () => {
+  writeFileSync(join(cwd, "results/format"), "json");
+  const p = Bun.spawnSync(["bash", "-o", "pipefail", "-c", '"$@" | :', "test", ...command], { cwd, timeout: 120_000 });
+  expect(p.exitCode).toBe(2);
+  expect(p.stderr.toString()).toContain("stdout write failed");
+});
+test("a slot cannot target a file outside the read root", () => {
+  const path = input("A-time");
+  copyFileSync(path, join(cwd, "outside"));
+  rmSync(path);
+  symlinkSync("../outside", path);
+  try { reject(); } finally { rmSync(path); }
+});
 test("output larger than remaining I/O budget fails closed", () => {
   const bytes = keys.reduce((n,k) => n + readFileSync(input(k)).length, 4);
   setPolicy(policy.replace("max_io_bytes=16777216", "max_io_bytes=" + (bytes + 32)));
@@ -259,4 +273,3 @@ for (const n of [8,16,32]) test("full replay at " + n + " sizes", () => {
   expect(Bun.markdown.html(md).match(/<td/g)?.length).toBe(n*18);
   expect(xml(svg, "count(//*[local-name()='circle'])")).toBe(String(6*n));
 }, 730_000);
-
