@@ -1953,6 +1953,63 @@ impl Compiler {
         Ok(())
     }
 
+    /// Only the embedded bridge and its verified Std facade have optional peers.
+    /// Both passes consume the same declarations. Leave any non-forwarding
+    /// implementation alone so its body is still checked in a partial build.
+    fn omit_unavailable_math(
+        module: Option<&str>,
+        program: &mut Program,
+    ) -> Vec<(&'static str, &'static str)> {
+        let peers: &[(_, _, _)] = match module {
+            Some("__Builtin.Int" | "Std.Int") => &[("Int.abs", "BuiltinInt.abs", "abs_int")],
+            Some("__Builtin.Float" | "Std.Float") => &[
+                ("Float.abs", "BuiltinFloat.abs", "abs_float"),
+                ("Float.ceil", "BuiltinFloat.ceil", "ceil"),
+                ("Float.floor", "BuiltinFloat.floor", "floor"),
+                ("Float.sqrt", "BuiltinFloat.sqrt", "sqrt"),
+            ],
+            _ => return Vec::new(),
+        };
+        let bridge = matches!(module, Some("__Builtin.Int" | "__Builtin.Float"));
+        let mut omitted = Vec::new();
+        // Before desugaring: without the raw builtin in the reserved set,
+        // e.g. `fun sqrt x = sqrt x` would resolve to itself.
+        if let Some(Decl {
+            kind:
+                DeclKind::Structure {
+                    name,
+                    signature: None,
+                    decls: exports,
+                    ..
+                },
+            ..
+        }) = program.decls.last_mut()
+        {
+            let structure = program.interner.resolve(*name);
+            exports.retain(|decl| {
+                let Some((name, target)) = unary_forwarder(decl, &program.interner) else {
+                    return true;
+                };
+                for &(public, internal, raw) in peers {
+                    let expected = if bridge {
+                        (internal, raw)
+                    } else {
+                        (public, internal)
+                    };
+                    if expected.0.split_once('.') == Some((structure, name))
+                        && target == expected.1
+                        && hiko_builtin_meta::missing_builtin_feature(raw) == Some("builtin-math")
+                    {
+                        omitted.push((expected.0, raw));
+                        return false;
+                    }
+                }
+                true
+            });
+        }
+        omitted
+    }
+
     /// Pass 1 for imported source: load, parse, desugar, infer, and cache.
     fn infer_import_source(&mut self, import: ResolvedImport) -> Result<(), CompileError> {
         let key = import.key();
@@ -2012,7 +2069,7 @@ impl Compiler {
         // Use the same interner for import parsing so symbols are shared
         let import_interner = std::mem::take(&mut self.interner);
         let mut parser = Parser::with_interner(tokens, import_interner);
-        let program = match parser.parse_program() {
+        let mut program = match parser.parse_program() {
             Ok(program) => program,
             Err(error) => {
                 self.interner = parser.into_interner();
@@ -2024,6 +2081,19 @@ impl Compiler {
             }
         };
 
+        // Only the module of the locked package that owns a native layout may
+        // declare it.
+        let package = key
+            .owner
+            .as_ref()
+            .and_then(PackageOwner::locked_identity)
+            .map(|(name, _, _)| name);
+        let canonical_module = hiko_builtin_meta::canonical_layout_module(&display_name, package)
+            .filter(|_| is_remote);
+        let unavailable = Self::omit_unavailable_math(
+            builtin_module.map(|m| m.import_name).or(canonical_module),
+            &mut program,
+        );
         // Compiler-owned modules alias raw builtins under their own member
         // names; those names must resolve to the builtins, not the members.
         let program = match builtin_module {
@@ -2070,15 +2140,6 @@ impl Compiler {
         self.infer_ctx
             .set_source_label(source_id, source_label.clone());
         let old_label = self.source_label.replace(source_label);
-        // Only the module of the locked package that owns a native layout may
-        // declare it.
-        let package = key
-            .owner
-            .as_ref()
-            .and_then(PackageOwner::locked_identity)
-            .map(|(name, _, _)| name);
-        let canonical_module = hiko_builtin_meta::canonical_layout_module(&display_name, package)
-            .filter(|_| is_remote);
         let mut importer_names = SourceNames::for_source(
             if builtin_module.is_some() {
                 None
@@ -2106,7 +2167,7 @@ impl Compiler {
             .and_then(|()| {
                 self.infer_ctx
                     .export_source_interface(source_id, &desugared)
-                    .map(Arc::new)
+                    .map(|interface| Arc::new(interface.with_unavailable_builtins(unavailable)))
                     .map_err(CompileError::from)
             });
         let codegen = std::mem::replace(&mut self.infer_ctx.codegen, importer_codegen);
@@ -2179,6 +2240,7 @@ impl Compiler {
                     .bind_source_type(&interface, &module_name_str, name, span)?;
                 continue;
             }
+            interface.check_value_selector(name, span)?;
             let exported = self.exposed_import_name(&interface, &module_name_str, name)?;
             if self.infer_ctx.has_constructor(name) || self.infer_ctx.has_value(name) {
                 return Err(CompileError::codegen(format!(
@@ -3442,6 +3504,26 @@ fn binop_to_op(op: BinOp) -> Op {
         | BinOp::Ge => {
             unreachable!("generic ops should be resolved via expr_types")
         }
+    }
+}
+
+fn unary_forwarder<'a>(decl: &Decl, names: &'a StringInterner) -> Option<(&'a str, &'a str)> {
+    if let DeclKind::Fun(bindings) = &decl.kind
+        && let [binding] = bindings.as_slice()
+        && let [clause] = binding.clauses.as_slice()
+        && let [
+            Pat {
+                kind: PatKind::Var(param),
+                ..
+            },
+        ] = clause.pats.as_slice()
+        && let ExprKind::App(func, arg) = &clause.body.kind
+        && let (ExprKind::Var(target), ExprKind::Var(value)) = (&func.kind, &arg.kind)
+        && param == value
+    {
+        Some((names.resolve(binding.name), names.resolve(*target)))
+    } else {
+        None
     }
 }
 

@@ -62,6 +62,12 @@ impl InferCtx {
                     let vars = scheme.vars.clone();
                     Ok(self.instantiate_applied(ty, &vars))
                 } else {
+                    let name = self
+                        .names
+                        .unavailable_builtins
+                        .get(name)
+                        .copied()
+                        .unwrap_or(name);
                     Err(self.err(&unbound_message(name), expr.span))
                 }
             }

@@ -1534,6 +1534,33 @@ fn compile_records_max_locals_after_scope_cleanup() {
     assert_eq!(proto.n_locals, 2);
 }
 
+#[cfg(all(feature = "builtin-convert", not(feature = "builtin-math")))]
+#[test]
+fn partial_numeric_bridges_cache_only_available_members() {
+    let compile = |source: &str| {
+        Compiler::compile_with_internal_builtins(parse_program(source), Default::default())
+    };
+    for (module, conversion, math) in [("Int", "to_string 7", "abs"), ("Float", "of_int 7", "sqrt")]
+    {
+        let import = format!("import __Builtin.{module}\n");
+        assert!(compile_error(&import).contains("cannot import"));
+        for imports in [import.clone(), import.repeat(2)] {
+            compile(&format!("{imports}val x = Builtin{module}.{conversion}")).unwrap();
+            let member = format!("Builtin{module}.{math}");
+            let source = format!("{imports}val f = {member}");
+            let CompileError::Type(error) = compile(&source).unwrap_err() else {
+                panic!("expected a type error")
+            };
+            assert!(error.message.contains("builtin-math"), "{error:?}");
+            assert_eq!(error.span.start as usize, source.find(&member).unwrap());
+            assert_eq!(error.span.end as usize, source.len());
+        }
+        assert!(compile(&format!("{import}val bad = int_to_string 7")).is_err());
+    }
+    // A user structure with the same spelling is neither filtered nor reserved.
+    compile("structure Int = struct fun abs x = x end\nval x = Int.abs 1").unwrap();
+}
+
 #[cfg(feature = "builtin-path")]
 #[test]
 fn ownerless_builtin_access_is_per_compile_only() {

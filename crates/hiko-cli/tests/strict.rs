@@ -1,14 +1,53 @@
 #![cfg(all(
     feature = "cli-lock",
     feature = "loader-named-imports",
-    feature = "builtin-system",
-    feature = "builtin-testing"
+    any(
+        feature = "builtin-convert",
+        all(feature = "builtin-system", feature = "builtin-testing")
+    )
 ))]
 
 mod common;
 
 use std::{fs, process::Command};
 
+#[cfg(feature = "builtin-convert")]
+#[test]
+fn strict_checks_only_compiled_numeric_peers() {
+    let root = std::env::temp_dir().join(format!("hiko-strict-int-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let check = |policy| {
+        common::write_project(
+            &root,
+            &["Int", "Ordering", "Result"],
+            "import Std.Int\nval x = Int.to_string 7",
+            policy,
+        );
+        Command::new(env!("CARGO_BIN_EXE_hiko-cli"))
+            .current_dir(&root)
+            .env("NO_COLOR", "1")
+            .args(["check", "--strict", "main.hml"])
+            .output()
+            .unwrap()
+    };
+    let conversions = "[capabilities.int.to_string]\nenabled = true\n[capabilities.int.of_string]\nenabled = true";
+    let result = check(conversions);
+    let err = String::from_utf8_lossy(&result.stderr);
+    if cfg!(feature = "builtin-math") {
+        assert!(err.contains("builtin 'abs_int' is not enabled"), "{err}");
+        assert!(!result.status.success());
+    } else {
+        assert!(result.status.success(), "{err}");
+    }
+    let denied = check("[capabilities.int.to_string]\nenabled = true");
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("builtin 'string_to_int' is not enabled")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(all(feature = "builtin-system", feature = "builtin-testing"))]
 #[test]
 fn strict_reports_the_import_that_emitted_the_denied_builtin() {
     let root = std::env::temp_dir().join(format!("hiko-strict-source-{}", std::process::id()));
