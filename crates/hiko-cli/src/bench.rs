@@ -16,16 +16,13 @@ fn digest(bytes: &[u8]) -> String {
     format!("blake3:{}", hiko_common::blake3_hex(bytes))
 }
 
-fn read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+fn read(path: &Path, label: &str, max: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("INPUT: {}: {e}", path.display()))?;
+        .map_err(|e| format!("INPUT: {label}: {e}"))?;
     if bytes.len() as u64 > max {
-        return Err(format!(
-            "INPUT_LIMIT: {} exceeds {max} bytes",
-            path.display()
-        ));
+        return Err(format!("INPUT_LIMIT: {label} exceeds {max} bytes"));
     }
     Ok(bytes)
 }
@@ -35,7 +32,15 @@ fn object<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, String> {
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err("INVALID_JSON: expected object".into());
     }
-    serde_json::from_slice(bytes).map_err(|e| format!("INVALID_JSON: {e}"))
+    // Serde's full message can contain arbitrary decoded keys and values.
+    serde_json::from_slice(bytes).map_err(|e| {
+        format!(
+            "INVALID_JSON: {:?} at line {} column {}",
+            e.classify(),
+            e.line(),
+            e.column()
+        )
+    })
 }
 
 // Preserve -0 without admitting -0.0, exponents or rounded floats.
@@ -218,7 +223,7 @@ impl Slot {
             return Err("PROFILE_MISMATCH: build with --release".into());
         }
         let exe = std::env::current_exe().map_err(|e| format!("BINARY: {e}"))?;
-        if digest(&read(&exe, 256 * MIB)?) != b.binary_hash {
+        if digest(&read(&exe, "executable", 256 * MIB)?) != b.binary_hash {
             return Err("BINARY_MISMATCH: supply the running executable hash".into());
         }
         Ok(())
@@ -321,6 +326,25 @@ fn document(plan: &Plan, slot: &Slot, hashes: Hashes, rows: Vec<Row>) -> Value {
     })
 }
 
+fn write_document(bytes: &[u8]) -> std::io::Result<()> {
+    // Stdout masks EBADF. A File on a duplicate reports write failures without
+    // taking ownership of the process's stdout.
+    #[cfg(unix)]
+    let mut out = {
+        use std::os::fd::AsFd;
+        File::from(std::io::stdout().as_fd().try_clone_to_owned()?)
+    };
+    #[cfg(windows)]
+    let mut out = {
+        use std::os::windows::io::AsHandle;
+        File::from(std::io::stdout().as_handle().try_clone_to_owned()?)
+    };
+    #[cfg(not(any(unix, windows)))]
+    let mut out = std::io::stdout().lock();
+    out.write_all(bytes)?;
+    out.flush()
+}
+
 fn run(args: &[String]) -> Result<(), (i32, String)> {
     let config = |s| (2, s);
     let failure = |s| (1, s);
@@ -329,12 +353,12 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
             "USAGE: hiko bench <plan.json> <slot.json> <local_tuple.hml>".into(),
         ));
     };
-    let bytes = read(plan.as_ref(), MIB).map_err(config)?;
+    let bytes = read(plan.as_ref(), "plan", MIB).map_err(config)?;
     let plan: Plan = object(&bytes).map_err(config)?;
     plan.validate().map_err(config)?;
-    let slot: Slot = object(&read(slot.as_ref(), MIB).map_err(config)?).map_err(config)?;
+    let slot: Slot = object(&read(slot.as_ref(), "slot", MIB).map_err(config)?).map_err(config)?;
     slot.validate().map_err(config)?;
-    if read(path.as_ref(), MIB).map_err(config)? != bench::FIXTURE.as_bytes() {
+    if read(path.as_ref(), "fixture", MIB).map_err(config)? != bench::FIXTURE.as_bytes() {
         return Err(config(
             "FIXTURE_MISMATCH: use tests/calls/local_tuple.hml from this build".into(),
         ));
@@ -370,10 +394,7 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
     if output.len() as u64 > MIB {
         return Err(failure("OUTPUT_LIMIT: document exceeds 1 MiB".into()));
     }
-    let mut out = std::io::stdout().lock();
-    out.write_all(output.as_bytes())
-        .and_then(|_| out.flush())
-        .map_err(|e| failure(format!("OUTPUT: {e}")))
+    write_document(output.as_bytes()).map_err(|e| failure(format!("OUTPUT: {e}")))
 }
 
 #[cfg(test)]

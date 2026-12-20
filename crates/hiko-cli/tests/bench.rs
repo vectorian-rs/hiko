@@ -19,15 +19,17 @@ fn scalar_contract_or_explicit_refusal() {
     use std::fs;
     let path = std::env::temp_dir().join(format!("hiko-s1-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
+    let command = || {
+        let mut cmd = Command::new(CLI);
+        cmd.current_dir(&path)
+            .args(["bench", "plan", "slot", "fixture"]);
+        cmd
+    };
     let run = |plan: &str, slot: &str, source: &str| {
         for (file, bytes) in [("plan", plan), ("slot", slot), ("fixture", source)] {
             fs::write(path.join(file), bytes).unwrap();
         }
-        Command::new(CLI)
-            .current_dir(&path)
-            .args(["bench", "plan", "slot", "fixture"])
-            .output()
-            .unwrap()
+        command().output().unwrap()
     };
     let refuse = |o: std::process::Output, reason: &str| {
         assert_eq!(o.status.code(), Some(2), "{o:?}");
@@ -69,6 +71,16 @@ fn scalar_contract_or_explicit_refusal() {
         hiko_common::blake3_hex(&fs::read(CLI).unwrap())
     ));
     let text = slot.to_string();
+    for key in [
+        "x".repeat(100_000),
+        "hello\nextra diagnostic\tend\x1b".into(),
+    ] {
+        let o = run(&json!({(key): 0}).to_string(), &text, "");
+        assert!(o.stderr.len() < 128);
+        let line = o.stderr.strip_suffix(b"\n").unwrap();
+        assert!(!line.iter().any(u8::is_ascii_control));
+        refuse(o, "INVALID_JSON:");
+    }
     for invalid in [
         plan.replace(r#""sizes""#, r#""s\u0069zes":[],"sizes""#),
         plan.replace(r#""sizes""#, r#""extra":true,"sizes""#),
@@ -130,6 +142,18 @@ fn scalar_contract_or_explicit_refusal() {
                 assert!(samples.iter().all(|v| v.as_u64().unwrap() > 0));
             }
         }
+        let output_failure = |stdout: std::process::Stdio| {
+            let o = command().stdout(stdout).output().unwrap();
+            assert_eq!(o.status.code(), Some(1), "{o:?}");
+            assert!(o.stderr.starts_with(b"OUTPUT:"), "{o:?}");
+        };
+        let sink = path.join("sink");
+        fs::write(&sink, []).unwrap();
+        output_failure(fs::File::open(&sink).unwrap().into());
+        assert_eq!(fs::metadata(sink).unwrap().len(), 0);
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        output_failure(writer.into());
         refuse(run(plan, &text, "val benchThunk = 0"), "FIXTURE_MISMATCH");
         slot["build"]["binary_hash"] = json!(format!("blake3:{}", "0".repeat(64)));
         refuse(run(plan, &slot.to_string(), source), "BINARY_MISMATCH");
