@@ -52,5 +52,7 @@ val _ = case Stdio.println "café" of
     assert_eq!(control.stdout, "café\n".as_bytes());
     assert_eq!(broken.status.code(), Some(17), "{broken:?}");
     assert_eq!(sink.metadata().unwrap().len(), 0);
-    assert_eq!(readonly.status.code(), Some(17), "{readonly:?}");
+    // Unlike BrokenPipe, EBADF is terminal, not a recoverable Stdio.Io.
+    assert_eq!(readonly.status.code(), Some(1), "{readonly:?}");
+    assert!(String::from_utf8_lossy(&readonly.stderr).contains("stdout:"));
 }
