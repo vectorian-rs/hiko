@@ -2065,35 +2065,69 @@ mod tests {
     #[cfg(feature = "builtin-http")]
     #[test]
     fn test_thread_pool_fails_request_whose_deadline_passes_in_queue() {
-        let (url, accepted) = slow_server(Duration::from_secs(2));
-        let backend = ThreadPoolIoBackend::with_max_threads(1, 1);
-        // The first request holds the only worker; the second waits.
-        backend
-            .register(IoToken(1), http_get_request(&url, Duration::from_secs(5)))
-            .unwrap();
-        backend
-            .register(
-                IoToken(2),
-                http_get_request(&url, Duration::from_millis(300)),
-            )
-            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        // Reserve the only worker slot so only the timer can complete the job.
+        let mut backend = publication_backend();
+        let token = IoToken(2);
+        let timeout = Duration::from_millis(300);
+        let request = http_get_request(&url, timeout);
+        let before = Instant::now();
+        backend.register(token, request).unwrap();
+        let after = Instant::now();
+        let deadline = {
+            let timers = backend.timers.lock();
+            assert!(timers.pending.get(&token) == Some(&TimerKind::QueueDeadline));
+            let work = backend.work.lock();
+            let job = &work.queues[&IoContext::default().owner][0];
+            assert_eq!(job.token, token);
+            let deadline = job.deadline.unwrap();
+            assert!((before + timeout..=after + timeout).contains(&deadline));
+            assert_eq!(
+                timers.deadlines.peek(),
+                Some(&std::cmp::Reverse((deadline, token.0)))
+            );
+            deadline
+        };
 
-        let results = collect(&backend, 1, Duration::from_secs(1));
+        let timers = Arc::clone(&backend.timers);
+        let completed = Arc::clone(&backend.completed);
+        let work = Arc::clone(&backend.work);
+        backend.timer_thread = Some(std::thread::spawn(move || timers.run(&completed, &work)));
+
+        // Guard against a missing completion, not scheduler latency after expiry.
+        let end = Instant::now() + Duration::from_secs(5);
+        while backend.completed.lock().is_empty() && Instant::now() < end {
+            backend
+                .completed
+                .wait(end.saturating_duration_since(Instant::now()));
+        }
+        let results = backend.poll();
         assert_eq!(results.len(), 1);
-        let (token, result, elapsed) = &results[0];
-        assert_eq!(*token, IoToken(2));
-        match result {
+        assert!(Instant::now() >= deadline, "queue timer fired early");
+        assert_eq!(results[0].0, token);
+        match &results[0].1 {
             IoResult::Err(message) => assert_eq!(
                 message,
                 "http_get: http: timeout: deadline passed while the request was queued"
             ),
             other => panic!("expected queue timeout, got {other:?}"),
         }
-        assert!(
-            *elapsed >= Duration::from_millis(250) && *elapsed < Duration::from_millis(500),
-            "failed after {elapsed:?}"
+        assert!(backend.timers.lock().pending.is_empty());
+        {
+            let mut work = backend.work.lock();
+            assert!(work.queues.is_empty());
+            assert!(work.order.is_empty());
+            assert!(work.in_flight.is_empty());
+            assert!(work.take_next().is_none());
+        }
+        backend.stop_timers();
+        assert!(backend.poll().is_empty());
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
         );
-        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[cfg(feature = "builtin-http")]
