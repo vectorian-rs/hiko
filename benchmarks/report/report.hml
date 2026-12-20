@@ -1,0 +1,493 @@
+import Std.JsonReader
+import Std.Json
+import Std.Result
+import Std.Option
+import Std.Stdio
+import Std.System
+import Std.Filesystem
+import Std.Int
+import Std.String
+import Std.List
+
+(* exit is terminal, but its wrapper returns Unit. Never synthesize a value
+   of the caller's type on an error path. Messages use only schema names. *)
+fun fail msg =
+  let
+    val _ = Stdio.eprintln ("S1 replay: " ^ msg)
+    val _ = System.exit 2
+  in
+    fail msg
+  end
+
+fun require ok msg = if ok then () else fail msg
+
+fun need msg result =
+  case result of
+      Result.Ok x => x
+    | Result.Err _ => fail msg
+
+fun file name = need ("check readable UTF-8 input: " ^ name) (Filesystem.read_text name)
+
+fun show n = Int.to_string n
+
+fun parse path read raw =
+  let
+    val r = JsonReader.of_string raw
+    val value = read path r
+    val _ = need (path ^ ": trailing or invalid JSON") (JsonReader.finish r)
+  in
+    value
+  end
+
+(* Keep exact child tokens, not a last-write-wins DOM. Every closed schema
+   consumes each required token with an independent typed cursor. *)
+fun object names path r =
+  let
+    val bad = path ^ ": expected closed object"
+    val _ = need bad (JsonReader.begin_object r)
+    fun loop fields =
+      case need bad (JsonReader.next_field r) of
+          Option.None =>
+          let
+            val _ = need bad (JsonReader.finish_object r)
+            val _ = require (List.length fields = List.length names) (path ^ ": missing fields")
+          in
+            (path, fields)
+          end
+        | Option.Some k =>
+          let
+            val _ = require (List.any (fn s => s = k) names) (path ^ ": unknown field")
+            val _ = require (not (List.any (fn (s, _) => s = k) fields)) (path ^ ": duplicate " ^ k)
+            val token = need bad (JsonReader.read_json_text r)
+          in
+            loop ((k, token) :: fields)
+          end
+  in
+    loop []
+  end
+
+fun field (path, fields) (key : String) read =
+  case List.find (fn (k, _) => k = key) fields of
+      Option.Some (_, raw) => parse (path ^ "." ^ key) read raw
+    | Option.None => fail (path ^ ": missing " ^ key)
+
+fun array limit read path r =
+  let
+    val bad = path ^ ": invalid array"
+    val _ = need bad (JsonReader.begin_array r)
+    fun loop (n, acc) = if need bad (JsonReader.next_item r) then let
+        val _ = require (n < limit) (path ^ ": too many items")
+        val item = read path r
+      in
+        loop (n + 1, item :: acc)
+      end else let
+        val _ = need bad (JsonReader.finish_array r)
+      in
+        List.reverse acc
+      end
+  in
+    loop (0, [])
+  end
+
+fun nullValue path r = need (path ^ ": expected null") (JsonReader.read_null r)
+
+fun number path r =
+  let
+    val n = need (path ^ ": expected integer") (JsonReader.read_int r)
+    val _ = require (n >= 0 andalso n <= 9007199254740991) (path ^ ": unsafe integer")
+  in
+    n
+  end
+
+fun text path r = need (path ^ ": expected string") (JsonReader.read_string r)
+
+fun num obj k = field obj k number
+
+fun str obj k =
+  let
+    val s = field obj k text
+    val _ = require (s <> "") (k ^ ": empty identity")
+  in
+    s
+  end
+
+fun equalText obj k expected = require (str obj k = expected) (k ^ ": incompatible value")
+
+fun equalNum obj k expected = require (num obj k = expected) (k ^ ": incompatible integer")
+
+fun chars s = List.filter (fn c => c <> "") (String.split "" s)
+
+fun hex prefix digits s = String.byte_length s = String.byte_length prefix + digits andalso String.starts_with prefix s andalso List.all (fn c => String.contains c "0123456789abcdef") (List.drop (String.length prefix) (chars s))
+
+fun hash obj k =
+  let
+    val s = str obj k
+    val _ = require (hex "blake3:" 64 s) (k ^ ": invalid blake3 digest")
+  in
+    s
+  end
+
+fun increasing ((prev : Int), xs) =
+  case xs of
+      [] => true
+    | x :: rest => x > prev andalso increasing (x, rest)
+
+fun unique xs =
+  case xs of
+      [] => true
+    | (x : String) :: rest => not (List.any (fn y => y = x) rest) andalso unique rest
+
+val expected = parse "expected.json" (object ["schema", "version", "label", "experiment", "attempt", "pair", "order", "plan_hash", "runner_hash", "host_id", "build", "policy", "workload", "protocol", "time_features_hash", "counter_features_hash", "A", "B"]) (file "expected.json")
+
+val _ = equalText expected "schema" "hiko.expected"
+
+val _ = equalNum expected "version" 1
+
+val label = field expected "label" text
+
+val _ = require (String.byte_length label <= 80) "label exceeds 80 bytes"
+
+val order = str expected "order"
+
+val _ = require (order = "AB" orelse order = "BA") "order must be AB or BA"
+
+val _ = require (num expected "pair" > 0 andalso num expected "attempt" > 0) "pair and attempt start at 1"
+
+val policyFields = ["name", "hash"]
+
+val policy = field expected "policy" (object policyFields)
+
+val workloadFields = ["id", "domain", "fixture_hash", "inputs_hash", "oracle_hash", "seed", "sizes"]
+
+val workload = field expected "workload" (object workloadFields)
+
+val _ = equalText workload "id" "local_tuple"
+
+val _ = equalText workload "domain" "Int"
+
+val sizes = field workload "sizes" (array 32 number)
+
+val count = List.length sizes
+
+val _ = require (count > 0 andalso increasing (0 - 1, sizes)) "expected 1..32 increasing sizes"
+
+val protocolFields = ["warmups", "repeats", "iterations", "gc"]
+
+val protocol = field expected "protocol" (object protocolFields)
+
+val _ = equalText protocol "gc" "fresh-rooted-gc-v1"
+
+val _ = equalNum protocol "iterations" 1
+
+val warmups = num protocol "warmups"
+
+val repeats = num protocol "repeats"
+
+val _ = require (warmups <= 10 andalso repeats >= 1 andalso repeats <= 101) "expected 0..10 warmups and 1..101 repeats"
+
+val _ = require (count * (1 + warmups + repeats) <= 4096) "too many VM starts"
+
+val buildFields = ["rustc", "target", "profile", "vm", "flags_hash", "lock_hash"]
+
+val build = field expected "build" (object buildFields)
+
+val engine = str build "vm"
+
+val _ = require (engine = "stack" orelse engine = "register-enabled") "unsupported VM"
+
+val timeFeatures = hash expected "time_features_hash"
+
+val timeOnly = field expected "counter_features_hash" (fn path => fn r => let
+  val kind = need path (JsonReader.kind r)
+in
+  if kind = "null" then let
+    val _ = nullValue path r
+  in
+    true
+  end else let
+    val _ = require (text path r <> timeFeatures) "timing and counter features must differ"
+  in
+    false
+  end
+end)
+
+val sideFields = object ["revision", "time", "counters"]
+
+val planA = field expected "A" sideFields
+
+val planB = field expected "B" sideFields
+
+fun slot plan mode = field plan mode (object ["nonce", "binary_hash"])
+
+fun nonces plan =
+  let
+    val _ = require (hex "" 40 (str plan "revision")) "invalid revision"
+    val timed = slot plan "time"
+    val t = str timed "nonce"
+  in
+    if timeOnly then let
+      val _ = field plan "counters" nullValue
+    in
+      [t]
+    end else let
+      val counted = slot plan "counters"
+      val _ = require (hash timed "binary_hash" <> hash counted "binary_hash") "timing and counter binaries must differ"
+    in
+      [t, str counted "nonce"]
+    end
+  end
+
+val _ = require (unique (List.append (nonces planA) (nonces planB))) "reused nonce"
+
+fun matchKeys get actual frozen keys = List.foldl (fn ((), k) => require ((get actual k : String) = get frozen k) (k ^ ": identity mismatch")) () keys
+
+fun checkIdentity doc (side, plan) mode timing =
+  let
+    val pinned = slot plan mode
+    val _ = equalText doc "schema" "hiko.bench"
+    val _ = equalNum doc "version" 1
+    val _ = require (field doc "complete" (fn path => fn r => need path (JsonReader.read_bool r))) "incomplete run"
+    val _ = equalText doc "side" side
+    val _ = equalText doc "mode" mode
+    val _ = equalText doc "nonce" (str pinned "nonce")
+    val _ = matchKeys str doc expected ["experiment", "host_id"]
+    val _ = matchKeys hash doc expected ["plan_hash", "runner_hash"]
+    val _ = equalNum doc "attempt" (num expected "attempt")
+    val _ = if timing then let
+      val _ = equalNum doc "pair" (num expected "pair")
+    in
+      equalText doc "order" order
+    end else let
+      val _ = field doc "pair" nullValue
+    in
+      field doc "order" nullValue
+    end
+    val actual = field doc "build" (object (List.append buildFields ["revision", "binary_hash", "features_hash"]))
+    val _ = matchKeys str actual build ["rustc", "target", "profile", "vm"]
+    val _ = matchKeys hash actual build ["flags_hash", "lock_hash"]
+    val _ = equalText actual "revision" (str plan "revision")
+    val _ = equalText actual "binary_hash" (hash pinned "binary_hash")
+    val _ = equalText actual "features_hash" (if timing then timeFeatures else hash expected "counter_features_hash")
+    val p = field doc "policy" (object policyFields)
+    val _ = equalText p "name" (str policy "name")
+    val _ = equalText p "hash" (hash policy "hash")
+    val w = field doc "workload" (object workloadFields)
+    val _ = matchKeys str w workload ["id", "domain"]
+    val _ = matchKeys hash w workload ["fixture_hash", "inputs_hash", "oracle_hash"]
+    val _ = equalNum w "seed" (num workload "seed")
+    val actualSizes = field w "sizes" (array 32 number)
+    val _ = require (List.length actualSizes = count andalso List.all (fn (x, y) => x = y) (List.zip sizes actualSizes)) "workload.sizes mismatch"
+    val proto = field doc "protocol" (object protocolFields)
+    val _ = equalNum proto "iterations" 1
+    val _ = equalText proto "gc" (str protocol "gc")
+    val _ = equalNum proto "warmups" (if timing then warmups else 0)
+    val _ = equalNum proto "repeats" (if timing then repeats else 1)
+    val units = field doc "units" (object ["elapsed", "vm", "host", "allocations", "peak"])
+    val _ = equalText units "elapsed" "ns/batch"
+    val _ = equalText units "vm" "fuel/batch"
+    val _ = equalText units "host" "charged_units/batch"
+    val _ = equalText units "allocations" "gc_objects/batch"
+  in
+    equalText units "peak" "estimated_retained_bytes"
+  end
+
+fun counters row =
+  let
+    val _ = field row "elapsed" nullValue
+    val c = field row "counters" (object ["vm", "host", "allocations", "entry_bytes", "phase_peak_bytes", "lifetime_peak_bytes"])
+    val _ = num c "vm"
+    val _ = num c "host"
+    val entry = num c "entry_bytes"
+    val phase = num c "phase_peak_bytes"
+    val lifetime = num c "lifetime_peak_bytes"
+    val _ = require (entry <= phase andalso phase <= lifetime) "inconsistent peak bytes"
+  in
+    num c "allocations"
+  end
+
+fun elapsed row =
+  let
+    val _ = field row "counters" nullValue
+    val xs = field row "elapsed" (array repeats number)
+    val _ = require (List.length xs = repeats andalso List.all (fn x => x > 0) xs) "elapsed: expected positive samples for every repeat"
+  in
+    xs
+  end
+
+fun checkRow timing read (size, row) =
+  let
+    val _ = equalNum row "size" size
+    val _ = equalNum row "expected" size
+    val _ = equalNum row "preflight" size
+    fun verify key n =
+      let
+        val xs = field row key (array n number)
+      in
+        require (List.length xs = n andalso List.all (fn x => x = size) xs) (key ^ ": missing or incorrect result at size " ^ show size)
+      end
+    val _ = verify "warmup_observed" (if timing then warmups else 0)
+    val _ = verify "observed" (if timing then repeats else 1)
+  in
+    read row
+  end
+
+fun load (side, plan) timing read =
+  let
+    val mode = if timing then "time" else "counters"
+    val name = side ^ "-" ^ mode ^ ".json"
+    val doc = parse name (object ["schema", "version", "complete", "mode", "experiment", "attempt", "pair", "side", "order", "nonce", "plan_hash", "runner_hash", "host_id", "build", "policy", "workload", "protocol", "units", "rows"]) (file name)
+    val _ = checkIdentity doc (side, plan) mode timing
+    val rows = field doc "rows" (array count (object ["size", "expected", "observed", "elapsed", "counters", "preflight", "warmup_observed"]))
+    val _ = require (List.length rows = count) (name ^ ": missing rows")
+  in
+    List.map (checkRow timing read) (List.zip sizes rows)
+  end
+
+fun paired timing read = List.zip (load ("A", planA) timing read) (load ("B", planB) timing read)
+
+val times = paired true elapsed
+
+val allocations = if timeOnly then List.map (fn _ => Option.None) sizes else List.map Option.Some (paired false counters)
+
+(* Merge runs of at most 101 samples. Twice a median is at most 2*(2^53-1).
+   Keep that scale for subtraction; never multiply two measurements. *)
+fun merge (xs, ys) =
+  case xs of
+      [] => ys
+    | (x : Int) :: xt => (case ys of
+          [] => xs
+        | y :: yt => if x <= y then x :: merge (xt, ys) else y :: merge (xs, yt))
+
+fun round xs =
+  case xs of
+      a :: b :: rest => merge (a, b) :: round rest
+    | _ => xs
+
+fun sort xs =
+  case xs of
+      [] => []
+    | [x] => x
+    | _ => sort (round xs)
+
+fun at (xs, i) =
+  case xs of
+      [] => fail "invalid rank"
+    | y :: ys => if i = 0 then y else at (ys, i - 1)
+
+fun stats xs =
+  let
+    val ys = sort (List.map (fn x => [x]) xs)
+    val n = List.length ys
+  in
+    (at (ys, (n - 1) / 2) + at (ys, n / 2), at (ys, n - 1 - n / 20))
+  end
+
+type Metric = Int * Int
+
+type Row = {size : Int, median : Metric, p95 : Metric, objects : Option.Option(Metric)}
+
+fun summarize (size, ((xs, ys), objects)) =
+  let
+    val (a, p) = stats xs
+    val (b, q) = stats ys
+  in
+    {size = size, median = (a, b), p95 = (p, q), objects = objects}
+  end
+
+val rows = List.map summarize (List.zip sizes (List.zip times allocations))
+
+fun gcd (x, y) = if y = 0 then x else gcd (y, x mod y)
+
+fun ratio (a, b) = if a = 0 then Option.None else let
+    val d = gcd (a, b)
+  in
+    Option.Some (b / d, a / d)
+  end
+
+fun half n = if n < 0 then "-" ^ half (0 - n) else show (n / 2) ^ (if n mod 2 = 1 then ".5" else "")
+
+fun optional missing render x =
+  case x of
+      Option.None => missing
+    | Option.Some value => render value
+
+(* Encode every label byte as a character reference for both XML and GFM.
+   Never use a label as an identifier, path, attribute or diagnostic. *)
+val alphabet = chars " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+fun entity ch =
+  let
+    fun lookup (n, cs) =
+      case cs of
+          [] => fail "label must be printable ASCII"
+        | (c : String) :: rest => if c = ch then "&#" ^ show n ^ ";" else lookup (n + 1, rest)
+  in
+    lookup (32, alphabet)
+  end
+
+val safe = String.join "" (List.map entity (chars label))
+
+fun decimal n = Json.JStr (show n)
+
+fun metric (a, b) = Json.JObject [("A", decimal a), ("B", decimal b), ("delta", decimal (b - a)), ("ratio", optional Json.JNull (fn (x, y) => Json.JArray [decimal x, decimal y]) (ratio (a, b)))]
+
+fun jsonRow (row : Row) = Json.JObject [("size", Json.JInt row.size), ("median2", metric row.median), ("p95", metric row.p95), ("allocations", optional Json.JNull metric row.objects)]
+
+fun json () =
+  let
+    val units = Json.JObject [("median2", Json.JStr "half_ns/batch"), ("p95", Json.JStr "ns/batch"), ("allocations", Json.JStr "gc_objects/batch")]
+    val header = [("schema", Json.JStr "hiko.comparison"), ("version", Json.JInt 1), ("descriptive_only", Json.JBool true), ("label", Json.JStr label), ("workload", Json.JStr (str workload "id")), ("vm", Json.JStr engine)]
+    val block = [("plan_hash", Json.JStr (hash expected "plan_hash")), ("attempt", Json.JInt (num expected "attempt")), ("pair", Json.JInt (num expected "pair")), ("order", Json.JStr order), ("revision_a", Json.JStr (str planA "revision")), ("revision_b", Json.JStr (str planB "revision"))]
+    val data = [("units", units), ("rows", Json.JArray (List.map jsonRow rows))]
+  in
+    need "cannot encode comparison" (Json.to_string (Json.JObject (List.append header (List.append block data))))
+  end
+
+fun mdRow (row : Row) =
+  let
+    fun line title cells = "| " ^ show row.size ^ " | " ^ title ^ " | " ^ cells ^ " |"
+    fun cells render (a, b) = String.join " | " [render a, render b, render (b - a), optional "n/a" (fn (x, y) => show x ^ "/" ^ show y) (ratio (a, b))]
+  in
+    String.join "\n" [line "Median ns/batch" (cells half row.median), line "p95 ns/batch" (cells show row.p95), line "GC objects/batch" (optional "n/a | n/a | n/a | n/a" (cells show) row.objects)]
+  end
+
+fun markdown () = String.join "\n" ["## " ^ safe, "", "local_tuple / " ^ engine ^ " — one descriptive pair only.", "", "| Size | Metric | A | B | B − A | B/A |", "| ---: | :--- | ---: | ---: | ---: | ---: |", String.join "\n" (List.map mdRow rows)]
+
+(* All values are nonnegative. 500 * (2*M) fits signed Int. *)
+fun max ((x : Int), y) = if x > y then x else y
+
+val largest = List.foldl max 0 sizes
+
+fun xCoord size = if count = 1 then 430 else 180 + size * 500 / largest
+
+fun caption x y s = "<text x='" ^ show x ^ "' y='" ^ show y ^ "'>" ^ s ^ "</text>"
+
+fun panel top title render pairs =
+  let
+    val peak = List.foldl (fn (acc, pair) => max (acc, max pair)) 0 pairs
+    val bottom = top + 134
+    fun point (size, (a, b)) =
+      let
+        val x = show (xCoord size)
+        fun cy y = show (bottom - y * 110 / max (1, peak))
+      in
+        "<circle cx='" ^ x ^ "' cy='" ^ cy a ^ "' r='5' fill='none' stroke='#155993' stroke-width='2'/>" ^ "<circle cx='" ^ x ^ "' cy='" ^ cy b ^ "' r='3' fill='#b43e00'/>"
+      end
+    val axis = "<path d='M180 " ^ show (top + 24) ^ " v110 h500' stroke='black' fill='none'/>"
+    val ticks = if count = 1 then caption 430 (bottom + 20) (show largest) else caption 180 (bottom + 20) "0" ^ caption 680 (bottom + 20) (show largest)
+  in
+    String.join "" [caption 12 top title, caption 12 (top + 28) (render peak), caption 12 bottom "0", axis, ticks, String.join "" (List.map point (List.zip sizes pairs))]
+  end
+
+fun svg () = String.join "\n" ["<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 900 640' font-family='monospace' font-size='13'>", caption 12 20 safe, caption 12 43 ("local_tuple / " ^ engine ^ " | descriptive only | A: blue ring, B: orange dot | x: size"), panel 78 "Median ns/batch" half (List.map (fn (row : Row) => row.median) rows), panel 268 "p95 ns/batch" show (List.map (fn (row : Row) => row.p95) rows), if timeOnly then caption 12 458 "GC objects/batch: n/a" else panel 458 "GC objects/batch" show (List.map (fn (row : Row) => case row.objects of
+      Option.Some pair => pair
+    | _ => fail "missing counters") rows), "</svg>"]
+
+val output =
+  case file "format" of
+      "json" => json ()
+    | "md" => markdown ()
+    | "svg" => svg ()
+    | _ => fail "format: expected json, md or svg (no newline)"
+
+val _ = need "stdout write failed; discard partial report" (Stdio.println output)
