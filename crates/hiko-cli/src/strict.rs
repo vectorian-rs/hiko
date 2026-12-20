@@ -6,6 +6,7 @@ use std::{
 
 use hiko_builtin_meta::{BuiltinSurface, builtin_meta, core_builtin_names};
 use hiko_compile::chunk::{Chunk, CompiledProgram};
+use hiko_compile::compiler::ImportSite;
 use hiko_compile::decode::{Operands, decode_chunk};
 use hiko_compile::op::Op;
 use hiko_syntax::span::Span;
@@ -32,6 +33,7 @@ fn global_name(globals: &[Arc<str>], slot: usize) -> Result<String, String> {
 
 fn scan_chunk_globals(
     chunk: &Chunk,
+    import_span: impl Fn(usize) -> Option<Span>,
     globals: &[Arc<str>],
     defs: &mut HashSet<String>,
     reads: &mut Vec<(String, Option<Span>)>,
@@ -41,7 +43,7 @@ fn scan_chunk_globals(
             (Op::GetGlobal, Operands::Index(slot)) => {
                 reads.push((
                     global_name(globals, slot as usize)?,
-                    chunk.span_at(instr.offset),
+                    import_span(instr.offset).or_else(|| chunk.span_at(instr.offset)),
                 ));
             }
             (Op::SetGlobal, Operands::Index(slot)) => {
@@ -54,16 +56,42 @@ fn scan_chunk_globals(
     Ok(())
 }
 
+fn import_span(
+    imports: &[ImportSite],
+    index: usize,
+    range: impl Fn(&ImportSite) -> &std::ops::Range<usize>,
+) -> Option<Span> {
+    // Both arenas grow in emission order, including empty ranges on cache hits.
+    let i = imports.partition_point(|site| range(site).end <= index);
+    let site = imports.get(i)?;
+    range(site).contains(&index).then_some(site.span)
+}
+
 fn strict_violations(
     program: &CompiledProgram,
+    imports: &[ImportSite],
     allowed_builtins: &BTreeSet<&'static str>,
 ) -> Result<Vec<StrictViolation>, String> {
     let mut defs = HashSet::new();
     let mut reads = Vec::new();
 
-    scan_chunk_globals(&program.main, &program.globals, &mut defs, &mut reads)?;
-    for proto in &*program.functions {
-        scan_chunk_globals(&proto.chunk, &program.globals, &mut defs, &mut reads)?;
+    let main_import = |offset| import_span(imports, offset, |site| &site.main);
+    scan_chunk_globals(
+        &program.main,
+        main_import,
+        &program.globals,
+        &mut defs,
+        &mut reads,
+    )?;
+    for (index, proto) in program.functions.iter().enumerate() {
+        let import = import_span(imports, index, |site| &site.functions);
+        scan_chunk_globals(
+            &proto.chunk,
+            |_| import,
+            &program.globals,
+            &mut defs,
+            &mut reads,
+        )?;
     }
 
     let mut violations = Vec::new();
@@ -93,6 +121,7 @@ fn strict_violations(
 
 fn validate_strict_surface(
     program: &CompiledProgram,
+    imports: &[ImportSite],
     config: Option<&RunConfig>,
 ) -> Result<(), Vec<StrictViolation>> {
     let allowed: BTreeSet<&'static str> = if let Some(config) = config {
@@ -101,7 +130,7 @@ fn validate_strict_surface(
         core_builtin_names().collect()
     };
 
-    match strict_violations(program, &allowed) {
+    match strict_violations(program, imports, &allowed) {
         Ok(violations) if violations.is_empty() => Ok(()),
         Ok(violations) => Err(violations),
         Err(message) => Err(vec![StrictViolation {
@@ -119,11 +148,16 @@ pub(super) fn enforce_strict_or_exit(
     config: Option<&RunConfig>,
     surface: &RuntimeSurface,
 ) {
-    if let Err(violations) = validate_strict_surface(&compiled.program, config) {
+    if let Err(violations) =
+        validate_strict_surface(&compiled.program, &compiled.import_sites, config)
+    {
         for violation in &violations {
-            compiled
-                .ctx
-                .error(&strict_message(violation, surface), violation.span);
+            compiled.ctx.error(
+                &strict_message(violation, surface),
+                violation
+                    .span
+                    .and_then(|span| compiled.ctx.entry_span(span)),
+            );
         }
         process::exit(1);
     }
@@ -195,10 +229,57 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn strict_entry_labels_require_a_valid_range_even_with_imports() {
+        use crate::diagnostics::DiagCtx;
+        let ctx = DiagCtx::new("main.hml", "import Std.Option\nval café = exec".into());
+        let entry = Span::new(0, 30, 34);
+        let imports = [ImportSite {
+            span: Span::new(0, 0, 17),
+            main: 0..3,
+            functions: 0..1,
+        }];
+        // Model entry bytecode directly: surface modules normally hide raw builtins.
+        for (span, expected) in [
+            (Some(entry), Some(entry)),
+            (None, None),
+            (Some(Span::dummy()), None),
+            (Some(Span::new(0, 34, 30)), None),
+            (Some(Span::new(0, 30, 35)), None),
+            (Some(Span::new(0, 26, 34)), None),
+            (Some(Span::new(0, 18, 26)), None),
+            (Some(Span::new(1, 30, 34)), None),
+        ] {
+            let mut chunk = Chunk::default();
+            chunk.emit_op(Op::GetGlobal);
+            chunk.emit_u16(0);
+            if let Some(span) = span {
+                chunk.record_span(span);
+            }
+            chunk.emit_op(Op::GetGlobal);
+            chunk.emit_u16(1);
+            let mut reads = Vec::new();
+            scan_chunk_globals(
+                &chunk,
+                |offset| import_span(&imports, offset, |site| &site.main),
+                &["other".into(), "exec".into()],
+                &mut HashSet::new(),
+                &mut reads,
+            )
+            .unwrap();
+            assert_eq!(reads[0].1, Some(imports[0].span));
+            assert_eq!(
+                reads[1].1.and_then(|s| ctx.entry_span(s)),
+                expected,
+                "{span:?}"
+            );
+        }
+    }
+
+    #[test]
     fn strict_violations_reports_disabled_builtin() {
         let program = compile_program("import Std.Exec\nval _ = Exec.run \"echo\" []");
         let allowed: BTreeSet<&'static str> = core_builtin_names().collect();
-        let violations = strict_violations(&program, &allowed).expect("scan should succeed");
+        let violations = strict_violations(&program, &[], &allowed).expect("scan should succeed");
         assert_eq!(violations.len(), 1);
         assert_eq!(violations[0].builtin, "exec");
         assert_eq!(violations[0].capability_path, Some("capabilities.exec.run"));
@@ -213,7 +294,7 @@ val _ = exec ("echo", [])
 "#,
         );
         let allowed: BTreeSet<&'static str> = core_builtin_names().collect();
-        let violations = strict_violations(&program, &allowed).expect("scan should succeed");
+        let violations = strict_violations(&program, &[], &allowed).expect("scan should succeed");
         assert!(violations.is_empty());
     }
 
@@ -239,7 +320,7 @@ enabled = true
 "#,
         )
         .expect("config should parse");
-        assert!(validate_strict_surface(&program, Some(&config)).is_ok());
+        assert!(validate_strict_surface(&program, &[], Some(&config)).is_ok());
     }
 
     #[test]
