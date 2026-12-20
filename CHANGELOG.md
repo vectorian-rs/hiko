@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Breaking: descriptive Std type names (#312)
+
+Replace `Int32.T`, `Word32.T`, `Float32.T`, `Random.T`, `Fiber.T(a)` and
+`Dict.T(a)` with `Int32.Int32`, `Word32.Word32`, `Float32.Float32`,
+`Random.Generator`, `Fiber.Fiber(a)` and `Dict.Dict(a)` respectively.
+For selective imports, replace `type T` with the new name, for example
+`import Std.Random (type Generator)`. Replace `Bytes.T` with built-in
+`Bytes` and remove its type selector. Inferred calls need no edits;
+`Int32.of_int` and `Word32.of_word` still return `Result`.
+
 ### Standard library domains and collections (#316)
 
 - Breaking: List, String and Bytes lengths, Dict.size and Health.count return

@@ -1,18 +1,18 @@
 import __Builtin.Numeric
 
 signature FLOAT32 = sig
-  type T
-  val of_float : Float -> T
-  val to_float : T -> Float
-  val add : T -> T -> T
-  val sub : T -> T -> T
-  val mul : T -> T -> T
-  val div : T -> T -> T
-  val neg : T -> T
+  type Float32
+  val of_float : Float -> Float32
+  val to_float : Float32 -> Float
+  val add : Float32 -> Float32 -> Float32
+  val sub : Float32 -> Float32 -> Float32
+  val mul : Float32 -> Float32 -> Float32
+  val div : Float32 -> Float32 -> Float32
+  val neg : Float32 -> Float32
 end
 
 structure Float32 :> FLOAT32 = struct
-  type T = Float
+  type Float32 = Float
 
   fun of_float value = BuiltinNumeric.float32_of_float value
 

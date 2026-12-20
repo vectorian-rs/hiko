@@ -7,7 +7,7 @@ import __Builtin.SystemPanic
 
 structure Fiber = struct
   (* A fiber that returns an 'a: joining it gives back an 'a. *)
-  type T(a) = Pid(a)
+  type Fiber(a) = Pid(a)
 
   type ChildError = BuiltinFiber.Error
   val RuntimeError = BuiltinFiber.RuntimeError

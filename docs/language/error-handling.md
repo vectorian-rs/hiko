@@ -358,7 +358,7 @@ These are host/runtime failures, not ordinary library outcomes.
 values, not parent process failure.
 
 ```sml
-val join : Fiber.T(a) -> Result(a, Fiber.Error)
+val join : Fiber.Fiber(a) -> Result(a, Fiber.Error)
 ```
 
 This lets callers distinguish:
@@ -370,7 +370,7 @@ This lets callers distinguish:
 That means joins often produce nested `Result` values:
 
 ```sml
-val child : Fiber.T(Result(Summary, App.Error)) = ...
+val child : Fiber.Fiber(Result(Summary, App.Error)) = ...
 val joined : Result(Result(Summary, App.Error), Fiber.Error) =
   Fiber.join child
 ```

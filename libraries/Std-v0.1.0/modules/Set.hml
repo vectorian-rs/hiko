@@ -15,7 +15,7 @@ signature SET = sig
 end
 
 structure Set :> SET = struct
-  type Set = Dict.T(Unit)
+  type Set = Dict.Dict(Unit)
 
   fun empty () = Dict.empty ()
 

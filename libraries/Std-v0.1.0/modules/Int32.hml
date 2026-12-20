@@ -7,23 +7,23 @@ structure Int32Error = struct
 end
 
 signature INT32 = sig
-  type T
-  val min_value : T
-  val max_value : T
-  val of_int : Int -> Result(T, Int32Error.Error)
-  val to_int : T -> Int
-  val add : T -> T -> Result(T, Int32Error.Error)
-  val wrapping_add : T -> T -> T
-  val saturating_add : T -> T -> T
-  val sub : T -> T -> Result(T, Int32Error.Error)
-  val mul : T -> T -> Result(T, Int32Error.Error)
-  val div : T -> T -> Result(T, Int32Error.Error)
-  val rem : T -> T -> Result(T, Int32Error.Error)
-  val neg : T -> Result(T, Int32Error.Error)
+  type Int32
+  val min_value : Int32
+  val max_value : Int32
+  val of_int : Int -> Result(Int32, Int32Error.Error)
+  val to_int : Int32 -> Int
+  val add : Int32 -> Int32 -> Result(Int32, Int32Error.Error)
+  val wrapping_add : Int32 -> Int32 -> Int32
+  val saturating_add : Int32 -> Int32 -> Int32
+  val sub : Int32 -> Int32 -> Result(Int32, Int32Error.Error)
+  val mul : Int32 -> Int32 -> Result(Int32, Int32Error.Error)
+  val div : Int32 -> Int32 -> Result(Int32, Int32Error.Error)
+  val rem : Int32 -> Int32 -> Result(Int32, Int32Error.Error)
+  val neg : Int32 -> Result(Int32, Int32Error.Error)
 end
 
 structure Int32 :> INT32 = struct
-  type T = Int
+  type Int32 = Int
 
   val min_value = BuiltinNumeric.int32_min_value ()
 

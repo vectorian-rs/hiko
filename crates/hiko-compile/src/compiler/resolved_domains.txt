@@ -53,8 +53,8 @@ Int.abs: Int -> Result.Result(Int, Int.Error)
 Int.compare: Int * Int -> Ordering.Ordering
 Int.of_string: String -> Result.Result(Int, Int.Error)
 Int.to_string: Int -> String
-Int32.of_int: Int -> Result.Result(Int32.T, Int32Error.Error)
-Int32.to_int: Int32.T -> Int
+Int32.of_int: Int -> Result.Result(Int32.Int32, Int32Error.Error)
+Int32.to_int: Int32.Int32 -> Int
 Json.Index: Natural -> Json.PathPart
 Json.InvalidSyntax: {column : Natural, line : Natural} -> Json.Error
 Json.JInt: Int -> BuiltinJson.Json
@@ -91,9 +91,9 @@ Positive.OutOfRange: Int -> Positive.Error
 Positive.of_int: Int -> Result.Result(Positive, Positive.Error)
 Positive.one: Positive
 Positive.to_natural: Positive -> Natural
-Random.bytes: Natural -> Random.T -> Bytes * Random.T
+Random.bytes: Natural -> Random.Generator -> Bytes * Random.Generator
 Random.entropy: Natural -> Result.Result(Bytes, RandomError.Error)
-Random.int_between: Positive -> Random.T -> Natural * Random.T
+Random.int_between: Positive -> Random.Generator -> Natural * Random.Generator
 Regex.InvalidPattern: Option.Option(Natural) -> Regex.Error
 Report.pad_right: Natural -> String -> String
 Report.repeat: String * Natural -> String
@@ -115,5 +115,5 @@ Time.to_ms: DurationRep -> Natural
 Time.to_s: DurationRep -> Natural
 Word.of_int: Int -> Result.Result(Word, Word.Error)
 Word.to_int: Word -> Result.Result(Int, Word.Error)
-Word32.of_int: Int -> Result.Result(Word32.T, Word32Error.Error)
-Word32.to_int: Word32.T -> Int
+Word32.of_int: Int -> Result.Result(Word32.Word32, Word32Error.Error)
+Word32.to_int: Word32.Word32 -> Int

@@ -6,15 +6,15 @@ structure RandomError = struct
 end
 
 signature RANDOM = sig
-  type T
+  type Generator
   val entropy : Natural -> Result(Bytes, RandomError.Error)
-  val seed : Bytes -> T
-  val bytes : Natural -> T -> Bytes * T
-  val int_between : Positive -> T -> Natural * T
+  val seed : Bytes -> Generator
+  val bytes : Natural -> Generator -> Bytes * Generator
+  val int_between : Positive -> Generator -> Natural * Generator
 end
 
 structure Random :> RANDOM = struct
-  type T = Rng
+  type Generator = Rng
 
   fun entropy count = BuiltinRandom.random_bytes count
 

@@ -28,7 +28,7 @@ fn decoded_http_body_cannot_take_a_caller_chosen_type() {
     let checks = [
         ("", "Int"),
         #[cfg(feature = "builtin-convert")]
-        ("import Std.Int32\n", "Int32.T"),
+        ("import Std.Int32\n", "Int32.Int32"),
     ];
 
     for method in ["request_json", "request_msgpack"] {
