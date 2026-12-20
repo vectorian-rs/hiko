@@ -78,6 +78,8 @@ pub struct SourceNames {
     value_origins: HashMap<String, u64>,
     type_origins: HashMap<String, u64>,
     basis_values: HashSet<String>,
+    /// Diagnostic hints only, never bindings or raw builtin aliases.
+    unavailable_builtins: HashMap<&'static str, &'static str>,
 }
 
 impl Default for SourceNames {
@@ -107,6 +109,7 @@ impl Default for SourceNames {
             value_origins: HashMap::new(),
             type_origins: HashMap::new(),
             basis_values: HashSet::new(),
+            unavailable_builtins: HashMap::new(),
         }
     }
 }

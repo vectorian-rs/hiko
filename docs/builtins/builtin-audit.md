@@ -9,8 +9,8 @@ one row per name across **all** families, even disabled optional features.
 
 Public names use semantic nouns and module-owned `of_x`/`to_x` conversions.
 The module column is the intended owner, not a claim that every wrapper exists:
-math members, Fiber.wait_any and Time.epoch remain
-proposed; no extra primitive or wrapper is authorized by an inventory row. Primitive means the existing Rust
+see [numeric import requirements](builtins.md#type-conversion) for the shipped
+math members. Fiber.wait_any and Time.epoch remain proposed; no extra primitive or wrapper is authorized by an inventory row. Primitive means the existing Rust
 or runtime operation is retained; wrappers may reorder arguments, map outcomes
 or compose cleanup. A new primitive requires irreducible behavior or measured
 justification; no new primitive is introduced here.

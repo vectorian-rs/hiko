@@ -18,11 +18,32 @@ struct ExportedType {
 pub struct SourceInterface {
     source_id: u64,
     values: HashMap<String, Scheme>,
+    unavailable_builtins: Vec<(&'static str, &'static str)>,
     constructors: HashMap<String, (String, u16)>,
     types: HashMap<String, ExportedType>,
 }
 
 impl SourceInterface {
+    /// Keep diagnostic hints with the cached interface, not its codegen exports.
+    pub fn with_unavailable_builtins(mut self, names: Vec<(&'static str, &'static str)>) -> Self {
+        self.unavailable_builtins = names;
+        self
+    }
+
+    pub fn check_value_selector(&self, name: &str, span: Span) -> Result<(), TypeError> {
+        if let Some((_, raw)) = self
+            .unavailable_builtins
+            .iter()
+            .find(|(key, _)| key.rsplit('.').next() == Some(name))
+        {
+            return Err(TypeError {
+                message: unbound_message(raw),
+                span,
+            });
+        }
+        Ok(())
+    }
+
     /// Used by codegen to select exactly the same exports, not all bindings
     /// left in the source's namespace after its dependencies were compiled.
     pub fn value_names(&self) -> impl Iterator<Item = &str> {
@@ -137,6 +158,7 @@ impl InferCtx {
         let mut interface = SourceInterface {
             source_id,
             values: HashMap::new(),
+            unavailable_builtins: Vec::new(),
             constructors: HashMap::new(),
             types: HashMap::new(),
         };
@@ -291,6 +313,10 @@ impl InferCtx {
             let ty = self.copy_exported_type(ty, name, context)?;
             types.push((name.clone(), ty));
         }
+        self.charge_at(context, interface.unavailable_builtins.len())?;
+        self.names
+            .unavailable_builtins
+            .extend(interface.unavailable_builtins.iter().copied());
         for (name, scheme, constructor) in values {
             self.bind(name.clone(), scheme);
             self.names
@@ -601,6 +627,23 @@ mod tests {
         }
         assert_eq!(probe.names.type_arities["Pair"], 1);
         assert_eq!(probe.names.type_origins["Pair"], interface.source_id);
+    }
+
+    #[test]
+    fn unavailable_member_hints_are_charged_before_publication() {
+        let (mut ctx, interface) = prepared();
+        ctx.install_source_interface(&interface, Span::dummy())
+            .unwrap();
+        let ordinary = ctx.type_work();
+        let (mut ctx, interface) = prepared();
+        let interface = interface.with_unavailable_builtins(vec![("Int.abs", "abs_int")]);
+        ctx.set_max_type_work(ordinary);
+        assert!(
+            ctx.install_source_interface(&interface, Span::dummy())
+                .is_err()
+        );
+        assert!(ctx.names.unavailable_builtins.is_empty());
+        assert!(!ctx.has_value("first"));
     }
 
     #[test]

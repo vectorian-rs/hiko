@@ -361,11 +361,7 @@ fn test_stdlib_log() {
 
 // Format imports the numeric and string bridges; the runtime policy below
 // still grants only string.join, not those bridges' unused peers.
-#[cfg(all(
-    feature = "builtin-convert",
-    feature = "builtin-math",
-    feature = "builtin-string"
-))]
+#[cfg(all(feature = "builtin-convert", feature = "builtin-string"))]
 #[test]
 fn format_join_forwarders_preserve_text_and_empty_inputs() {
     let source = r#"
@@ -387,11 +383,7 @@ val result =
     ));
 }
 
-#[cfg(all(
-    feature = "builtin-convert",
-    feature = "builtin-math",
-    feature = "builtin-string"
-))]
+#[cfg(all(feature = "builtin-convert", feature = "builtin-string"))]
 #[test]
 fn format_join_forwarders_need_only_the_invoked_policy_leaf() {
     run_thin_source("import Std.Format\nval x = 1", "").unwrap();
@@ -404,21 +396,26 @@ fn format_join_forwarders_need_only_the_invoked_policy_leaf() {
 }
 
 fn compile_thin_source(source: &str) -> Result<hiko_compile::chunk::CompiledProgram, String> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/run/test_thin_modules.hml");
     let tokens = hiko_syntax::lexer::Lexer::new(source, 0)
         .tokenize()
         .map_err(|e| format!("{e:?}"))?;
     let program = hiko_syntax::parser::Parser::new(tokens)
         .parse_program()
         .map_err(|e| format!("{e:?}"))?;
+    compile_thin_program(program).map_err(|e| format!("{e:?}"))
+}
+
+fn compile_thin_program(
+    program: hiko_syntax::ast::Program,
+) -> Result<hiko_compile::chunk::CompiledProgram, hiko_compile::compiler::CompileError> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/run/test_thin_modules.hml");
     hiko_compile::compiler::Compiler::compile_file_with_options(
         program,
         &path,
         common::hermetic_loader_options(),
     )
     .map(|(program, _)| program)
-    .map_err(|e| format!("{e:?}"))
 }
 
 fn run_thin_source(source: &str, policy: &str) -> Result<(), String> {
@@ -435,7 +432,20 @@ fn run_thin_source(source: &str, policy: &str) -> Result<(), String> {
 ))]
 #[test]
 fn test_stdlib_thin_modules() {
-    run_hiko_file("../../tests/run/test_thin_modules.hml");
+    // This mixed fixture imports Stdio and explicitly passes Int.abs to Result.bind.
+    // Unlike the leaf-only conversions below it must not compile without math.
+    if cfg!(all(feature = "builtin-stdio", feature = "builtin-math")) {
+        run_hiko_file("../../tests/run/test_thin_modules.hml");
+    } else {
+        let source = include_str!("../../../tests/run/test_thin_modules.hml");
+        let error = compile_thin_source(source).unwrap_err();
+        let missing = if cfg!(feature = "builtin-stdio") {
+            "builtin-math"
+        } else {
+            "builtin-stdio"
+        };
+        assert!(error.contains(missing), "{error}");
+    }
 }
 
 #[cfg(feature = "builtin-convert")]
@@ -591,6 +601,86 @@ fn thin_path_import_defers_permission_until_call() {
     let denied = run_thin_source(source, "").unwrap_err();
     assert!(denied.contains("undefined global: path_join"), "{denied}");
     run_thin_source(source, "[capabilities.path.join]\nenabled = true").unwrap();
+}
+
+#[cfg(all(feature = "builtin-convert", not(feature = "builtin-math")))]
+#[test]
+fn cached_conversions_emit_no_math_dependencies() {
+    let source = "import Std.Int\nimport Std.Float\nimport Std.Int (to_string)\nimport Std.Float (of_int)\nval x = (to_string 7, of_int 7)";
+    let program = compile_thin_source(source).unwrap();
+    for name in ["abs_int", "abs_float", "ceil", "floor", "sqrt"] {
+        assert!(!program.globals.iter().any(|global| &**global == name));
+    }
+    run_thin_source(
+        source,
+        "[capabilities.int.to_string]\nenabled = true\n[capabilities.float.of_int]\nenabled = true",
+    )
+    .unwrap();
+}
+
+#[cfg(feature = "builtin-convert")]
+#[test]
+fn numeric_facades_check_math_at_the_reference() {
+    for (module, member) in [
+        ("Int", "abs"),
+        ("Float", "abs"),
+        ("Float", "ceil"),
+        ("Float", "floor"),
+        ("Float", "sqrt"),
+    ] {
+        let import = format!("import Std.{module}\n");
+        let qualified = format!("{module}.{member}");
+        for prefix in ["", &import] {
+            for (source, reference) in [
+                (
+                    format!("{prefix}{import}val f = {qualified}"),
+                    qualified.as_str(),
+                ),
+                (format!("{prefix}import Std.{module} ({member})"), member),
+            ] {
+                let result = compile_thin_program(common::parse(&source));
+                if cfg!(feature = "builtin-math") {
+                    result.unwrap();
+                } else {
+                    let Err(hiko_compile::compiler::CompileError::Type(error)) = result else {
+                        panic!("expected a feature error: {source}")
+                    };
+                    assert!(error.message.contains("builtin-math"), "{error:?}");
+                    let start = source.rfind(reference).unwrap();
+                    assert_eq!(error.span.start as usize, start);
+                    assert_eq!(error.span.end as usize, start + reference.len());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn string_and_format_import_requirements() {
+    for (module, feature) in [
+        ("String", "builtin-string"),
+        (
+            "Format",
+            if cfg!(feature = "builtin-convert") {
+                "builtin-string"
+            } else {
+                "builtin-convert"
+            },
+        ),
+    ] {
+        let source = format!("import Std.{module}\nval x = 1");
+        if cfg!(feature = "builtin-string")
+            && (module == "String" || cfg!(feature = "builtin-convert"))
+        {
+            run_thin_source(&source, "").unwrap();
+        } else {
+            let error = compile_thin_source(&source).unwrap_err();
+            assert!(
+                error.contains("not available in this build") && error.contains(feature),
+                "{error}"
+            );
+        }
+    }
 }
 
 #[test]

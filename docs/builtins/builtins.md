@@ -63,6 +63,25 @@ establish a property of a nested payload.
 
 ## Type Conversion
 
+The Cargo features below govern compilation, not permission. These requirements
+apply to cold and cached imports alike. The [embedded bridges](../../crates/hiko-builtin-meta/src/internal.rs)
+provide the native members used by the [Std facades](../../libraries/Std-v0.1.0/modules/).
+
+| Std module | Required for import | Calls available in that build |
+| --- | --- | --- |
+| Int | `builtin-convert` | `compare` (pure), `of_string`, `to_string`; add `builtin-math` for `abs` |
+| Float | `builtin-convert` | `of_int`, `to_string`; add `builtin-math` for `abs`, `ceil`, `floor` and `sqrt` |
+| Char | `builtin-convert` | `of_int` and `to_int` |
+| Word | `builtin-convert` | `of_int`, `to_int`, `of_string` and `to_string` |
+| String | `builtin-string` | All string operations below |
+| Format | `builtin-convert` and `builtin-string` | All operations; imports Int and Float for rendering and String for length, substring and join. Natural's integer bridge is always built. |
+
+Math alone does not provide either numeric bridge. Without math, selecting an
+unavailable member or referring to it as a value is a compile-time feature
+error. Non-strict imports need no grant: calls require the native leaves they
+invoke (e.g. `Format.row` needs only `capabilities.string.join`). Strict checks
+cover all imported bodies present in the build. See the [policy inventory](builtin-audit.md).
+
 | Builtin           | Type              | Description                                                             |
 | ----------------- | ----------------- | ----------------------------------------------------------------------- |
 | `int_to_string`   | `Int -> String`   | Integer to decimal string                                               |
