@@ -7,6 +7,7 @@ Experimental ideas and design sketches that are not necessarily implemented.
 | [0.8 release audit](2026-12-release-audit.md) | Dated findings | Public types, ten scripting tasks, policy probes and release gaps at 92a39f7. |
 | [`rust-source-layout.md`](rust-source-layout.md) | Partially implemented | Merged Rust module splits and remaining proposals by crate (#339). |
 | [`type-syntax.md`](type-syntax.md) | Proposal, not implemented | Uppercase named types, bare type variables, prefix application, and a single repository-wide cutover (#287). |
+| [`code-mode-bytes.md`](code-mode-bytes.md) | CLI experiment and proposal | Read binary files without a shell on macOS and Linux; test narrow grants and design bounded positional reads. |
 | [`thread-per-core.md`](thread-per-core.md) | Research proposal | Compare one shared scheduler with independent scheduler groups at a fixed VM worker count, before testing CPU affinity, work stealing or alternative I/O backends. |
 | [Code Mode strings](code-mode-strings.md) | Investigation and runnable task | Test interpolation, literal backslashes and structured search requests on macOS and Linux. |
 | [`agent-scripting.md`](agent-scripting.md) | R&D/design-only | Sketch for using Hiko as a typed, policy-limited scripting layer for coding agents. |
