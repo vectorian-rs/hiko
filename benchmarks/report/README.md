@@ -56,7 +56,9 @@ Freeze `expected.json` **before** collecting results. Follow the [full
 example](fixtures/full/expected.json): shared experiment, plan, runner,
 host, attempt, pair, order, build settings, policy, workload (including
 ordered sizes) and timing protocol. A and B each pin a revision, nonce and
-binary hash per invocation. Feature hashes are shared by mode. For planned
+binary hash per invocation. Feature hashes are shared by mode. Timing excludes
+heap metrics; counters require them. The modes must therefore have distinct
+feature hashes and distinct binaries on each side. For planned
 time only set counter_features_hash and both counters slots to null.
 Read A-time.json and B-time.json and, only when planned, A-counters.json
 and B-counters.json. No directory enumeration or discovery by success.

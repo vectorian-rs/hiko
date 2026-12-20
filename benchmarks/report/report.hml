@@ -205,7 +205,7 @@ in
   in
     true
   end else let
-    val _ = text path r
+    val _ = require (text path r <> timeFeatures) "timing and counter features must differ"
   in
     false
   end
@@ -222,13 +222,19 @@ fun slot plan mode = field plan mode (object ["nonce", "binary_hash"])
 fun nonces plan =
   let
     val _ = require (hex "" 40 (str plan "revision")) "invalid revision"
-    val t = str (slot plan "time") "nonce"
+    val timed = slot plan "time"
+    val t = str timed "nonce"
   in
     if timeOnly then let
       val _ = field plan "counters" nullValue
     in
       [t]
-    end else [t, str (slot plan "counters") "nonce"]
+    end else let
+      val counted = slot plan "counters"
+      val _ = require (hash timed "binary_hash" <> hash counted "binary_hash") "timing and counter binaries must differ"
+    in
+      [t, str counted "nonce"]
+    end
   end
 
 val _ = require (unique (List.append (nonces planA) (nonces planB))) "reused nonce"

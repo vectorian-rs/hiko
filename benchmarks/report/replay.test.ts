@@ -99,6 +99,24 @@ test("hostile label is data in JSON, rendered GFM and standalone XML", () => {
   expect(xml(svg, "count(//*[not(local-name()='svg' or local-name()='text' or local-name()='circle' or local-name()='path')])")).toBe("0");
 });
 
+test("matching the manifest cannot excuse contradictory build identities", () => {
+  const plan = fixture("full/expected");
+  for (const side of ["A", "B"]) {
+    const key = side + "-counters";
+    const doc = fixture("full/" + key);
+    doc.build.features_hash = plan.time_features_hash;
+    save(key, doc);
+  }
+  save("expected", { ...plan, counter_features_hash: plan.time_features_hash });
+  reject();
+  for (const side of ["A", "B"]) save(side + "-counters", fixture("full/" + side + "-counters"));
+  const doc = fixture("full/A-counters");
+  doc.build.binary_hash = plan.A.counters.binary_hash = plan.A.time.binary_hash;
+  save("expected", plan);
+  save("A-counters", doc);
+  reject();
+});
+
 test("explicit time-only, not missing evidence", () => {
   const plan = fixture("full/expected");
   plan.counter_features_hash = plan.A.counters = plan.B.counters = null;
