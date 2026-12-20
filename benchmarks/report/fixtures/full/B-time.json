@@ -1,0 +1,76 @@
+{
+  "schema": "hiko.bench",
+  "version": 1,
+  "complete": true,
+  "mode": "time",
+  "experiment": "e1",
+  "attempt": 1,
+  "pair": 1,
+  "side": "B",
+  "order": "AB",
+  "nonce": "e1-1-B-time",
+  "plan_hash": "blake3:1111111111111111111111111111111111111111111111111111111111111111",
+  "runner_hash": "blake3:2222222222222222222222222222222222222222222222222222222222222222",
+  "host_id": "host1",
+  "build": {
+    "revision": "dddddddddddddddddddddddddddddddddddddddd",
+    "binary_hash": "blake3:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "rustc": "1.99.1",
+    "target": "aarch64-apple-darwin",
+    "profile": "release",
+    "vm": "stack",
+    "features_hash": "blake3:4444444444444444444444444444444444444444444444444444444444444444",
+    "flags_hash": "blake3:5555555555555555555555555555555555555555555555555555555555555555",
+    "lock_hash": "blake3:6666666666666666666666666666666666666666666666666666666666666666"
+  },
+  "policy": {
+    "name": "bench-pure",
+    "hash": "blake3:7777777777777777777777777777777777777777777777777777777777777777"
+  },
+  "workload": {
+    "id": "local_tuple",
+    "domain": "Int",
+    "fixture_hash": "blake3:8888888888888888888888888888888888888888888888888888888888888888",
+    "inputs_hash": "blake3:9999999999999999999999999999999999999999999999999999999999999999",
+    "oracle_hash": "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "seed": 0,
+    "sizes": [
+      10
+    ]
+  },
+  "protocol": {
+    "warmups": 2,
+    "repeats": 3,
+    "iterations": 1,
+    "gc": "fresh-rooted-gc-v1"
+  },
+  "units": {
+    "elapsed": "ns/batch",
+    "vm": "fuel/batch",
+    "host": "charged_units/batch",
+    "allocations": "gc_objects/batch",
+    "peak": "estimated_retained_bytes"
+  },
+  "rows": [
+    {
+      "size": 10,
+      "expected": 10,
+      "observed": [
+        10,
+        10,
+        10
+      ],
+      "elapsed": [
+        96,
+        88,
+        104
+      ],
+      "counters": null,
+      "preflight": 10,
+      "warmup_observed": [
+        10,
+        10
+      ]
+    }
+  ]
+}
