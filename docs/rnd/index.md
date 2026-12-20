@@ -7,6 +7,7 @@ Experimental ideas and design sketches that are not necessarily implemented.
 | [`rust-source-layout.md`](rust-source-layout.md) | Partially implemented | Merged Rust module splits and remaining proposals by crate (#339). |
 | [`type-syntax.md`](type-syntax.md) | Proposal, not implemented | Uppercase named types, bare type variables, prefix application, and a single repository-wide cutover (#287). |
 | [`thread-per-core.md`](thread-per-core.md) | Research proposal | Compare one shared scheduler with independent scheduler groups at a fixed VM worker count, before testing CPU affinity, work stealing or alternative I/O backends. |
+| [Code Mode strings](code-mode-strings.md) | Investigation and runnable task | Test interpolation, literal backslashes and structured search requests on macOS and Linux. |
 | [`agent-scripting.md`](agent-scripting.md) | R&D/design-only | Sketch for using Hiko as a typed, policy-limited scripting layer for coding agents. |
 | [`2026-12-code-mode.md`](2026-12-code-mode.md) | Research snapshot and proposal | Code Mode evidence, a Hiko compiler and policy probe, and a cross-language agent benchmark design. |
 | [`code-mode-benchmark.md`](code-mode-benchmark.md) | Runnable public example | One Hiko decision, six paired queues and a guide experiment. No model results. |

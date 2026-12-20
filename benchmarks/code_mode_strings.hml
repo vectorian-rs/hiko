@@ -1,0 +1,64 @@
+(* Trusted reference only. See docs/rnd/code-mode-strings.md. *)
+import Std.Stdio
+
+datatype Query =
+    Words
+  | Exact of String
+
+datatype Pattern =
+    Literal of String
+  | Regular of String
+
+type Request = {root : String, pattern : Pattern, label : String}
+
+(* Begin submission. *)
+fun request folder query =
+  let
+    val root = if folder = "" then "fixtures/tag\\new" else folder
+    val pattern =
+      case query of
+          Words => Regular "\\b(handle|perform|resume)\\b"
+        | Exact text => Literal text
+  in
+    {root = root, pattern = pattern, label = $"search {{{root}}}"}
+  end
+(* End submission. *)
+val submit : String -> Query -> Request = request
+
+(* Check the tag as well as the text. No search is executed. *)
+fun samePattern (Literal x, Literal y) = x = y
+  | samePattern (Regular x, Regular y) = x = y
+  | samePattern _ = false
+
+fun score name folder query root pattern =
+  let
+    val actual = submit folder query
+    fun mismatch field ok = if ok then "" else " " ^ field
+    val path = mismatch "root" (actual.root = root)
+    val queryMode = mismatch "pattern" (samePattern (actual.pattern, pattern))
+    val label = mismatch "label" (actual.label = "search {" ^ root ^ "}")
+    val errors = path ^ queryMode ^ label
+  in
+    Stdio.println (name ^ (if errors = "" then " ok" else errors))
+  end
+
+(* Build the expected text without escaping a path or a regex. *)
+val slash = "\\"
+
+val fallback = "fixtures/tag" ^ slash ^ "new"
+
+val words = slash ^ "b(handle|perform|resume)" ^ slash ^ "b"
+
+val _ = score "root/given" "src" Words "src" (Regular words)
+
+val _ = score "root/default" "" Words fallback (Regular words)
+
+val _ = score "mode/regex" "lib" Words "lib" (Regular words)
+
+val _ = score "mode/literal" "lib" (Exact words) "lib" (Literal words)
+
+val _ = score "data/plain" "docs" (Exact "a.*") "docs" (Literal "a.*")
+
+val special = "-{x} \"$1\"\\n"
+
+val _ = score "data/special" special (Exact "a.*") special (Literal "a.*")

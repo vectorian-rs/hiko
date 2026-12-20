@@ -165,6 +165,22 @@ fn result_taps_reject_non_unit_callbacks() {
     }
 }
 
+#[cfg(feature = "builtin-stdio")]
+#[test]
+fn code_mode_strings() {
+    assert_eq!(
+        run_hiko_file("../../benchmarks/code_mode_strings.hml"),
+        [
+            "root/given ok\n",
+            "root/default ok\n",
+            "mode/regex ok\n",
+            "mode/literal ok\n",
+            "data/plain ok\n",
+            "data/special ok\n",
+        ]
+    );
+}
+
 #[test]
 fn test_curried_calls() {
     assert_eq!(
