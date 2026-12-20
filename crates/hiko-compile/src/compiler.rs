@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -732,6 +733,15 @@ pub struct Compiler {
     interner: StringInterner,
 }
 
+/// Code emitted while compiling an entry import, including its transitive
+/// dependencies. These ranges belong only to the returned program.
+#[derive(Debug)]
+pub struct ImportSite {
+    pub span: Span,
+    pub main: Range<usize>,
+    pub functions: Range<usize>,
+}
+
 impl Compiler {
     /// Compile a program from a file. Type inference is run first.
     /// `file_path` is used to resolve relative `use` imports.
@@ -750,10 +760,24 @@ impl Compiler {
         file_path: &Path,
         loader_options: ModuleLoaderOptions,
     ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
+        Self::compile_file_with_import_sites(program, file_path, loader_options, |_| {})
+    }
+
+    /// Like [Self::compile_file_with_options], reporting entry import sites
+    /// for diagnostics without changing the bytecode's source spans.
+    pub fn compile_file_with_import_sites(
+        program: Program,
+        file_path: &Path,
+        loader_options: ModuleLoaderOptions,
+        report: impl FnMut(ImportSite),
+    ) -> Result<(CompiledProgram, Vec<hiko_types::infer::Warning>), CompileError> {
         let base_dir = file_path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let canonical =
             std::fs::canonicalize(file_path).unwrap_or_else(|_| file_path.to_path_buf());
-        Self::compile_with_ctx(program, base_dir, Some(canonical), loader_options, false)
+        let (mut compiler, decls) =
+            Self::prepare_entry(program, base_dir, Some(canonical), loader_options);
+        compiler.compile_entry_with_import_sites(&decls, report)?;
+        compiler.finish_entry()
     }
 
     /// The lockfile that named imports in the project of `entry_file` use:
@@ -990,6 +1014,14 @@ impl Compiler {
     }
 
     fn compile_entry(&mut self, desugared: &[Decl]) -> Result<(), CompileError> {
+        self.compile_entry_with_import_sites(desugared, |_| {})
+    }
+
+    fn compile_entry_with_import_sites(
+        &mut self,
+        desugared: &[Decl],
+        mut report: impl FnMut(ImportSite),
+    ) -> Result<(), CompileError> {
         if let Some(entry) = &self.entry_file {
             self.loading_imports.insert(ImportKey {
                 owner: self.source_owner.clone(),
@@ -1010,9 +1042,22 @@ impl Compiler {
         // Sync interner back after inference (imports may have added symbols)
         self.interner = self.infer_ctx.interner.clone();
 
-        // Pass 2: codegen
+        // Imports are top-level only. A shared dependency belongs to the
+        // import that actually emitted it, not later cache hits.
         for decl in desugared {
+            let start = self.ctx().chunk.code.len();
+            let first_function = self.functions.len();
             self.compile_decl(decl)?;
+            if matches!(
+                decl.kind,
+                DeclKind::Import(_) | DeclKind::ImportWithNames(..)
+            ) {
+                report(ImportSite {
+                    span: decl.span,
+                    main: start..self.ctx().chunk.code.len(),
+                    functions: first_function..self.functions.len(),
+                });
+            }
         }
         self.emit(Op::Halt);
         Ok(())

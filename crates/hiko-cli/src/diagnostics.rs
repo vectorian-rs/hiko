@@ -16,6 +16,19 @@ impl DiagCtx {
         Self { files, file_id }
     }
 
+    /// Only call after resolving bytecode provenance to the entry file.
+    pub(super) fn entry_span(&self, span: Span) -> Option<Span> {
+        if span.file_id as usize != self.file_id || span.start >= span.end {
+            return None;
+        }
+        self.files
+            .get(self.file_id)
+            .ok()?
+            .source()
+            .get(span.start as usize..span.end as usize)?;
+        Some(span)
+    }
+
     fn emit(&self, severity: Severity, message: &str, span: Option<Span>) {
         let writer = StandardStream::stderr(ColorChoice::Auto);
         let config = term::Config::default();

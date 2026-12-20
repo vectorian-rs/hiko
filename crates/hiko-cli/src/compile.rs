@@ -2,9 +2,8 @@ use std::{fs, path::Path, process};
 
 use hiko_compile::{
     chunk::CompiledProgram,
-    compiler::{CompileError, Compiler, ModuleLoaderOptions},
+    compiler::{CompileError, Compiler, ImportSite, ModuleLoaderOptions},
 };
-use hiko_syntax::ast::DeclKind;
 use hiko_syntax::lexer::Lexer;
 use hiko_syntax::parser::Parser;
 
@@ -13,8 +12,7 @@ use crate::{diagnostics::DiagCtx, policy::check_script_project};
 pub(super) struct Compiled {
     pub(super) program: CompiledProgram,
     pub(super) ctx: DiagCtx,
-    /// The entry file imports modules. Their spans share its file id, so
-    /// they cannot be mapped to positions.
+    pub(super) import_sites: Vec<ImportSite>,
     pub(super) imports: bool,
 }
 
@@ -49,22 +47,18 @@ pub(super) fn compile_source_or_exit(
         ctx.error(&e.message, Some(e.span));
         process::exit(1);
     });
-    let imports = program.decls.iter().any(|decl| {
-        matches!(
-            decl.kind,
-            DeclKind::Import(_) | DeclKind::ImportWithNames(..)
-        )
-    });
+    let mut import_sites = Vec::new();
     let (program, warnings) =
-        Compiler::compile_file_with_options(program, Path::new(path), options).unwrap_or_else(
-            |e| {
-                match &e {
-                    CompileError::Type(te) => ctx.error(&te.message, Some(te.span)),
-                    CompileError::Codegen(msg) => ctx.error(msg, None),
-                }
-                process::exit(1);
-            },
-        );
+        Compiler::compile_file_with_import_sites(program, Path::new(path), options, |site| {
+            import_sites.push(site)
+        })
+        .unwrap_or_else(|e| {
+            match &e {
+                CompileError::Type(te) => ctx.error(&te.message, Some(te.span)),
+                CompileError::Codegen(msg) => ctx.error(msg, None),
+            }
+            process::exit(1);
+        });
 
     for warning in &warnings {
         ctx.warning(&warning.message, Some(warning.span));
@@ -72,6 +66,7 @@ pub(super) fn compile_source_or_exit(
     Compiled {
         program,
         ctx,
-        imports,
+        imports: !import_sites.is_empty(),
+        import_sites,
     }
 }
