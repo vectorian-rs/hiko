@@ -1,8 +1,8 @@
 # Native extension resource contracts
 
-**Proposal for [milestone 2](../project/index.md#implementation-order).** No new limits,
-policy keys or extension API are in effect. For current behavior see
-[extensions](../architecture/extensions.md) and [execution bounds](../architecture/execution-bounds.md).
+**Original design.** [#334](https://github.com/vectorian-rs/hiko/pull/334) implemented native
+extension admission. Check [native host authority](../architecture/extensions.md#native-host-authority)
+and [execution bounds](../architecture/execution-bounds.md) for current limits, not this proposal.
 
 A native operation could read a large response, decode it and return a single Boolean.
 A small result would tell us nothing about the bytes read, temporary storage or work done.

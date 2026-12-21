@@ -1,7 +1,8 @@
 # Parquet in Hiko
 
 This historical proposal uses pre-cutover type syntax. It does not describe a
-shipped Hiko API.
+shipped Hiko API. See the [Parquet admission result](../rnd/1.0-research.md#parquet-admission)
+before proposing a native reader.
 
 ## Goal
 

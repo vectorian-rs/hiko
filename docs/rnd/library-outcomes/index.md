@@ -1,9 +1,12 @@
 # Library outcome contracts — proposal for #272
 
-**Baseline proposal for #272.** The first migration ([#279](https://github.com/vectorian-rs/hiko/issues/279))
-implements the List, Option and Result changes. See [current error handling](../../language/error-handling.md#absence-and-invalid-arguments)
-for that slice. The remaining native and service changes are proposals, not deployed API.
-Records (#273), sorting, Secrets Manager, live service calls and timing are out of scope.
+**Historical baseline, not the current export list.** [List, Option and Result](https://github.com/vectorian-rs/hiko/pull/282),
+[Std and HTTP](https://github.com/vectorian-rs/hiko/pull/304) and [provider and Sre changes](https://github.com/vectorian-rs/hiko/pull/375)
+merged. [#272](https://github.com/vectorian-rs/hiko/issues/272) tracks aggregate verification.
+Use [error handling](../../language/error-handling.md) for current behavior. The matrices,
+notation and open decisions below describe the original proposal, including its pre-removal
+[effects](../../language/effects.md). The original scope excluded records, sorting,
+Secrets Manager, live service calls and timing.
 
 ## Scope
 
@@ -12,6 +15,11 @@ Hash, Sre, Aws and Github source modules, including aliases, exported helpers, c
 and `FiberInternal`. The matrices list only the exports that change; the PR records the inventory
 method. Raw builtin coverage stays in the [builtin audit](../../builtins/builtin-audit.md).
 
+Export links in the matrices and cost catalogs point to that baseline, not today's files.
+Four additions absent there use the later [source snapshot](https://github.com/vectorian-rs/hiko/tree/e9ce9de4190f70c9b9a17791f7d024f3d2abfb20):
+`List.InvalidCount`, `Option.or_else`, `Option.unwrap_or_else` and `String.byte_length`.
+Do not use the historical counts as a current inventory.
+
 The baseline compiler still leaks ambient names (#258). This proposal specifies the intended
 source-owned API. Before Gate 1, compare it with #258's resolved source interfaces.
 
@@ -19,7 +27,7 @@ source-owned API. Before Gate 1, compare it with #258's resolved source interfac
 |---|---|
 | [Std matrix](std.md) | Changed Std exports |
 | [Extension matrix](extensions.md) | Changed Hash, Http, Aws, Github and Sre exports |
-| [Baseline behavior](baseline-behavior.md) | Today's failure/absence behavior versus the proposal |
+| [Baseline behavior](baseline-behavior.md) | Baseline failure/absence behavior versus the proposal |
 | [Rules](rules.md) | Per-row behavior rules |
 | [Boundaries](boundaries.md) | Error declarations, native adaptation, extension ABI map |
 | [Checks](checks.md) | Proposed test case families |
