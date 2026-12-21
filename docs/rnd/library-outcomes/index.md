@@ -15,6 +15,11 @@ Hash, Sre, Aws and Github source modules, including aliases, exported helpers, c
 and `FiberInternal`. The matrices list only the exports that change; the PR records the inventory
 method. Raw builtin coverage stays in the [builtin audit](../../builtins/builtin-audit.md).
 
+Export links in the matrices and cost catalogs point to that baseline, not today's files.
+Four additions absent there use the later [source snapshot](https://github.com/vectorian-rs/hiko/tree/e9ce9de4190f70c9b9a17791f7d024f3d2abfb20):
+`List.InvalidCount`, `Option.or_else`, `Option.unwrap_or_else` and `String.byte_length`.
+Do not use the historical counts as a current inventory.
+
 The baseline compiler still leaks ambient names (#258). This proposal specifies the intended
 source-owned API. Before Gate 1, compare it with #258's resolved source interfaces.
 
