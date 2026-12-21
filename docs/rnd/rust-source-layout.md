@@ -4,8 +4,9 @@ This note compares the plan after [#334](https://github.com/vectorian-rs/hiko/pu
 with [main at db116d9](https://github.com/vectorian-rs/hiko/tree/db116d9ea3fa78b2cceac20090a60333dbe784df).
 See the [system map](../architecture/system.md) for the architecture and
 [tracker #339](https://github.com/vectorian-rs/hiko/issues/339) for progress and
-separate implementation plans. The next candidate is compiler extension handling,
-not another CLI or parser split.
+separate implementation plans. The sequence below is historical. Extension handling and
+source resolution now have [separate files](../../crates/hiko-compile/src/compiler/).
+See [compiler metadata](1.0-research.md#compiler-metadata) for the remaining overlap.
 
 **Merged** describes the baseline. **Proposed** paths are candidates, not a
 migration checklist. **Retain** means no split is recommended. Keep the two

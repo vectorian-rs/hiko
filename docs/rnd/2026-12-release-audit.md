@@ -1,6 +1,9 @@
 # Hiko 0.8 audit, 19 December 2026
 
-**This is not release sign-off.** The default macOS CI job on
+**This is not release sign-off.** See the [later fixes](index.md#implemented)
+for the disposition of these findings. The observations below are historical.
+
+The default macOS CI job on
 [main 92a39f7](https://github.com/vectorian-rs/hiko/commit/92a39f7) failed.
 The proposed naming migration also misses a public type. Fix the test evidence
 and reconcile the migration before freezing the library.

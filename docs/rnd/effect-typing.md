@@ -1,7 +1,8 @@
 # Effect Typing: Design Note
 
-Status: **accepted** (plan Y, #144; issue #48). The maintainer answered the
-four questions at the end of this note. Nothing here is implemented yet.
+**Historical.** Plan Y (#144; issue #48) was accepted before the
+[removal of local algebraic effects](../language/effects.md). The design and
+answers below describe that earlier language, not a pending implementation.
 
 ## Goal
 

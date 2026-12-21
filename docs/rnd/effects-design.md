@@ -1,9 +1,7 @@
 # Effects: Design Notes
 
-Research notes for Hiko's effect system: the intended direction, proposed
-syntax, implementation strategies, comparisons with other languages, and a
-possible staging plan. Nothing here is implemented unless
-[language/effects.md](../language/effects.md) says so.
+**Historical.** [Local algebraic effects were removed](../language/effects.md).
+The syntax, examples and staging decisions below are not current language rules.
 
 **Scope decision (2026-10-30).** Effects stay a small, isolated research
 feature with two supported uses: providers (a handler answers a request and

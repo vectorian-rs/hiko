@@ -4,7 +4,7 @@ Read this file first. It is a routing table for agents and maintainers, not a re
 
 If you need repo-wide product context before loading docs, skim [README.md](../README.md). There is no separate PRD in this repo; the closest design-intent document is [project/whitepaper.md](project/whitepaper.md).
 
-Review snapshot: 2026-05-26.
+For [implemented changes and open research](rnd/index.md), start with the versioned register. For current work and priorities see the [roadmap](https://github.com/vectorian-rs/hiko/issues/213).
 
 ## Documentation map
 
@@ -14,9 +14,9 @@ Review snapshot: 2026-05-26.
 | Language semantics          | [`language/`](language/index.md)         | Current policy docs plus draft spec and grammar artifact       | Draft definition, effect migration, errors, modules, numeric policy, SML deltas, EBNF grammar                    | [`language/definition.md`](language/definition.md), then [`language/modules.md`](language/modules.md) or [`language/effects.md`](language/effects.md), depending on task |
 | Runtime and VM architecture | [`architecture/`](architecture/index.md) | Current architecture docs plus one historical note             | System snapshot, runtime/process model, VM/runtime seam, Rust memory layout, structured concurrency note | [`architecture/runtime.md`](architecture/runtime.md) and [`architecture/vm.md`](architecture/vm.md)                                                                      |
 | Builtins and capabilities   | [`builtins/`](builtins/index.md)         | Current reference plus design proposals                        | Builtin reference, builtin-domain gating, full config example, Parquet proposal                          | [`builtins/builtins.md`](builtins/builtins.md), then [`builtins/builtin-domains.md`](builtins/builtin-domains.md)                                                        |
-| Verification and testing    | [`verification/`](verification/index.md) | Current overview plus older/dater snapshots                    | Bytecode verifier status, formal spec inventory, TLA+/Quint details, dated grade snapshot                | [`verification/verification.md`](verification/verification.md)                                                                                                           |
+| Verification and testing    | [`verification/`](verification/index.md) | Current overview plus dated snapshots                    | Bytecode verifier status, formal spec inventory, TLA+/Quint details, dated grade snapshot                | [`verification/verification.md`](verification/verification.md)                                                                                                           |
 | Agent roles and prompts     | [`prompts/`](prompts/index.md)           | Operational instructions                                       | Shared issue cycle, task roles, and [required PR audits](project/delivery.md#required-pr-audits)             | [`../AGENTS.md`](../AGENTS.md), then [`prompts/index.md`](prompts/index.md)                                                                                                 |
-| Research and experiments    | [`rnd/`](rnd/index.md)                   | Experimental/design-only                                       | Infrastructure-as-code demo                                                                              | [`rnd/iac-demo.md`](rnd/iac-demo.md)                                                                                                                                     |
+| Research and implementations | [`rnd/`](rnd/index.md) | Merged changes, proposals and dated evidence | 0.8 outcomes, 0.9 and 1.0 questions, earlier studies | [Research register](rnd/index.md) |
 
 ## Status legend
 
@@ -69,7 +69,7 @@ Review snapshot: 2026-05-26.
 
 - There is no complete formal language definition yet. [`language/definition.md`](language/definition.md) is the short first draft and entry point; see [project/how-to-document-hiko.md](project/how-to-document-hiko.md) for the documentation strategy.
 - [project/bootstrap.md](project/bootstrap.md), [architecture/structured-concurrency.md](architecture/structured-concurrency.md), and dated verification snapshots are historical context, not primary implementation contracts.
-- [builtins/parquet.md](builtins/parquet.md) and [`rnd/`](rnd/index.md) are proposal/R&D material unless implementation work explicitly says otherwise.
+- [Parquet](builtins/parquet.md) is a proposal, not an available builtin. [Research notes](rnd/index.md) explain decisions, not current API contracts.
 
 ## Maintenance rule
 
