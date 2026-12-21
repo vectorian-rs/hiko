@@ -77,7 +77,24 @@ requested flags. Unsupported effective Cargo configuration is an explicit error.
 The ordered HML corpus covers integer recursion, tuple/closure fallback and
 string concatenation (`compare/fib`, `compare/tak`, `local_rec`,
 `string_concat`). Its configuration, policy and transitive library inputs are
-frozen once from the candidate commit, used for both commits, and hashed. Every invocation, including untimed
+frozen once from the candidate commit, used for both commits, and hashed.
+Before builds, the trusted harness uses offline `b3sum` on raw bytes to verify
+all locked library modules and derive a fresh project-local `.hiko-cache`.
+Each filename is BLAKE3(module URL), a hyphen, the verified lowercase BLAKE3
+pin and `.hml`. URLs identify bytes only: no registry requests, installation,
+user cache or preparation code from the candidate. History records the harness
+revision and digest, tool version, URLs, source and derived paths and hashes.
+
+The gate accepts the repository's single-local-registry manifest and schema 1
+lock layout, not arbitrary TOML. Unsupported layouts, shadow manifests, unsafe
+or aliased paths, nonregular files, missing or conflicting pins and unexpected
+cache entries fail closed. Limits: 1 MiB Git listing, 1,024 frozen files,
+1 MiB per file and 16 MiB total before derivation (one copy per module).
+The exact tree is checked after preparation, before sampling and at completion,
+outside timing. Review candidate inputs and both builds: the gate does not
+sandbox same-user code or detect a transient change restored between checks.
+
+Every invocation, including untimed
 metrics and rechecks, must exit successfully and match the complete stdout
 bytes. Stderr is drained and retained separately, never joined to stdout.
 

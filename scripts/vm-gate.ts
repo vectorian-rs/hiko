@@ -1,6 +1,6 @@
 // Exact-commit wall-clock gate. See docs/architecture/performance.md.
 import { cpus, loadavg, platform, release, arch, homedir, tmpdir } from "node:os";
-import { mkdir, mkdtemp, lstat, readFile, symlink, open, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, lstat, readFile, readdir, writeFile, symlink, open, rename, rm } from "node:fs/promises";
 import { resolve, join, dirname, basename, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { main, requireTools, root, toolchain } from "./common.ts";
@@ -8,7 +8,7 @@ import { main, requireTools, root, toolchain } from "./common.ts";
 export const corpus = ["benchmarks/compare/fib.hml", "benchmarks/compare/tak.hml", "benchmarks/local_rec.hml", "benchmarks/string_concat.hml"];
 export const frozenInputs = [...corpus, "hiko.toml", "hiko.lock.toml", "policies/benchmark.policy.toml"];
 export interface Invocation {
-  argv: string[]; cwd: string; env: Record<string, string>; timeoutMs: number;
+  argv: string[]; cwd: string; env: Record<string, string>; timeoutMs: number; stdin?: Buffer; limit?: number;
 }
 export interface Execution {
   status: number; stdout: string; stderr: string; durationNs: string; timedOut: boolean;
@@ -18,7 +18,7 @@ export interface GateIO {
   now(): bigint; load(): number; pause(ms: number): Promise<void>;
   exec(invocation: Invocation): Promise<Execution>;
   writeHistory(path: string, text: string): Promise<void>;
-  tools: { git: string; cargo: string; rustc: string; pmset: string };
+  tools: { git: string; cargo: string; rustc: string; pmset: string; b3sum: string };
 }
 export async function atomicHistory(path: string, text: string) {
   await mkdir(dirname(path), { recursive: true });
@@ -33,15 +33,27 @@ export async function execute(invocation: Invocation): Promise<Execution> {
   if (!isAbsolute(invocation.cwd) || !Number.isFinite(invocation.timeoutMs) || invocation.timeoutMs <= 0) throw Error("invalid subprocess cwd/deadline");
   const started = process.hrtime.bigint();
   const child = Bun.spawn(invocation.argv, { cwd: invocation.cwd, env: invocation.env,
-    stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+    stdin: invocation.stdin ?? "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
   }, invocation.timeoutMs);
   try {
+    let stdout = child.stdout;
+    if (invocation.limit !== undefined) {
+      let remaining = invocation.limit;
+      stdout = stdout.pipeThrough(new TransformStream({ transform(chunk, controller) {
+        remaining -= chunk.length;
+        if (remaining < 0) {
+          child.kill("SIGKILL");
+          throw Error("frozen Git output exceeds byte limit");
+        }
+        controller.enqueue(chunk);
+      } }));
+    }
     const [out, err, exit] = await Promise.all([
-      new Response(child.stdout).arrayBuffer(), new Response(child.stderr).arrayBuffer(),
+      new Response(stdout).arrayBuffer(), new Response(child.stderr).arrayBuffer(),
       child.exited.then(status => ({ status, ended: process.hrtime.bigint() })),
     ]);
     return { status: exit.status, stdout: Buffer.from(out).toString("base64"), stderr: Buffer.from(err).toString("base64"),
@@ -55,7 +67,7 @@ export function systemIO(): GateIO {
   const tool = (name: string) => Bun.which(name) ?? name;
   return { platform: platform(), cpuCount: cpus().length, machine: `${release()} ${arch()} ${cpus()[0]?.model || "unknown"}`,
     now: () => process.hrtime.bigint(), load: () => loadavg()[0]!, pause: ms => Bun.sleep(ms), exec: execute,
-    writeHistory: atomicHistory, tools: { git: tool("git"), cargo: tool("cargo"), rustc: tool("rustc"), pmset: tool("pmset") } };
+    writeHistory: atomicHistory, tools: { git: tool("git"), cargo: tool("cargo"), rustc: tool("rustc"), pmset: tool("pmset"), b3sum: tool("b3sum") } };
 }
 export function nanos(value: string): bigint {
   if (!/^[1-9][0-9]*$/.test(value)) throw Error("duration must be positive integer nanoseconds");
@@ -134,6 +146,171 @@ export function validateMetrics(text: string, nonce: string, profile: string) {
   return value;
 }
 
+const MiB = 1 << 20;
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+interface FrozenFile { path: string; sha256: string; }
+interface CachedModule extends FrozenFile { source: string; url: string; pin: string; }
+
+// Validate the entire listing before fetching a blob. Include directory prefixes
+// in alias checks: different Git trees can merge on a case-insensitive volume.
+function inventory(bytes: Buffer) {
+  const entries = utf8.decode(bytes).split("\0");
+  if (bytes.length > MiB || entries.pop() !== "" || entries.length > 1024) throw Error("invalid or oversized frozen listing");
+  const paths = new Map<string, string>();
+  const files = new Map<string, { size: number; oid: string }>();
+  let total = 0;
+  for (const entry of entries) {
+    const match = /^100(?:644|755) blob ([0-9a-f]{40}) +(\d+)\t([A-Za-z0-9._/-]+)$/.exec(entry);
+    if (!match) throw Error("expected regular frozen blob with ASCII path");
+    const path = match[3]!;
+    const size = Number(match[2]);
+    total += size;
+    if (size > MiB || total > 16 * MiB) throw Error(`frozen byte limit exceeded: ${path}`);
+    const parts = path.split("/");
+    if (path.length > 512 || parts.length > 32 || !/^(?:benchmarks|libraries|policies)\/|^hiko(?:\.lock)?\.toml$/.test(path) ||
+        parts.some(p => !p || p === "." || p === ".." || /^\.hiko-cache$/i.test(p)) || /\/hiko\.toml$/i.test(path)) {
+      throw Error(`unsafe or shadowing frozen path: ${path}`);
+    }
+    let prefix = "";
+    for (const part of parts) {
+      prefix = prefix ? prefix + "/" + part : part;
+      const key = prefix.toLowerCase();
+      const previous = paths.get(key);
+      if (previous && (previous !== prefix || prefix === path || files.has(prefix))) throw Error(`conflicting frozen path: ${path}`);
+      paths.set(key, prefix);
+    }
+    files.set(path, { size, oid: match[1]! });
+  }
+  for (const path of frozenInputs) if (!files.has(path)) throw Error(`missing frozen input ${path}`);
+  return files;
+}
+
+// A deliberately narrow grammar for the checked-in layout. Bun's TOML parser
+// accepts duplicate tables which the compiler rejects. Consume every line.
+function projectLines(files: Map<string, Buffer>, path: string) {
+  const source = utf8.decode(files.get(path)!).replaceAll("\r\n", "\n");
+  if (/[\x00-\x08\x0b-\x1f\x7f]/.test(source)) throw Error(`invalid control character in ${path}`);
+  const lines = source.split("\n").filter(line => line && !line.startsWith("#"));
+  let index = 0;
+  return {
+    more: () => index < lines.length,
+    table: () => lines[index]?.startsWith("["),
+    take(expected: string | RegExp) {
+      const line = lines[index++];
+      const match = line !== undefined && (typeof expected === "string" ? line === expected && [] : expected.exec(line));
+      if (!match) throw Error(`invalid ${path}: expected ${expected} at entry ${index}`);
+      return match;
+    },
+  };
+}
+
+function modulePins(files: Map<string, Buffer>) {
+  const project = projectLines(files, "hiko.toml");
+  project.take("[project]");
+  project.take('name = "hiko"');
+  project.take("[defaults]");
+  project.take(/^policy = "[a-z0-9-]+"$/);
+  project.take('lockfile = "hiko.lock.toml"');
+  project.take('lib_cache = ".hiko-cache"');
+  project.take("[registries.local]");
+  const registry = project.take(/^url = "(http:\/\/127\.0\.0\.1:(\d{1,5}))\/*"$/);
+  if (Number(registry[2]) > 65535) throw Error("invalid local registry port");
+  project.take("[dependencies]");
+  const dependencies = new Map<string, string>();
+  while (project.more() && !project.table()) {
+    const row = project.take(/^([A-Z][A-Za-z0-9_]*) = \{ version = "(\d+\.\d+\.\d+)", registry = "local" \}$/);
+    const name = row[1]!;
+    if (name === "Proj" || dependencies.has(name)) throw Error(`invalid or repeated dependency ${name}`);
+    dependencies.set(name, row[2]!);
+  }
+  const policies = new Set<string>();
+  while (project.more()) {
+    const name = project.take(/^\[policies\.([a-z0-9-]+)\]$/)[1]!;
+    if (policies.has(name)) throw Error(`duplicate policy ${name}`);
+    policies.add(name);
+    project.take(`path = "policies/${name}.policy.toml"`);
+  }
+  if (!policies.has("benchmark") || !dependencies.has("Std")) throw Error("missing benchmark policy or Std dependency");
+
+  const std = `libraries/Std-v${dependencies.get("Std")}/modules`;
+  const lock = projectLines(files, "hiko.lock.toml");
+  lock.take("schema_version = 1");
+  const pins = new Map<string, { url: string; pin: string }>();
+  while (lock.more()) {
+    const name = lock.take(/^\[packages\.([A-Z][A-Za-z0-9_]*)\]$/)[1]!;
+    const version = dependencies.get(name);
+    if (!version) throw Error(`unknown or duplicate locked package ${name}`);
+    dependencies.delete(name);
+    lock.take(`version = "${version}"`);
+    const directory = `${name}-v${version}`;
+    const base = registry[1] + "/" + directory;
+    if (lock.take(/^base_url = "(http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9_.-]+)\/*"$/)[1] !== base) {
+      throw Error(`conflicting base_url for ${name}`);
+    }
+    lock.take(/^dependencies = \[(?:"(?!Proj")[A-Z][A-Za-z0-9_]*"(?:, "(?!Proj")[A-Z][A-Za-z0-9_]*")*)?\]$/);
+    lock.take(`[packages.${name}.modules]`);
+    do {
+      const row = lock.take(/^(?:([A-Z][A-Za-z0-9_]*)|"([A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)*)") = "blake3:([a-fA-F0-9]{64})"$/);
+      const leaf = (row[1] ?? row[2])!.replaceAll(".", "/");
+      const relative = `modules/${leaf}.hml`;
+      const source = `libraries/${directory}/${relative}`;
+      if (!files.has(source) || pins.has(source)) throw Error(`missing or duplicate frozen module ${source}`);
+      pins.set(source, { url: base + "/" + relative, pin: row[3]!.toLowerCase() });
+    } while (lock.more() && !lock.table());
+  }
+  if (dependencies.size) throw Error("missing locked package");
+  for (const path of files.keys()) {
+    if (path.startsWith("libraries/") && path.endsWith(".hml") && !pins.has(path)) throw Error(`unlocked frozen module ${path}`);
+  }
+  for (const leaf of ["Int", "Stdio", "String", "Testing"]) {
+    if (!pins.has(`${std}/${leaf}.hml`)) throw Error(`missing Std.${leaf}`);
+  }
+  return pins;
+}
+
+// Only the trusted host tool reads the candidate bytes, never a package installer.
+async function prepareInputs(directory: string, files: Map<string, Buffer>, hash: (bytes: Buffer) => Promise<string>) {
+  const pins = modulePins(files);
+  const cache: CachedModule[] = [];
+  await mkdir(directory);
+  for (const [path, bytes] of files) {
+    const output = join(directory, path);
+    await mkdir(dirname(output), { recursive: true });
+    await writeFile(output, bytes, { flag: "wx" });
+  }
+  await mkdir(join(directory, ".hiko-cache"));
+  for (const source of [...pins.keys()].sort()) {
+    const { url, pin } = pins.get(source)!;
+    const bytes = files.get(source)!;
+    utf8.decode(bytes);
+    if (await hash(bytes) !== pin) throw Error(`BLAKE3 mismatch for ${source}; verify frozen source and lock`);
+    const path = `.hiko-cache/${await hash(Buffer.from(url))}-${pin}.hml`;
+    await writeFile(join(directory, path), bytes, { flag: "wx" });
+    cache.push({ source, url, pin, path, sha256: digest(bytes) });
+  }
+  return cache;
+}
+
+async function verifyInputs(directory: string, files: FrozenFile[]) {
+  const expected = new Map(files.map(file => [file.path, file.sha256]));
+  const directories = new Set(["."]);
+  for (const file of files) {
+    for (let dir = dirname(file.path); dir !== "."; dir = dirname(dir)) directories.add(dir);
+  }
+  async function check(relative: string) {
+    const path = join(directory, relative);
+    const stat = await lstat(path);
+    if (stat.isDirectory() && directories.delete(relative)) {
+      for (const name of await readdir(path)) await check(join(relative, name));
+    } else if (stat.isFile() && stat.nlink === 1 && stat.size <= MiB && expected.has(relative) &&
+               digest(await readFile(path)) === expected.get(relative)) {
+      expected.delete(relative);
+    } else throw Error(`unexpected or changed frozen input: ${relative}`);
+  }
+  await check(".");
+  if (expected.size || directories.size) throw Error(`missing frozen input: ${expected.keys().next().value ?? directories.values().next().value}`);
+}
+
 export interface GateOptions {
   repo: string;
   base: string;
@@ -169,7 +346,7 @@ export async function gate(options: GateOptions, io: GateIO = systemIO()) {
     schema_version: 1, started: new Date().toISOString(), machine: io.machine,
     platform: io.platform, cpus: io.cpuCount, pairs, recovery, journal: journalPath,
     refs: {} as Record<string, string>, inputsRef: "",
-    inputs: [] as { path: string; sha256: string }[],
+    inputs: [] as FrozenFile[], cache: [] as CachedModule[], harnessRef: "", b3sumVersion: "",
     tools: io.tools, toolchain: "", gateSha256: digest(await readFile(import.meta.path)),
     calls: [] as CallRecord[],
     probes: [] as { atNs: string; power: string; load: number }[],
@@ -185,7 +362,7 @@ export async function gate(options: GateOptions, io: GateIO = systemIO()) {
     // The host's rustup location is configuration, not an override; it is
     // recorded with every call and the toolchain itself stays pinned.
     RUSTUP_HOME: sourceEnv.RUSTUP_HOME || join(homedir(), ".rustup"), CARGO_BUILD_JOBS: "1",
-    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", LC_ALL: "C", TZ: "UTC",
+    GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", LC_ALL: "C", TZ: "UTC",
   };
   // Each call/probe is appended to the write-once journal as it completes;
   // the full snapshot is published only at phase boundaries and termination,
@@ -210,12 +387,12 @@ export async function gate(options: GateOptions, io: GateIO = systemIO()) {
       return false;
     }
   }
-  async function invoke(argv: string[], cwd: string, extra: Record<string, string> = {}, timeoutMs = 300_000) {
-    const invocation = { argv, cwd, env: { ...env, ...extra }, timeoutMs };
+  async function invoke(argv: string[], cwd: string, extra: Record<string, string> = {}, timeoutMs = 300_000, input?: { stdin?: Buffer; limit?: number }) {
+    const invocation = { argv, cwd, env: { ...env, ...extra }, timeoutMs, limit: input?.limit };
     const entry: CallRecord = { ...invocation };
     history.calls.push(entry);
     let result: Execution;
-    try { result = await io.exec(invocation); }
+    try { result = await io.exec(input?.stdin ? { ...invocation, stdin: input.stdin } : invocation); }
     catch (error) { entry.error = String(error); await record("call", entry); throw error; }
     Object.assign(entry, result);
     // Large compiler transcripts are immutable sidecars, not rewritten at every probe.
@@ -294,40 +471,45 @@ export async function gate(options: GateOptions, io: GateIO = systemIO()) {
       await symlink(source, join(cargoHome, cache), "dir");
     }
     history.toolchain = decoded((await invoke([io.tools.rustc, `+${toolchain}`, "--version"], repo)).stdout);
-    for (const [name, ref] of [["base", options.base], ["candidate", options.candidate]]) {
+    for (const [name, ref] of [["base", options.base], ["candidate", options.candidate], ["harness", "HEAD"]]) {
       const result = await invoke([io.tools.git, "rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], repo);
       const sha = decoded(result.stdout).trim();
       if (!/^[a-f0-9]{40}$/.test(sha)) throw Error("git did not resolve an immutable commit SHA");
-      history.refs[name!] = sha;
+      if (name === "harness") history.harnessRef = sha;
+      else history.refs[name!] = sha;
     }
     // Inputs are frozen from the candidate commit, not the working tree, so
     // the recorded SHAs are measured with exactly the bytes they name.
     history.inputsRef = history.refs.candidate!;
-    const listing = decoded((await invoke([io.tools.git, "ls-tree", "-r", "-z", history.inputsRef, "--", "benchmarks", "libraries", "policies", "hiko.toml", "hiko.lock.toml"], repo)).stdout);
-    const files: string[] = [];
-    for (const entry of listing.split("\0").filter(Boolean).sort((a, b) => a.slice(a.indexOf("\t") + 1) < b.slice(b.indexOf("\t") + 1) ? -1 : 1)) {
-      const tab = entry.indexOf("\t");
-      const [mode, kind] = entry.slice(0, tab).split(" ");
-      const path = entry.slice(tab + 1);
-      if (isAbsolute(path) || path.split(/[\\/]/).includes("..")) throw Error("unsafe frozen input path");
-      if (!/^100(644|755)$/.test(mode!) || kind !== "blob") throw Error(`frozen inputs must be regular files: ${path}`);
-      const bytes = Buffer.from((await invoke([io.tools.git, "cat-file", "blob", `${history.inputsRef}:${path}`], repo)).stdout, "base64");
-      // The bytes land hashed in history.inputs and verbatim under inputs/;
-      // keeping them inline in the call record too would bloat every save.
+    const listing = await invoke([io.tools.git, "ls-tree", "-rl", "-z", history.inputsRef, "--", "benchmarks", "libraries", "policies", "hiko.toml", "hiko.lock.toml"], repo, {}, 300_000, { limit: MiB });
+    const sizes = inventory(Buffer.from(listing.stdout, "base64"));
+    const files = new Map<string, Buffer>();
+    for (const path of [...sizes.keys()].sort()) {
+      const { size, oid } = sizes.get(path)!;
+      const result = await invoke([io.tools.git, "cat-file", "blob", oid], repo, {}, 300_000, { limit: size });
+      const bytes = Buffer.from(result.stdout, "base64");
+      if (bytes.length !== size) throw Error(`unexpected frozen byte count: ${path}`);
+      const sha256 = digest(bytes);
       const record = history.calls.at(-1)!;
       if (!record.stdoutArtifact) {
         record.stdout = "";
-        record.stdoutSha256 = digest(bytes);
+        record.stdoutSha256 = sha256;
       }
-      const output = join(workspace, "inputs", path);
-      await mkdir(dirname(output), { recursive: true });
-      await Bun.write(output, bytes);
-      history.inputs.push({ path, sha256: digest(bytes) });
-      files.push(path);
+      history.inputs.push({ path, sha256 });
+      files.set(path, bytes);
     }
-    for (const required of frozenInputs) {
-      if (!files.includes(required)) throw Error(`missing frozen input ${required}`);
-    }
+    const inputs = join(workspace, "inputs");
+    history.b3sumVersion = decoded((await invoke([io.tools.b3sum, "--version"], workspace)).stdout).trim();
+    if (!/^b3sum \d+\.\d+\.\d+$/.test(history.b3sumVersion)) throw Error("install a working offline b3sum");
+    history.cache = await prepareInputs(inputs, files, async stdin => {
+      const result = await invoke([io.tools.b3sum, "--no-names"], workspace, {}, 10_000, { stdin });
+      const hex = decoded(result.stdout);
+      if (!/^[0-9a-f]{64}\n$/.test(hex)) throw Error("invalid b3sum output");
+      return hex.slice(0, 64);
+    });
+    files.clear();
+    const verify = () => verifyInputs(inputs, [...history.inputs, ...history.cache]);
+    await verify();
     // Cargo reads configuration from the cwd's ancestors: the shared workspace
     // chain is proven clean once, each fresh checkout's own tree at creation.
     for (let directory = workspace;; directory = dirname(directory)) {
@@ -382,6 +564,7 @@ export async function gate(options: GateOptions, io: GateIO = systemIO()) {
         });
       }
     }
+    await verify();
     for (const mode of ["default", "register"]) for (const input of corpus) {
       const base = builds.get(`base.${mode}`);
       const candidate = builds.get(`candidate.${mode}`);
@@ -423,6 +606,7 @@ export async function gate(options: GateOptions, io: GateIO = systemIO()) {
         history.metrics.push({ name, mode, input, artifact, raw: text });
       });
     }
+    await verify();
     history.verdict = history.errors.length ? "fail" : "pass";
   } catch (error) {
     history.errors.push(String(error));
