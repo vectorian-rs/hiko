@@ -262,7 +262,9 @@ function modulePins(files: Map<string, Buffer>) {
   for (const path of files.keys()) {
     if (path.startsWith("libraries/") && path.endsWith(".hml") && !pins.has(path)) throw Error(`unlocked frozen module ${path}`);
   }
-  for (const leaf of ["Int", "Stdio", "String", "Testing"]) {
+  // Fixed corpus import closure, including dependencies of Int, Stdio and String.
+  // Removing both a module and its pin evades the inventory checks above.
+  for (const leaf of ["Int", "Option", "Ordering", "Result", "Stdio", "String", "Testing"]) {
     if (!pins.has(`${std}/${leaf}.hml`)) throw Error(`missing Std.${leaf}`);
   }
   return pins;

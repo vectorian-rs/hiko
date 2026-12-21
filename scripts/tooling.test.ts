@@ -325,7 +325,7 @@ Std = { version = "0.1.0", registry = "local" }
 [policies.benchmark]
 path = "policies/benchmark.policy.toml"
 `);
-  const leaves = ["Int", "Stdio", "String", "Testing", "Unused"];
+  const leaves = ["Int", "Option", "Ordering", "Result", "Stdio", "String", "Testing", "Unused"];
   for (const leaf of leaves) files.set(`libraries/Std-v0.1.0/modules/${leaf}.hml`, "module");
   files.set("hiko.lock.toml", `schema_version = 1
 [packages.Std]
@@ -426,7 +426,7 @@ test("VM gate isolates every SHA/profile and records all pairs, inputs, metrics 
   expect(report.builds).toHaveLength(8); expect(report.comparisons).toHaveLength(8);
   expect(report.metrics).toHaveLength(16);
   expect(report.inputs).toHaveLength(fixtureFiles().size);
-  expect(report.cache).toHaveLength(5);
+  expect(report.cache).toHaveLength(8);
   expect(report.cache[0]!.url).toBe("http://127.0.0.1:8000/Std-v0.1.0/modules/Int.hml");
   expect(report.cache[0]!.pin).toBe(pin);
   expect(report.cache[0]!.sha256).toBe(report.inputs.find(file => file.path === intSource)!.sha256);
@@ -472,6 +472,18 @@ test("VM gate binds dotted module paths to exact URLs reproducibly", async () =>
   expect(second.errors).toEqual([]);
   expect(second.cache[0]!.sha256).toBe(first.cache[0]!.sha256);
   expect(second.cache[0]!.path).not.toBe(first.cache[0]!.path);
+});
+
+test.each(["Option", "Ordering", "Result"])("VM gate rejects missing transitive Std.%s source and pin before builds", async leaf => {
+  const files = fixtureFiles();
+  files.delete(intSource.replace("Int", leaf));
+  const lock = files.get("hiko.lock.toml")!;
+  files.set("hiko.lock.toml", lock.split("\n").filter(line => !line.startsWith(leaf + " =")).join("\n"));
+  const f = await gateFixture({ files });
+  const report = await f.run();
+  expect(report.verdict).toBe("fail");
+  expect(report.errors.join()).toContain(`missing Std.${leaf}`);
+  expect(f.calls.some(c => c.argv.includes("build") || c.argv.includes("run"))).toBe(false);
 });
 
 test("VM gate refuses missing, conflicting, stale and escaping inputs before builds", async () => {
