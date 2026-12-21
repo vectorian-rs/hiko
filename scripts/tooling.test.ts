@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, symlink, realpath, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { docPath, renderDoc } from "./call-paths.ts";
 import { comparisonRow, lastLine } from "./compare.ts";
 import { root, toolchain } from "./common.ts";
-import { acPower, loadLimit, validLoad, median, regresses, validateMetrics, gate, execute, frozenInputs, type GateIO } from "./vm-gate.ts";
+import { acPower, loadLimit, validLoad, median, regresses, validateMetrics, gate, execute, corpus, frozenInputs, type GateIO } from "./vm-gate.ts";
 
 const temporary: string[] = [];
 afterEach(async () => {
@@ -308,7 +308,39 @@ test("VM gate validates exporter schema, identity, lifecycle and lossless safe i
   expect(() => validateMetrics("broken", "fresh", "default.metrics")).toThrow();
 });
 
+const intSource = "libraries/Std-v0.1.0/modules/Int.hml";
+const pin = "a".repeat(64);
+function fixtureFiles() {
+  const files = new Map(frozenInputs.map(path => [path, "frozen fixture\n"]));
+  files.set("hiko.toml", `[project]
+name = "hiko"
+[defaults]
+policy = "benchmark"
+lockfile = "hiko.lock.toml"
+lib_cache = ".hiko-cache"
+[registries.local]
+url = "http://127.0.0.1:8000"
+[dependencies]
+Std = { version = "0.1.0", registry = "local" }
+[policies.benchmark]
+path = "policies/benchmark.policy.toml"
+`);
+  const leaves = ["Int", "Option", "Ordering", "Result", "Stdio", "String", "Testing", "Unused"];
+  for (const leaf of leaves) files.set(`libraries/Std-v0.1.0/modules/${leaf}.hml`, "module");
+  files.set("hiko.lock.toml", `schema_version = 1
+[packages.Std]
+version = "0.1.0"
+base_url = "http://127.0.0.1:8000/Std-v0.1.0/"
+dependencies = []
+[packages.Std.modules]
+${leaves.map(leaf => `${leaf} = "blake3:${pin.toUpperCase()}"`).join("\n")}
+`);
+  return files;
+}
+
 interface GateFixtureOptions {
+  files?: Map<string, string>; listing?: (text: string) => string;
+  mutate?: (inputs: string, phase: "build" | "sample") => Promise<void>;
   power?: string; load?: number; platform?: string; regression?: "once" | "always";
   mismatch?: boolean; exportExit?: boolean; badMetrics?: boolean; buildFailure?: boolean;
   historyFailure?: boolean; historyAfter?: number; powerSwitch?: boolean; loadSwitch?: boolean;
@@ -319,7 +351,8 @@ async function gateFixture(options: GateFixtureOptions = {}) {
   temporary.push(directory);
   const repo = join(directory, "repo with spaces");
   const history = join(directory, "report.json");
-  const files = frozenInputs;
+  const files = [...(options.files ?? fixtureFiles())];
+  const oid = (index: number) => index.toString(16).padStart(40, "0");
   let clock = 1n; let publications = 0; let sampleCalls = 0;
   const calls: Parameters<GateIO["exec"]>[0][] = [];
   const counts = new Map<string, number>();
@@ -328,7 +361,7 @@ async function gateFixture(options: GateFixtureOptions = {}) {
     platform: options.platform ?? "darwin", cpuCount: 10, machine: "fixture",
     now: () => clock, load: () => options.loadSwitch && sampleCalls >= 4 ? 4 : options.load ?? 0,
     pause: async ms => { clock += BigInt(ms) * 1_000_000n; },
-    tools: { git: "fixture-git", cargo: "fixture-cargo", rustc: "fixture-rustc", pmset: "fixture-pmset" },
+    tools: { git: "fixture-git", cargo: "fixture-cargo", rustc: "fixture-rustc", pmset: "fixture-pmset", b3sum: "fixture-b3sum" },
     writeHistory: async (path, text) => {
       if (options.historyFailure || ++publications > (options.historyAfter ?? Infinity)) throw Error("injected history failure");
       await writeFile(path, text);
@@ -338,16 +371,22 @@ async function gateFixture(options: GateFixtureOptions = {}) {
       const [tool, ...args] = invocation.argv;
       let stdout = ""; let stderr = ""; let status = 0; let durationNs = "10000"; let timedOut = false;
       if (tool === "fixture-rustc") stdout = "rustc1.99.1";
-      else if (tool === "fixture-pmset") {
+      else if (tool === "fixture-b3sum") {
+        if (args[0] === "--version") stdout = "b3sum 1.8.5\n";
+        else stdout = (invocation.stdin!.toString() === "module" ? pin : new Bun.CryptoHasher("sha256").update(invocation.stdin!).digest("hex")) + "\n";
+      } else if (tool === "fixture-pmset") {
         stdout = options.powerSwitch && sampleCalls >= 4 ? "Now drawing from 'Battery Power'\n" : options.power ?? "Now drawing from 'AC Power'\n";
         if (options.hungProbe) { clock += BigInt(invocation.timeoutMs) * 1_000_000n; timedOut = true; }
       } else if (tool === "fixture-git") {
         if (args[0] === "rev-parse") stdout = (args.at(-1)!.startsWith("base") ? "a" : "b").repeat(40) + "\n";
-        else if (args[0] === "ls-tree") stdout = files.map(f => `100644 blob ${"c".repeat(40)}\t${f}`).join("\0") + "\0";
-        else if (args[0] === "cat-file") stdout = "frozen fixture\n";
+        else if (args[0] === "ls-tree") {
+          const listing = files.map(([path, value], i) => `100644 blob ${oid(i)} ${Buffer.byteLength(value)}\t${path}\0`).join("");
+          stdout = options.listing?.(listing) ?? listing;
+        } else if (args[0] === "cat-file") stdout = files[parseInt(args[2]!, 16)]![1];
         else if (args.includes("add")) await mkdir(args.at(-2)!, { recursive: true });
       } else if (tool === "fixture-cargo") {
         const target = args[args.indexOf("--target-dir") + 1]!;
+        if (target.endsWith("base.default")) await options.mutate?.(join(invocation.cwd, "../inputs"), "build");
         await mkdir(join(target, "release"), { recursive: true });
         await writeFile(join(target, "release/hiko-cli"), invocation.cwd);
         const featureIndex = args.indexOf("--features");
@@ -358,6 +397,7 @@ async function gateFixture(options: GateFixtureOptions = {}) {
         if (options.buildFailure && target.endsWith("base.default.metrics")) status = 37;
       } else {
         sampleCalls++;
+        if (sampleCalls === 1) await options.mutate?.(invocation.cwd, "sample");
         const name = invocation.argv[0]!.includes("/candidate.") ? "candidate" : "base";
         const key = `${invocation.argv[0]}:${args.at(-1)}`;
         const count = counts.get(key) ?? 0; counts.set(key, count + 1);
@@ -385,11 +425,19 @@ test("VM gate isolates every SHA/profile and records all pairs, inputs, metrics 
   expect(report.verdict).toBe("pass"); expect(report.errors).toEqual([]);
   expect(report.builds).toHaveLength(8); expect(report.comparisons).toHaveLength(8);
   expect(report.metrics).toHaveLength(16);
-  expect(report.inputs).toHaveLength(7);
+  expect(report.inputs).toHaveLength(fixtureFiles().size);
+  expect(report.cache).toHaveLength(8);
+  expect(report.cache[0]!.url).toBe("http://127.0.0.1:8000/Std-v0.1.0/modules/Int.hml");
+  expect(report.cache[0]!.pin).toBe(pin);
+  expect(report.cache[0]!.sha256).toBe(report.inputs.find(file => file.path === intSource)!.sha256);
+  expect(report.harnessRef).toBe("b".repeat(40));
+  expect(report.b3sumVersion).toBe("b3sum 1.8.5");
   expect(report.inputsRef).toBe("b".repeat(40));
   const frozen = f.calls.filter(c => c.argv[1] === "cat-file");
-  expect(frozen).toHaveLength(7);
-  expect(frozen.every(c => c.argv[3]!.startsWith(`${"b".repeat(40)}:`))).toBe(true);
+  expect(frozen).toHaveLength(fixtureFiles().size);
+  expect(frozen.every(c => /^[0-9a-f]{40}$/.test(c.argv[3]!))).toBe(true);
+  expect(f.calls.find(c => c.argv[1] === "ls-tree")!.argv).toContain(report.inputsRef);
+  expect(f.calls.every(c => c.env.GIT_NO_REPLACE_OBJECTS === "1")).toBe(true);
   expect(report.calls.filter(c => c.argv[1] === "cat-file")
     .every(c => c.stdout === "" && c.stdoutSha256)).toBe(true);
   for (const row of report.comparisons) {
@@ -402,12 +450,157 @@ test("VM gate isolates every SHA/profile and records all pairs, inputs, metrics 
   expect(builds.every(c => c.argv.includes("--locked") && c.argv.includes("--offline"))).toBe(true);
   expect(builds.filter(c => c.argv.some(a => a.includes("heap-metrics")))).toHaveLength(4);
   const samples = f.calls.filter(c => c.argv[0]!.endsWith("hiko-cli") && !c.env.HIKO_HEAP_METRICS);
+  expect(new Set(f.calls.filter(c => c.argv[0]!.endsWith("hiko-cli")).map(c => c.cwd)).size).toBe(1);
   expect(samples.slice(2, 6).map(c => c.argv[0]!.includes("/candidate."))).toEqual([false, true, true, false]);
   expect(samples.every(c => c.argv[c.argv.indexOf("--config") + 1]!.endsWith("/inputs/hiko.toml"))).toBe(true);
   expect(samples.every(c => c.argv[c.argv.indexOf("--policy") + 1] === "benchmark")).toBe(true);
   expect(f.calls.filter(c => c.argv.includes("remove"))).toHaveLength(2);
   expect(JSON.parse(await readFile(f.history, "utf8")).verdict).toBe("pass");
 }, 30_000);
+
+test("VM gate binds dotted module paths to exact URLs reproducibly", async () => {
+  const files = fixtureFiles();
+  files.delete(intSource.replace("Int", "Unused"));
+  files.set(intSource.replace("Int", "Deep/Unused"), "module");
+  files.set("hiko.lock.toml", files.get("hiko.lock.toml")!.replace("Unused =", '"Deep.Unused" ='));
+  const first = await (await gateFixture({ files })).run();
+  expect(first.errors).toEqual([]);
+  expect(first.cache[0]!.url).toBe("http://127.0.0.1:8000/Std-v0.1.0/modules/Deep/Unused.hml");
+  expect((await (await gateFixture({ files })).run()).cache).toEqual(first.cache);
+  for (const path of ["hiko.toml", "hiko.lock.toml"]) files.set(path, files.get(path)!.replace("8000", "8001"));
+  const second = await (await gateFixture({ files })).run();
+  expect(second.errors).toEqual([]);
+  expect(second.cache[0]!.sha256).toBe(first.cache[0]!.sha256);
+  expect(second.cache[0]!.path).not.toBe(first.cache[0]!.path);
+});
+
+test.each(["Option", "Ordering", "Result"])("VM gate rejects missing transitive Std.%s source and pin before builds", async leaf => {
+  const files = fixtureFiles();
+  files.delete(intSource.replace("Int", leaf));
+  const lock = files.get("hiko.lock.toml")!;
+  files.set("hiko.lock.toml", lock.split("\n").filter(line => !line.startsWith(leaf + " =")).join("\n"));
+  const f = await gateFixture({ files });
+  const report = await f.run();
+  expect(report.verdict).toBe("fail");
+  expect(report.errors.join()).toContain(`missing Std.${leaf}`);
+  expect(f.calls.some(c => c.argv.includes("build") || c.argv.includes("run"))).toBe(false);
+});
+
+test("VM gate refuses missing, conflicting, stale and escaping inputs before builds", async () => {
+  const lock = "hiko.lock.toml";
+  const config = "hiko.toml";
+  const replace = (path: string, from: string, to: string) => (files: Map<string, string>) =>
+    files.set(path, files.get(path)!.replace(from, to));
+  const changes: ((files: Map<string, string>) => unknown)[] = [
+    files => files.delete(intSource), files => files.delete(lock),
+    files => files.set(intSource.replace("Int", "Unused"), "modulf"),
+    files => files.set(intSource.toLowerCase(), "module"),
+    files => files.set(intSource.replace("Int", "int"), "module"),
+    files => files.set("libraries/../outside", "escape"),
+    files => files.set("benchmarks/compare/HIKO.toml", "shadow"),
+    files => files.set("libraries/.hiko-cache/stale", "module"),
+    replace(config, 'lib_cache = ".hiko-cache"', ""),
+    replace(config, ".hiko-cache", "../cache"), replace(config, ".hiko-cache", "/tmp/cache"),
+    replace(config, lock, "../lock"), replace(config, "policies/benchmark", "../benchmark"),
+    replace(config, "[defaults]", "[defaults]\n[defaults]"),
+    replace(config, "8000", "8001"), replace(config, "0.1.0", "0.1.1"),
+    replace(lock, "schema_version = 1", "schema_version = 2"),
+    replace(lock, "schema_version", "#invalid\x00\nschema_version"),
+    replace(lock, "[packages.Std.modules]", "[packages.Std.modules]\n[packages.Std.modules]"),
+    replace(lock, "Int =", '"../Int" ='), replace(lock, "Int =", "Unused ="),
+    replace(lock, "blake3:A", "blake3:"), replace(lock, "blake3:A", "blake3:G"),
+    replace(lock, "blake3:A", "blake3:B"), replace(lock, "Int =", "Int.Sub ="),
+    replace(lock, "Std-v0.1.0", "../Std-v0.1.0"),
+  ];
+  for (const change of changes) {
+    const files = fixtureFiles();
+    change(files);
+    const f = await gateFixture({ files });
+    const report = await f.run();
+    expect(report.verdict).toBe("fail");
+    expect(f.calls.some(c => c.argv.includes("add") || c.argv.includes("build") || c.argv.includes("run"))).toBe(false);
+  }
+}, 30_000);
+
+test("VM gate checks regular modes and budgets before fetching any blobs", async () => {
+  for (const listing of [
+    (s: string) => s.replace("100644", "120000"),
+    (s: string) => s.replace(/ \d+\t/, " 1048577\t"),
+    (s: string) => s + Array.from({ length: 17 }, (_, i) => `100644 blob ${"c".repeat(40)} 1048576\tbenchmarks/${i}\0`).join(""),
+    (s: string) => s + "x\0".repeat(1025 - fixtureFiles().size),
+  ]) {
+    const f = await gateFixture({ listing });
+    expect((await f.run()).verdict).toBe("fail");
+    expect(f.calls.some(c => c.argv.includes("cat-file") || c.argv.includes("build"))).toBe(false);
+  }
+  for (const command of ["ls-tree", "cat-file"]) {
+    const f = await gateFixture();
+    const exec = f.io.exec;
+    f.io.exec = async call => {
+      const result = await exec(call);
+      if (call.argv.includes(command) && (command === "ls-tree" || Buffer.from(result.stdout, "base64").toString() === "module")) {
+        const bytes = Buffer.from(result.stdout, "base64");
+        bytes[0] = 255;
+        result.stdout = bytes.toString("base64");
+      }
+      return result;
+    };
+    expect((await f.run()).verdict).toBe("fail");
+    expect(f.calls.some(c => c.argv.includes("build"))).toBe(false);
+  }
+});
+
+test("VM gate rechecks exact inventory before sampling and before verdict", async () => {
+  for (const phase of ["build", "sample"]) {
+    for (const change of ["replace", "extra", "delete", "symlink", "source"]) {
+      const f = await gateFixture({ mutate: async (inputs, at) => {
+        if (phase !== at) return;
+        const cache = join(inputs, ".hiko-cache");
+        const entry = join(cache, (await readdir(cache))[0]!);
+        if (change === "replace") await writeFile(entry, "modulf");
+        if (change === "extra") await writeFile(join(cache, "extra"), "module");
+        if (change === "delete") await rm(entry);
+        if (change === "symlink") { await rm(entry); await symlink(join(inputs, intSource), entry); }
+        if (change === "source") await writeFile(join(inputs, intSource), "modulf");
+      } });
+      const report = await f.run();
+      expect(report.verdict).toBe("fail");
+      expect(report.errors.join()).toContain("frozen input");
+      expect(f.calls.some(c => c.argv.includes("run"))).toBe(phase === "sample");
+    }
+  }
+}, 30_000);
+
+// Run after cargo +1.99.1 build --locked --offline -p hiko-cli. Only the
+// surrounding build/probe/timing fixture is synthetic; this is not a gate run.
+const debugCli = join(root, "target/debug/hiko-cli");
+test.if(existsSync(debugCli))("VM gate real offline Git, BLAKE3 and CLI resolve all frozen clients", async () => {
+  const outputs: string[] = [];
+  const f = await gateFixture({ mutate: async (cwd, phase) => {
+    if (phase !== "build") return;
+    for (const path of corpus) {
+      const argv = [debugCli, "run", "--config", join(cwd, "hiko.toml"), "--policy", "benchmark", "--workers", "1", join(cwd, path)];
+      const result = await execute({ argv, cwd, env: { HOME: join(cwd, "../home") }, timeoutMs: 180_000 });
+      if (result.status !== 0 || result.timedOut) throw Error(Buffer.from(result.stderr, "base64").toString());
+      outputs.push(Buffer.from(result.stdout, "base64").toString());
+    }
+  } });
+  const fixture = f.io.exec;
+  f.io.exec = async call => {
+    const [tool, ...args] = call.argv;
+    if (tool === "fixture-b3sum") return execute({ ...call, argv: [Bun.which("b3sum")!, ...args] });
+    if (tool === "fixture-git" && ["rev-parse", "ls-tree", "cat-file"].includes(args[0]!)) {
+      if (args[0] === "rev-parse") args[args.length - 1] = "HEAD^{commit}";
+      return execute({ ...call, cwd: root, argv: [Bun.which("git")!, ...args] });
+    }
+    return fixture(call);
+  };
+  const report = await f.run({ PATH: process.env.PATH! });
+  expect(report.errors).toEqual([]);
+  expect(outputs).toEqual(["2178309\n", "9\n", "local_rec = 4500002500000\n", "string_concat = 4066684\n"]);
+  expect(report.cache.find(entry => entry.source === intSource)?.path).toBe(
+    ".hiko-cache/7ab7ebb399be51852bbf2974f27fafec365ce1e8fad9d988e807b3bceae0fcd6-4f1e625371aa213f244f61c75539634567d237b1c1b68b6e8faeaf7e9c6e82b3.hml");
+}, 800_000);
 
 test("VM gate permits exactly one complete recheck only for valid measured regression", async () => {
   const once = await gateFixture({ regression: "once" }); const passed = await once.run();
@@ -468,7 +661,7 @@ test("VM gate refuses to overwrite history and retains large compiler transcript
     expect(entry.stderr).toBe("");
     expect(Buffer.from(await readFile(entry.stderrArtifact!, "utf8"), "base64").toString()).toBe("x".repeat(70_000));
   }
-  expect(f.calls.filter(c => c.argv[1] === "rev-parse")).toHaveLength(2);
+  expect(f.calls.filter(c => c.argv[1] === "rev-parse")).toHaveLength(3);
   expect(f.calls.filter(c => c.argv.includes("add")).every(c => /^[ab]{40}$/.test(c.argv.at(-1)!))).toBe(true);
 }, 30_000);
 
@@ -498,6 +691,7 @@ test("VM gate subprocess execution preserves separate bytes and kills/reaps a ti
   const ok = await execute({ argv: [process.execPath, "-e", "process.stdout.write('a\\u0000b');process.stderr.write('error')"], cwd: tmpdir(), env, timeoutMs: 2_000 });
   expect(Buffer.from(ok.stdout, "base64").toString()).toBe("a\0b");
   expect(Buffer.from(ok.stderr, "base64").toString()).toBe("error");
+  await expect(execute({ argv: [process.execPath, "-e", "process.stdout.write('12345')"], cwd: tmpdir(), env, timeoutMs: 2_000, limit: 4 })).rejects.toThrow("byte limit");
   const timed = await execute({ argv: [process.execPath, "-e", "setInterval(()=>{},1000)"], cwd: tmpdir(), env, timeoutMs: 50 });
   expect(timed.timedOut).toBe(true); expect(timed.status).not.toBe(0);
 });
