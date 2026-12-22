@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use hiko_compile::chunk::CompiledProgram;
-use hiko_compile::compiler::{Compiler, ModuleLoaderOptions};
+use hiko_compile::compiler::{CompileError, Compiler, ModuleLoaderOptions};
 
 pub fn hermetic_loader_options() -> ModuleLoaderOptions {
     ModuleLoaderOptions {
@@ -27,15 +27,18 @@ pub fn hermetic_loader_options() -> ModuleLoaderOptions {
 /// Compile a `.hml` file (path relative to the crate directory) without the
 /// network or the user's module cache. Warnings are printed to stderr.
 pub fn compile_file_hermetic(path: &str) -> CompiledProgram {
+    try_compile_file_hermetic(path).expect("compile error")
+}
+
+pub fn try_compile_file_hermetic(path: &str) -> Result<CompiledProgram, CompileError> {
     let source = std::fs::read_to_string(path).unwrap_or_else(|_| panic!("cannot read {path}"));
     let program = parse(&source);
     let (compiled, warnings) =
-        Compiler::compile_file_with_options(program, Path::new(path), hermetic_loader_options())
-            .expect("compile error");
+        Compiler::compile_file_with_options(program, Path::new(path), hermetic_loader_options())?;
     for w in &warnings {
         eprintln!("Warning: {}", w.message);
     }
-    compiled
+    Ok(compiled)
 }
 
 pub mod native;
