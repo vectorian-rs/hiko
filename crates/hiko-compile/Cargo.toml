@@ -76,4 +76,4 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 
 [dev-dependencies]
-hiko-types = { version = "0.8.0", path = "../hiko-types", default-features = false, features = ["check-generalization"] }
+hiko-types = { version = "0.8.0", path = "../hiko-types", default-features = false, features = ["check-generalization", "test-support"] }
