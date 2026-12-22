@@ -64,7 +64,7 @@
       <ul class="siglist">
         <li><code>read_text : String -&gt; Result.Result(String, Error)</code></li>
         <li><code>datatype IoKind = NotFound | PermissionDenied | AlreadyExists | InvalidInput | TimedOut | Interrupted | Other</code></li>
-        <li><code>datatype Error = Io of IoKind | InvalidUtf8 of Int | InvalidPathEncoding | InvalidPattern</code>. Policy denials, ambiguous refusals and quota failures stop the script.</li>
+        <li><code>datatype Error = Io of IoKind | InvalidUtf8 of Natural | InvalidPathEncoding | InvalidPattern</code>. <code>InvalidUtf8</code> gives the byte offset of the first invalid UTF-8 sequence. Policy denials, ambiguous refusals and quota failures stop the script.</li>
         <li><code>read_bytes : String -&gt; Result.Result(Bytes, Error)</code></li>
         <li><code>write_text : String -&gt; String -&gt; Result.Result(Unit, Error)</code></li>
         <li><code>exists : String -&gt; Result.Result(Bool, Error)</code></li>
