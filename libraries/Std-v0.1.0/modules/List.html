@@ -73,20 +73,19 @@
         <li><code>filter : (a -&gt; Bool) -&gt; List(a) -&gt; List(a)</code></li>
         <li><code>foldl : (b * a -&gt; b) -&gt; b -&gt; List(a) -&gt; b</code></li>
         <li><code>foldr : (a * b -&gt; b) -&gt; b -&gt; List(a) -&gt; b</code></li>
-        <li><code>length : List(a) -&gt; Int</code></li>
+        <li><code>length : List(a) -&gt; Natural</code></li>
         <li><code>reverse : List(a) -&gt; List(a)</code></li>
         <li><code>append : List(a) -&gt; List(a) -&gt; List(a)</code></li>
-        <li><code>datatype Error = InvalidCount of Int</code></li>
-        <li><code>nth : Int -&gt; List(a) -&gt; Option.Option(a)</code> <span class="meta">zero-based; a negative or missing index returns None</span></li>
+        <li><code>nth : Natural -&gt; List(a) -&gt; Option.Option(a)</code> <span class="meta">zero-based; an out-of-range index returns None</span></li>
         <li><code>last : List(a) -&gt; Option.Option(a)</code> <span class="meta">None for an empty list</span></li>
-        <li><code>take : Int -&gt; List(a) -&gt; Result.Result(List(a), List.Error)</code></li>
-        <li><code>drop : Int -&gt; List(a) -&gt; Result.Result(List(a), List.Error)</code></li>
+        <li><code>take : Natural -&gt; List(a) -&gt; List(a)</code></li>
+        <li><code>drop : Natural -&gt; List(a) -&gt; List(a)</code></li>
         <li><code>zip : List(a) -&gt; List(b) -&gt; List((a * b))</code></li>
         <li><code>all : (a -&gt; Bool) -&gt; List(a) -&gt; Bool</code></li>
         <li><code>any : (a -&gt; Bool) -&gt; List(a) -&gt; Bool</code></li>
         <li><code>find : (a -&gt; Bool) -&gt; List(a) -&gt; Option.Option(a)</code> <span class="meta">first match, or None</span></li>
       </ul>
-      <p>Negative take/drop counts return <code>Err (List.InvalidCount count)</code>. Oversize nonnegative counts succeed with the available prefix or an empty suffix.</p>
+      <p>Negative indices and counts are type errors. If the count exceeds the list length, <code>take</code> returns the whole list and <code>drop</code> returns the empty list.</p>
     </section>
 
     <section class="panel">
