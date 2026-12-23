@@ -1,5 +1,5 @@
 //! The policy and the host-resource accounting, without AWS credentials or
-//! the network: nothing here reaches a listing.
+//! the network: all listings use mocked providers.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -657,15 +657,22 @@ fn there_is_no_instance_profile() {
 
 #[test]
 fn a_disabled_service_cannot_make_clients() {
-    let err = run(
-        "import Aws.Config\nimport Aws.SQS\nval q = SQS.client (Config.sso_profile \"dev\")",
-        "[extensions.aws]\nsso_profiles = [\"dev\"]\ns3 = true\n",
-    )
-    .unwrap_err();
-    assert!(
-        err.contains("aws_sqs_client: the service is not enabled"),
-        "{err}"
-    );
+    for (service, enabled) in [("SQS", "s3"), ("S3", "sqs")] {
+        let err = run(
+            &format!(
+                r#"import Aws.Config
+import Aws.{service}
+val client = {service}.client (Config.sso_profile "dev")"#
+            ),
+            &format!("[extensions.aws]\nsso_profiles = ['dev']\n{enabled} = true\n"),
+        )
+        .unwrap_err();
+        let key = service.to_lowercase();
+        assert!(
+            err.contains(&format!("aws_{key}_client: the service is not enabled")),
+            "{err}"
+        );
+    }
 }
 
 #[test]
@@ -707,6 +714,188 @@ fn an_enabled_cloudwatch_client_is_created_without_io() {
         "[extensions.aws]\nsso_profiles = [\"dev\"]\ncloudwatch = true\n",
     )
     .expect("no I/O happens before a listing");
+}
+
+mod listings {
+    use super::*;
+    use hiko_builtin_meta::{OPTION_NONE_TAG, OPTION_SOME_TAG, RESULT_ERR_TAG, RESULT_OK_TAG};
+    use hiko_vm::extension::{AsyncBuiltinFn, AsyncJob};
+    use hiko_vm::sendable::SendableValue as S;
+    use hiko_vm::value::Value;
+
+    const SQS: (&str, &str) = ("SQS", "list_queues");
+    const S3: (&str, &str) = ("S3", "list_buckets");
+
+    fn reply(value: S) -> Result<AsyncJob, String> {
+        Ok(Box::new(move |_| Ok(value)))
+    }
+
+    fn optional(value: Option<&str>) -> S {
+        S::Data {
+            tag: if value.is_some() {
+                OPTION_SOME_TAG
+            } else {
+                OPTION_NONE_TAG
+            },
+            fields: value.into_iter().map(|s| S::String(s.into())).collect(),
+        }
+    }
+
+    fn success(rows: Vec<S>) -> S {
+        S::Data {
+            tag: RESULT_OK_TAG,
+            fields: vec![S::List(rows)],
+        }
+    }
+
+    fn failure(kind: i64, code: Option<&str>) -> S {
+        S::Data {
+            tag: RESULT_ERR_TAG,
+            fields: vec![S::Tuple(vec![S::Int(kind), optional(code)])],
+        }
+    }
+
+    fn check((service, operation): (&str, &str), mock: AsyncBuiltinFn, assertion: Option<&str>) {
+        let key = service.to_lowercase();
+        let config = RunConfig::from_toml(&format!(
+            "[extensions.aws]\nsso_profiles=['dev']\n{key}=true"
+        ))
+        .unwrap();
+        let source = format!(
+            r#"import Aws.Config
+import Aws.{service}
+import Std.List
+import Std.Option
+import Std.Result
+val client = {service}.client (Config.sso_profile "dev")
+val rows = {service}.{operation} client
+{}"#,
+            assertion.unwrap_or_default()
+        );
+        let program = compile_in(&repo(), &source, loader_options(&config)).unwrap();
+        let mut vm = config
+            .build_vm_with_extensions(program, LINKED, TRUSTED)
+            .unwrap();
+        vm.register_async_builtin(format!("aws_{key}_{operation}"), mock)
+            .unwrap();
+        if let Some(expected) = assertion {
+            vm.run().unwrap();
+            assert!(
+                matches!(vm.get_global("ok"), Some(Value::Bool(true))),
+                "{service}: {expected}"
+            );
+        } else {
+            let err = vm.run().unwrap_err().message;
+            assert!(
+                err.contains("has no constructor with tag 99"),
+                "{service}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_listings_are_successes() {
+        for listing in [SQS, S3] {
+            check(
+                listing,
+                |_, _| reply(success(vec![])),
+                Some("val ok = case rows of Result.Ok [] => true | _ => false"),
+            );
+        }
+    }
+
+    #[test]
+    fn queues_keep_order_and_support_search() {
+        check(
+            SQS,
+            |_, _| {
+                reply(success(vec![
+                    S::String("q2".into()),
+                    S::String("q1".into()),
+                ]))
+            },
+            Some(
+                r#"fun lookup url = Result.map (List.find (fn q => q = url)) rows
+val ok = case (rows, lookup "q1", lookup "absent") of
+    (Result.Ok ["q2", "q1"], Result.Ok (Option.Some "q1"), Result.Ok Option.None) => true
+  | _ => false"#,
+            ),
+        );
+    }
+
+    #[test]
+    fn buckets_keep_optional_metadata_and_support_search() {
+        check(
+            S3,
+            |_, _| {
+                reply(success(vec![
+                    S::Tuple(vec![
+                        S::String("a".into()),
+                        optional(None),
+                        optional(Some("")),
+                    ]),
+                    S::Tuple(vec![
+                        S::String("b".into()),
+                        optional(Some("date")),
+                        optional(Some("arn")),
+                    ]),
+                ]))
+            },
+            Some(
+                r#"fun lookup name = Result.map (List.find (fn (n, _, _) => n = name)) rows
+val ok = case (rows, lookup "b", lookup "absent") of
+    (Result.Ok [("a", Option.None, Option.Some ""), ("b", Option.Some "date", Option.Some "arn")],
+     Result.Ok (Option.Some ("b", Option.Some "date", Option.Some "arn")), Result.Ok Option.None) => true
+  | _ => false"#,
+            ),
+        );
+    }
+
+    #[test]
+    fn search_skips_the_predicate_and_preserves_each_listing_error() {
+        let cases: [(AsyncBuiltinFn, &str); 5] = [
+            (|_, _| reply(failure(0, None)), "Configuration"),
+            (|_, _| reply(failure(1, None)), "Transport"),
+            (|_, _| reply(failure(2, None)), "Service Option.None"),
+            (
+                |_, _| reply(failure(2, Some("Denied"))),
+                r#"Service (Option.Some "Denied")"#,
+            ),
+            (|_, _| reply(failure(3, None)), "InvalidResponse"),
+        ];
+        for listing in [SQS, S3] {
+            let service = listing.0;
+            for (mock, cause) in cases {
+                check(
+                    listing,
+                    mock,
+                    Some(&format!(
+                        r#"(* Evaluating the predicate must trap, even without testing builtins. *)
+val found = Result.map (List.find (fn _ => 1 / 0 = 0)) rows
+val ok = case (rows, found) of
+    (Result.Err ({service}.{cause}), Result.Err ({service}.{cause})) => true
+  | _ => false"#
+                    )),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_listings_are_refused_by_the_vm() {
+        for listing in [SQS, S3] {
+            check(
+                listing,
+                |_, _| {
+                    reply(S::Data {
+                        tag: 99,
+                        fields: vec![S::List(vec![])],
+                    })
+                },
+                None,
+            );
+        }
+    }
 }
 
 #[test]
