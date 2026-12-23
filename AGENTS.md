@@ -8,7 +8,7 @@ bytecode → VM. Use this file as the core. Follow the [development standard](do
 Select context once, in this order. A role sets responsibility. A task states the
 outcome, scope and acceptance checks. Neither changes permissions or human gates.
 
-1. Choose the assigned role and task in the [catalog](docs/prompts/index.md).
+1. Choose the assigned role and task in the [catalog](prompts/index.md).
    For [delivery](docs/project/delivery.md), keep the assigned delivery role.
 2. Supply the selected prompts and applicable rules. Before adding or reorganizing
    pages, read [how to document Hiko](docs/project/how-to-document-hiko.md).
@@ -20,7 +20,7 @@ below. A reviewer assigned one pass reports only that pass.
 
 ## Issue cycle
 
-For tracked implementation, [run or resume](docs/prompts/issue-cycle.md) one
+For tracked implementation, [run or resume](prompts/issue-cycle.md) one
 issue/PR per session. A direct [assignment](docs/project/delivery.md#assignments)
 is enough to start approved work. Do not request a claim or wait for a label or
 lead grant. Carry the task through fixes, verification and a review-ready PR.

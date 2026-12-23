@@ -7,7 +7,7 @@ the full workflow, edit, post or delegate.
 
 Coordinators: apply all four passes to the complete change. For tracked work,
 check the head, CI, required reviews and acceptance evidence against the approved
-revision. Missing or stale [six-area results](../project/delivery.md#required-pr-audits)
+revision. Missing or stale [six-area results](../docs/project/delivery.md#required-pr-audits)
 are a readiness gap, not proof of a bug.
 
 - **Instruction A and B, separately:** quote the applicable rule.
@@ -21,7 +21,7 @@ are a readiness gap, not proof of a bug.
 
 Validate each candidate against the base. For example, use a recording backend to show whether a denied
 request was dispatched. Missing tests alone do not prove a bypass. Flag unsupported
-[measurement claims](../measurements/call-paths.md) unless marked **unmeasured**.
+[measurement claims](../docs/measurements/call-paths.md) unless marked **unmeasured**.
 
 ## Return the review
 
@@ -29,4 +29,4 @@ Report in conversation by default: severity, file and lines, trigger, expected v
 impact, evidence and smallest fix, or **no actionable findings**. State base/head,
 local changes, passes, reviewer and validation modes, checks and limits. Editing
 and posting need separate authorization; neither permits merging. Use the
-[lens format](../project/delivery.md#lenses) for delivery reviews.
+[lens format](../docs/project/delivery.md#lenses) for delivery reviews.

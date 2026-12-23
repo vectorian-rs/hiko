@@ -516,11 +516,11 @@ mise run build-all              # Build all config VMs
 ## Coding Agents
 
 Codex and Claude Code share the repository instructions in [AGENTS.md](AGENTS.md)
-and the roles in [docs/prompts/index.md](docs/prompts/index.md). See
+and the roles in [prompts/index.md](prompts/index.md). See
 [Coding Agent Workflow](docs/project/agent-workflow.md) for role selection and
 conditional tool guidance.
 
-Use [the issue-cycle prompt](docs/prompts/issue-cycle.md) to run or resume one
+Use [the issue-cycle prompt](prompts/issue-cycle.md) to run or resume one
 issue through Plan → Implement → Verify → Present → Advance. In-scope fixes
 repeat implementation and verification; the maintainer approves plan revisions
 and merges ready PRs. Progress and evidence stay in the issue checkpoint.

@@ -2,7 +2,7 @@
 
 ## Entry points
 
-[AGENTS.md](../../AGENTS.md) routes tasks to [roles](../prompts/index.md),
+[AGENTS.md](../../AGENTS.md) routes tasks to [roles](../../prompts/index.md),
 [delivery rules](delivery.md) and the [development standard](dev-standard.md).
 Codex uses [instruction discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
 Claude [imports](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools)
@@ -11,7 +11,7 @@ the same rules through [CLAUDE.md](../../CLAUDE.md). Other hosts can read them d
 ## Agent-talk onboarding proposal
 
 This is a mapping for a planner, not an installed workflow. Use the
-[prompt catalog](../prompts/index.md) to select Hiko inputs. The planner selects
+[prompt catalog](../../prompts/index.md) to select Hiko inputs. The planner selects
 prompts and files. The executor receives the task, not a reading list.
 
 | Task | Reuse from agent-talk | Keep from Hiko |
@@ -130,13 +130,13 @@ the next pass, never transfer a verdict, approval or evidence to a new head.
 
 Ask: “Implement #191 through a review-ready PR. Resume from its
 [checkpoint](delivery.md#verification-checkpoint).” This is the
-[assignment](delivery.md#assignments); follow the [issue cycle](../prompts/issue-cycle.md).
+[assignment](delivery.md#assignments); follow the [issue cycle](../../prompts/issue-cycle.md).
 
 ## Choosing a role
 
 Role names are prompt conventions, not host commands or subagent types.
 Name the role and target, e.g. “Use the reviewer role on this branch. Check
-cancellation.” A task does not replace an assigned [delivery role](../prompts/delivery-roles.md).
+cancellation.” A task does not replace an assigned [delivery role](../../prompts/delivery-roles.md).
 
 ## Tool conditions
 

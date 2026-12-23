@@ -6,7 +6,7 @@ and run only the probes relevant to that claim.
 
 ## Language rule review
 
-Start at the [draft definition](../language/definition.md) and follow the
+Start at the [draft definition](../docs/language/definition.md) and follow the
 relevant topic docs. Say when a rule is unspecified rather than inventing a
 requirement or inferring one from Standard ML.
 
@@ -28,7 +28,7 @@ requirement or inferring one from Standard ML.
 
 ## Whitepaper review
 
-For the `design-reviewer` role, start with the [whitepaper](../project/whitepaper.md).
+For the `design-reviewer` role, start with the [whitepaper](../docs/project/whitepaper.md).
 Quote each material claim in scope. Classify it as implemented, intended,
 experimental, contradicted or unverified against the maintained docs, code and
 checks. Look especially for confusion between local effects and scheduling,

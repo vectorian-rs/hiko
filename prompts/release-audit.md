@@ -1,6 +1,6 @@
 # Release rehearsal audit
 
-Use the [rollout rules](../project/delivery.md#rollout).
+Use the [rollout rules](../docs/project/delivery.md#rollout).
 Pin a candidate SHA, platform, compiler, feature set, lock and policy. Do not tag,
 publish, bump versions, install tools or change the real cache.
 

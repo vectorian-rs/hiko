@@ -8,7 +8,7 @@ Links cite related material. They do not add instructions or tasks.
 | Question | Index |
 | --- | --- |
 | Why does Hiko exist? How do we develop, document and deliver it? | [Project](project/index.md) |
-| Which role, task or review applies? | [Prompts](prompts/index.md) |
+| Which role, task or review applies? | [Prompts](../prompts/index.md) |
 | What does a program mean? How do imports, types and errors work? | [Language](language/index.md) |
 | How do the compiler, VM, runtime and host interact? | [Architecture](architecture/index.md) |
 | Which operations exist? What grants and limits apply? | [Builtins](builtins/index.md) |

@@ -9,31 +9,31 @@ Agents never approve, merge, release or publish.
 Own the issue body and checkpoint. Select an eligible issue, check dependencies
 and file ownership, and reuse its PR. Ground the plan in source: name what to
 reuse or remove, specify observable checks and select plan and implementation
-[lenses](../project/delivery.md#lenses). Explain omissions. Recommend answers to
-maintainer decisions; settle details from the [standard](../project/dev-standard.md).
+[lenses](../docs/project/delivery.md#lenses). Explain omissions. Recommend answers to
+maintainer decisions; settle details from the [standard](../docs/project/dev-standard.md).
 
-Resolve findings and update the stage. Stop work for [material revisions](../project/delivery.md#invariants).
-Verify [Gate 1](../project/delivery.md#who-approved) and prevent overlapping
+Resolve findings and update the stage. Stop work for [material revisions](../docs/project/delivery.md#invariants).
+Verify [Gate 1](../docs/project/delivery.md#who-approved) and prevent overlapping
 writers. Direct assignments need no further authorization from the lead.
-Switch to the worker role before implementing. Check [Ready](../project/delivery.md#ready) and send
-`ready #<pr> <head sha>`. Confirm merge before [closing out](../project/delivery.md#rollout).
+Switch to the worker role before implementing. Check [Ready](../docs/project/delivery.md#ready) and send
+`ready #<pr> <head sha>`. Confirm merge before [closing out](../docs/project/delivery.md#rollout).
 
 ## Worker
 
-Follow the [assignment](../project/delivery.md#assignments) through Ready.
+Follow the [assignment](../docs/project/delivery.md#assignments) through Ready.
 Implement the assigned scope using its paths, patterns and checks. Document new decisions
 in the first commit. Open or reuse one PR against main. Never change the plan.
 
-Coordinate [all six audits](../project/delivery.md#required-pr-audits) during
-verification. Apply in-scope fixes and refresh the [checkpoint](../project/delivery.md#verification-checkpoint)
+Coordinate [all six audits](../docs/project/delivery.md#required-pr-audits) during
+verification. Apply in-scope fixes and refresh the [checkpoint](../docs/project/delivery.md#verification-checkpoint)
 at the final head. Return material changes to the lead. Sign results
-`— <your name> (agent)`. Send [done or blocked](../project/delivery.md#messages) with the link or reason.
+`— <your name> (agent)`. Send [done or blocked](../docs/project/delivery.md#messages) with the link or reason.
 
 ## Lens reviewer
 
 Read the named plan revision and relevant code; for implementation, inspect the
 complete diff at the named head. Review only your assigned concern. Name the
-target in one comment using the [lens format](../project/delivery.md#lenses).
+target in one comment using the [lens format](../docs/project/delivery.md#lenses).
 Report only findings demonstrated by an input.
 
 Block wrong, unsafe or unexplained changes. Otherwise advise. If none, report
@@ -42,5 +42,5 @@ Block wrong, unsafe or unexplained changes. Otherwise advise. If none, report
 ## External reviewer
 
 Review the PR against acceptance and design, then check for bugs. Use the
-[lens format](../project/delivery.md#lenses) with `external`, plan revision and head. Recheck fixes.
+[lens format](../docs/project/delivery.md#lenses) with `external`, plan revision and head. Recheck fixes.
 Comments only; never push.

@@ -5,7 +5,7 @@ must hold when one component changes? Distinguish a required
 interface (compiler and VM agree on bytecode) from a leak (the compiler must
 know which provider implements a host function).
 
-For [PR verification](../project/delivery.md#required-pr-audits), trace the diff
+For [PR verification](../docs/project/delivery.md#required-pr-audits), trace the diff
 and affected contracts. For standalone work, use the requested target or, if
 unspecified, the repository. Record revision, profile, scope and exclusions.
 
@@ -16,11 +16,11 @@ repository audit map all five axes and identify the interactions sampled.
 
 | Axis | Boundary to test |
 | --- | --- |
-| [Language](../language/definition.md): `hiko-syntax`, `hiko-types` | Can a scheduler, policy or provider change the meaning of the same well-typed core program? Can type checking confer authority? |
-| [Bytecode and ABI](../verification/verification.md#bytecode-verifier): `hiko-compile`, `hiko-builtin-meta` | Who defines opcodes, constructor tags and builtin signatures? Can producer and consumer disagree? |
-| [Execution](../architecture/runtime.md): `Runtime`, `ThreadedRuntime` | Which values, failures and lifecycle guarantees survive backend or scheduler changes? Which completion orders are permitted? |
-| [Authority and resources](../architecture/execution-bounds.md): `RunConfig`, `SharedBudget`, `Heap` | Does every route enforce the same grants and applicable limits? Who owns a debit or reservation after spawn, partial transfer or cancellation? |
-| [Libraries and host](../architecture/extensions.md): `libraries/`, `hiko-cli` | Where does application policy enter? Separate linkage, visibility and permission. Can a provider be omitted without changing core semantics? |
+| [Language](../docs/language/definition.md): `hiko-syntax`, `hiko-types` | Can a scheduler, policy or provider change the meaning of the same well-typed core program? Can type checking confer authority? |
+| [Bytecode and ABI](../docs/verification/verification.md#bytecode-verifier): `hiko-compile`, `hiko-builtin-meta` | Who defines opcodes, constructor tags and builtin signatures? Can producer and consumer disagree? |
+| [Execution](../docs/architecture/runtime.md): `Runtime`, `ThreadedRuntime` | Which values, failures and lifecycle guarantees survive backend or scheduler changes? Which completion orders are permitted? |
+| [Authority and resources](../docs/architecture/execution-bounds.md): `RunConfig`, `SharedBudget`, `Heap` | Does every route enforce the same grants and applicable limits? Who owns a debit or reservation after spawn, partial transfer or cancellation? |
+| [Libraries and host](../docs/architecture/extensions.md): `libraries/`, `hiko-cli` | Where does application policy enter? Separate linkage, visibility and permission. Can a provider be omitted without changing core semantics? |
 
 ## Trace and challenge the boundaries
 
@@ -31,7 +31,7 @@ Choose relevant probes, not the whole matrix. Record files and symbols.
   Compare rejection stages and diagnostics for ill-typed source and malformed
   bytecode against independent expectations.
 - Compare direct and child reads: missing file, denied path and exhausted budget.
-  Trace authorization, dispatch, delivery and join. Check [errors](../language/error-handling.md),
+  Trace authorization, dispatch, delivery and join. Check [errors](../docs/language/error-handling.md),
   root failure and charges, including late completion.
 - Compare `cargo tree --locked -p hiko-cli -e normal` with `--all-features`.
   Search core sources for provider references, feature gates, platform branches

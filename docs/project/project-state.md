@@ -506,7 +506,7 @@ been taken.
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `docs/language/imports.md`                               | "What Is Next" lists a configurable cache location. Check against the current loader before keeping it.                                  |
 | `docs/verification/verification-status-20260428.md`      | Six months old. Several items it lists as gaps (local-slot checks) are now done per `verification.md`.                                   |
-| `docs/rnd/`, `docs/prompts/`, `docs/builtins/parquet.md` | Agent and proposal material. Out of focus.                                                                                               |
+| `docs/rnd/`, `prompts/`, `docs/builtins/parquet.md` | Agent and proposal material. Out of focus.                                                                                               |
 | `docs/index.md`                                          | Says "Review snapshot: 2026-05-26".                                                                                                      |
 
 ## Issue triage
