@@ -9,7 +9,7 @@ Historical commands and paths refer to the checkout used for the run, not necess
 | --- | --- |
 | Which calls did the compiler emit? What work did one VM do? | [Call paths and probes](call-paths.md), including the generated fixture table |
 | How do I compare elapsed time or check a candidate commit? | [Benchmarks, baselines and the exact-commit gate](performance.md) |
-| What can we count for the JSON reader? | [Untimed evaluation protocol](json-reader-evaluation.md). Timing is not authorized by this protocol. |
+| Why does the JSON comparison fail? | [Historical evaluation protocol](json-reader-evaluation.md). The expected and observed backends differ. Timing is not authorized. |
 
 ## Earlier results
 
