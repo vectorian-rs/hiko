@@ -1,6 +1,6 @@
 # Public API audit
 
-Use the [audit report format](index.md#audit-reports). Pin a merged revision and
+Pin a merged revision and
 any candidate separately. Inventory shipped facades, not every internal alias.
 Check signatures, selectors, constructors and generated references against real
 consumers. Distinguish opaque identities, transparent aliases and built-ins.

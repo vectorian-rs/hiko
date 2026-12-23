@@ -1,6 +1,6 @@
 # Hiko language audit
 
-Use the [audit report format](index.md#audit-reports). For a language feature, use the
+For a language feature, use the
 rule review below. For a design claim, start at [Whitepaper review](#whitepaper-review)
 and run only the probes relevant to that claim.
 
@@ -33,7 +33,7 @@ Quote each material claim in scope. Classify it as implemented, intended,
 experimental, contradicted or unverified against the maintained docs, code and
 checks. Look especially for confusion between local effects and scheduling,
 types and authority, or isolation of Hiko processes and native host code.
-Use the [performance audit](performance-audit.md) for cost claims.
+Require commands and output for cost claims or mark them **unmeasured**.
 
 Report whether the paper accurately conveys design intent. Give the smallest
 wording correction or missing evidence per disputed claim. Do not treat the

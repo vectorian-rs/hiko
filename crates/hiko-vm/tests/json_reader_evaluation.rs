@@ -1,4 +1,4 @@
-//! Untimed counters only. See docs/rnd/json-reader-evaluation.md.
+//! Untimed counters only. See docs/measurements/json-reader-evaluation.md.
 #![cfg(all(feature = "builtin-json", feature = "builtin-json-reader"))]
 mod common;
 use hiko_compile::compiler::Compiler;

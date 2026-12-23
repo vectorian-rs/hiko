@@ -118,7 +118,7 @@ retry; no pooling, dropped samples or third attempt is permitted.
 Separate untimed default/register profiles add only `heap-metrics`. They
 require successful exit and a fresh schema 1 artifact with matching nonce and
 profile, complete balanced heap lifecycle and checked safe-integer totals.
-See the [metric contract](execution-bounds.md#untimed-heap-metrics): allocation
+See the [metric contract](../architecture/execution-bounds.md#untimed-heap-metrics): allocation
 counts and maximum per-heap estimated peaks are not RSS or simultaneous tree
 peaks. Historical commits without the exporter remain explicitly incomplete;
 no source patching or zero-filled metrics may produce an overall PASS.
@@ -551,7 +551,7 @@ Medians; the minimums move the same way. The binary is 28% smaller
 (6,449,888 to 4,658,512 bytes), but 13 of 15 programs are slower: more
 inlining into the very large `dispatch` function likely worsens register
 allocation in the hot loop. Not kept. Inlining the specific hot helpers
-(review items 2 and 3 in `docs/rnd/2026-11-vm-performance-review.md`) is
+(review items 2 and 3 in `docs/measurements/2026-11-vm-performance-review.md`) is
 still worth measuring on its own, and thin LTO or PGO separately.
 
 ### Building data values from a slice (PR #149)
@@ -713,7 +713,7 @@ Use the default-off `heap-metrics` feature only in separate untimed samples.
 Sum cumulative successful GC-object allocations and report the maximum of
 per-heap estimated retained-byte peaks; configuration, schema, validation,
 accounting caveats and completeness are defined by the
-[heap-metrics contract](execution-bounds.md#untimed-heap-metrics).
+[heap-metrics contract](../architecture/execution-bounds.md#untimed-heap-metrics).
 `opcode-stats` is separate instrumentation, not heap metrics or completion
 proof.
 
@@ -724,7 +724,7 @@ retained arena with `max(legacy, arena.len / 2)` allocation cadence and
 `max(256, effective / 4)` boundary cadence. Any shared-byte or total/per-kind
 host-resource budget present selects legacy cadence dynamically, even with no
 local handles; guarded profiles have no spike-amortization timing guarantee.
-See the [GC contract](execution-bounds.md#garbage-collection-behavior).
+See the [GC contract](../architecture/execution-bounds.md#garbage-collection-behavior).
 
 Limit-forced GC prepays abstract work against persistent opcode fuel; ordinary
 and boundary GC remain unmetered. Units are conservative work/envelope charges,

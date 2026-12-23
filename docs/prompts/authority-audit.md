@@ -1,6 +1,6 @@
 # Authority audit
 
-Use the [audit report format](index.md#audit-reports). Choose an operation and
+Choose an operation and
 name the protected resource, caller, trusted host and intended grant. Read the
 [builtin policy](../builtins/builtin-domains.md), [import rules](../language/imports.md)
 and [extension contract](../architecture/extensions.md) as applicable.

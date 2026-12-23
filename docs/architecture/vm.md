@@ -183,7 +183,7 @@ The example measures:
 - full spawn path with zero captures
 - full spawn path with a small capture set
 
-[`performance.md`](performance.md) has the full benchmark set and the
+[`performance.md`](../measurements/performance.md) has the full benchmark set and the
 before/after numbers for PR #104.
 
 These numbers are machine- and allocator-dependent, so the example is the source

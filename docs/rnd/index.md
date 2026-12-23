@@ -35,7 +35,7 @@ These were investigated during the cycle. Listing them here neither adds nor rem
 
 | Question | Evidence and remaining work |
 |---|---|
-| Can agents measure an optimization reliably? | [#397](https://github.com/vectorian-rs/hiko/issues/397): [runner](https://github.com/vectorian-rs/hiko/issues/402) in verification; proposed [supervisor](https://github.com/vectorian-rs/hiko/issues/404), [collection workloads](https://github.com/vectorian-rs/hiko/issues/405) and [independent qualification](https://github.com/vectorian-rs/hiko/issues/407). Keep the [exact-commit VM gate](../architecture/performance.md#exact-commit-vm-gate) separate. |
+| Can agents measure an optimization reliably? | [#397](https://github.com/vectorian-rs/hiko/issues/397): [runner](https://github.com/vectorian-rs/hiko/issues/402) in verification; proposed [supervisor](https://github.com/vectorian-rs/hiko/issues/404), [collection workloads](https://github.com/vectorian-rs/hiko/issues/405) and [independent qualification](https://github.com/vectorian-rs/hiko/issues/407). Keep the [exact-commit VM gate](../measurements/performance.md#exact-commit-vm-gate) separate. |
 | Which collection keys should Hiko support? | [Int key design](collection-key-design.md) only. [#416](https://github.com/vectorian-rs/hiko/pull/416) did not change Dict or Set. Measure String clients before changing either. |
 | What can a Hiko script safely do for an agent? | [Scripting](agent-scripting.md), [Code Mode study](2026-12-code-mode.md), [decision task](code-mode-benchmark.md), [structured arguments](code-mode-strings.md) and [binary reads](code-mode-bytes.md). Fixtures are not model results. |
 | Do checked identifiers compose? | [Validated ID examples](https://github.com/vectorian-rs/hiko/pull/384) demonstrate the pattern, not the [provider pilot](https://github.com/vectorian-rs/hiko/issues/273). |
@@ -64,10 +64,10 @@ retain the five deferred investigations from 0.8, including the reasons to stop.
 
 These are sources, not a work queue. Read measurements at their recorded revisions.
 
-- **Language:** [type syntax](type-syntax.md), [Natural and Positive](natural-positive.md), [inference chains](2026-11-type-inference-chains.md) and [IPv4 representations](ipv4-representations.md). [Effect design](effects-design.md) and [typing](effect-typing.md) predate [removal of local effects](../language/effects.md).
-- **Libraries:** [native extension design](native-extension-contracts.md), [infrastructure as code](iac-demo.md), [indexed JSON proposal](json-document.md), [parser comparison](json-document-comparison.md) and [reader evaluation](json-reader-evaluation.md).
-- **Growth:** [audit](growth-audit.md), [Fiber joins](fiber-join-growth.md) and [curried calls](2026-12-curried-calls.md).
-- **VM:** [June investigation](2026-06-vm-performance-investigation.md), [November review](2026-11-vm-performance-review.md), [interpreter survey](2026-11-interpreter-research.md), [Perceus reuse](2026-11-perceus-reuse.md), [register plan](2026-11-register-vm-plan.md) and [design](2026-11-register-vm-design.md).
+- **Language:** [type syntax](type-syntax.md), [Natural and Positive](natural-positive.md) and [inference chains](2026-11-type-inference-chains.md). [Effect design](effects-design.md) and [typing](effect-typing.md) predate [removal of local effects](../language/effects.md).
+- **Libraries:** [native extension design](native-extension-contracts.md), [infrastructure as code](iac-demo.md), [indexed JSON proposal](json-document.md) and [parser comparison](json-document-comparison.md).
+- **Measurements:** [VM profiles, growth, call costs, IPv4 and JSON evaluation](../measurements/index.md).
+- **VM:** [interpreter survey](2026-11-interpreter-research.md), [Perceus reuse](2026-11-perceus-reuse.md), [register plan](2026-11-register-vm-plan.md) and [design](2026-11-register-vm-design.md).
 
 ## Updating this register
 

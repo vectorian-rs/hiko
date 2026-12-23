@@ -12,7 +12,7 @@ On `main` (after #149, #159, #164, #165), 47% of the 960 million
 instructions executed by ten benchmark programs only move values between
 locals and the operand stack (`GetLocal*`, `SetLocal*`, `Pop`), and 57 to
 67% on `sieve`, `queens`, `nbody` and `tak` (opcode counts,
-`docs/architecture/performance.md`). A register machine names its operands,
+`docs/measurements/performance.md`). A register machine names its operands,
 so most of those moves disappear, and each remaining instruction does more
 work per dispatch.
 
@@ -165,7 +165,7 @@ points and `inspect-work` then mean what they mean today.
 5. **Remove the stack dispatch** later, if nothing needs it.
 
 Each step is its own PR with measurements in
-`docs/architecture/performance.md`, kept only if it pays.
+`docs/measurements/performance.md`, kept only if it pays.
 
 ## Open questions
 

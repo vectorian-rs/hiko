@@ -208,7 +208,7 @@ it survives reader close/GC and can cross process boundaries. Use `of_string`
 on that copy for an independent cursor, paying normal construction/overlap costs.
 Rust `Value::json_text` and `OwnedReader::read_json_text` instead lend the source
 slice; the VM uses the same actual-size output reservation to make its copy.
-[Evaluation methodology](json-reader-evaluation.md) separates untimed evidence
+[Evaluation methodology](../measurements/json-reader-evaluation.md) separates untimed evidence
 from the still-unapproved timing/calibration gate.
 
 ```toml

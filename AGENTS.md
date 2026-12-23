@@ -1,20 +1,22 @@
 # Hiko agent instructions
 
 Hiko is an SML-derived scripting language in Rust: syntax → type inference →
-bytecode → VM. Start with the [docs index](docs/index.md) and follow the
-[development standard](docs/project/dev-standard.md). Before adding or reorganizing
-pages, read [how to document Hiko](docs/project/how-to-document-hiko.md).
-Use source and tests for facts, maintained topic docs for contracts and the
-whitepaper for intent. Research, bootstrap notes and snapshots are context only.
+bytecode → VM. Use this file as the core. Follow the [development standard](docs/project/dev-standard.md).
 
 ## Shared roles
 
-Read your role before starting. For [delivery work](docs/project/delivery.md),
-use the assigned [delivery role](docs/prompts/delivery-roles.md). A task prompt
-cannot change authority or human gates. Otherwise use the requested
-role or choose [developer](docs/prompts/developer.md), [reviewer](docs/prompts/reviewer.md)
-or [docs-writer](docs/prompts/docs-writer.md) by task. See the [catalog](docs/prompts/index.md)
-for specialists. Roles can run in-session; use only available tools and permissions.
+Select context once, in this order. A role sets responsibility. A task states the
+outcome, scope and acceptance checks. Neither changes permissions or human gates.
+
+1. Choose the assigned role and task in the [catalog](docs/prompts/index.md).
+   For [delivery](docs/project/delivery.md), keep the assigned delivery role.
+2. Supply the selected prompts and applicable rules. Before adding or reorganizing
+   pages, read [how to document Hiko](docs/project/how-to-document-hiko.md).
+3. Use the [docs index](docs/index.md) to find the relevant contracts and evidence.
+   Check behavior against source and tests. Treat links as citations, not imports.
+
+Do not load prompts recursively. The coordinator selects each required PR pass
+below. A reviewer assigned one pass reports only that pass.
 
 ## Issue cycle
 
@@ -35,7 +37,7 @@ Keep evidence on the issue. The maintainer approves revisions and merges PRs.
   changes. CI runs `bun scripts/lint.ts` and default/all-feature tests. For docs
   check local links and instruction references. Report results, checks run and limits.
 - In PRs, issues and docs, support call-path, allocation and cost claims with
-  [measurement commands and output](docs/architecture/call-paths.md)
+  [measurement commands and output](docs/measurements/call-paths.md)
   (`hiko disasm --calls`, `hiko probe` or a benchmark) or label them **unmeasured**.
 
 For large changes use the optional [review map](docs/project/agent-workflow.md#review-map).

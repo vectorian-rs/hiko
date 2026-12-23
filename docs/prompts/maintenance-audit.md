@@ -1,6 +1,6 @@
 # Maintenance and roadmap audit
 
-Use the [audit report format](index.md#audit-reports). Refresh issue status, PR
+Refresh issue status, PR
 heads, CI, branch ancestry and worktree ownership. Inspect dirty diffs without
 changing them. Do not delete, claim, publish or merge anything during the audit.
 

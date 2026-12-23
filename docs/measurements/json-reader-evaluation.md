@@ -2,7 +2,7 @@
 
 [#266 rev2](https://github.com/vectorian-rs/hiko/issues/266) completes selected
 JSON source copying and freezes an **untimed** comparison. The
-[reader contract](json-reader.md) is implemented; this protocol is not permission
+[reader contract](../rnd/json-reader.md) is implemented; this protocol is not permission
 for timing, calibration, RSS profiling or a rollout claim. Parent #256 and #266
 retain measurement/rollout acceptance after the implementation PR.
 
@@ -22,7 +22,7 @@ is register-enabled, not a promise every call executes register bytecode; native
 builtins still use the supported stack fallback. No timer/load probe is invoked.
 Normal Cargo test duration messages are not sampled or used as performance data.
 
-[Fixtures](../../tests/fixtures/json-reader/evaluation.json) contain36 frozen
+[Fixtures](../../tests/fixtures/json-reader/evaluation.json) contain 36 frozen
 cases: n16/32/64 for one/few fields, repeated lookup, extract-once/reuse, wide
 first/last/missing keys, arrays, nesting, long keys, Unicode and numbers.
 The one-field and wide-first labels intentionally share a first-field control;

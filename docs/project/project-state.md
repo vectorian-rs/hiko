@@ -134,7 +134,7 @@ separately authorized
 recovery produced [PR #244](https://github.com/vectorian-rs/hiko/pull/244),
 which the maintainer merged at `986cff1` on 2026-11-11, with final head
 `1382b24`. The
-[exact-commit measurement gate](../architecture/performance.md#exact-commit-vm-gate)
+[exact-commit measurement gate](../measurements/performance.md#exact-commit-vm-gate)
 is now implemented on `main`. The recovery's real gate attempts — a
 supported-host run, a same-commit self-comparison and a slowdown negative
 control — were refused on bounded-load failures or left incomplete by a
@@ -396,7 +396,7 @@ Source: `crates/hiko-vm/src/vm/`, `value.rs`, `heap.rs`, `verify.rs`.
   `WaitAny`, or `Io`.
 - Process creation: about 0.4 µs and 7 allocations per spawn, with or without
   a filesystem policy (October 2026, #104 and #124; see
-  [`performance.md`](../architecture/performance.md)).
+  [`performance.md`](../measurements/performance.md)).
 
 ### Efficiency gaps
 
@@ -404,7 +404,7 @@ Source: `crates/hiko-vm/src/vm/`, `value.rs`, `heap.rs`, `verify.rs`.
   at 1 worker, 87 ms at 8 for 6,000 children): the scheduler wakes a worker
   per enqueue. CPU fan-out scales 4.9x at 8 workers.
 - `bun scripts/bench.ts` runs a reproducible benchmark set, and
-  [`performance.md`](../architecture/performance.md) records a baseline.
+  [`performance.md`](../measurements/performance.md) records a baseline.
   Results are not yet tracked automatically over time.
 
 ## Security

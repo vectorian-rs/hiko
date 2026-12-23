@@ -133,7 +133,7 @@ declare the package dependency. Runtime capability grants are unchanged.
 - **`hiko probe`** measures one call per input size: VM work and, with
   `--features heap-metrics`, GC allocations, plus their growth per element.
 - **Call-path corpus**: `tests/calls` pins the call path, VM work and
-  allocations of common call patterns; `docs/architecture/call-paths.md` is
+  allocations of common call patterns; `docs/measurements/call-paths.md` is
   generated from it.
 - **Call spans**: a call op carries the call expression's span, not its last
   argument's. Runtime errors at a call, or at a following op without its own

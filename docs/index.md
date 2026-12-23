@@ -1,76 +1,24 @@
-# Hiko Documentation Index
+# Hiko documentation
 
-Read this file first. It is a routing table for agents and maintainers, not a replacement for the topic docs.
-
-If you need repo-wide product context before loading docs, skim [README.md](../README.md). There is no separate PRD in this repo; the closest design-intent document is [project/whitepaper.md](project/whitepaper.md).
-
-For [implemented changes and open research](rnd/index.md), start with the versioned register. For current work and priorities see the [roadmap](https://github.com/vectorian-rs/hiko/issues/213).
+Choose the question you need to answer. Open its index, then the page that owns the answer.
+Links cite related material. They do not add instructions or tasks.
 
 ## Documentation map
 
-| Area                        | Folder                                   | Status                                                         | What we have                                                                                             | Start here                                                                                                                                                               |
-| --------------------------- | ---------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Project intent and workflow | [`project/`](project/index.md)           | Mixed: current standards plus historical bootstrap             | Whitepaper, development standard, documentation guidance, early bootstrap, [language audit](prompts/language-audit.md)             | [`project/whitepaper.md`](project/whitepaper.md), then [`project/dev-standard.md`](project/dev-standard.md)                                                              |
-| Language semantics          | [`language/`](language/index.md)         | Current policy docs plus draft spec and grammar artifact       | Draft definition, effect migration, errors, modules, numeric policy, SML deltas, EBNF grammar                    | [`language/definition.md`](language/definition.md), then [`language/modules.md`](language/modules.md) or [`language/effects.md`](language/effects.md), depending on task |
-| Runtime and VM architecture | [`architecture/`](architecture/index.md) | Current architecture docs plus one historical note             | System snapshot, runtime/process model, VM/runtime seam, Rust memory layout, structured concurrency note | [`architecture/runtime.md`](architecture/runtime.md) and [`architecture/vm.md`](architecture/vm.md)                                                                      |
-| Builtins and capabilities   | [`builtins/`](builtins/index.md)         | Current reference plus design proposals                        | Builtin reference, builtin-domain gating, full config example, Parquet proposal                          | [`builtins/builtins.md`](builtins/builtins.md), then [`builtins/builtin-domains.md`](builtins/builtin-domains.md)                                                        |
-| Verification and testing    | [`verification/`](verification/index.md) | Current overview plus dated snapshots                    | Bytecode verifier status, formal spec inventory, TLA+/Quint details, dated grade snapshot                | [`verification/verification.md`](verification/verification.md)                                                                                                           |
-| Agent roles and prompts     | [`prompts/`](prompts/index.md)           | Operational instructions                                       | Shared issue cycle, task roles, and [required PR audits](project/delivery.md#required-pr-audits)             | [`../AGENTS.md`](../AGENTS.md), then [`prompts/index.md`](prompts/index.md)                                                                                                 |
-| Research and implementations | [`rnd/`](rnd/index.md) | Merged changes, proposals and dated evidence | 0.8 outcomes, 0.9 and 1.0 questions, earlier studies | [Research register](rnd/index.md) |
+| Question | Index |
+| --- | --- |
+| Why does Hiko exist? How do we develop, document and deliver it? | [Project](project/index.md) |
+| Which role, task or review applies? | [Prompts](prompts/index.md) |
+| What does a program mean? How do imports, types and errors work? | [Language](language/index.md) |
+| How do the compiler, VM, runtime and host interact? | [Architecture](architecture/index.md) |
+| Which operations exist? What grants and limits apply? | [Builtins](builtins/index.md) |
+| What do the verifier, tests and formal models establish? | [Verification](verification/index.md) |
+| How was a cost measured? What did the run show? | [Measurements](measurements/index.md) |
+| What merged into main? Which ideas remain proposals? | [Research](rnd/index.md) |
 
-## Status legend
-
-- **Current source of truth**: use before changing behavior in that area.
-- **Snapshot**: useful for orientation, but counts and inventory may drift from code.
-- **Historical**: use for rationale only; prefer current docs for implementation.
-- **Proposal / design-only**: not necessarily implemented.
-
-## Recommended reading routes
-
-### Understanding the project
-
-1. [README.md](../README.md)
-2. [project/whitepaper.md](project/whitepaper.md)
-3. [architecture/system.md](architecture/system.md)
-4. [architecture/runtime.md](architecture/runtime.md)
-5. [architecture/vm.md](architecture/vm.md)
-
-### Changing public language or stdlib behavior
-
-1. [project/whitepaper.md](project/whitepaper.md)
-2. [language/modules.md](language/modules.md), [language/effects.md](language/effects.md), or [language/numerics.md](language/numerics.md)
-3. [language/error-handling.md](language/error-handling.md)
-4. [builtins/builtins.md](builtins/builtins.md) if the surface includes builtins
-5. [language/sml-deltas.md](language/sml-deltas.md) if the change touches SML compatibility or deliberate divergence
-
-### Runtime, VM, scheduler, or cancellation work
-
-1. [architecture/runtime.md](architecture/runtime.md)
-2. [architecture/vm.md](architecture/vm.md)
-3. [architecture/rust-memory-layout.md](architecture/rust-memory-layout.md) for hot data structures
-4. [verification/verification.md](verification/verification.md) for verifier and formal-model detail
-
-### Builtin, capability, or run-config work
-
-1. [builtins/builtins.md](builtins/builtins.md)
-2. [builtins/builtin-domains.md](builtins/builtin-domains.md)
-3. [builtins/full-builtin-run-config.example.toml](builtins/full-builtin-run-config.example.toml)
-4. [language/error-handling.md](language/error-handling.md)
-5. [architecture/runtime.md](architecture/runtime.md) if the builtin suspends, spawns, performs I/O, or crosses process boundaries
-
-### Verification or correctness work
-
-1. [verification/verification.md](verification/verification.md)
-2. [architecture/runtime.md](architecture/runtime.md)
-3. [architecture/vm.md](architecture/vm.md)
-4. Formal models under [`../specs/`](../specs/) when implementation behavior and prose disagree
-
-## Current documentation gaps
-
-- There is no complete formal language definition yet. [`language/definition.md`](language/definition.md) is the short first draft and entry point; see [project/how-to-document-hiko.md](project/how-to-document-hiko.md) for the documentation strategy.
-- [project/bootstrap.md](project/bootstrap.md), [architecture/structured-concurrency.md](architecture/structured-concurrency.md), and dated verification snapshots are historical context, not primary implementation contracts.
-- [Parquet](builtins/parquet.md) is a proposal, not an available builtin. [Research notes](rnd/index.md) explain decisions, not current API contracts.
+Use maintained contracts for expected behavior. Check source and tests for actual behavior.
+The language definition is a draft. The whitepaper explains intent. A dated result describes only its recorded conditions.
 
 ## Maintenance rule
 
-When adding a doc, place it in the nearest topic folder and update that folder's `index.md`. If a behavior change affects public language, runtime, builtin, or verification semantics, update the relevant source-of-truth doc in the same change.
+Give each answer one home. Update its page and folder index together. Link to the answer from other topics instead of copying it.

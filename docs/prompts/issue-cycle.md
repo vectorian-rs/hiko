@@ -1,7 +1,6 @@
 # Issue cycle
 
-Follow [delivery](../project/delivery.md#default-issue-cycle) in your assigned
-[role](delivery-roles.md). The issue, not the conversation, is the record.
+Follow [delivery](../project/delivery.md#default-issue-cycle) in your assigned role. The issue, not the conversation, is the record.
 
 ## Start or resume
 
@@ -27,7 +26,7 @@ material changes require reapproval.
 
 ## Verify and retry
 
-[Run the skills in order](../project/delivery.md#lenses). Between them run
+Keep the [review order](../project/delivery.md#lenses). Between reviews run
 focused checks first, then required workspace, plan and CI checks. Verify
 [all six areas](../project/delivery.md#required-pr-audits). Other selected
 reviews may overlap on a frozen head. Run independent checks even after a failure.

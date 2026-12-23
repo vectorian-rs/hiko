@@ -8,7 +8,7 @@ use two distinct primitives instead. See [numeric policy](../language/numerics.m
 Check an integer where it enters a domain, then let callers use that guarantee. An octet fits
 in a nonnegative count. A count does not necessarily fit in an octet. Neither fact says that four
 octets are an IP address rather than a color, or how they should be stored. See the
-[IPv4 comparison and measurements](ipv4-representations.md) for that separate decision.
+[IPv4 comparison and measurements](../measurements/ipv4-representations.md) for that separate decision.
 
 ## Language influences
 

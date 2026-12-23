@@ -8,6 +8,38 @@ Codex uses [instruction discovery](https://learn.chatgpt.com/docs/agent-configur
 Claude [imports](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools)
 the same rules through [CLAUDE.md](../../CLAUDE.md). Other hosts can read them directly.
 
+## Agent-talk onboarding proposal
+
+This is a mapping for a planner, not an installed workflow. Use the
+[prompt catalog](../prompts/index.md) to select Hiko inputs. The planner selects
+prompts and files. The executor receives the task, not a reading list.
+
+| Task | Reuse from agent-talk | Keep from Hiko |
+| --- | --- | --- |
+| Implement | Implement code | Developer constraints, affected contracts and tests |
+| Write or simplify docs | Write documentation for procedures | Writer instructions, simplification section for edits, documentation rubric |
+| Review docs | Review documentation, with project-specific checks adapted | Read-only documentation audit and rubric |
+| Review simplicity | Review simplicity | Code simplifier checks for Rust, policy, cancellation and accounting |
+| Apply cleanup | Simplify code with Review simplicity and explicit edit scope | Coordinator-only edits and verification from the simplify skill |
+| Review correctness | No equivalent in the five prompts compared | Code-review skill and reviewer checks |
+
+Use the Markdown body of each selected skill without its discovery front matter.
+Keep one copy of each pass when combining prompts. Prefer Hiko’s explicit Rust
+matches over a mechanical rewrite to satisfy a nesting limit. Keep the issue cycle,
+delivery roles, six PR audits and optional specialist tasks project-specific.
+
+For example, to simplify a paragraph about call counts, supply the paragraph,
+the matching fixture and the relevant measurement definition. Limit edits to
+that paragraph. Check that the revision, count and distinction between emitted
+and executed calls survive. A separate reviewer receives the diff, evidence and
+rubric without edit permission.
+
+Use paths in workflow configuration. In a plan, identify each exported prompt
+by the first 12 hexadecimal digits of SHA-256 over its exact bytes. Recompute
+after adaptation. Reject missing inputs or mismatched IDs before starting.
+Keep the effective scope and acceptance checks on the task. Commands and human
+decisions need no prompts.
+
 ## PR skills
 
 Use the active host's commands in [review order](delivery.md#lenses). Between

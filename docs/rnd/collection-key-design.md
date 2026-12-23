@@ -135,7 +135,7 @@ empty tree and reject mixed domains on a populated tree at the native boundary.
    Allow only reviewed treatment and pin differences. Compare String to String;
    report Int separately as a new series. Include raw timings, VM and host work,
    successful GC object counts and separate retained-byte estimates. Keep the
-   [exact-commit VM gate](../architecture/performance.md#exact-commit-vm-gate)
+   [exact-commit VM gate](../measurements/performance.md#exact-commit-vm-gate)
    independent of [collection qualification](https://github.com/vectorian-rs/hiko/issues/407).
 
 The [current accounting contract](../builtins/accounting-matrix.md#stddict)

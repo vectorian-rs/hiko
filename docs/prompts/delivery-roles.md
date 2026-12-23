@@ -1,8 +1,7 @@
 # Delivery roles
 
-Read [delivery](../project/delivery.md). For the full loop use [issue-cycle.md](issue-cycle.md).
-Use [AGENTS.md](../../AGENTS.md) for the active host. Roles are responsibilities,
-not separate tools or sessions. Record role changes; self-review is never independent.
+Roles are responsibilities, not separate tools or sessions. Record role changes.
+Self-review is never independent.
 Agents never approve, merge, release or publish.
 
 ## Lead

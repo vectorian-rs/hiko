@@ -1,11 +1,11 @@
 // Usage: bun scripts/call-paths.ts
-// Renders the pattern table in docs/architecture/call-paths.md from the
+// Renders the pattern table in docs/measurements/call-paths.md from the
 // corpus in tests/calls; see that doc. Needs no build.
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ExitError, main, root } from "./common.ts";
 
-export const docPath = join(root, "docs/architecture/call-paths.md");
+export const docPath = join(root, "docs/measurements/call-paths.md");
 const corpusDir = join(root, "tests/calls");
 const START = "<!-- call-paths:start -->";
 const END = "<!-- call-paths:end -->";

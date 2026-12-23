@@ -1,7 +1,16 @@
 # Hiko agent prompts
 
-Start with [AGENTS.md](../../AGENTS.md). Name a role or prompt and the target.
-Task prompts do not change delivery authority, required passes or human gates.
+Select instructions for the task. For untracked work, choose the requested role
+or the closest match below. For tracked work, pair the assignment with the issue
+cycle. Add only the specialist instructions needed for this task.
+
+- For audits, include the **Audit reports** section below.
+- For documentation, supply the [rubric](../project/how-to-document-hiko.md#documentation-rubric).
+  For a simplification task, include the whole writer prompt.
+- For a full simplicity or correctness review, pair the Hiko role with the
+  corresponding skill below. A single-pass reviewer gets only the assigned pass.
+
+These selections do not replace mandatory PR checks or change human gates.
 
 ## Issue cycle
 
@@ -29,7 +38,7 @@ Task prompts do not change delivery authority, required passes or human gates.
 | Task | Prompt |
 | --- | --- |
 | `code-simplifier` | [Simplify changes](code-simplifier.md) |
-| `docs-simplifier` | [Shorten docs](docs-writer.md#simplify-existing-docs) |
+| `docs-simplifier` | [Simplify docs](docs-writer.md#simplify-existing-docs) |
 | `axis-audit` | [Trace architectural boundaries](axis-audit.md) |
 | `language-reviewer` | [Test language rules](language-audit.md) |
 | `design-reviewer` | [Check whitepaper claims](language-audit.md#whitepaper-review) |
@@ -52,8 +61,8 @@ These complement, not replace or expand, the six required PR audits.
 ## Required PR skills
 
 Every PR, including docs: use the [host commands](../project/agent-workflow.md#pr-skills)
-in [review order](../project/delivery.md#lenses). Prompts guide these skills,
-not extra review rounds.
+in [review order](../project/delivery.md#lenses). Use each skill’s Markdown body as the portable prompt.
+Host commands run the same review, not an extra round.
 
 | Skill | Shared instructions |
 | --- | --- |
@@ -66,6 +75,6 @@ For PRs follow the [six audit rules](../project/delivery.md#required-pr-audits).
 For standalone work use the requested target or state your scope and exclusions.
 Report confirmed findings by severity: file and symbol or section, expected vs
 actual, evidence, impact and smallest fix. Separate untested cases. Give the revision,
-commands, results and limits. [Measure](../architecture/call-paths.md) call paths,
+commands, results and limits. [Measure](../measurements/call-paths.md) call paths,
 allocations and costs or mark them **unmeasured**. Audits are read-only; return
 results to the requester. Fixes and publication need separate authorization.

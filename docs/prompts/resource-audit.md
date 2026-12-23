@@ -1,6 +1,6 @@
 # Resource accounting audit
 
-Use the [audit report format](index.md#audit-reports). Choose one operation and
+Choose one operation and
 one limit at a time. Compare the [execution bounds](../architecture/execution-bounds.md)
 with the [builtin accounting matrix](../builtins/accounting-matrix.md).
 

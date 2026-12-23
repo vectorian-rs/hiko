@@ -32,18 +32,18 @@ Choose relevant probes, not the whole matrix. Record files and symbols.
   bytecode against independent expectations.
 - Compare direct and child reads: missing file, denied path and exhausted budget.
   Trace authorization, dispatch, delivery and join. Check [errors](../language/error-handling.md),
-  root failure and [charges](resource-audit.md), including late completion.
+  root failure and charges, including late completion.
 - Compare `cargo tree --locked -p hiko-cli -e normal` with `--all-features`.
   Search core sources for provider references, feature gates, platform branches
   and direct host access. Classify each hit by owner and purpose. Build without the provider;
-  [test refusal](authority-audit.md) with it linked.
+  test refusal with it linked.
 - Vary one axis at a time: stack/register VM, scheduler, features, CLI/embedding
   or platform. Hold other inputs fixed. Test interactions such as shared budget
   exhaustion during pending child I/O. Assert permitted outcomes, not thread order.
 
 ## Report and decision
 
-Use the [audit format](index.md#audit-reports). Separate current ownership and
+Separate current ownership and
 contracts from proposals. Give a matrix with one row per relevant combination:
 implemented, built, tested, qualified. Qualify only with passing evidence for a
 named contract. Include commands and test counts. Mark unsupported, failed and
@@ -54,7 +54,7 @@ substitution preserves the contract without unrelated edits. Give a reproducer,
 regression test and repair order for leaks.
 Only fix confirmed issues when authorized; rerun affected combinations.
 If asked to save, use the requested path or `YYYY-MM-DD-axis-audit.md` in the
-nearest [topic folder](../index.md#maintenance-rule) and update its index.
+relevant topic folder. Update its index.
 
 Method adapted from Keel (`artalis-io/keel`, `10fad338`, MIT), via the
 Inkleberry Finn and Xlm Rose architecture audits.

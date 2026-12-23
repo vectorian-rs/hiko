@@ -142,7 +142,7 @@ impl VM {
     /// - no Hiko heap objects are allocated here; heap objects appear later
     ///   when captures are deserialized and the closure call is installed
     ///
-    /// See `docs/architecture/performance.md` for measured numbers.
+    /// See `docs/measurements/performance.md` for measured numbers.
     pub fn create_child(&self) -> VM {
         // The child runs the parent's code, so it shares the register code
         // instead of translating again.

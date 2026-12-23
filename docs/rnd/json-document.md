@@ -12,7 +12,7 @@ Goal: parse once, access indexed native data, and materialize only requested
 Hiko values. Do not silently cache text operations or replace `Std.Json.json`.
 Streaming/selective parsing, mutation, JSONPath and cross-process transport
 are outside the first implementation. Unlike the historical
-[growth-audit cache suggestion](growth-audit.md), this proposal makes ownership explicit.
+[growth-audit cache suggestion](../measurements/growth-audit.md), this proposal makes ownership explicit.
 
 ## Current behavior and motivation
 
