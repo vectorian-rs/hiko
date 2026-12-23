@@ -1,5 +1,57 @@
 mod common;
 
+use hiko_compile::compiler::CompileError;
+
+// List prerequisites in fixture import order: the first unavailable bridge
+// must reject the real program, even when several families are disabled.
+type Requirement = (&'static str, &'static str, bool);
+macro_rules! bridge {
+    ($module:literal, $feature:literal) => {
+        ($module, $feature, cfg!(feature = $feature))
+    };
+}
+const INT: Requirement = bridge!("Int", "builtin-convert");
+const NUMERIC: Requirement = bridge!("Numeric", "builtin-convert");
+const STDIO: Requirement = bridge!("Stdio", "builtin-stdio");
+const TESTING: Requirement = bridge!("Testing", "builtin-testing");
+const STRING: Requirement = bridge!("String", "builtin-string");
+const TIME: Requirement = bridge!("Time", "builtin-time");
+const ENV: Requirement = bridge!("Env", "builtin-env");
+const FIBER: Requirement = bridge!("Fiber", "builtin-process");
+const EXIT: Requirement = bridge!("SystemExit", "builtin-system");
+const PANIC: Requirement = bridge!("SystemPanic", "builtin-testing");
+
+fn missing(requirements: &[Requirement]) -> Option<(&'static str, &'static str)> {
+    requirements
+        .iter()
+        .find_map(|&(module, feature, enabled)| (!enabled).then_some((module, feature)))
+}
+
+fn assert_unavailable(error: CompileError, module: &str, feature: &str) {
+    let CompileError::Codegen(message) = error else {
+        panic!("expected unavailable __Builtin.{module}, got {error:?}");
+    };
+    assert_eq!(
+        message,
+        format!(
+            "internal builtin module '__Builtin.{module}' is not available in this build of hiko; enable cargo feature '{feature}'"
+        )
+    );
+}
+
+fn run_fixture(path: &str, requirements: &[Requirement]) -> Option<Vec<String>> {
+    if let Some((module, feature)) = missing(requirements) {
+        assert_unavailable(
+            common::try_compile_file_hermetic(path).unwrap_err(),
+            module,
+            feature,
+        );
+        None
+    } else {
+        Some(run_hiko_file(path))
+    }
+}
+
 /// Run a test program and return its captured output.
 fn run_hiko_file(path: &str) -> Vec<String> {
     let compiled = common::compile_file_hermetic(path);
@@ -121,28 +173,59 @@ val valid = {expression}"#
 }
 
 #[test]
+fn pure_modules_need_no_fixture_helpers() {
+    let program = common::compile_source_hermetic(
+        r#"
+import Std.List
+import Std.Either
+import Std.Option
+import Std.Result
+import Sre.Health
+val item = Option.with_default 0 (List.nth 1 [11, 22])
+val right = Either.from_right 0 (Either.Right 33)
+val mapped = Result.unwrap_or 0 (Result.map (fn n => n + 1) (Result.Ok 43))
+val status = Health.exit_code (Health.overall [("db", Health.Critical, Option.None, "")])
+"#,
+    );
+    let mut vm = hiko_vm::vm::VM::new(program);
+    vm.run().unwrap();
+    for (name, expected) in [("item", 22), ("right", 33), ("mapped", 44), ("status", 2)] {
+        assert!(
+            matches!(vm.get_global(name), Some(hiko_vm::value::Value::Int(n)) if *n == expected),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn test_stdlib_list() {
-    run_hiko_file("../../tests/run/test_list.hml");
+    run_fixture("../../tests/run/test_list.hml", &[STDIO, TESTING]);
 }
 
 #[test]
 fn test_stdlib_stack_safe() {
-    run_hiko_file("../../tests/run/test_stdlib_stack_safe.hml");
+    run_fixture(
+        "../../tests/run/test_stdlib_stack_safe.hml",
+        &[ENV, INT, STDIO, TIME, STRING, EXIT, PANIC],
+    );
 }
 
 #[test]
 fn test_stdlib_option() {
-    run_hiko_file("../../tests/run/test_option.hml");
+    run_fixture("../../tests/run/test_option.hml", &[STDIO, TESTING]);
 }
 
 #[test]
 fn test_stdlib_either() {
-    run_hiko_file("../../tests/run/test_either.hml");
+    run_fixture("../../tests/run/test_either.hml", &[STDIO, TESTING]);
 }
 
 #[test]
 fn test_stdlib_result() {
-    run_hiko_file("../../tests/run/test_result.hml");
+    run_fixture(
+        "../../tests/run/test_result.hml",
+        &[INT, STDIO, STRING, TESTING],
+    );
 }
 
 #[test]
@@ -183,10 +266,12 @@ fn code_mode_strings() {
 
 #[test]
 fn test_curried_calls() {
-    assert_eq!(
-        run_hiko_file("../../tests/run/test_curried_calls.hml"),
-        ["1\n", "2\n", "curried call tests passed\n"]
-    );
+    if let Some(output) = run_fixture(
+        "../../tests/run/test_curried_calls.hml",
+        &[INT, STDIO, TESTING],
+    ) {
+        assert_eq!(output, ["1\n", "2\n", "curried call tests passed\n"]);
+    }
 }
 
 #[cfg(all(
@@ -247,7 +332,12 @@ fn natural_positive_arithmetic_stops_on_overflow() {
 
 #[test]
 fn test_closed_records() {
-    let compiled = common::compile_file_hermetic("../../tests/run/test_records.hml");
+    let result = common::try_compile_file_hermetic("../../tests/run/test_records.hml");
+    if let Some((module, feature)) = missing(&[FIBER, INT, PANIC, STDIO, EXIT]) {
+        assert_unavailable(result.unwrap_err(), module, feature);
+        return;
+    }
+    let compiled = result.unwrap();
     let mut runtime = hiko_vm::runtime::Runtime::new();
     runtime.spawn_root(compiled);
     let output = runtime.run_to_completion().expect("record assertions");
@@ -273,37 +363,82 @@ fn record_arity_255_and_last_field_fit_the_product_encoding() {
 
 #[test]
 fn stream_clock_and_log_public_types_and_private_helpers() {
-    let imports =
-        "import Std.Time\nimport Std.Option\nimport Std.Result\nimport Std.Log\nimport Std.Stdio\n";
-    compile_thin_source(&format!("{imports}
-val now : Unit -> Result.Result(Time.Instant, Time.Error) = Time.now
+    const CLOCK: &str = "val now : Unit -> Result.Result(Time.Instant, Time.Error) = Time.now
 val wait : Time.Duration -> Result.Result(Unit, Time.Error) = Time.sleep
-val diff : Time.Instant * Time.Instant -> Result.Result(Option.Option(Time.Duration), Time.Error) = Time.diff
-val read : Unit -> Result.Result(Option.Option(String), Stdio.Error) = Stdio.read_line
-val write : String -> Result.Result(Unit, Stdio.Error) = Stdio.println
-val warn : Log.Logger -> String -> Result.Result(Unit, Log.Error) = Log.warn")).expect("canonical stream and clock outcomes");
-    for private in [
-        "Time.Dur",
-        "Log.pad_right",
-        "Log.two",
-        "Log.concat",
-        "Log.civil",
-        "Log.timestamp",
-        "Log.field_parts",
-        "Log.now_ms",
-        "Log.deliver",
-    ] {
+val diff : Time.Instant * Time.Instant -> Result.Result(Option.Option(Time.Duration), Time.Error) = Time.diff";
+    const STREAM: &str =
+        "val read : Unit -> Result.Result(Option.Option(String), Stdio.Error) = Stdio.read_line
+val write : String -> Result.Result(Unit, Stdio.Error) = Stdio.println";
+    const LOGGER: &str =
+        "val warn : Log.Logger -> String -> Result.Result(Unit, Log.Error) = Log.warn";
+    let combined =
+        "import Std.Time\nimport Std.Option\nimport Std.Result\nimport Std.Log\nimport Std.Stdio\n";
+    let all_available = check_signatures(
+        combined,
+        &format!("{CLOCK}\n{STREAM}\n{LOGGER}"),
+        &[TIME, ENV, INT, STDIO, STRING],
+    );
+
+    // A missing peer must not hide an available facade or satisfy a negative.
+    let time = "import Std.Time\nimport Std.Option\nimport Std.Result\n";
+    if check_signatures(time, CLOCK, &[TIME]) {
+        let time = if all_available { combined } else { time };
+        assert_eq!(
+            type_error(&format!("{time}val hidden = Time.Dur")),
+            "unknown constructor: Time.Dur"
+        );
+        let error = type_error(&format!("{time}val bad : Time.Duration = ~1"));
         assert!(
-            compile_thin_source(&format!("{imports}val hidden = {private}")).is_err(),
-            "exposed {private}"
+            error.contains("type mismatch") && error.contains("Duration") && error.contains("Int"),
+            "{error}"
         );
     }
-    assert!(compile_thin_source(&format!("{imports}val bad : Time.Duration = ~1")).is_err());
+    check_signatures(
+        "import Std.Stdio\nimport Std.Option\nimport Std.Result\n",
+        STREAM,
+        &[STDIO],
+    );
+    let log = "import Std.Log\nimport Std.Result\n";
+    check_signatures(log, LOGGER, &[ENV, INT, STDIO, TIME, STRING]);
+    if all_available {
+        for private in [
+            "Log.pad_right",
+            "Log.two",
+            "Log.concat",
+            "Log.civil",
+            "Log.timestamp",
+            "Log.field_parts",
+            "Log.now_ms",
+            "Log.deliver",
+        ] {
+            let error = type_error(&format!("{combined}val hidden = {private}"));
+            assert_eq!(error, format!("unbound variable: {private}"));
+        }
+    }
+}
+
+fn check_signatures(imports: &str, signatures: &str, requirements: &[Requirement]) -> bool {
+    let source = format!("{imports}{signatures}");
+    let result = compile_thin_program(common::parse(&source));
+    if let Some((module, feature)) = missing(requirements) {
+        assert_unavailable(result.unwrap_err(), module, feature);
+        false
+    } else {
+        result.expect("canonical stream and clock outcomes");
+        true
+    }
+}
+
+fn type_error(source: &str) -> String {
+    match compile_thin_program(common::parse(source)).unwrap_err() {
+        CompileError::Type(error) => error.message,
+        other => panic!("expected a type error, got {other:?}"),
+    }
 }
 
 #[test]
 fn test_stdlib_time() {
-    run_hiko_file("../../tests/run/test_time.hml");
+    run_fixture("../../tests/run/test_time.hml", &[TIME, TESTING]);
 }
 
 #[cfg(feature = "builtin-date")]
@@ -346,17 +481,26 @@ fn test_stdlib_wrappers() {
 
 #[test]
 fn test_numeric_module_examples() {
-    run_hiko_file("../../examples/numerics/numeric_modules.hml");
+    run_fixture(
+        "../../examples/numerics/numeric_modules.hml",
+        &[NUMERIC, STDIO, TESTING, EXIT],
+    );
 }
 
 #[test]
 fn test_sre_health_and_report() {
-    run_hiko_file("../../tests/run/test_sre.hml");
+    run_fixture(
+        "../../tests/run/test_sre.hml",
+        &[INT, STDIO, STRING, TESTING],
+    );
 }
 
 #[test]
 fn test_stdlib_log() {
-    run_hiko_file("../../tests/run/test_log.hml");
+    run_fixture(
+        "../../tests/run/test_log.hml",
+        &[ENV, STDIO, INT, TIME, STRING, TESTING],
+    );
 }
 
 // Format imports the numeric and string bridges; the runtime policy below
