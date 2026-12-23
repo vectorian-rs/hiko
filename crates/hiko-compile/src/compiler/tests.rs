@@ -1,6 +1,9 @@
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(all(feature = "builtin-all", feature = "loader-all"))]
+mod public_library_inventory;
+
 fn parse_program(source: &str) -> Program {
     let tokens = Lexer::new(source, 0).tokenize().expect("lex");
     Parser::new(tokens).parse_program().expect("parse")

@@ -1,0 +1,592 @@
+Aws.CloudWatch type CloudWatch.Alarm: alias/0
+Aws.CloudWatch type CloudWatch.Client: alias/0
+Aws.CloudWatch type CloudWatch.Error: named/0
+Aws.CloudWatch value CloudWatch.Configuration: Aws.CloudWatch:CloudWatch.Error
+Aws.CloudWatch value CloudWatch.InvalidResponse: Aws.CloudWatch:CloudWatch.Error
+Aws.CloudWatch value CloudWatch.Service: Option.Option(String) -> Aws.CloudWatch:CloudWatch.Error
+Aws.CloudWatch value CloudWatch.Transport: Aws.CloudWatch:CloudWatch.Error
+Aws.CloudWatch value CloudWatch.alarms: aws_cloudwatch_client -> Result.Result(List(String * String * String * Option.Option(String) * Option.Option(String)), Aws.CloudWatch:CloudWatch.Error)
+Aws.CloudWatch value CloudWatch.client: aws_config -> aws_cloudwatch_client
+Aws.CloudWatch value CloudWatch.name: a * b * c * d * e -> a
+Aws.CloudWatch value CloudWatch.reason: a * b * c * d * e -> e
+Aws.CloudWatch value CloudWatch.source: a * b * c * d * e -> c
+Aws.CloudWatch value CloudWatch.state: a * b * c * d * e -> b
+Aws.CloudWatch value CloudWatch.updated: a * b * c * d * e -> d
+Aws.Config type Config.Config: alias/0
+Aws.Config value Config.sso_profile: String -> aws_config
+Aws.S3 type S3.Bucket: alias/0
+Aws.S3 type S3.Client: alias/0
+Aws.S3 type S3.Error: named/0
+Aws.S3 value S3.Configuration: Aws.S3:S3.Error
+Aws.S3 value S3.InvalidResponse: Aws.S3:S3.Error
+Aws.S3 value S3.Service: Option.Option(String) -> Aws.S3:S3.Error
+Aws.S3 value S3.Transport: Aws.S3:S3.Error
+Aws.S3 value S3.client: aws_config -> aws_s3_client
+Aws.S3 value S3.list_buckets: aws_s3_client -> Result.Result(List(String * Option.Option(String) * Option.Option(String)), Aws.S3:S3.Error)
+Aws.SQS type SQS.Client: alias/0
+Aws.SQS type SQS.Error: named/0
+Aws.SQS value SQS.Configuration: Aws.SQS:SQS.Error
+Aws.SQS value SQS.InvalidResponse: Aws.SQS:SQS.Error
+Aws.SQS value SQS.Service: Option.Option(String) -> Aws.SQS:SQS.Error
+Aws.SQS value SQS.Transport: Aws.SQS:SQS.Error
+Aws.SQS value SQS.client: aws_config -> aws_sqs_client
+Aws.SQS value SQS.list_queues: aws_sqs_client -> Result.Result(List(String), Aws.SQS:SQS.Error)
+Github.Issue type Issue.Action: alias/0
+Github.Issue type Issue.Cause: named/0
+Github.Issue type Issue.Error: named/0
+Github.Issue type Issue.IssueNumber: alias/0
+Github.Issue type Issue.Repo: alias/0
+Github.Issue type Issue.Url: alias/0
+Github.Issue value Issue.Create: Github.Issue:Issue.Cause -> Github.Issue:Issue.Error
+Github.Issue value Issue.Exited: Int -> Github.Issue:Issue.Cause
+Github.Issue value Issue.InvalidInput: Github.Issue:Issue.Cause
+Github.Issue value Issue.InvalidResponse: Github.Issue:Issue.Cause
+Github.Issue value Issue.InvalidUtf8: Github.Issue:Issue.Cause
+Github.Issue value Issue.Io: Github.Issue:Issue.Cause
+Github.Issue value Issue.ListOpen: Github.Issue:Issue.Cause -> Github.Issue:Issue.Error
+Github.Issue value Issue.Signalled: Option.Option(Int) -> Github.Issue:Issue.Cause
+Github.Issue value Issue.Spawn: Github.Issue:Issue.Cause
+Github.Issue value Issue.Update: {cause : Github.Issue:Issue.Cause, completed : Natural} -> Github.Issue:Issue.Error
+Github.Issue value Issue.View: Github.Issue:Issue.Cause -> Github.Issue:Issue.Error
+Github.Issue value Issue.add_label: String -> Github.Issue:ActionRep
+Github.Issue value Issue.close: Github.Issue:ActionRep
+Github.Issue value Issue.create: String -> String -> String -> Result.Result(String, Github.Issue:Issue.Error)
+Github.Issue value Issue.list_open: String -> Result.Result(String, Github.Issue:Issue.Error)
+Github.Issue value Issue.remove_label: String -> Github.Issue:ActionRep
+Github.Issue value Issue.reopen: Github.Issue:ActionRep
+Github.Issue value Issue.set_body: String -> Github.Issue:ActionRep
+Github.Issue value Issue.set_title: String -> Github.Issue:ActionRep
+Github.Issue value Issue.update: String -> Int -> List(Github.Issue:ActionRep) -> Result.Result(String, Github.Issue:Issue.Error)
+Github.Issue value Issue.view: String -> Int -> Result.Result(String, Github.Issue:Issue.Error)
+Hash.Blake3 value Blake3.hash: Bytes -> String
+Http.Client type Client.Error: named/0
+Http.Client type Client.Headers: alias/0
+Http.Client type Client.Json: alias/0
+Http.Client type Client.TransportCause: named/0
+Http.Client value Client.Connect: Client.TransportCause
+Http.Client value Client.HeaderInvalidUtf8: {byte_offset : Natural, value_index : Natural} -> Client.Error
+Http.Client value Client.InvalidHeader: Client.Error
+Http.Client value Client.InvalidRequest: Client.Error
+Http.Client value Client.InvalidUtf8: Natural -> Client.Error
+Http.Client value Client.JsonDecode: {column : Natural, line : Natural} -> Client.Error
+Http.Client value Client.MessagePackDecode: Client.Error
+Http.Client value Client.OtherTransport: Client.TransportCause
+Http.Client value Client.Protocol: Client.TransportCause
+Http.Client value Client.Tls: Client.TransportCause
+Http.Client value Client.Transport: Client.TransportCause -> Client.Error
+Http.Client value Client.get: String -> Result.Result(Int * List(String * Bytes) * String, Client.Error)
+Http.Client value Client.header_bytes: String -> List(String * Bytes) -> List(Bytes)
+Http.Client value Client.header_text: String -> List(String * Bytes) -> Result.Result(List(String), Client.Error)
+Http.Client value Client.request: String * String * List(String * String) * String -> Result.Result(Int * List(String * Bytes) * String, Client.Error)
+Http.Client value Client.request_bytes: String * String * List(String * String) * String -> Result.Result(Int * List(String * Bytes) * Bytes, Client.Error)
+Http.Client value Client.request_json: String * String * List(String * String) * String -> Result.Result(Int * List(String * Bytes) * BuiltinJson.Json, Client.Error)
+Http.Client value Client.request_msgpack: String * String * List(String * String) * String -> Result.Result(Int * List(String * Bytes) * BuiltinJson.Json, Client.Error)
+Sre.CloudWatchAlarms type CloudWatchAlarms.Error: named/0
+Sre.CloudWatchAlarms value CloudWatchAlarms.DescribeAlarms: Aws.CloudWatch:CloudWatch.Error -> Sre.CloudWatchAlarms:CloudWatchAlarms.Error
+Sre.CloudWatchAlarms value CloudWatchAlarms.checks: aws_cloudwatch_client -> Result.Result(List(String * Sre.Health:Health.Status * Option.Option(String) * String), Sre.CloudWatchAlarms:CloudWatchAlarms.Error)
+Sre.CloudWatchAlarms value CloudWatchAlarms.status: String -> Sre.Health:Health.Status
+Sre.CloudWatchAlarms value CloudWatchAlarms.to_check: a * String * String * b * Option.Option(String) -> a * Sre.Health:Health.Status * b * String
+Sre.Health type Health.Check: alias/0
+Sre.Health type Health.Status: named/0
+Sre.Health value Health.Critical: Sre.Health:Health.Status
+Sre.Health value Health.Healthy: Sre.Health:Health.Status
+Sre.Health value Health.Unknown: Sre.Health:Health.Status
+Sre.Health value Health.Warning: Sre.Health:Health.Status
+Sre.Health value Health.count: Sre.Health:Health.Status -> List(a * Sre.Health:Health.Status * b * c) -> Natural
+Sre.Health value Health.exit_code: Sre.Health:Health.Status -> Int
+Sre.Health value Health.has_status: Sre.Health:Health.Status -> a * Sre.Health:Health.Status * b * c -> Bool
+Sre.Health value Health.needs_attention: a * Sre.Health:Health.Status * b * c -> Bool
+Sre.Health value Health.overall: List(a * Sre.Health:Health.Status * b * c) -> Sre.Health:Health.Status
+Sre.Health value Health.status_name: Sre.Health:Health.Status -> String
+Sre.Health value Health.status_of: a * b * c * d -> b
+Sre.Health value Health.urgency: Sre.Health:Health.Status -> Int
+Sre.Report type Report.Error: named/0
+Sre.Report value Report.Output: Stdio.Error -> Sre.Report:Report.Error
+Sre.Report value Report.cell: String -> String
+Sre.Report value Report.insert: (a * Sre.Health:Health.Status * b * c) * List(a * Sre.Health:Health.Status * b * c) -> List(a * Sre.Health:Health.Status * b * c)
+Sre.Report value Report.ordered: List(a * Sre.Health:Health.Status * b * c) -> List(a * Sre.Health:Health.Status * b * c)
+Sre.Report value Report.pad_right: Natural -> String -> String
+Sre.Report value Report.print: String * List(String * Sre.Health:Health.Status * Option.Option(String) * String) -> Result.Result(Sre.Health:Health.Status, Sre.Report:Report.Error)
+Sre.Report value Report.print_all: String * List(String * Sre.Health:Health.Status * Option.Option(String) * String) -> Result.Result(Sre.Health:Health.Status, Sre.Report:Report.Error)
+Sre.Report value Report.repeat: String * Natural -> String
+Sre.Report value Report.report: (String * Sre.Health:Health.Status * Option.Option(String) * String -> Bool) -> String * List(String * Sre.Health:Health.Status * Option.Option(String) * String) -> Result.Result(Sre.Health:Health.Status, Sre.Report:Report.Error)
+Sre.Report value Report.summary: String * List(a * Sre.Health:Health.Status * b * c) -> String
+Sre.Report value Report.table: List(String * Sre.Health:Health.Status * Option.Option(String) * String) -> List(String)
+Sre.Report value Report.wider: Natural * String -> Natural
+Sre.Report value Report.word: String -> String
+Std.Bytes type Bytes.Error: named/0
+Std.Bytes value Bytes.InvalidRange: {count : Natural, start : Natural} -> Bytes.Error
+Std.Bytes value Bytes.InvalidUtf8: Natural -> Bytes.Error
+Std.Bytes value Bytes.get: Natural -> Bytes -> Option.Option(Int)
+Std.Bytes value Bytes.length: Bytes -> Natural
+Std.Bytes value Bytes.of_string: String -> Bytes
+Std.Bytes value Bytes.slice: Natural -> Natural -> Bytes -> Result.Result(Bytes, Bytes.Error)
+Std.Bytes value Bytes.to_string: Bytes -> Result.Result(String, Bytes.Error)
+Std.Char type Char.Error: named/0
+Std.Char value Char.InvalidScalar: Int -> Char.Error
+Std.Char value Char.of_int: Int -> Result.Result(Char, Char.Error)
+Std.Char value Char.to_int: Char -> Int
+Std.Date type Date.Date: alias/0
+Std.Date type Date.Error: named/0
+Std.Date type Date.Timezone: alias/0
+Std.Date value Date.ClockUnavailable: Date.Error
+Std.Date value Date.InvalidFormat: Date.Error
+Std.Date value Date.InvalidOffset: Date.Error
+Std.Date value Date.InvalidSyntax: Date.Error
+Std.Date value Date.OutOfRange: Date.Error
+Std.Date value Date.TimezoneUnavailable: Date.Error
+Std.Date value Date.day: Std.Date:DateRep -> Int
+Std.Date value Date.fixed_offset: Int -> Result.Result(Std.Date:ZoneRep, Date.Error)
+Std.Date value Date.format: String * Std.Date:DateRep -> Result.Result(String, Date.Error)
+Std.Date value Date.from_instant: Std.Time:Time.Instant * Std.Date:ZoneRep -> Result.Result(Std.Date:DateRep, Date.Error)
+Std.Date value Date.hour: Std.Date:DateRep -> Int
+Std.Date value Date.in_timezone: Std.Date:DateRep * Std.Date:ZoneRep -> Result.Result(Std.Date:DateRep, Date.Error)
+Std.Date value Date.local_timezone: Unit -> Result.Result(Std.Date:ZoneRep, Date.Error)
+Std.Date value Date.millisecond: Std.Date:DateRep -> Int
+Std.Date value Date.minute: Std.Date:DateRep -> Int
+Std.Date value Date.month: Std.Date:DateRep -> Int
+Std.Date value Date.now_in: Std.Date:ZoneRep -> Result.Result(Std.Date:DateRep, Date.Error)
+Std.Date value Date.parse_rfc3339: String -> Result.Result(Std.Date:DateRep, Date.Error)
+Std.Date value Date.parse_rfc9557: String -> Result.Result(Std.Date:DateRep, Date.Error)
+Std.Date value Date.second: Std.Date:DateRep -> Int
+Std.Date value Date.timezone_name: Std.Date:ZoneRep -> String
+Std.Date value Date.timezone_of: String -> Result.Result(Std.Date:ZoneRep, Date.Error)
+Std.Date value Date.to_instant: Std.Date:DateRep -> Result.Result(Std.Time:Time.Instant, Date.Error)
+Std.Date value Date.to_rfc2822: Std.Date:DateRep -> Result.Result(String, Date.Error)
+Std.Date value Date.to_rfc3339: Std.Date:DateRep -> Result.Result(String, Date.Error)
+Std.Date value Date.to_rfc9557: Std.Date:DateRep -> String
+Std.Date value Date.to_timezone: Std.Date:DateRep -> Result.Result(Std.Date:ZoneRep, Date.Error)
+Std.Date value Date.utc: Std.Date:ZoneRep
+Std.Date value Date.utc_now: Unit -> Result.Result(Std.Date:DateRep, Date.Error)
+Std.Date value Date.weekday: Std.Date:DateRep -> Int
+Std.Date value Date.year: Std.Date:DateRep -> Int
+Std.Dict type Dict.Dict: alias/1
+Std.Dict value Dict.empty: Unit -> BuiltinDict.T(a)
+Std.Dict value Dict.fold: (a * (String * b) -> a) -> a -> BuiltinDict.T(b) -> a
+Std.Dict value Dict.from_list: List(String * a) -> BuiltinDict.T(a)
+Std.Dict value Dict.get: String -> BuiltinDict.T(a) -> Option.Option(a)
+Std.Dict value Dict.insert: String -> a -> BuiltinDict.T(a) -> BuiltinDict.T(a)
+Std.Dict value Dict.remove: String -> BuiltinDict.T(a) -> BuiltinDict.T(a)
+Std.Dict value Dict.size: BuiltinDict.T(a) -> Natural
+Std.Dict value Dict.to_list: BuiltinDict.T(a) -> List(String * a)
+Std.Either type Either.Either: named/2
+Std.Either value Either.Left: a -> Std.Either:Either.Either(a, b)
+Std.Either value Either.Right: a -> Std.Either:Either.Either(b, a)
+Std.Either value Either.from_left: a -> Std.Either:Either.Either(a, b) -> a
+Std.Either value Either.from_right: a -> Std.Either:Either.Either(b, a) -> a
+Std.Either value Either.is_left: Std.Either:Either.Either(a, b) -> Bool
+Std.Either value Either.is_right: Std.Either:Either.Either(a, b) -> Bool
+Std.Either value Either.map_left: (a -> b) -> Std.Either:Either.Either(a, c) -> Std.Either:Either.Either(b, c)
+Std.Either value Either.map_right: (a -> b) -> Std.Either:Either.Either(c, a) -> Std.Either:Either.Either(c, b)
+Std.Env type Env.Error: named/0
+Std.Env value Env.InvalidName: Env.Error
+Std.Env value Env.InvalidUnicode: Env.Error
+Std.Env value Env.get: String -> Result.Result(Option.Option(String), Env.Error)
+Std.Exec type Exec.Error: named/0
+Std.Exec type Exec.IoKind: named/0
+Std.Exec type Exec.Status: named/0
+Std.Exec type Exec.Stream: named/0
+Std.Exec value Exec.AlreadyExists: Exec.IoKind
+Std.Exec value Exec.Exited: Int -> Exec.Status
+Std.Exec value Exec.Interrupted: Exec.IoKind
+Std.Exec value Exec.InvalidArguments: Exec.Error
+Std.Exec value Exec.InvalidInput: Exec.IoKind
+Std.Exec value Exec.InvalidUtf8: {offset : Natural, stream : Exec.Stream} -> Exec.Error
+Std.Exec value Exec.Io: Exec.IoKind -> Exec.Error
+Std.Exec value Exec.NotFound: Exec.IoKind
+Std.Exec value Exec.Other: Exec.IoKind
+Std.Exec value Exec.PermissionDenied: Exec.IoKind
+Std.Exec value Exec.Signalled: Option.Option(Int) -> Exec.Status
+Std.Exec value Exec.Spawn: Exec.IoKind -> Exec.Error
+Std.Exec value Exec.Stderr: Exec.Stream
+Std.Exec value Exec.Stdout: Exec.Stream
+Std.Exec value Exec.TimedOut: Exec.IoKind
+Std.Exec value Exec.run: String -> List(String) -> Result.Result(Exec.Status * String * String, Exec.Error)
+Std.Fiber type Fiber.ChildError: alias/0
+Std.Fiber type Fiber.Error: named/0
+Std.Fiber type Fiber.Fiber: alias/1
+Std.Fiber value Fiber.AlreadyJoined: BuiltinFiber.Error
+Std.Fiber value Fiber.Cancelled: BuiltinFiber.Error
+Std.Fiber value Fiber.Child: BuiltinFiber.Error -> Std.Fiber:Fiber.Error
+Std.Fiber value Fiber.EmptyInput: Std.Fiber:Fiber.Error
+Std.Fiber value Fiber.FuelExhausted: BuiltinFiber.Error
+Std.Fiber value Fiber.HeapObjectLimitExceeded: Natural * Natural -> BuiltinFiber.Error
+Std.Fiber value Fiber.InvalidCount: Natural -> Std.Fiber:Fiber.Error
+Std.Fiber value Fiber.RuntimeError: String -> BuiltinFiber.Error
+Std.Fiber value Fiber.all: List(Unit -> a) -> Result.Result(List(a), Std.Fiber:Fiber.Error)
+Std.Fiber value Fiber.any: List(Unit -> a) -> Result.Result(a, Std.Fiber:Fiber.Error)
+Std.Fiber value Fiber.both: (Unit -> a) * (Unit -> b) -> Result.Result(a * b, Std.Fiber:Fiber.Error)
+Std.Fiber value Fiber.cancel: Pid(a) -> Unit
+Std.Fiber value Fiber.first: (Unit -> a) * (Unit -> a) -> Result.Result(a, Std.Fiber:Fiber.Error)
+Std.Fiber value Fiber.join: Pid(a) -> Result.Result(a, Std.Fiber:Fiber.Error)
+Std.Fiber value Fiber.join_all: List(Pid(a)) -> Result.Result(List(a), Std.Fiber:Fiber.Error)
+Std.Fiber value Fiber.join_or_fail: Pid(a) -> a
+Std.Fiber value Fiber.render_error: Std.Fiber:Fiber.Error -> String
+Std.Fiber value Fiber.spawn: (Unit -> a) -> Pid(a)
+Std.Filesystem type Filesystem.Error: named/0
+Std.Filesystem type Filesystem.IoKind: named/0
+Std.Filesystem value Filesystem.AlreadyExists: Filesystem.IoKind
+Std.Filesystem value Filesystem.Interrupted: Filesystem.IoKind
+Std.Filesystem value Filesystem.InvalidInput: Filesystem.IoKind
+Std.Filesystem value Filesystem.InvalidPathEncoding: Filesystem.Error
+Std.Filesystem value Filesystem.InvalidPattern: Filesystem.Error
+Std.Filesystem value Filesystem.InvalidUtf8: Natural -> Filesystem.Error
+Std.Filesystem value Filesystem.Io: Filesystem.IoKind -> Filesystem.Error
+Std.Filesystem value Filesystem.NotFound: Filesystem.IoKind
+Std.Filesystem value Filesystem.Other: Filesystem.IoKind
+Std.Filesystem value Filesystem.PermissionDenied: Filesystem.IoKind
+Std.Filesystem value Filesystem.TimedOut: Filesystem.IoKind
+Std.Filesystem value Filesystem.create_directory: String -> Result.Result(Unit, Filesystem.Error)
+Std.Filesystem value Filesystem.exists: String -> Result.Result(Bool, Filesystem.Error)
+Std.Filesystem value Filesystem.glob_matches: String -> Result.Result(List(String), Filesystem.Error)
+Std.Filesystem value Filesystem.is_directory: String -> Result.Result(Bool, Filesystem.Error)
+Std.Filesystem value Filesystem.is_regular_file: String -> Result.Result(Bool, Filesystem.Error)
+Std.Filesystem value Filesystem.join: String * String -> String
+Std.Filesystem value Filesystem.list_entries: String -> Result.Result(List(String), Filesystem.Error)
+Std.Filesystem value Filesystem.read_bytes: String -> Result.Result(Bytes, Filesystem.Error)
+Std.Filesystem value Filesystem.read_text: String -> Result.Result(String, Filesystem.Error)
+Std.Filesystem value Filesystem.remove: String -> Result.Result(Unit, Filesystem.Error)
+Std.Filesystem value Filesystem.walk: String -> Result.Result(List(String), Filesystem.Error)
+Std.Filesystem value Filesystem.write_text: String -> String -> Result.Result(Unit, Filesystem.Error)
+Std.Float type Float.Error: named/0
+Std.Float value Float.NonFinite: Float.Error
+Std.Float value Float.OutOfRange: Float.Error
+Std.Float value Float.abs: Float -> Float
+Std.Float value Float.ceil: Float -> Result.Result(Int, Float.Error)
+Std.Float value Float.floor: Float -> Result.Result(Int, Float.Error)
+Std.Float value Float.of_int: Int -> Float
+Std.Float value Float.sqrt: Float -> Float
+Std.Float value Float.to_string: Float -> String
+Std.Float32 type Float32.Float32: named/0
+Std.Float32 value Float32.add: Std.Float32:Float32.Float32 -> Std.Float32:Float32.Float32 -> Std.Float32:Float32.Float32
+Std.Float32 value Float32.div: Std.Float32:Float32.Float32 -> Std.Float32:Float32.Float32 -> Std.Float32:Float32.Float32
+Std.Float32 value Float32.mul: Std.Float32:Float32.Float32 -> Std.Float32:Float32.Float32 -> Std.Float32:Float32.Float32
+Std.Float32 value Float32.neg: Std.Float32:Float32.Float32 -> Std.Float32:Float32.Float32
+Std.Float32 value Float32.of_float: Float -> Std.Float32:Float32.Float32
+Std.Float32 value Float32.sub: Std.Float32:Float32.Float32 -> Std.Float32:Float32.Float32 -> Std.Float32:Float32.Float32
+Std.Float32 value Float32.to_float: Std.Float32:Float32.Float32 -> Float
+Std.Format type Format.Error: named/0
+Std.Format type Format.FmtItem: named/0
+Std.Format value Format.BOOL: Bool -> Std.Format:Format.FmtItem
+Std.Format value Format.ExtraItems: Natural -> Std.Format:Format.Error
+Std.Format value Format.INT: Int -> Std.Format:Format.FmtItem
+Std.Format value Format.MissingItem: Natural -> Std.Format:Format.Error
+Std.Format value Format.REAL: Float -> Std.Format:Format.FmtItem
+Std.Format value Format.STR: String -> Std.Format:Format.FmtItem
+Std.Format value Format.UnknownSpecifier: Natural -> Std.Format:Format.Error
+Std.Format value Format.WidthCountMismatch: Std.Format:Format.Error
+Std.Format value Format.WrongItemKind: Natural -> Std.Format:Format.Error
+Std.Format value Format.clip: Natural -> String -> String
+Std.Format value Format.column: Natural -> String -> String
+Std.Format value Format.format: String -> List(Std.Format:Format.FmtItem) -> Result.Result(String, Std.Format:Format.Error)
+Std.Format value Format.lines: List(String) -> String
+Std.Format value Format.pad_left: Natural -> String -> String
+Std.Format value Format.pad_right: Natural -> String -> String
+Std.Format value Format.row: List(String) -> String
+Std.Format value Format.row_with_widths: List(Natural) -> List(String) -> Result.Result(List(String), Std.Format:Format.Error)
+Std.Int type Int.Error: named/0
+Std.Int value Int.InvalidSyntax: Int.Error
+Std.Int value Int.OutOfRange: Int.Error
+Std.Int value Int.Overflow: Int.Error
+Std.Int value Int.abs: Int -> Result.Result(Int, Int.Error)
+Std.Int value Int.compare: Int * Int -> Std.Ordering:Ordering.Ordering
+Std.Int value Int.of_string: String -> Result.Result(Int, Int.Error)
+Std.Int value Int.to_string: Int -> String
+Std.Int32 type Int32.Int32: named/0
+Std.Int32 type Int32Error.Error: named/0
+Std.Int32 value Int32.add: Std.Int32:Int32.Int32 -> Std.Int32:Int32.Int32 -> Result.Result(Std.Int32:Int32.Int32, Int32Error.Error)
+Std.Int32 value Int32.div: Std.Int32:Int32.Int32 -> Std.Int32:Int32.Int32 -> Result.Result(Std.Int32:Int32.Int32, Int32Error.Error)
+Std.Int32 value Int32.max_value: Std.Int32:Int32.Int32
+Std.Int32 value Int32.min_value: Std.Int32:Int32.Int32
+Std.Int32 value Int32.mul: Std.Int32:Int32.Int32 -> Std.Int32:Int32.Int32 -> Result.Result(Std.Int32:Int32.Int32, Int32Error.Error)
+Std.Int32 value Int32.neg: Std.Int32:Int32.Int32 -> Result.Result(Std.Int32:Int32.Int32, Int32Error.Error)
+Std.Int32 value Int32.of_int: Int -> Result.Result(Std.Int32:Int32.Int32, Int32Error.Error)
+Std.Int32 value Int32.rem: Std.Int32:Int32.Int32 -> Std.Int32:Int32.Int32 -> Result.Result(Std.Int32:Int32.Int32, Int32Error.Error)
+Std.Int32 value Int32.saturating_add: Std.Int32:Int32.Int32 -> Std.Int32:Int32.Int32 -> Std.Int32:Int32.Int32
+Std.Int32 value Int32.sub: Std.Int32:Int32.Int32 -> Std.Int32:Int32.Int32 -> Result.Result(Std.Int32:Int32.Int32, Int32Error.Error)
+Std.Int32 value Int32.to_int: Std.Int32:Int32.Int32 -> Int
+Std.Int32 value Int32.wrapping_add: Std.Int32:Int32.Int32 -> Std.Int32:Int32.Int32 -> Std.Int32:Int32.Int32
+Std.Int32 value Int32Error.DivisionByZero: Int32Error.Error
+Std.Int32 value Int32Error.OutOfRange: Int32Error.Error
+Std.Int32 value Int32Error.Overflow: Int32Error.Error
+Std.Json type Json.Error: named/0
+Std.Json type Json.Json: alias/0
+Std.Json type Json.PathPart: named/0
+Std.Json value Json.Index: Natural -> Json.PathPart
+Std.Json value Json.InvalidSyntax: {column : Natural, line : Natural} -> Json.Error
+Std.Json value Json.JArray: List(BuiltinJson.Json) -> BuiltinJson.Json
+Std.Json value Json.JBool: Bool -> BuiltinJson.Json
+Std.Json value Json.JFloat: Float -> BuiltinJson.Json
+Std.Json value Json.JInt: Int -> BuiltinJson.Json
+Std.Json value Json.JNull: BuiltinJson.Json
+Std.Json value Json.JObject: List(String * BuiltinJson.Json) -> BuiltinJson.Json
+Std.Json value Json.JStr: String -> BuiltinJson.Json
+Std.Json value Json.Key: String -> Json.PathPart
+Std.Json value Json.NonFinite: Json.Error
+Std.Json value Json.WrongKind: Json.Error
+Std.Json value Json.get: List(Json.PathPart) -> BuiltinJson.Json -> Result.Result(Option.Option(BuiltinJson.Json), Json.Error)
+Std.Json value Json.keys: BuiltinJson.Json -> Result.Result(List(String), Json.Error)
+Std.Json value Json.length: BuiltinJson.Json -> Result.Result(Natural, Json.Error)
+Std.Json value Json.parse: String -> Result.Result(BuiltinJson.Json, Json.Error)
+Std.Json value Json.to_string: BuiltinJson.Json -> Result.Result(String, Json.Error)
+Std.JsonReader type JsonReader.Error: named/0
+Std.JsonReader type JsonReader.Reader: alias/0
+Std.JsonReader type JsonReader.SyntaxReason: named/0
+Std.JsonReader value JsonReader.Closed: JsonReader.Error
+Std.JsonReader value JsonReader.Consumed: Natural -> JsonReader.Error
+Std.JsonReader value JsonReader.IntegerTokenRequired: Natural -> JsonReader.Error
+Std.JsonReader value JsonReader.InvalidNumber: JsonReader.SyntaxReason
+Std.JsonReader value JsonReader.InvalidString: JsonReader.SyntaxReason
+Std.JsonReader value JsonReader.NonFinite: Natural -> JsonReader.Error
+Std.JsonReader value JsonReader.NumberRange: Natural -> JsonReader.Error
+Std.JsonReader value JsonReader.OtherSyntax: JsonReader.SyntaxReason
+Std.JsonReader value JsonReader.Syntax: {offset : Natural, reason : JsonReader.SyntaxReason} -> JsonReader.Error
+Std.JsonReader value JsonReader.UnconsumedChild: Natural -> JsonReader.Error
+Std.JsonReader value JsonReader.Underflow: Natural -> JsonReader.Error
+Std.JsonReader value JsonReader.UnexpectedEnd: JsonReader.SyntaxReason
+Std.JsonReader value JsonReader.UnexpectedToken: JsonReader.SyntaxReason
+Std.JsonReader value JsonReader.WrongKind: Natural -> JsonReader.Error
+Std.JsonReader value JsonReader.begin_array: BuiltinJsonReader.Reader -> Result.Result(Unit, JsonReader.Error)
+Std.JsonReader value JsonReader.begin_object: BuiltinJsonReader.Reader -> Result.Result(Unit, JsonReader.Error)
+Std.JsonReader value JsonReader.close: BuiltinJsonReader.Reader -> Unit
+Std.JsonReader value JsonReader.find_next_field: String -> BuiltinJsonReader.Reader -> Result.Result(Bool, JsonReader.Error)
+Std.JsonReader value JsonReader.finish: BuiltinJsonReader.Reader -> Result.Result(Unit, JsonReader.Error)
+Std.JsonReader value JsonReader.finish_array: BuiltinJsonReader.Reader -> Result.Result(Unit, JsonReader.Error)
+Std.JsonReader value JsonReader.finish_object: BuiltinJsonReader.Reader -> Result.Result(Unit, JsonReader.Error)
+Std.JsonReader value JsonReader.kind: BuiltinJsonReader.Reader -> Result.Result(String, JsonReader.Error)
+Std.JsonReader value JsonReader.next_field: BuiltinJsonReader.Reader -> Result.Result(Option.Option(String), JsonReader.Error)
+Std.JsonReader value JsonReader.next_item: BuiltinJsonReader.Reader -> Result.Result(Bool, JsonReader.Error)
+Std.JsonReader value JsonReader.of_string: String -> BuiltinJsonReader.Reader
+Std.JsonReader value JsonReader.read_bool: BuiltinJsonReader.Reader -> Result.Result(Bool, JsonReader.Error)
+Std.JsonReader value JsonReader.read_float: BuiltinJsonReader.Reader -> Result.Result(Float, JsonReader.Error)
+Std.JsonReader value JsonReader.read_int: BuiltinJsonReader.Reader -> Result.Result(Int, JsonReader.Error)
+Std.JsonReader value JsonReader.read_json_text: BuiltinJsonReader.Reader -> Result.Result(String, JsonReader.Error)
+Std.JsonReader value JsonReader.read_null: BuiltinJsonReader.Reader -> Result.Result(Unit, JsonReader.Error)
+Std.JsonReader value JsonReader.read_number_text: BuiltinJsonReader.Reader -> Result.Result(String, JsonReader.Error)
+Std.JsonReader value JsonReader.read_string: BuiltinJsonReader.Reader -> Result.Result(String, JsonReader.Error)
+Std.JsonReader value JsonReader.read_word: BuiltinJsonReader.Reader -> Result.Result(Word, JsonReader.Error)
+Std.JsonReader value JsonReader.skip: BuiltinJsonReader.Reader -> Result.Result(Unit, JsonReader.Error)
+Std.List value List.all: (a -> Bool) -> List(a) -> Bool
+Std.List value List.any: (a -> Bool) -> List(a) -> Bool
+Std.List value List.append: List(a) -> List(a) -> List(a)
+Std.List value List.drop: Natural -> List(a) -> List(a)
+Std.List value List.filter: (a -> Bool) -> List(a) -> List(a)
+Std.List value List.find: (a -> Bool) -> List(a) -> Option.Option(a)
+Std.List value List.foldl: (a * b -> a) -> a -> List(b) -> a
+Std.List value List.foldr: (a * b -> b) -> b -> List(a) -> b
+Std.List value List.last: List(a) -> Option.Option(a)
+Std.List value List.length: List(a) -> Natural
+Std.List value List.map: (a -> b) -> List(a) -> List(b)
+Std.List value List.nth: Natural -> List(a) -> Option.Option(a)
+Std.List value List.reverse: List(a) -> List(a)
+Std.List value List.take: Natural -> List(a) -> List(a)
+Std.List value List.zip: List(a) -> List(b) -> List(a * b)
+Std.Log type Log.Error: named/0
+Std.Log type Log.Level: named/0
+Std.Log type Log.Logger: named/0
+Std.Log value Log.Clock: Time.Error -> Std.Log:Log.Error
+Std.Log value Log.Debug: Std.Log:Log.Level
+Std.Log value Log.Environment: Env.Error -> Std.Log:Log.Error
+Std.Log value Log.Error: Std.Log:Log.Level
+Std.Log value Log.Info: Std.Log:Log.Level
+Std.Log value Log.InvalidLevel: Std.Log:Log.Error
+Std.Log value Log.InvalidTimestamp: Std.Log:Log.Error
+Std.Log value Log.Logger: Std.Log:Log.Level * String -> Std.Log:Log.Logger
+Std.Log value Log.Output: Stdio.Error -> Std.Log:Log.Error
+Std.Log value Log.Trace: Std.Log:Log.Level
+Std.Log value Log.Warn: Std.Log:Log.Level
+Std.Log value Log.debug: Std.Log:Log.Logger -> String -> Result.Result(Unit, Std.Log:Log.Error)
+Std.Log value Log.enabled: Std.Log:Log.Level * Std.Log:Log.Level -> Bool
+Std.Log value Log.error: Std.Log:Log.Logger -> String -> Result.Result(Unit, Std.Log:Log.Error)
+Std.Log value Log.format_line: Int * Std.Log:Log.Level * String * String -> Result.Result(String, Std.Log:Log.Error)
+Std.Log value Log.from_env: String -> Result.Result(Option.Option(Std.Log:Log.Level), Std.Log:Log.Error)
+Std.Log value Log.info: Std.Log:Log.Logger -> String -> Result.Result(Unit, Std.Log:Log.Error)
+Std.Log value Log.kv: String -> List(String * String) -> String
+Std.Log value Log.level_name: Std.Log:Log.Level -> String
+Std.Log value Log.log: Std.Log:Log.Logger -> Std.Log:Log.Level -> String -> Result.Result(Unit, Std.Log:Log.Error)
+Std.Log value Log.log_with: (String -> Result.Result(Unit, Std.Log:Log.Error)) -> Std.Log:Log.Logger -> Std.Log:Log.Level -> String -> Result.Result(Unit, Std.Log:Log.Error)
+Std.Log value Log.make: Std.Log:Log.Level * String -> Std.Log:Log.Logger
+Std.Log value Log.parse_level: String -> Result.Result(Std.Log:Log.Level, Std.Log:Log.Error)
+Std.Log value Log.severity: Std.Log:Log.Level -> Int
+Std.Log value Log.trace: Std.Log:Log.Logger -> String -> Result.Result(Unit, Std.Log:Log.Error)
+Std.Log value Log.warn: Std.Log:Log.Logger -> String -> Result.Result(Unit, Std.Log:Log.Error)
+Std.Natural type Natural.Error: named/0
+Std.Natural value Natural.OutOfRange: Int -> Std.Natural:Natural.Error
+Std.Natural value Natural.add: Natural -> Natural -> Natural
+Std.Natural value Natural.div: Natural -> Positive -> Natural
+Std.Natural value Natural.eq: Natural -> Natural -> Bool
+Std.Natural value Natural.le: Natural -> Natural -> Bool
+Std.Natural value Natural.lt: Natural -> Natural -> Bool
+Std.Natural value Natural.mul: Natural -> Natural -> Natural
+Std.Natural value Natural.of_int: Int -> Result.Result(Natural, Std.Natural:Natural.Error)
+Std.Natural value Natural.one: Natural
+Std.Natural value Natural.rem: Natural -> Positive -> Natural
+Std.Natural value Natural.sub: Natural -> Natural -> Option.Option(Natural)
+Std.Natural value Natural.to_int: Natural -> Int
+Std.Natural value Natural.zero: Natural
+Std.Option type Option.Option: named/1
+Std.Option value Option.None: Option.Option(a)
+Std.Option value Option.Some: a -> Option.Option(a)
+Std.Option value Option.flat_map_option: (a -> Option.Option(b)) -> Option.Option(a) -> Option.Option(b)
+Std.Option value Option.get_or: a -> Option.Option(a) -> a
+Std.Option value Option.is_none: Option.Option(a) -> Bool
+Std.Option value Option.is_some: Option.Option(a) -> Bool
+Std.Option value Option.map: (a -> b) -> Option.Option(a) -> Option.Option(b)
+Std.Option value Option.map_option: (a -> b) -> Option.Option(a) -> Option.Option(b)
+Std.Option value Option.or_else: (Unit -> Option.Option(a)) -> Option.Option(a) -> Option.Option(a)
+Std.Option value Option.unwrap_or_else: (Unit -> a) -> Option.Option(a) -> a
+Std.Option value Option.with_default: a -> Option.Option(a) -> a
+Std.Ordering type Ordering.Ordering: named/0
+Std.Ordering value Ordering.Bigger: Std.Ordering:Ordering.Ordering
+Std.Ordering value Ordering.Equal: Std.Ordering:Ordering.Ordering
+Std.Ordering value Ordering.Smaller: Std.Ordering:Ordering.Ordering
+Std.Path value Path.join: String * String -> String
+Std.Positive type Positive.Error: named/0
+Std.Positive value Positive.OutOfRange: Int -> Std.Positive:Positive.Error
+Std.Positive value Positive.of_int: Int -> Result.Result(Positive, Std.Positive:Positive.Error)
+Std.Positive value Positive.one: Positive
+Std.Positive value Positive.to_natural: Positive -> Natural
+Std.Random type Random.Generator: named/0
+Std.Random type RandomError.Error: named/0
+Std.Random value Random.bytes: Natural -> Std.Random:Random.Generator -> Bytes * Std.Random:Random.Generator
+Std.Random value Random.entropy: Natural -> Result.Result(Bytes, RandomError.Error)
+Std.Random value Random.int_between: Positive -> Std.Random:Random.Generator -> Natural * Std.Random:Random.Generator
+Std.Random value Random.seed: Bytes -> Std.Random:Random.Generator
+Std.Random value RandomError.EntropyUnavailable: RandomError.Error
+Std.Regex type Regex.Error: named/0
+Std.Regex value Regex.InvalidPattern: Option.Option(Natural) -> Regex.Error
+Std.Regex value Regex.matches: String -> String -> Result.Result(Bool, Regex.Error)
+Std.Regex value Regex.replace: String -> String -> String -> Result.Result(String, Regex.Error)
+Std.Result type Result.Result: named/2
+Std.Result value Result.Err: a -> Result.Result(b, a)
+Std.Result value Result.Ok: a -> Result.Result(a, b)
+Std.Result value Result.all: List(Result.Result(a, b)) -> Result.Result(List(a), b)
+Std.Result value Result.and_then: (a -> Result.Result(b, c)) -> Result.Result(a, c) -> Result.Result(b, c)
+Std.Result value Result.apply: Result.Result(a -> b, List(c)) -> Result.Result(a, List(c)) -> Result.Result(b, List(c))
+Std.Result value Result.bind: (a -> Result.Result(b, c)) -> Result.Result(a, c) -> Result.Result(b, c)
+Std.Result value Result.both: Result.Result(a, b) -> Result.Result(c, b) -> Result.Result(a * c, b)
+Std.Result value Result.compose: (a -> Result.Result(b, c)) -> (b -> Result.Result(d, c)) -> a -> Result.Result(d, c)
+Std.Result value Result.either: (a -> b) -> (c -> b) -> Result.Result(a, c) -> b
+Std.Result value Result.fanout: (a -> Result.Result(b, c)) -> (a -> Result.Result(d, c)) -> a -> Result.Result(b * d, c)
+Std.Result value Result.flatten: Result.Result(Result.Result(a, b), b) -> Result.Result(a, b)
+Std.Result value Result.fold: (a -> b) -> (c -> b) -> Result.Result(a, c) -> b
+Std.Result value Result.ignore: a -> Unit
+Std.Result value Result.is_err: Result.Result(a, b) -> Bool
+Std.Result value Result.is_ok: Result.Result(a, b) -> Bool
+Std.Result value Result.lift2: (a -> b -> c) -> Result.Result(a, List(d)) -> Result.Result(b, List(d)) -> Result.Result(c, List(d))
+Std.Result value Result.lift3: (a -> b -> c -> d) -> Result.Result(a, List(e)) -> Result.Result(b, List(e)) -> Result.Result(c, List(e)) -> Result.Result(d, List(e))
+Std.Result value Result.lift4: (a -> b -> c -> d -> e) -> Result.Result(a, List(f)) -> Result.Result(b, List(f)) -> Result.Result(c, List(f)) -> Result.Result(d, List(f)) -> Result.Result(e, List(f))
+Std.Result value Result.map: (a -> b) -> Result.Result(a, c) -> Result.Result(b, c)
+Std.Result value Result.map2: (a -> b -> c) -> Result.Result(a, d) -> Result.Result(b, d) -> Result.Result(c, d)
+Std.Result value Result.map_err: (a -> b) -> Result.Result(c, a) -> Result.Result(c, b)
+Std.Result value Result.or_else: (a -> Result.Result(b, c)) -> Result.Result(b, a) -> Result.Result(b, c)
+Std.Result value Result.sequence: List(Result.Result(a, b)) -> Result.Result(List(a), b)
+Std.Result value Result.tee: (a -> Unit) -> Result.Result(a, b) -> Result.Result(a, b)
+Std.Result value Result.tee_err: (a -> Unit) -> Result.Result(b, a) -> Result.Result(b, a)
+Std.Result value Result.traverse: (a -> Result.Result(b, c)) -> List(a) -> Result.Result(List(b), c)
+Std.Result value Result.unwrap_or: a -> Result.Result(a, b) -> a
+Std.Result value Result.unwrap_or_else: (a -> b) -> Result.Result(b, a) -> b
+Std.Result value Result.validate2: (a -> b -> c) -> Result.Result(a, d) -> Result.Result(b, d) -> Result.Result(c, List(d))
+Std.Result value Result.validate_all: List(Result.Result(a, b)) -> Result.Result(List(a), List(b))
+Std.Result value Result.validate_both: Result.Result(a, b) -> Result.Result(c, b) -> Result.Result(a * c, List(b))
+Std.Result value Result.validate_fanout: (a -> Result.Result(b, c)) -> (a -> Result.Result(d, c)) -> a -> Result.Result(b * d, List(c))
+Std.Result value Result.validate_traverse: (a -> Result.Result(b, c)) -> List(a) -> Result.Result(List(b), List(c))
+Std.Set type Set.Set: named/0
+Std.Set value Set.contains: String -> Std.Set:Set.Set -> Bool
+Std.Set value Set.empty: Unit -> Std.Set:Set.Set
+Std.Set value Set.from_list: List(String) -> Std.Set:Set.Set
+Std.Set value Set.insert: String -> Std.Set:Set.Set -> Std.Set:Set.Set
+Std.Set value Set.remove: String -> Std.Set:Set.Set -> Std.Set:Set.Set
+Std.Set value Set.size: Std.Set:Set.Set -> Natural
+Std.Set value Set.to_list: Std.Set:Set.Set -> List(String)
+Std.Stdio type Stdio.Error: named/0
+Std.Stdio type Stdio.IoKind: named/0
+Std.Stdio value Stdio.AlreadyExists: Stdio.IoKind
+Std.Stdio value Stdio.Interrupted: Stdio.IoKind
+Std.Stdio value Stdio.InvalidInput: Stdio.IoKind
+Std.Stdio value Stdio.InvalidUtf8: Natural -> Stdio.Error
+Std.Stdio value Stdio.Io: Stdio.IoKind -> Stdio.Error
+Std.Stdio value Stdio.NotFound: Stdio.IoKind
+Std.Stdio value Stdio.Other: Stdio.IoKind
+Std.Stdio value Stdio.PermissionDenied: Stdio.IoKind
+Std.Stdio value Stdio.TimedOut: Stdio.IoKind
+Std.Stdio value Stdio.eprint: String -> Result.Result(Unit, Stdio.Error)
+Std.Stdio value Stdio.eprintln: String -> Result.Result(Unit, Stdio.Error)
+Std.Stdio value Stdio.print: String -> Result.Result(Unit, Stdio.Error)
+Std.Stdio value Stdio.println: String -> Result.Result(Unit, Stdio.Error)
+Std.Stdio value Stdio.read_line: Unit -> Result.Result(Option.Option(String), Stdio.Error)
+Std.Stdio value Stdio.read_stdin: Unit -> Result.Result(String, Stdio.Error)
+Std.String type String.Error: named/0
+Std.String value String.InvalidRange: {count : Natural, start : Natural} -> String.Error
+Std.String value String.byte_length: String -> Natural
+Std.String value String.contains: String -> String -> Bool
+Std.String value String.ends_with: String -> String -> Bool
+Std.String value String.join: String -> List(String) -> String
+Std.String value String.length: String -> Natural
+Std.String value String.lower: String -> String
+Std.String value String.replace: String -> String -> String -> String
+Std.String value String.split: String -> String -> List(String)
+Std.String value String.starts_with: String -> String -> Bool
+Std.String value String.substring: Natural -> Natural -> String -> Result.Result(String, String.Error)
+Std.String value String.trim: String -> String
+Std.String value String.upper: String -> String
+Std.System value System.exit: Int -> Unit
+Std.System value System.panic: String -> a
+Std.Testing value Testing.check: Bool -> String -> Unit
+Std.Testing value Testing.equal: a -> a -> String -> Unit
+Std.Testing value Testing.fail: String -> a
+Std.Time type Time.Duration: alias/0
+Std.Time type Time.Error: named/0
+Std.Time type Time.Instant: named/0
+Std.Time type Time.IoKind: named/0
+Std.Time type Time.Monotonic: named/0
+Std.Time value Time.AlreadyExists: Time.IoKind
+Std.Time value Time.ClockUnavailable: Time.Error
+Std.Time value Time.Instant: Int -> Std.Time:Time.Instant
+Std.Time value Time.Interrupted: Time.IoKind
+Std.Time value Time.InvalidInput: Time.IoKind
+Std.Time value Time.Monotonic: Int -> Std.Time:Time.Monotonic
+Std.Time value Time.NotFound: Time.IoKind
+Std.Time value Time.Other: Time.IoKind
+Std.Time value Time.Overflow: Time.Error
+Std.Time value Time.PermissionDenied: Time.IoKind
+Std.Time value Time.TimedOut: Time.IoKind
+Std.Time value Time.Timer: Time.IoKind -> Time.Error
+Std.Time value Time.add_duration: Std.Time:DurationRep * Std.Time:DurationRep -> Result.Result(Std.Time:DurationRep, Time.Error)
+Std.Time value Time.diff: Std.Time:Time.Instant * Std.Time:Time.Instant -> Result.Result(Option.Option(Std.Time:DurationRep), Time.Error)
+Std.Time value Time.elapsed: Std.Time:Time.Monotonic * Std.Time:Time.Monotonic -> Result.Result(Option.Option(Std.Time:DurationRep), Time.Error)
+Std.Time value Time.from_ms: Natural -> Std.Time:DurationRep
+Std.Time value Time.from_s: Natural -> Result.Result(Std.Time:DurationRep, Time.Error)
+Std.Time value Time.monotonic_now: Unit -> Std.Time:Time.Monotonic
+Std.Time value Time.now: Unit -> Result.Result(Std.Time:Time.Instant, Time.Error)
+Std.Time value Time.of_epoch_ms: Int -> Std.Time:Time.Instant
+Std.Time value Time.shift: Std.Time:Time.Instant * Std.Time:DurationRep -> Result.Result(Std.Time:Time.Instant, Time.Error)
+Std.Time value Time.sleep: Std.Time:DurationRep -> Result.Result(Unit, Time.Error)
+Std.Time value Time.sub_duration: Std.Time:DurationRep * Std.Time:DurationRep -> Result.Result(Option.Option(Std.Time:DurationRep), Time.Error)
+Std.Time value Time.to_epoch_ms: Std.Time:Time.Instant -> Int
+Std.Time value Time.to_ms: Std.Time:DurationRep -> Natural
+Std.Time value Time.to_s: Std.Time:DurationRep -> Natural
+Std.Word type Word.Error: named/0
+Std.Word value Word.InvalidSyntax: Word.Error
+Std.Word value Word.OutOfRange: Word.Error
+Std.Word value Word.of_int: Int -> Result.Result(Word, Word.Error)
+Std.Word value Word.of_string: String -> Result.Result(Word, Word.Error)
+Std.Word value Word.to_int: Word -> Result.Result(Int, Word.Error)
+Std.Word value Word.to_string: Word -> String
+Std.Word32 type Word32.Word32: named/0
+Std.Word32 type Word32Error.Error: named/0
+Std.Word32 value Word32.add: Std.Word32:Word32.Word32 -> Std.Word32:Word32.Word32 -> Result.Result(Std.Word32:Word32.Word32, Word32Error.Error)
+Std.Word32 value Word32.div: Std.Word32:Word32.Word32 -> Std.Word32:Word32.Word32 -> Result.Result(Std.Word32:Word32.Word32, Word32Error.Error)
+Std.Word32 value Word32.max_value: Std.Word32:Word32.Word32
+Std.Word32 value Word32.min_value: Std.Word32:Word32.Word32
+Std.Word32 value Word32.mul: Std.Word32:Word32.Word32 -> Std.Word32:Word32.Word32 -> Result.Result(Std.Word32:Word32.Word32, Word32Error.Error)
+Std.Word32 value Word32.of_int: Int -> Result.Result(Std.Word32:Word32.Word32, Word32Error.Error)
+Std.Word32 value Word32.of_word: Word -> Result.Result(Std.Word32:Word32.Word32, Word32Error.Error)
+Std.Word32 value Word32.rem: Std.Word32:Word32.Word32 -> Std.Word32:Word32.Word32 -> Result.Result(Std.Word32:Word32.Word32, Word32Error.Error)
+Std.Word32 value Word32.saturating_add: Std.Word32:Word32.Word32 -> Std.Word32:Word32.Word32 -> Std.Word32:Word32.Word32
+Std.Word32 value Word32.sub: Std.Word32:Word32.Word32 -> Std.Word32:Word32.Word32 -> Result.Result(Std.Word32:Word32.Word32, Word32Error.Error)
+Std.Word32 value Word32.to_int: Std.Word32:Word32.Word32 -> Int
+Std.Word32 value Word32.to_word: Std.Word32:Word32.Word32 -> Word
+Std.Word32 value Word32Error.DivisionByZero: Word32Error.Error
+Std.Word32 value Word32Error.OutOfRange: Word32Error.Error
+Std.Word32 value Word32Error.Overflow: Word32Error.Error

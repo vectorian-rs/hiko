@@ -24,6 +24,15 @@ pub struct SourceInterface {
 }
 
 impl SourceInterface {
+    /// Public type names, arities and transparent alias flags for compiler tests.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn exported_types(&self) -> impl Iterator<Item = (&str, usize, bool)> {
+        self.types
+            .iter()
+            .map(|(name, ty)| (name.as_str(), ty.arity, ty.alias.is_some()))
+    }
+
     /// Keep diagnostic hints with the cached interface, not its codegen exports.
     pub fn with_unavailable_builtins(mut self, names: Vec<(&'static str, &'static str)>) -> Self {
         self.unavailable_builtins = names;
