@@ -60,6 +60,30 @@ case to narrow a dynamic value. No new syntax or classification datatype is need
   request variants separately. Do not change redirects, response shapes,
   interpolation or the VM representation.
 
+### Reject HTTP errors only when asked
+
+Follow [reqwest’s status rule](https://docs.rs/reqwest/latest/reqwest/struct.Response.html#method.error_for_status):
+keep a decoded 404 or 503 in `Ok` by default. Add `Client.error_for_status` as
+an optional step on the whole result. It never sends a request.
+
+```sml
+url |> Client.get |> Client.error_for_status
+url |> Retry.get 3 |> Client.error_for_status
+```
+
+| Input | Output |
+| --- | --- |
+| `Ok response` with status 400–599 | `Err (Client.HttpStatus response)`, including the original status, headers and body |
+| Any other `Ok response` | The same `Ok response`, including redirects |
+| `Err cause` | `Err (Client.Upstream cause)` with the original typed failure |
+
+Use a separate error type parameterized by the response and upstream error.
+This keeps existing error matches intact and lets the client accept retry
+errors without importing the retry module. Test both plain and checked status
+fields before committing to one signature. If scalar widening inside the
+tuple would be required, propose a separate checked adapter for review.
+The adapter classifies responses; it does not validate the status range.
+
 ## B. Retry only when requested
 
 Build `Http.Retry.get` on `Client.get_checked`. Put the attempt count first so the URL
@@ -74,7 +98,9 @@ literals at compile time. Require a range check for a dynamic count before I/O.
 | Any other client error | Stop. Do not guess from error text or retry TLS, protocol or decoding failures. |
 | Cancellation, policy refusal or exhausted runtime budget | Preserve the terminal outcome. Never schedule another attempt. |
 
-On exhaustion, return the **last** outcome without sleeping. Keep the checked
+If requested, apply `Client.error_for_status` **after** the retry loop. A 503 followed by a
+200 yields `Ok` even with the adapter. On exhaustion, return the **last**
+outcome without sleeping. Keep the checked
 response tuple in `Ok`. Distinguish request failures from timer failures with
 `Retry.Error` constructors `Request of Client.Error` and `Wait of Time.Error`.
 Do not treat every 5xx as temporary or replay arbitrary request bodies.
@@ -114,6 +140,8 @@ Do not contact a public server or depend on elapsed wall time in tests.
 | --- | --- |
 | A: ranges | Accept both ends of each class. Reject adjacent values outside that class. Reject 99 and 600 as statuses. Check literal errors and dynamic narrowing. |
 | A: compatibility | Check the inferred tuple field, not just a call accepting Int. Preserve 299, 404 and 599 with headers and body. Run existing clients without timer grants. |
+| A: status adapter | Check 399, 400, 499, 500, 599 and an upstream error. Verify that only 400–599 change from `Ok` to `Err` and that all response fields survive. |
+| B: composition | Check both pipelines above. Three 503s leave the last response in `Ok` without the adapter and in `Err (Client.HttpStatus response)` with it. Verify a timer failure stays distinguishable. |
 | B: recovery | For 503 → 502 → 200, record three GETs and waits of 250 and 500 ms. For a connection failure then 200, record one wait. |
 | B: bounds | One attempt never sleeps. Five 503s produce four waits and return the fifth response. Reject counts 0 and 6. Check a final transport error and a timer error separately. |
 | B: server advice | A first 429 with `Retry-After: 1` waits 1000 ms. Test zero, the cap, above-cap, duplicate, malformed, overflow and date values. |
