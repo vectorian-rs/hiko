@@ -1,25 +1,16 @@
-# Language Documentation
+# Language
 
-Language semantics, source syntax, public surface conventions, and deliberate differences from SML.
+Use the topic pages for current rules. The [language definition](definition.md)
+is a draft. For syntax changes, compare the [grammar snapshot](hiko.ebnf) with
+the relevant rule. The parser and tests show what the implementation accepts.
 
-| File | Status | Summary |
-|---|---|---|
-| [`definition.md`](definition.md) | Draft spec entry point | Short first draft of the future Definition-style specification: what syntax is valid, how it is typed, and what it does. |
-| [`modules.md`](modules.md) | Current source of truth | Module-system status, syntax, ascription semantics, and explicit non-goals. |
-| [`imports.md`](imports.md) | Current source of truth | `use` vs `import`, package layout, `hiko.toml`/lockfile resolution, cache, and BLAKE3 verification. |
-| [`formatting.md`](formatting.md) | Current source of truth | Formatter behavior, comment placement convention, and unsupported expression-level comment policy. |
-| [`effects.md`](effects.md) | Migration | Replacing local effects with ordinary functions and results. |
-| [`error-handling.md`](error-handling.md) | Current source of truth | Recoverable error policy, library-owned error types, wrapping, rendering, `Result` combinators, fiber joins, and cancellation. |
-| [`numerics.md`](numerics.md) | Current source of truth | Numeric representation, operators, width-specific stdlib module policy, conversions, arithmetic semantics, and verification expectations. |
-| [`sml-deltas.md`](sml-deltas.md) | Current migration policy | Side-by-side porting example, language and runtime differences, and SML design pitfalls to avoid or test. |
-| [`hiko.ebnf`](hiko.ebnf) | Grammar artifact | EBNF grammar snapshot for parser/grammar work. Treat the parser and tests as the implementation source of truth when they disagree. |
-
-## Recommended use
-
-- Looking for the language definition/spec: start with [`definition.md`](definition.md), then fall back to the relevant current source-of-truth doc.
-- Changing public syntax: start with [`hiko.ebnf`](hiko.ebnf), then the relevant semantic doc.
-- Changing module behavior: start with [`modules.md`](modules.md).
-- Changing imports, packages, or the lockfile: start with [`imports.md`](imports.md).
-- Changing formatter behavior or comment placement: start with [`formatting.md`](formatting.md).
-- Changing errors or stdlib conventions: start with [`error-handling.md`](error-handling.md).
-- Changing arithmetic or numeric conversions: start with [`numerics.md`](numerics.md). For the approved hierarchy and phases, see [constrained integers](../rnd/integer-ranges.md).
+| Question | Page |
+| --- | --- |
+| What does a module expose? How does ascription work? | [Modules](modules.md) |
+| How does `import` find and verify a local or locked package? | [Imports, cache and BLAKE3 checks](imports.md) |
+| Where can comments go? What does formatting preserve? | [Formatting](formatting.md) |
+| How do I handle errors, join fibers or handle cancellation? | [Errors and Result](error-handling.md) |
+| How do arithmetic, widths, conversions and ranges work? | [Numeric rules](numerics.md) |
+| Which integer ranges were approved for each phase? | [Range design](../rnd/integer-ranges.md) |
+| How do I replace local effects? | [Migration to functions and results](effects.md) |
+| What changes when I port Standard ML? | [Porting example and differences](sml-deltas.md) |
