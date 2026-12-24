@@ -88,21 +88,11 @@ See [execution bounds](execution-bounds.md) for cancellation and budget rules.
 
 ## Runtime/VM Transition Contract
 
-The steady-state flow is:
-
-1. A runtime dequeues a runnable process.
-2. It temporarily owns the `Process` and calls `VM::run_slice(reductions)`.
-3. `run_slice` interprets bytecode until one of four boundaries:
-   - normal completion
-   - failure
-   - reduction budget exhaustion
-   - a runtime request emitted by a builtin
-4. The runtime maps `RunResult` back into process-table state:
-   - `Done` / `Failed` / `Cancelled`: terminal
-   - `Yielded`: runnable again
-   - `Spawn`: create child VM/process, then resume parent
-   - `Await` / `AwaitResult` / `WaitAny`: blocked on child state
-   - `Io`: blocked on the I/O backend
+A runtime takes a runnable process and calls `VM::run_slice(reductions)`.
+The VM returns a [slice result](execution-bounds.md#runtime-boundaries), not
+a new process state. For example, `Cancel` asks the runtime to cancel a child;
+`Cancelled` means the current process has stopped. Only the runtime can decide
+which other processes to wake.
 
 The threaded runtime has one extra state transition: while a process is running,
 it is removed from `processes` and exists only on the worker thread stack.

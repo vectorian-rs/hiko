@@ -24,66 +24,38 @@ report timings for the same workload on both revisions.
 
 ## Design and specification
 
-Hiko needs two complementary documentation tracks:
-
-1. **Whitepaper**: design rationale, orientation, and motivation.
-2. **Definition-style specification**: precise syntax, semantics, and runtime behavior.
-
-Keep the whitepaper narrative-focused. Put formal phrase classes, judgment forms, semantic objects, and derived forms in a separate specification document.
+Use the whitepaper to explain why Hiko exists and why a design was chosen.
+Use the [language definition](../language/definition.md) to say which programs
+are valid, how they are typed and what happens when they run.
 
 ## Recommended specification structure
 
-Use [`../language/definition.md`](../language/definition.md) as the single entry point. Keep it short and accurate first.
+Keep the definition as the entry point. Introduce programs and notation first.
+For the core and modules, give syntax, static rules and evaluation rules in that
+order. Cover processes and runtime behavior separately. Put derived forms,
+the grammar, initial basis and builtin surface in appendices. Distinguish
+implemented features from planned and omitted features.
 
-Do not point agents at split files until those files actually exist. If the specification grows too large later, split it under `docs/language/` and update the indexes in the same change.
-
-A useful initial outline is:
-
-1. Introduction
-2. Syntax of the Core
-3. Syntax of Modules
-4. Static Semantics of the Core
-5. Static Semantics of Modules
-6. Dynamic Semantics of the Core
-7. Dynamic Semantics of Processes and Runtime
-8. Programs
-9. Appendices
-
-Appendices should cover:
-
-- derived forms
-- full grammar
-- initial basis and builtin surface
-- current, intended, and omitted features
+If a section needs its own file, create it under `docs/language/`.
+Update the indexes in the same change. Never direct readers to a planned file.
 
 ## Hiko-specific additions
 
-Unlike the SML Definition, Hiko needs a formal VM/runtime seam. Document these runtime concepts explicitly:
+Separate local evaluation from runtime transitions. For example, evaluating
+`await` requests a join. Only the runtime can determine whether the child has
+finished or the parent must wait. Specify both outcomes.
 
-- process lifecycle
-- `spawn`, `await`, `wait_any`, and cancellation
-- capability boundaries
-- sendable-value transfer
-- runtime states such as `Done`, `Yielded`, `Failed`, `Spawn`, `Await`, `AwaitResult`, `Cancel`, `WaitAny`, `Io`, and `Cancelled`
+Define process creation, joins, `wait_any`, cancellation, capability checks
+and value transfer. Model asynchronous work as labeled transitions over
+processes, waiters, tombstones and I/O registrations. Distinguish requests
+such as `Cancel` from outcomes such as `Cancelled`.
 
 ## Suggested formal judgments
 
-A first specification can introduce judgments like:
-
-```text
-Gamma |- e : tau
-Gamma |- pat : tau => Gamma'
-B |- spec => I
-E |- e ⇓ v
-P, R, W -> P', R', W'
-```
-
-Use these to separate:
-
-- core typing
-- pattern typing
-- module and signature elaboration
-- local dynamic semantics
-- runtime transitions over process tables, waiters, tombstones, and I/O registrations
-
-Model asynchronous execution as a labeled transition system at the VM/runtime layer.
+| Question | Suggested notation |
+| --- | --- |
+| What type does an expression have? | `Gamma ⊢ e : tau` |
+| Which bindings does a pattern introduce? | `Gamma ⊢ pat : tau => Gamma'` |
+| Which interface does a specification describe? | `B ⊢ spec => I` |
+| Which value does local evaluation produce? | `E ⊢ e ⇓ v` |
+| How does a runtime step change shared state? | `P, R, W -> P', R', W'` |

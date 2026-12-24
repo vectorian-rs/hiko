@@ -78,22 +78,21 @@ a simple regex), and a few shapes cost up to 1.7x their charge.
 
 ## Runtime boundaries
 
-The runtime sees these boundaries via `RunResult`:
+A slice returns a `RunResult`. The runtime owns the next transition.
+In particular, `Cancel` is a request from a parent, not a terminal result.
 
-| Boundary | Runtime action |
+| Result | Runtime action |
 | --- | --- |
-| `Done` | mark terminal; deliver result to parent/awaiters |
-| `Failed` | mark terminal; wake awaiters with failure |
-| `Cancelled` | mark terminal as cancelled |
-| `Yielded` | re-enqueue the process |
-| `Spawn` | create a child process, then resume parent |
-| `Await` / `AwaitResult` / `WaitAny` | block until child state changes |
-| `Io` | register request with the I/O backend and block |
+| `Done`, `Failed`, `Cancelled` | Record the terminal outcome and wake eligible waiters. |
+| `Yielded` | Queue the process for another slice. |
+| `Spawn` | Create a child and resume the parent if creation succeeds. |
+| `Await`, `AwaitResult`, `AwaitAll`, `WaitAny` | Check the requested children. Resolve a ready join or invalid request immediately. Otherwise register the wait. |
+| `Cancel` | Check the parent-child relationship. Request cancellation of a live child. A finished child needs no action. |
+| `Io` | In the threaded runtime, submit the request and suspend the process. The single-threaded runtime normally runs I/O inline and rejects an asynchronous request. |
 
-The single-threaded and threaded runtimes both use this contract. The threaded
-runtime additionally removes a running process from the process table while a
-worker owns it; runtime waiters/tombstones preserve visibility for joins and
-`wait_any` during that interval.
+Compare the [single-threaded dispatcher](../../crates/hiko-vm/src/runtime.rs)
+with the [threaded worker](../../crates/hiko-vm/src/threaded/worker.rs) when
+changing these transitions.
 
 ## Non-preemptive sections
 

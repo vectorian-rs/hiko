@@ -2,89 +2,41 @@
 
 ## Overview
 
-For the VM/runtime boundary and current process-creation cost model, see
-[vm.md](vm.md).
-
-Hiko's runtime executes many **isolated processes** on a fixed pool of worker threads. Each process has its own VM, heap and stack. No mutable state is shared between processes.
-
-The system exposes **runtime-managed async I/O with structured concurrency**, without function coloring.
-
-This design combines:
-
-- **Process isolation** for safety and simple GC
-- **Per-process heaps and GC**
-- **Arc-shared immutable leaves** for efficient data transfer at process boundaries
+A Hiko process owns its VM, stack and heap. A parent can start a child and
+wait for its result. It cannot reach into the child’s heap. Each collector
+therefore scans only its own process. There are no mailboxes.
 
 ## Comparison with alternatives
 
-|                       | Hiko                           | OCaml Eio              | Erlang/BEAM              |
-| --------------------- | ------------------------------ | ---------------------- | ------------------------ |
-| Concurrency unit      | Isolated process (own heap)    | Fiber (shared heap)    | Process (own heap)       |
-| Communication model   | Structured (`spawn` / `await`) | Shared memory          | Message passing          |
-| GC                    | Per-process, independent       | Global, stop-the-world | Per-process, independent |
-| Async style           | Runtime-managed suspension     | Effects (no coloring)  | Receive loops            |
-| Effect handlers       | None                           | Local to fiber         | None                     |
-| Large payload passing | Zero-copy via `Arc<str>`       | Zero-copy (same heap)  | Deep copy                |
-
-We borrow from Eio: direct-style async ergonomics.
-We borrow from Erlang: isolated processes and per-process GC.
-We **do not adopt the actor/message-passing programming model**.
+Hiko borrows direct-style I/O from OCaml Eio and process isolation from
+Erlang. A script calls an ordinary function such as `Client.get` without
+marking every caller asynchronous. Unlike fibers on a shared heap, Hiko
+processes exchange values through spawn and join, not shared mutable objects.
+Unlike Erlang actors, they do not exchange arbitrary messages.
 
 ## Architecture
 
-```
-⟨ Processes, Scheduler, IoBackend ⟩
-```
-
-Processes are scheduled onto a pool of worker threads. A process may move between threads; ownership of heap and state is always with the process.
+The scheduler chooses a runnable process. The runtime gives its VM a slice
+of execution. If a threaded process requests I/O, the backend does the work
+while the worker can run another process. The single-threaded runtime runs
+I/O inline, so a slow request can delay every other process.
 
 ## Process
 
-```rust
-struct Process {
-    pid: Pid,
-    vm: VM,
-    status: ProcessStatus,
-    parent: Option<Pid>,
-    scope_id: Option<ScopeId>,
-}
-```
-
-Each process owns:
-
-- VM state (heap, stack, frames)
-- lifecycle metadata (`pid`, `status`, `parent`, scope membership)
-
-There is **no mailbox** and no general inter-process messaging.
+The [process record](../../crates/hiko-vm/src/process.rs) associates a VM with
+its ID, status, parent, children and scope. In the threaded runtime, successive
+slices can run on different workers. A worker takes ownership of the process
+for one slice; two workers cannot run its VM at the same time.
 
 ## Process boundaries and values
 
 ### SendableValue
 
-Values that cross process boundaries (e.g., spawn captures, await results):
-
-```rust
-enum SendableValue {
-    Int(i64),
-    Word(u64),
-    Pid(u64),
-    Float(f64),
-    Bool(bool),
-    Char(char),
-    Unit,
-    String(Arc<str>),
-    Bytes(Arc<[u8]>),
-    Tuple(Vec<SendableValue>),
-    List(Vec<SendableValue>),
-    Data { tag: u16, fields: Vec<SendableValue> },
-    Closure { proto_idx: usize, captures: Vec<SendableValue> },
-    Builtin(u16),
-}
-```
-
-Rule:
-
-> **Copy the shape, share immutable leaves**
+A [SendableValue](../../crates/hiko-vm/src/sendable.rs) represents a spawn
+capture or child result without a reference into the sender’s heap.
+For example, sending a tuple of strings rebuilds the tuple in the receiver’s
+heap. The strings can share immutable `Arc<str>` storage. Bytes use the same
+principle with `Arc<[u8]>`. With `builtin-dict`, dictionaries cross as snapshots.
 
 A closure is sent as its function index and its captures. Every process runs
 the same compiled program and registers the same builtins in the same order,
@@ -196,38 +148,16 @@ See [error-handling.md](../language/error-handling.md) for the standard library/
 
 ## Scheduler
 
-Scheduler is abstracted via a trait:
-
-```rust
-trait Scheduler {
-    fn enqueue(&self, pid: Pid);
-    fn dequeue(&self) -> Option<Pid>;
-    fn remove(&self, pid: Pid);
-    fn reductions(&self, pid: Pid) -> u64;
-}
-```
+The [scheduler](../../crates/hiko-vm/src/scheduler.rs) queues runnable process
+IDs and suggests a slice budget. It does not own process state. For example,
+a queued ID does not prove that the process is still runnable.
 
 ### Worker loop
 
-```
-loop:
-  pid = dequeue()
-  run process for N reductions
-
-  match result:
-    Yield         → enqueue
-    Done          → complete + wake awaiters
-    Io            → block + register I/O
-    Await         → block or resume
-```
-
-The scheduler only observes:
-
-- Yield (fuel exhaustion)
-- Block (I/O, await)
-- Done
-
----
+A worker takes a runnable process and runs one slice. The [slice result](execution-bounds.md#runtime-boundaries)
+tells the runtime what to do next. A yield puts the process back in the queue.
+A pending join keeps it off the queue until a child outcome is available.
+If the outcome is already available, the parent need not wait for another event.
 
 ## Garbage collection
 
@@ -468,30 +398,7 @@ I/O there and a sleeping process cannot be cancelled mid-sleep.
 
 ## Safety
 
-### Enforced by Rust
-
-- No shared mutable state
-- `SendableValue` cannot contain `GcRef`
-- `Arc` ensures safe immutable sharing
-
-### Cannot happen
-
-- Data races
-- Cross-process pointer corruption
-- Concurrent GC bugs
-
----
-
-## Design principles
-
-1. Isolation over sharing
-2. Copy structure, share immutable data
-3. The runtime schedules I/O
-4. GC is local
-5. Structured concurrency over unstructured messaging
-
----
-
-## Summary
-
-> Hiko provides runtime-managed asynchronous programming with isolated processes, enabling direct-style concurrency without shared memory, function coloring, or complex global GC.
+A VM heap index (`GcRef`) is meaningful only in that VM. The transfer type
+excludes these indices. This lets a receiver use a value after the sender’s
+heap has been collected. It does not prove the scheduler correct: the runtime
+must still coordinate cancellation, completion and wakeups.
