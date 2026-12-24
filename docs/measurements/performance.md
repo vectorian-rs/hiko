@@ -154,6 +154,20 @@ of 10 runs. "Before" is `main` at `d867aa8`; "after" is PR #104.
 The 4-capture line includes cloning the four `SendableValue`s on every
 iteration, which the benchmark does to build each child's input.
 
+The example reports elapsed time, allocator calls and approximate bytes per
+operation. Results depend on the machine and allocator. This sample is from
+October 31, 2026 on an Apple M1 Max:
+
+```text
+Measuring hiko process creation costs over 20000 iterations.
+This excludes scheduler/table insertion and focuses on VM creation.
+
+VM::create_child                    334 ns/op    7.00 alloc    0.00 realloc    7.00 free    1856.0 B/op
+VM::create_child (fs policy)        333 ns/op    7.00 alloc    0.00 realloc    7.00 free    1856.0 B/op
+spawn path (0 captures)             389 ns/op    8.00 alloc    0.00 realloc    8.00 free    1872.0 B/op
+spawn path (4 captures)            1056 ns/op   33.00 alloc    0.00 realloc   33.00 free    3552.0 B/op
+```
+
 ### Threaded runtime, one worker
 
 | Workload | Before | After |

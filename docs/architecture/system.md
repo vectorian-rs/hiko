@@ -1,9 +1,7 @@
 # Hiko: System Map
 
-Orientation for the repository: what each crate does, how they depend on each
-other, and how a script goes from source to execution. Details live in the
-linked documents; this page avoids counts and line numbers because they go
-stale.
+Use the crate table to find the owner of a change. Follow the pipeline to
+see which representation the next stage receives.
 
 ## Crates
 
@@ -52,20 +50,33 @@ Modules exist only at compile time: structures are flattened into mangled
 top-level names before inference, so the VM has no module representation. See
 [modules.md](../language/modules.md).
 
-## Where to find details
+### What changes at each stage?
 
-| Topic | Source of truth |
-|---|---|
-| Language surface, types, operators | [project-state.md](../project/project-state.md), [sml-deltas.md](../language/sml-deltas.md), [hiko.ebnf](../language/hiko.ebnf) |
-| Value representation, VM ownership, process creation cost | [vm.md](vm.md), [rust-memory-layout.md](rust-memory-layout.md) |
-| Processes, scheduling, async I/O, cancellation | [runtime.md](runtime.md) |
-| Limits, `run_slice`, GC behavior | [execution-bounds.md](execution-bounds.md) |
-| Builtins and their signatures | [builtins.md](../builtins/builtins.md), `crates/hiko-builtin-meta` |
-| Builtin domains, feature gates, `VMBuilder` policy | [builtin-domains.md](../builtins/builtin-domains.md) |
-| Host-work and I/O accounting | [accounting-matrix.md](../builtins/accounting-matrix.md) |
-| Run config files and `build-vm` | [README](../../README.md), [full-builtin-run-config.example.toml](../builtins/full-builtin-run-config.example.toml) |
-| Native host handles | [host-handles.md](host-handles.md) |
-| Extensions (GitHub, AWS) | [extensions.md](extensions.md) |
-| Imports, lockfile, package cache | [imports.md](../language/imports.md) |
-| Verifier and formal models | [verification.md](../verification/verification.md) |
-| Migration from local effects | [effects.md](../language/effects.md) |
+**Parsing.** The handwritten recursive-descent parser groups expressions by
+precedence. From loose to tight, the main levels are pipeline, `orelse`,
+`andalso`, comparison, cons, addition, multiplication, unary operations,
+application and postfix expressions. See [the expression parser](../../crates/hiko-syntax/src/parser/expr.rs).
+
+**Desugaring.** The compiler removes grouping parentheses and rewrites
+`[1, 2, 3]` as `1 :: 2 :: 3 :: []`. It lowers `andalso`, `orelse` and `not` to
+conditionals and `x |> f` to `f x`. Type inference sees the resulting core terms.
+
+**Type and pattern checks.** Algorithm W uses an occurs check to reject infinite
+types. The SML value restriction limits generalization at `val` bindings to
+syntactic values. The pattern checker uses Maranget’s usefulness test: a clause
+is redundant if it covers no new value. A match is exhaustive if adding a
+wildcard would cover no new value either.
+
+**Compilation.** The compiler walks the typed AST. It tests a pattern before
+binding its variables. It tracks tail positions through `if`, `case` and `let`
+so `TailCall` can reuse the current frame. The [opcode definitions](../../crates/hiko-compile/src/op.rs)
+list the instructions.
+
+**Execution.** The stack VM keeps values in `Vec<Value>` and frames in
+`Vec<CallFrame>`. A 16-byte `Copy` value can refer to an arena object by a
+`GcRef(u32)` index. Marking uses a worklist rather than recursive calls.
+The collector reuses free slots and adjusts the collection threshold.
+
+Set heap and fuel limits with `VMBuilder` or a run configuration. The stack
+limits are fixed: `hiko_vm::DEFAULT_MAX_STACK_SLOTS` and
+`hiko_vm::DEFAULT_MAX_CALL_FRAMES` each allow 65,536 entries.
