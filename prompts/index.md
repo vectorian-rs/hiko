@@ -1,16 +1,13 @@
 # Hiko agent prompts
 
-Select instructions for the task. For untracked work, choose the requested role
-or the closest match below. For tracked work, pair the assignment with the issue
-cycle. Add only the specialist instructions needed for this task.
+Choose the requested role or the closest match. For tracked work, use the
+assigned delivery role and issue cycle. Supply only the relevant task sections:
 
-- For audits, include the **Audit reports** section below.
-- For documentation, supply the [rubric](../docs/project/how-to-document-hiko.md#documentation-rubric).
-  For a simplification task, include the whole writer prompt.
-- For a full simplicity or correctness review, pair the Hiko role with the
-  corresponding skill below. A single-pass reviewer gets only the assigned pass.
-
-These selections do not replace mandatory PR checks or change human gates.
+- **Audit:** include “Audit reports” below.
+- **Documentation:** include the [rubric](../docs/project/how-to-document-hiko.md#documentation-rubric).
+  For simplification, include the full writer prompt.
+- **Review:** pair a full simplicity or correctness review with its skill.
+  Give a single-pass reviewer only the assigned pass.
 
 ## Issue cycle
 
@@ -60,9 +57,8 @@ These complement, not replace or expand, the six required PR audits.
 
 ## Required PR skills
 
-Every PR, including docs: use the [host commands](../docs/project/agent-workflow.md#pr-skills)
-in [review order](../docs/project/delivery.md#lenses). Use each skill’s Markdown body as the portable prompt.
-Host commands run the same review, not an extra round.
+Use the Markdown body as the portable prompt. A [host command](../docs/project/agent-workflow.md#pr-skills)
+runs the same pass, not an extra round. Keep the required PR order and human gates.
 
 | Skill | Shared instructions |
 | --- | --- |

@@ -2,17 +2,16 @@
 
 ## Entry points
 
-[AGENTS.md](../../AGENTS.md) routes tasks to [roles](../../prompts/index.md),
-[delivery rules](delivery.md) and the [development standard](dev-standard.md).
-Codex uses [instruction discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
+[AGENTS.md](../../AGENTS.md) is the shared entry point. Codex uses
+[instruction discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
 Claude [imports](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools)
-the same rules through [CLAUDE.md](../../CLAUDE.md). Other hosts can read them directly.
+it through [CLAUDE.md](../../CLAUDE.md). Other hosts can read it directly.
 
 ## Agent-talk onboarding proposal
 
-This is a mapping for a planner, not an installed workflow. Use the
-[prompt catalog](../../prompts/index.md) to select Hiko inputs. The planner selects
-prompts and files. The executor receives the task, not a reading list.
+This proposal is not installed. The planner selects inputs from the
+[prompt catalog](../../prompts/index.md). Give the executor the task, selected
+instructions and evidence, not a reading list.
 
 | Task | Reuse from agent-talk | Keep from Hiko |
 | --- | --- | --- |
@@ -42,9 +41,8 @@ decisions need no prompts.
 
 ## PR skills
 
-Use the active host's commands in [review order](delivery.md#lenses). Between
-cleanup and review, test and complete the [six audits](delivery.md#required-pr-audits).
-These are Markdown prompts, not six commands.
+Use the row for the active host. The six PR audits between cleanup and
+correctness review are Markdown prompts, not host commands.
 
 | Host | Cleanup | Correctness review |
 | --- | --- | --- |
