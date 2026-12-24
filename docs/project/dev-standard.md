@@ -1,57 +1,56 @@
-# Development Standard
+# Development standard
 
-This document captures the working standards for changes in the Hiko repository. Prefer these rules unless a crate-level design or issue explicitly requires otherwise.
+Use these rules unless the issue or crate design explicitly requires an exception.
 
 ## General principles
 
-- Preserve behavior unless the issue explicitly requests a behavior change.
-- Prefer simple, explicit code over clever or overly compact code.
-- Keep changes focused on the requested scope; avoid incidental rewrites.
-- Make invariants visible with clear names, narrow types, and targeted tests.
-- Avoid introducing new dependencies unless they remove meaningful complexity or are already part of the project architecture.
-- Keep generated files in sync with their sources.
+- Change only what the issue requires. Preserve behavior unless the issue specifies a change.
+- Use clear names, narrow types and focused tests to show what must stay true.
+- Prefer simple, explicit code. Add a dependency only if the architecture requires it or it removes substantial complexity.
+- Regenerate affected files when their sources change.
 
 ## Automation
 
-Write repository tooling and ad hoc automation in TypeScript and execute it
-with Bun. Install it with `mise install bun`; `mise.toml` pins the version used
-by CI. The scripts use Bun and
-Node standard-library APIs, with argument arrays passed to `Bun.spawn` for
-subprocesses. Before `bun test scripts`, install the pinned WebAssembly grammar
-for the [review map](agent-workflow.md#review-map) with
-`bun install --cwd scripts/review-map --frozen-lockfile --ignore-scripts`.
-Normal Cargo builds do not need this dependency.
+Write tools and one-off scripts in TypeScript. Run them with Bun.
+Install the CI version from `mise.toml` with `mise install bun`.
+Use Bun and Node standard APIs. Pass argument arrays to `Bun.spawn`.
 
-The maintained entry points are `bun scripts/lint.ts`,
-`bun scripts/bench.ts [output.md]`, and
-`bun scripts/compare.ts [output.md] [benchmark ...]`.
+Before `bun test scripts`, install the pinned WebAssembly grammar for the
+[review map](agent-workflow.md#review-map):
+
+```sh
+bun install --cwd scripts/review-map --frozen-lockfile --ignore-scripts
+```
+
+Cargo builds do not need this dependency. Use these commands for routine checks and measurements:
+
+- `bun scripts/lint.ts`
+- `bun scripts/bench.ts [output.md]`
+- `bun scripts/compare.ts [output.md] [benchmark ...]`
 
 ## Rust style
 
-- Run `cargo fmt` before committing. `bun scripts/lint.ts` runs the formatting and clippy checks that CI runs.
-- Prefer small functions with descriptive names over large functions with hidden phases.
-- Prefer explicit error propagation with `Result` over panics in production code.
-- `unwrap`/`expect` are acceptable in tests and for truly infallible formatting into `String`; otherwise prefer contextual errors.
-- Avoid unnecessary cloning and allocation, especially in compiler, formatter, and VM hot paths.
-- Avoid broad visibility. Use private items by default; expose only stable crate APIs.
-- Prefer concrete types and straightforward ownership over generic abstractions unless reuse is clear.
-- Keep unsafe code out of normal changes unless unavoidable and documented with a safety comment.
+- Give each function a clear purpose and name.
+- Keep items private by default. Expose only stable crate APIs.
+- Prefer concrete types and simple ownership until you have a clear use for an abstraction.
+- Avoid unnecessary copies and allocations, especially in the compiler, formatter and VM.
+- Avoid unsafe code. If you cannot avoid it, explain why the operation is safe in a safety comment.
 
 ## Error handling
 
-- Return structured errors from library APIs where callers can recover or report diagnostics.
-- CLI commands should print actionable errors and use stable exit codes.
-- Preserve source locations/spans in diagnostics when available.
-- Do not hide parse/type/runtime failures behind generic messages.
+- Prefer `Result` to a panic. Return structured library errors when callers can recover or report a diagnostic.
+- Reserve `unwrap` and `expect` for tests and infallible formatting into `String`. Otherwise give the error context.
+- Name the construct the user wrote. Preserve available source spans and the specific parse, type or runtime failure.
+- Tell CLI users how to fix the problem. Keep exit codes stable.
 
 ## Testing and verification
 
-For tracked work, use the [issue cycle](delivery.md#default-issue-cycle).
-Reproduce a bug with a failing regression check where practical, then fix it
-and verify. In-scope test/CI/review failures repeat that loop under the same
-approval; changes to the plan's scope or requirements return to planning.
+For tracked work, follow the [issue cycle](delivery.md#default-issue-cycle).
+When possible, reproduce a bug with a failing regression test before fixing it.
+Repeat the fix and check for in-scope test, CI or review failures under the same approval.
+Return to planning if scope or requirements change.
 
-For Rust changes, run the narrowest relevant set first, then broaden before committing:
+Before committing Rust changes, start with the affected crate:
 
 ```sh
 cargo fmt
@@ -60,7 +59,7 @@ cargo test -p <crate>
 cargo clippy -p <crate> --all-targets -- -D warnings
 ```
 
-For cross-crate or public behavior changes, prefer:
+For changes across crates or to public behavior, also run:
 
 ```sh
 cargo check --workspace
@@ -68,161 +67,120 @@ cargo test --workspace
 bun scripts/lint.ts
 ```
 
-`bun scripts/lint.ts` runs `cargo fmt --all -- --check` and `cargo clippy
---workspace --all-targets -- -D warnings`, with default features,
-`--all-features`, and `--no-default-features`. CI (`.github/workflows/lint.yml`) runs it on every pull
-request and on pushes to `main`. It uses Rust 1.99.1; set `RUST_TOOLCHAIN` to
-check with another toolchain.
+CI runs the lint script on every PR and push to `main` (`.github/workflows/lint.yml`).
+It checks `cargo fmt --all -- --check` and runs `cargo clippy --workspace --all-targets -- -D warnings`
+with default features, `--all-features` and `--no-default-features`.
+Set `RUST_TOOLCHAIN` to override Rust 1.99.1.
 
-If `cargo` resolves to a mise shim, plain `cargo fmt` fails with "shim
-fallback recursion detected for cargo-fmt". Pass the toolchain explicitly
-(`cargo +1.99.1 fmt`, as `bun scripts/lint.ts` does) or put `~/.cargo/bin` first
-on `PATH`.
+If mise reports “shim fallback recursion detected for cargo-fmt”, run `cargo +1.99.1 fmt`.
+Alternatively, put `~/.cargo/bin` first on `PATH`.
 
-Add or update tests for:
-
-- bug fixes
-- public API behavior
-- parser/formatter round trips
-- compiler/typechecker/runtime boundary behavior
-- regression-prone ABI or encoding assumptions
+Test bug fixes, public APIs, parser and formatter round trips, compiler and runtime
+boundaries, and ABI or encoding assumptions that could regress.
 
 ### Test placement and module layout
 
-Choose the test location by what the test needs to see, not by whether it is
-fast or slow. Follow the [Rust testing model][rust-testing] and
-[Cargo's test target layout][cargo-test-targets]:
+Choose the location by the access a test needs, not its speed.
+Follow [Rust test organization][rust-testing] and [Cargo test targets][cargo-test-targets].
 
-| Test | Put it here |
+| What must the test access? | Where to put it |
 | --- | --- |
-| A focused check of a private helper or invariant | A short `#[cfg(test)] mod tests { ... }` beside the implementation. |
-| A growing suite that needs private access | `#[cfg(test)] mod tests;` in the owning module, with the body in its child file (for example, `src/sendable/tests.rs` for `src/sendable.rs`). Keep existing named test modules when that makes their scope clearer. |
-| A public API, CLI, or cross-component contract | The owning crate's `tests/`, grouped by subsystem or contract. Use public entry points; do not make internals public for a test. |
-| A runnable Hiko behavior fixture | `tests/run/`, driven by an existing Rust harness. Keep crate-specific fixtures beside their harness. |
-| A public usage example | A doctest when it can run cheaply and deterministically; use integration tests for broader environment or policy setup. |
+| One private helper or invariant | A short `#[cfg(test)] mod tests { ... }` beside the code. |
+| Several private items | Declare `#[cfg(test)] mod tests;` in the owner. For `src/sendable.rs` use `src/sendable/tests.rs`. Keep descriptive module names. |
+| A public API, CLI or cross-component contract | Group tests by contract in the crate’s `tests/`. Do not expose private items for tests. |
+| A runnable Hiko fixture | Use the existing Rust harness for `tests/run/`. Keep crate-specific fixtures beside their harness. |
+| A public example | Use a doctest for cheap, deterministic examples. Use integration tests for environment or policy setup. |
 
-Keep private shared test support behind `#[cfg(test)]`. Integration tests
-compile the library as a dependency and cannot use its test-only modules;
-put shared integration helpers in `tests/common/mod.rs`, not `tests/common.rs`
-(which Cargo discovers as another test binary). Use `[dev-dependencies]` for
-test-only dependencies. Keep benchmarks and fuzz harnesses separate from the
-ordinary test suite. Reuse an existing fixture helper when its setup and
-capability grants match; avoid a workspace-wide test utility crate by default.
+Guard private test helpers with `#[cfg(test)]`. Integration tests compile the library
+as a dependency and cannot see those helpers. Share integration helpers in
+`tests/common/mod.rs`. Cargo treats `tests/common.rs` as a separate test binary.
 
-Organize modules around responsibilities and invariants. Can a contributor
-find the implementation and its tests from the task name, and usually make the
-change without editing the parent module? Around 800 lines is a prompt to look
-for a real boundary, not a limit. Keep a protocol and its invariants together
-when splitting them would make review harder.
+Use `[dev-dependencies]` for test dependencies. Keep benchmarks and fuzz harnesses separate.
+Reuse fixture helpers when setup and grants match. Avoid a workspace-wide test crate by default.
 
-When splitting a subsystem by responsibility, group its private tests by the
-same topics in the same change. Keep the relocation mechanical: preserve test
-function names, feature gates, and assertions, and check any test filters that
-refer to the old module paths.
+Group code by responsibility so contributors can find and change it without editing the parent module.
+At about 800 lines, look for a meaningful split. This is not a limit.
+Keep a protocol with its invariants if splitting them makes review harder.
+
+When splitting a subsystem, move its private tests by the same topics in the same change.
+Preserve test names, feature gates and assertions. Check filters that use old module paths.
 
 [rust-testing]: https://doc.rust-lang.org/book/ch11-03-test-organization.html
 [cargo-test-targets]: https://doc.rust-lang.org/cargo/reference/cargo-targets.html#tests
 
 ### Concurrent runtime fixtures
 
-Use a deterministic blocking backend or an explicit handshake when a test
-requires a child to remain blocked until cancellation: `hiko-vm`'s lifecycle
-tests share `StuckIoBackend`, which never completes a request and records
-cancellations. `MockIoBackend` completes sleep requests immediately,
-regardless of the requested duration; a long mock sleep is not a scheduling
-barrier.
+To keep a child blocked until cancellation, use a handshake or a deterministic blocking backend.
+In `hiko-vm`, `StuckIoBackend` records cancellations and never completes requests.
+Do not use a long sleep as a barrier. `MockIoBackend` completes sleeps immediately.
 
-When checking a threaded root's output, first assert or report
-`runtime.failure(pid)`. `run_to_completion()` returning `Ok` does not by
-itself establish that the root process succeeded.
+Check or report `runtime.failure(pid)` before checking a threaded root’s output.
+An `Ok` from `run_to_completion()` does not prove that the root succeeded.
 
 ## Parser and formatter standards
 
-- Keep the handwritten parser/typechecker pipeline separate from source-preserving formatting concerns.
-- Tree-sitter grammar changes must update generated artifacts:
-  - `crates/tree-sitter-hiko/src/grammar.json`
-  - `crates/tree-sitter-hiko/src/node-types.json`
-  - `crates/tree-sitter-hiko/src/parser.c`
-- Install the locked Tree-sitter CLI with Bun. From the repository root:
+Keep source formatting separate from the handwritten parser and typechecker.
+Preserve comments. Make `hiko fmt` deterministic and idempotent.
+Keep output parseable by `tree-sitter-hiko`. For valid input, preserve compiler
+parser compatibility unless you document an exception.
+
+After a grammar change, update `grammar.json`, `node-types.json` and `parser.c`
+in `crates/tree-sitter-hiko/src/`. Install the locked CLI from the repository root:
 
 ```sh
 bun install --cwd crates/tree-sitter-hiko --frozen-lockfile
-bun scripts/test-syntax.ts
 ```
 
-The syntax job runs this same check: regenerate in a temporary directory,
-compare the parser, JSON files and C headers, then run the corpus and Rust
-syntax/editor tests. In a Git checkout it also checks every tracked `.hml`
-source and its in-memory formatter output with both parsers, preserving
-comments, normalized AST and formatter fixed point. List negative fixtures
-by path and exact compiler diagnostic in `crates/tree-sitter-hiko/tests/tracked.rs`;
-both parsers must reject them. An empty inventory fails.
+Run `npm run generate` in `crates/tree-sitter-hiko` to update generated files.
+Return to the root and run `bun scripts/test-syntax.ts`.
 
-To intentionally update generated files, run
-`npm run generate` in `crates/tree-sitter-hiko` and rerun the check.
-
-- `hiko fmt` must be deterministic and idempotent.
-- Formatter output should remain parseable by `tree-sitter-hiko`; for valid Hiko source, it should also remain compatible with the compiler parser unless explicitly documented.
-- Preserve comments intentionally, not as an afterthought.
+The syntax job regenerates files in a temporary directory. It compares the parser,
+JSON files and C headers, then runs the corpus and Rust syntax and editor tests.
+In Git, it checks tracked `.hml` files and formatted output with both parsers.
+Comments and normalized ASTs must survive. A second format must change nothing.
+An empty inventory fails. List negative fixtures by path and exact compiler diagnostic
+in `crates/tree-sitter-hiko/tests/tracked.rs`. Both parsers must reject them.
 
 ## Builtin and module naming
 
-- Name public modules after semantic nouns; conversions belong to their owning
-  module as `of_x` / `to_x`, not a catch-all conversion module.
-- Keep the [builtin audit](../builtins/builtin-audit.md) in sync with metadata,
-  including disabled optional families and runtime-only aliases. The audit is
-  checked mapping data, never a second runtime registry.
-- Prefer thin wrappers over new primitives. A primitive needs irreducible host,
-  runtime or representation behavior, or measured justification for composition.
-- Availability is not permission. New thin conversion/System wrappers defer
-  non-strict lookup until invocation; `--strict` checks all imported bodies.
-  Never grant unused peer capabilities implicitly or change existing raw APIs
-  as a side effect of adding a module. Proposed future keys are not active keys.
+- Name public modules for the concepts they own. Put `of_x` and `to_x` conversions in the owning module.
+- Update the [builtin audit](../builtins/builtin-audit.md) from metadata, including disabled families and runtime aliases. It is not a registry.
+- Prefer thin wrappers. Justify a primitive with required host, runtime or representation behavior, or measurements of composition.
+- Separate availability from permission. New thin conversion and System wrappers defer non-strict lookup until invocation. `--strict` checks all imported bodies.
+- Never grant unused peer capabilities implicitly. Do not change raw APIs when adding modules. Proposed keys are inactive.
 
 ## Compiler and typechecker standards
 
-- Keep source-of-truth metadata centralized where possible.
-- Avoid duplicated builtin/type/runtime ABI tables.
-- When constructor tags or runtime encodings matter, add regression tests for ABI stability.
-- Prefer clear diagnostic messages that mention the user-visible construct involved.
+Keep one source for builtin, type and runtime ABI metadata where possible.
+Test constructor tags and encodings for compatibility when they affect the ABI.
 
 ## VM and runtime standards
 
-- Treat runtime encodings, builtin names, constructor tags, and process/error values as ABI-sensitive.
-- Avoid unnecessary cloning in value delivery, builtin calls, and runtime scheduling paths.
-- Keep concurrency behavior explicit and testable.
-- For process/runtime behavior, add tests for cancellation, failure, reaping, fuel/limit handling, and sendability boundaries where relevant.
+Treat encodings, builtin names, constructor tags and process and error values as ABI-sensitive.
+Avoid unnecessary clones during delivery, builtin calls and scheduling.
+Make concurrency explicit. Test relevant cancellation, failure, reaping, fuel, limits and sendability boundaries.
 
 ## CLI standards
 
-- Keep command behavior predictable and script-friendly.
-- Support `--check`-style CI workflows where appropriate.
-- Use nonzero exit codes consistently:
-  - `0`: success
-  - `1`: requested check failed, such as formatting needed
-  - `2` or another documented nonzero code: parse/usage/tooling error, where already established
-- Do not mutate files in `--check` mode.
+Keep commands predictable for scripts. Support `--check` for CI where appropriate.
+Never modify files in check mode. Preserve established exit codes:
+
+- `0`: success.
+- `1`: a requested check failed, for example because a file needs formatting.
+- `2` or another documented nonzero code: parse, usage or tooling error.
 
 ## Documentation standards
 
-- Document user-facing commands, config, policies, and language behavior close to the feature.
-- Keep examples executable or syntactically valid where possible.
-- Update issue comments with implementation commit and validation commands when closing tracked work.
+Document commands, configuration, policy and language behavior with the feature.
+Use runnable examples where possible. Otherwise check the syntax.
 
 ## Git and issue workflow
 
-- Use one branch/PR per implementation issue, reusing an existing PR when present.
-- Keep an [issue checkpoint](delivery.md#verification-checkpoint) with the plan
-  revision/approval, phase/owner, PR head, acceptance evidence, findings, and
-  next action. Evidence names the exact head; refresh affected checks after edits.
-- Keep unrelated local changes untouched.
-- Mention unrelated dirty files before committing if they exist.
-- Use focused commit messages that describe the behavior or architecture change.
-- For GitHub issues, comment with:
-  - implementation commit
-  - short summary
-  - validation commands
-- For delivery work, present the ready PR to the maintainer, confirm its merge,
-  then close the completed issue and update the roadmap/project state. Refresh
-  `main` before starting dependent work. Trackers close only when their own
-  completion criteria are met.
+- Use one branch and PR per implementation issue. Reuse an existing PR.
+- Leave unrelated edits untouched. Report them before committing.
+- Describe the behavior or architecture change in each commit message.
+- Record the approved revision, phase, owner, PR head, evidence, findings and next action in the [issue checkpoint](delivery.md#verification-checkpoint).
+- Name the exact head. Repeat affected checks after edits.
+- Before closing the issue, comment with the implementation commit, summary and validation commands.
+- Present the ready PR to the maintainer. Confirm the merge before closing the issue. Update the roadmap and project state.
+- Refresh `main` before dependent work. Close trackers only when they meet their own completion criteria.
