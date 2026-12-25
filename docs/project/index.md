@@ -2,6 +2,9 @@
 
 Project-level orientation, standards, documentation process, and historical planning.
 
+Start with the [0.8 release plan and agent briefs](release-0.8/index.md) for release work.
+The [engineering roadmap](engineering-roadmap.md) describes longer-term proposals.
+
 | File                                                                     | Status                         | Summary                                                                                                                                                                        |
 | ------------------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [`project-state.md`](project-state.md)                                   | Snapshot 2026-10-29            | Historical inventory against the refocus on minimal language, bytecode/VM efficiency, and security. Gaps, issue triage and cleanup order. |

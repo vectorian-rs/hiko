@@ -4,7 +4,7 @@ Read this file first. It is a routing table for agents and maintainers, not a re
 
 If you need repo-wide product context before loading docs, skim [README.md](../README.md). There is no separate PRD in this repo; the closest design-intent document is [project/whitepaper.md](project/whitepaper.md).
 
-For [implemented changes and open research](rnd/index.md), start with the versioned register. For current work and priorities see the [roadmap](https://github.com/vectorian-rs/hiko/issues/213).
+For [implemented changes and open research](rnd/index.md), start with the versioned register. See the [0.8 release plan](project/release-0.8/index.md) for run briefs, the [engineering roadmap](project/engineering-roadmap.md) for proposals and [#213](https://github.com/vectorian-rs/hiko/issues/213) for live status.
 
 ## Documentation map
 
