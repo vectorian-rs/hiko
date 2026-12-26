@@ -1,482 +1,162 @@
 # Hiko
 
-Hiko is a statically typed scripting language derived from Standard ML. It runs on a bytecode VM written in Rust.
-
-## Why Hiko?
-
-A script that checks a build report might need to read one file. It shouldn't
-need permission to run a shell command or make an HTTP request. Hiko lets you
-check the script's types before running it and choose what it can do at runtime.
-
-That separation is useful for short-lived tools and agent-written scripts.
-You can review the code and its permissions independently, then run the same
-script under a different policy without editing it.
-
-## Features
-
-- **Type inference.** Write functions without annotating every parameter. Use
-  `check` to catch type errors without executing the script.
-- **Data types and pattern matching.** Model the cases your tool handles with
-  datatypes. Hiko reports missing cases and redundant patterns.
-- **Explicit permissions and limits.** Control filesystem access, HTTP requests
-  and command execution. Set fuel and heap limits to bound a run.
-- **Concurrent tasks.** Spawn and join Hiko processes. Choose a
-  single-threaded runtime or multiple workers with asynchronous I/O.
-
-Coming from Standard ML? See [what changes in Hiko](docs/language/sml-deltas.md).
-Start with the [documentation map](docs/index.md) for a local example, permissions and implementation details.
+Hiko is a statically typed scripting language derived from Standard ML. Whether
+you write a script or an AI agent proposes it, you can check its types before
+it runs. You choose which operations it may use and set limits on work, heap
+and I/O. You still need a test to tell whether it did the right thing.
 
 ## Quick Start
 
-Fetch the Hacker News front page and print its HTTP status. The
-[script](examples/http/hacker_news.hml) is already in the repository:
+Print `Hello, world!` without giving the script network or filesystem access.
+Use a fresh checkout, two terminals, Git, Rust with Cargo (tested with 1.99.1)
+and Python 3 (tested with 3.13). Start both terminals in the repository root, beside
+[`hiko.toml`](hiko.toml). The first build may download Rust dependencies.
 
-```sml
-import Http.Client
-import Std.Int
-import Std.Result
-import Std.Stdio
+**1. Build the CLI in terminal one.** The default build is enough for this example.
 
-val _ =
-  case Client.get "https://news.ycombinator.com/" of
-      Result.Ok (status, _, _) => Stdio.println ("HTTP " ^ Int.to_string status)
-    | Result.Err _ => Stdio.println "Request failed"
+```sh
+cargo build --locked -p hiko-cli
 ```
 
-A **policy** specifies which operations a script can use and sets resource
-limits. [`hiko.toml`](hiko.toml) maps the name `hacker-news` to
-[its policy file](policies/hacker-news.policy.toml). It allows HTTP GET only
-for `news.ycombinator.com`, integer-to-string conversion, and printing a line.
-Importing `Http.Client` alone doesn't grant network access.
+**2. Serve the bundled libraries in terminal one.** Use only the loopback address.
+If port 8000 is busy, stop here. Do not install from an unknown server.
 
-From the repository root, serve the bundled libraries for installation:
-
-```bash
+```sh
 python3 -m http.server 8000 -d libraries --bind 127.0.0.1
 ```
 
-In another terminal at the repository root, install the modules, check the
-script without making a request, then run it:
+**3. Install the modules in terminal two.** `install` checks the module hashes,
+populates `.hiko-cache/` and can rewrite [the module lockfile](hiko.lock.toml).
+Check that it still matches the checkout.
 
-```bash
-cargo run -p hiko-cli -- install
-cargo run -p hiko-cli -- check --policy hacker-news examples/http/hacker_news.hml
-cargo run -p hiko-cli -- run --policy hacker-news examples/http/hacker_news.hml
+```sh
+target/debug/hiko-cli install
+git diff --exit-code HEAD -- hiko.lock.toml
 ```
 
-You can stop the local server after `install`. The checker prints `OK`.
-The script prints the status returned by Hacker News, for example `HTTP 200`,
-or `Request failed` if the client returns an error.
+Expect `is up to date` and no diff. Stop the server with Ctrl+C in terminal one.
+If the lockfile changed, inspect the diff before continuing.
 
-Try replacing `--policy hacker-news` with `--policy core` in the last command.
-Hiko rejects the GET before sending it because `core` doesn't grant HTTP access.
+**4. Check and run [the greeting](examples/basics/hello.hml) in terminal two.**
+Use only these commands on subsequent runs. The CLI reads the installed modules
+offline. Repeat steps 2 and 3 to repair a missing or damaged cache.
+
+```sh
+target/debug/hiko-cli check --policy core examples/basics/hello.hml
+target/debug/hiko-cli run --policy core examples/basics/hello.hml
+```
+
+`check` prints `OK` without executing the script. `run` prints `Hello, world!`
+followed by a newline. The CLI reports the selected policy on standard error.
+
+For an optional **live** request, see the [Hacker News example](examples/http/hacker_news.hml)
+and its [network policy](policies/hacker-news.policy.toml). It needs `--policy hacker-news`, not `core`.
+
+## What can a check catch?
+
+The greeting imports a module, binds a string and passes it to a function:
+
+```sml
+import Std.Stdio
+
+val greeting = "Hello, world!"
+val _ = Stdio.println greeting
+```
+
+Use this check before running a change from an agent. Run only reviewed code with
+[`core`](policies/core.policy.toml). It grants access to environment variables,
+standard I/O, time and Hiko processes. It is not a minimal sandbox.
+
+Save a copy as `trial.hml` in the repository root. Replace `Stdio.println greeting`
+with `Stdio.println 42`. Run the check below. Expect a type error: `println`
+needs a `String`, not an `Int`.
+
+```sh
+target/debug/hiko-cli check --policy core trial.hml
+```
+
+Restore `Stdio.println greeting`. Check again. Run the script only after `OK`.
+
+```sh
+target/debug/hiko-cli check --policy core trial.hml
+target/debug/hiko-cli run --policy core trial.hml
+```
+
+Compare the output with `Hello, world!` and its final newline. Changing the greeting
+to `"Goodbye!"` would pass the same check and have permission to print the wrong answer.
+
+## Run Config Files
+
+A policy is a run config file. The host chooses one for `run`. The project
+manifest maps names to files and selects a default if you omit `--policy`.
+This repository’s default is **not** `core`. Without `--config`, the CLI looks
+up from the resolved script path for the manifest. Work inside that project.
+An explicit `--config` selects the policy manifest, not a different [lockfile for imports](docs/language/imports.md).
+
+Keep policy files inside the manifest directory, even through symlinks.
+Relative `entry` and filesystem `folders` paths in a policy start at the working
+directory. They cannot contain `..`.
+
+An import makes a name available. It grants no permission. Try these commands
+separately. The last two **should fail**.
+
+```sh
+target/debug/hiko-cli check --policy core examples/filesystem/glob_walk.hml
+target/debug/hiko-cli check --strict --policy core examples/filesystem/glob_walk.hml
+target/debug/hiko-cli run --policy core examples/filesystem/glob_walk.hml
+```
+
+- Ordinary `check` prints `OK`. It can defer permission checks until a call.
+- `--strict` checks even unused imported function bodies. Look for the missing
+  `[capabilities.filesystem.glob_matches]` grant among the diagnostics.
+- `run` prints the heading, then stops at `glob` without listing files. The
+  earlier output remains. Review the [requested operations](examples/filesystem/glob_walk.hml)
+  before granting access. Neither check runs the script.
+
+Permission and budgets are separate. [Try a four-byte output limit](docs/index.md#start-with-a-script)
+to see an authorized print stop before it writes anything.
+
+## Six engineering principles
+
+The [design goals](docs/project/whitepaper.md) explain why Hiko exists.
+The [engineering roadmap](docs/project/engineering-roadmap.md) describes what remains to prove.
+
+| Principle | How to check it, or what remains open |
+| --- | --- |
+| Coherent semantics | Match [absence (`None`)](examples/error-handling/option.hml) or a [recoverable error (`Err`)](examples/error-handling/error_handling.hml) as values. A terminal policy stop returns neither. See [error handling](docs/language/error-handling.md). |
+| Small, understandable architecture | The [generator](examples/functional/generator.hml) produces a stream with a datatype and closures, without a new language construct. |
+| Trustworthy execution boundaries | Compare the permitted heading with the denied file search [under the same policy](#run-config-files). |
+| Behavioral correctness | The generator checks the sum of 1 through 10 against `55`. A wrong integer still has the right type. |
+| Reproducible performance | Open question: can another reader repeat a comparison with the same inputs and environment? Keep [raw results and invalid runs](docs/measurements/index.md). |
+| Measured agent effectiveness | In the [paired Code Mode task](docs/rnd/code-mode-benchmark.md), closing item 7 is permitted in both queues but harms one. The control is handwritten, not a model score. Does guidance reduce harmful proposals? |
+
+## Where to go next
+
+- **Find a task:** start with the [documentation map](docs/index.md).
+- **Write a script:** choose an [example by topic](examples/README.md) or look up [language rules](docs/language/index.md).
+- **Port existing code:** check [differences from Standard ML](docs/language/sml-deltas.md) and [current type syntax](docs/language/definition.md#type-syntax). Replace `use` with [imports](docs/language/imports.md#import) and bare builtins with [module functions and current policy keys](docs/builtins/builtin-audit.md). See the [migration from local effects](docs/language/effects.md).
+- **Understand a run:** follow the [Rust compiler and bytecode VM](docs/architecture/index.md), inspect [permissions](docs/builtins/index.md) or [seal modules into a runner](docs/language/imports.md#generated-artifacts).
+- **Check a claim:** start with [verification](docs/verification/index.md) or [research and experiments](docs/rnd/index.md).
 
 ### Optional release builds
 
-```bash
-cargo build --release -p hiko-cli
-
-# Regex, JSON and date builtins are not in the default build
-cargo build --release -p hiko-cli --features builtin-all
-
-# GitHub and AWS are extensions (docs/architecture/extensions.md)
-cargo build --release --locked --manifest-path extensions/Cargo.toml --features ext-github,ext-aws
-extensions/target/release/hiko modules
-extensions/target/release/hiko modules --config hiko.toml --policy sre-cloudwatch --json
-```
-
-## Language Overview
-
-### Values and Bindings
-
-```sml
-val x = 42
-val pi = 3.14159
-val name = "Hiko"
-val yes = true
-val ch = #"A"
-val pair = (1, 2)
-val xs = [1, 2, 3]
-val _ = Stdio.println "hello"
-```
-
-Builtins live in modules: `import Std.Stdio` provides `Stdio.println`.
-
-### Functions
-
-```sml
-(* Named functions *)
-fun double x = x * 2
-
-(* Multi-argument (curried) *)
-fun add (a : Int) b = a + b
-
-(* Anonymous functions *)
-val inc = fn x => x + 1
-
-(* Clausal definition with pattern matching *)
-fun fact 0 = 1
-  | fact n = n * fact (n - 1)
-
-(* Mutual recursion *)
-fun even 0 = true
-  | even n = odd (n - 1)
-and odd 0 = false
-  | odd n = even (n - 1)
-```
-
-### Types and Selective Imports
-
-Named types start uppercase, type variables start lowercase, and type
-applications use parentheses. Imports can select a type and its constructors
-independently:
-
-```sml
-import Std.Result (type Result, Ok)
-import Std.Option (type Option)
-
-val answer : Result(Int, String) = Ok 42
-val count : Option(Int) = Option.Some 42
-```
-
-`type Result` makes the type name unqualified. `Err` is still `Result.Err`.
-
-### Algebraic Data Types
-
-```sml
-datatype Option(a) = None | Some of a
-
-datatype Shape = Circle of Float
-               | Rect of Float * Float
-
-fun area s = case s of
-    Circle r => 3.14159 *. r *. r
-  | Rect (w, h) => w *. h
-```
-
-### Pattern Matching
-
-```sml
-fun describe xs = case xs of
-    []          => "empty"
-  | [x]         => "singleton"
-  | x :: y :: _ => "two or more"
-
-(* Exhaustiveness and redundancy checked at compile time *)
-```
-
-### Generators and State
-
-A [generator](examples/functional/generator.hml) returns either `Done` or an
-item paired with a function that produces the rest. This range includes both
-endpoints. At `lo = hi`, it yields the last item with an empty tail. It only
-adds one when `lo < hi`, so even the largest `Int` is a safe upper bound.
-
-```sml
-import Std.Int
-import Std.Ordering (Smaller, Bigger, Equal)
-
-datatype Stream(a) = Done | Next of a * (Unit -> Stream(a))
-
-fun range lo hi () =
-  case Int.compare (lo, hi) of
-      Bigger => Done
-    | Equal => Next (lo, fn () => Done)
-    | Smaller => Next (lo, range (lo + 1) hi)
-
-fun sfold f acc s =
-  case s () of
-      Done => acc
-    | Next (x, rest) => sfold f (f (acc, x)) rest
-
-val total = sfold (fn (acc, x) => acc + x) 0 (range 1 10)   (* total = 55 *)
-```
-
-State is passed along as an argument and returned (see `examples/functional/state.hml`).
-
-### Type System
-
-Hindley-Milner with the value restriction:
-
-```sml
-(* Types are inferred *)
-fun compose f g = fn x => f (g x)
-(* compose : (a -> b) -> (c -> a) -> c -> b *)
-
-(* Type annotations supported *)
-val x : Int = 42
-
-(* Monomorphic operators, SML-97 style *)
-val sum = 1 + 2          (* int arithmetic: + - * / mod *)
-val avg = 1.0 +. 2.0     (* float arithmetic: +. -. *. /. *)
-val msg = "a" ^ "b"      (* string concatenation: ^ *)
-```
-
-### Imports
-
-```sml
-import Std.List
-import Std.Option
-
-val xs = List.map (fn x => x * 2) [1, 2, 3]
-```
-
-`import Proj.Util` names the current project's own `src/Util.hml`; package
-imports resolve through `hiko.toml` and the lockfile.
-
-### Pipelines
-
-```sml
-import Std.Filesystem
-import Std.List
-import Std.Result
-import Std.String
-
-fun lines s = String.split "\n" s
-fun count xs = List.length xs
-
-(* Ok n, or Err with a Filesystem.Error if the file cannot be read *)
-val fn_count =
-  Filesystem.read_text "examples/filesystem/pipeline.hml"
-  |> Result.map lines
-  |> Result.map (List.filter (String.starts_with "fun "))
-  |> Result.map count
-```
-
-`|>` is left-associative and desugars to ordinary application, so `x |> f` means `f x`.
-
-### Builtins
-
-Builtins are module functions; the bare aliases were removed by the #186
-cutover and name their replacement when used.
-
-| Function | Type | Description |
-|---|---|---|
-| `Stdio.print` / `Stdio.println` | `String -> Result.Result(Unit, Stdio.Error)` | Output to stdout |
-| `Int.to_string` | `Int -> String` | Convert int to string |
-| `Float.to_string` | `Float -> String` | Convert float to string |
-| `Int.of_string` | `String -> Result.Result(Int, Int.Error)` | Parse string to int |
-| `String.length` | `String -> Int` | Character count |
-| `String.substring` | `Int -> Int -> String -> Result.Result(String, String.Error)` | Extract substring |
-| `String.split` | `String -> String -> List(String)` | Split by delimiter |
-| `String.trim` | `String -> String` | Trim whitespace |
-| `Filesystem.read_text` / `Filesystem.write_text` | direct, policy checked | Read/write file contents |
-| `Client.get` (`Http.Client`) | `String -> Result.Result(Int * Client.Headers * String, Client.Error)` | HTTP GET returning `(status, headers, body)` |
-| `Testing.check` / `Testing.equal` | `Bool -> String -> Unit` / `a -> a -> String -> Unit` | Runtime assertions |
-
-## Architecture
-
-Hiko parses a script, lowers source syntax to a smaller core, checks types and
-patterns, then compiles and verifies bytecode. Both cooperative runtimes use
-the same VM. The `hiko-vm` crate uses no unsafe Rust.
-
-The [system map](docs/architecture/system.md) shows which crate owns each step.
-For example, `x |> f` becomes `f x` before type inference. The VM needs no
-pipeline instruction.
-
-## Standard Library
-
-- **`libraries/Std-v0.1.0/modules/List.hml`**: `map`, `filter`, `foldl`, `foldr`, `length`, `reverse`, `append`, `nth`, `zip`, `take`, `drop`, `all`, `any`, `find`
-- **`libraries/Std-v0.1.0/modules/Option.hml`**: `is_some`, `is_none`, `map`, `map_option`, `with_default`, `get_or`, `or_else`, `unwrap_or_else`, `flat_map_option`
-- **`libraries/Std-v0.1.0/modules/Either.hml`**: `map_right`, `map_left`, `is_left`, `is_right`, `from_left`, `from_right`
-- **`libraries/Std-v0.1.0/modules/Result.hml`**: `Ok` / `Err`, `map`, `map_err`, `bind`, `and_then`, `compose`, `tee`, `tee_err`, `map2`, `both`, `fanout`, `all`, `sequence`, `traverse`, `validate2`, `validate_both`, `validate_fanout`, `validate_all`, `validate_traverse`, `flatten`, `fold`, `or_else`, `unwrap_or`
-- **`libraries/Std-v0.1.0/modules/Fiber.hml`**: `spawn`, `join`, `cancel`, `both`, `all`, `first`, `any`
-
-## Examples
-
-[`examples/README.md`](examples/README.md) lists every example by topic:
-language features, modules, host builtins, and the limit and policy
-examples that must fail.
-
-## Agent Workflow
-
-Hiko is designed for building sandboxed agent scripts with least-privilege run configs. The typical setup uses an AI agent as the orchestrator, [mise](https://mise.jdx.dev/) as the task runner, and hiko as the execution engine.
-
-```
-Agent (Claude, etc.)
-  └── mise run analyze        → ./dist/data-reader analyze.hml
-  └── mise run deploy         → ./dist/infra-prod-deploy deploy.hml
-  └── mise run notify         → ./dist/slack-notifier notify.hml
-```
-
-### Setup
-
-Save this policy as `reader.toml`. It allows printing and reading text files
-under the current directory:
-
-```toml
-[limits]
-max_fuel = 10_000_000
-max_io_bytes = 67_108_864
-max_host_work = 10_000_000
-max_heap = 500_000
-
-[capabilities.stdio.println]
-enabled = true
-
-[capabilities.filesystem.read_text]
-enabled = true
-folders = ["."]
-```
-
-From the repository root, generate a VM with that policy built in:
-
-```bash
-cargo run -p hiko-cli -- build-vm reader.toml --hiko-path .
-cd hiko-vm-reader && cargo build --release
-
-# Run scripts with it
-./target/release/hiko-vm-reader my_script.hml
-```
-
-### Run Config Files
-
-Each run config (policy file) defines a capability boundary.
-- `hiko run [--config <hiko.toml>] [--policy <name>] script.hml` requires a runtime
-  policy. Without `--config`, the CLI finds the project above the canonical script
-  and requires the working directory to be inside it. With `--config`, that
-  manifest supplies policy; imports still use the script project's lockfile.
-  The manifest maps names under `[policies.<name>]` and selects a default with
-  `[defaults].policy`. `--policy core` selects the explicit former core surface in
-  `policies/core.policy.toml`; other named policies grant their listed capabilities.
-  Policy paths must stay inside their manifest directory, including symlinks.
-  `check` can type-check without a policy and never executes the program.
-  Named imports resolve offline. After a local override, a matching host bundle
-  supplies verified sources. Other packages need the verified installed cache;
-  run `hiko install` to populate or repair it.
-- `hiko modules [--json]` lists compiled extension modules and their providers, without a project. With `--config hiko.toml [--policy <name>]` it lists only those enabled by that policy (default: the manifest's policy). It neither checks package pins nor grants operations.
-- `hiko build-vm <run-config.toml>` bakes one run config into a generated binary.
-  The VM omits disabled core builtins but registers all builtins exported by
-  selected providers. Each provider is responsible for enforcing its own
-  [operation policy](docs/architecture/extensions.md).
-  Use `--lock <hiko.lock.toml>` to seal the locked modules into the binary and
-  `--script <entry.hml>` to seal the entry and its transitive `Proj` imports (see [imports](docs/language/imports.md#generated-artifacts)).
-
-Path rules:
-- relative `entry` and filesystem `folders` are resolved from the current working directory
-- absolute paths are allowed
-- `..` is rejected in run config paths; the intended workflow is to run from the repo root and use `./...` paths
-- direct CLI script arguments are separate from run config paths and may still use `..` for one-off invocations
-
-```toml
-# infra-prod-deploy.toml
-[limits]
-max_fuel = 50_000_000
-max_io_bytes = 67_108_864
-max_host_work = 10_000_000
-max_heap = 1_000_000
-
-[capabilities.stdio.println]
-enabled = true
-
-[capabilities.filesystem.read_text]
-enabled = true
-folders = ["/deploy"]
-
-[capabilities.filesystem.write_text]
-enabled = true
-folders = ["/deploy"]
-
-[capabilities.http.client.request]
-enabled = true
-allowed_hosts = ["deploy.internal.example.com"]
-
-[capabilities.system.exit]
-enabled = true
-```
-
-`hiko build-vm` generates a standalone Rust crate (`hiko-vm-{config-name}/`).
-Its `src/main.rs` contains the VM builder calls and any selected providers’
-configuration. The binary does not read a run config file at startup.
-
-```
-configs/reader.toml             ← human writes this
-    │
-    ▼  hiko build-vm
-hiko-vm-reader/
-├── Cargo.toml                  ← pulls hiko crates from crates.io
-└── src/main.rs                 ← config baked in as Rust code
-    │
-    ▼  cargo build --release
-hiko-vm-reader/target/release/  ← single binary, config-locked
-```
-
-A sealed artifact (`--lock`, `--script`) also gets `src/embedded.rs`, which lists every embedded module with its BLAKE3 hash, the sources under `sealed/`, and a `build.rs` that refuses to build if a module no longer matches its hash. Locked library imports use only those sources, without a runtime lockfile, cache or network lookup. Selected providers supply their own modules. `--hiko-path <checkout>` makes the generated crate depend on a local hiko checkout instead of crates.io. When the config selects any provider, pass the checkout that provider uses, even for an absolute provider path.
-
-Review the generated `src/main.rs` for registrations, command allowlists and limits. For a provider-enabled VM, also review `Cargo.toml` and the selected provider exports and sources. Commit the generated sources alongside your run config TOML. The `target/` directory is gitignored.
-
-### Orchestration with mise
-
-[mise](https://mise.jdx.dev/) provides a self-documenting task layer so anyone on the team can see what the project can do with `mise tasks`.
-
-```toml
-# mise.toml
-[tasks.build]
-description = "Build a config-locked VM binary"
-run = """
-set -e
-config="configs/${1}.toml"
-hiko build-vm "$config"
-cargo build --release --manifest-path "hiko-vm-${1}/Cargo.toml"
-mkdir -p dist
-cp "hiko-vm-${1}/target/release/hiko-vm-${1}" "dist/${1}"
-cp "hiko-vm-${1}/LICENSE.pfds" dist/
-"""
-
-[tasks.run]
-description = "Run an agent script with its config-locked VM"
-run = """
-agent="$1"; shift; script="$1"; shift
-"dist/${agent}" "$script" "$@"
-"""
-
-[tasks.dev]
-description = "Run a script with an explicit project policy"
-run = "hiko run \"$@\""
-
-[tasks.check]
-description = "Type-check a script without running it"
-run = "hiko check \"$@\""
-
-[tasks.build-all]
-description = "Build all config VMs"
-run = """
-for config in configs/*.toml; do
-  name=$(basename "$config" .toml)
-  mise run build "$name"
-done
-"""
-```
-
-```bash
-mise run build reader          # Build the reader VM
-mise run run reader analyze.hml # Run a script sandboxed
-mise run dev analyze.hml        # Quick iteration with the project default policy
-mise run check analyze.hml      # Type-check only
-mise run build-all              # Build all config VMs
-```
-
-## Coding Agents
-
-Codex and Claude Code share the repository instructions in [AGENTS.md](AGENTS.md)
-and the roles in [prompts/index.md](prompts/index.md). See
-[Coding Agent Workflow](docs/project/agent-workflow.md) for role selection and
-conditional tool guidance.
-
-Use [the issue-cycle prompt](prompts/issue-cycle.md) to run or resume one
-issue through Plan → Implement → Verify → Present → Advance. In-scope fixes
-repeat implementation and verification; the maintainer approves plan revisions
-and merges ready PRs. Progress and evidence stay in the issue checkpoint.
+The default CLI omits regex, JSON and date builtins. Build with `builtin-all`
+for the [full examples setup](examples/README.md). Cargo features make operations
+available; the policy still controls their use. For GitHub and AWS, use the
+[separate extension build with `ext-github,ext-aws`](docs/architecture/extensions.md#turning-one-on).
 
 ## Testing
 
-```bash
-cargo test           # Run all 228 tests
-cargo test -p hiko-vm    # VM tests only
-cargo test -p hiko-types # Type inference tests only
+Install Bun (see [tool versions](mise.toml)) for contributor tooling. Follow the
+[development standard](docs/project/dev-standard.md) for workspace checks.
+Run the CLI example tests from the repository root:
+
+```sh
+cargo test --locked -p hiko-cli --test examples
 ```
 
-Test coverage spans lexer, parser, type inference, exhaustiveness checking, bytecode compilation, VM execution, GC collection, and stdlib integration.
+For agent-assisted contributions, start with [repository instructions](AGENTS.md)
+and the [coding agent workflow](docs/project/agent-workflow.md).
 
 ## License
 
