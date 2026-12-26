@@ -10,5 +10,6 @@ Check [#213](https://github.com/vectorian-rs/hiko/issues/213) for progress and t
 | Plan, assign, review or deliver a change | [Delivery lifecycle](delivery.md) |
 | Write code or choose checks | [Development standard](dev-standard.md) |
 | Write, simplify or review a page | [Documentation rubric and specification guidance](how-to-document-hiko.md) |
+| Review the proposed user site, API labels and cost checks | [Generate HTML in Hiko](documentation-site.md) |
 | Use a host, review a large change or adapt prompts | [Agent workflow](agent-workflow.md) |
 | Reconstruct earlier decisions | [Bootstrap](bootstrap.md) and [project snapshot](project-state.md) (historical) |
