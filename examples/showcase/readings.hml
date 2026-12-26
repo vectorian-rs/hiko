@@ -1,0 +1,32 @@
+import Std.Int
+import Std.List
+import Std.Result
+import Std.Stdio
+import Std.String
+
+fun extend ({low = lo, high = hi}, n : Int) = {low = if n < lo then n else lo, high = if n > hi then n else hi}
+
+fun summarize readings =
+  case readings of
+      [] => "no readings"
+    | x :: rest =>
+      let
+        val bounds = List.foldl extend {low = x, high = x} rest
+      in
+        "low " ^ Int.to_string bounds.low ^ ", high " ^ Int.to_string bounds.high
+      end
+
+fun check name n = if n < 0 then Result.Err (name ^ " is negative") else Result.Ok n
+
+fun validate limits =
+  case Result.validate_fanout (fn (soft, _) => check "soft" soft) (fn (_, hard) => check "hard" hard) limits of
+      Result.Ok (soft, hard) => "soft " ^ Int.to_string soft ^ ", hard " ^ Int.to_string hard
+    | Result.Err problems => String.join "; " problems
+
+val _ = Stdio.println (summarize [4, ~2, 8, 1])
+
+val _ = Stdio.println (summarize [])
+
+val _ = Stdio.println (validate (5, 5))
+
+val _ = Stdio.println (validate (~1, ~2))

@@ -1,5 +1,7 @@
 # Examples
 
+Start with the [offline showcase](showcase/) to try typed data, validation and execution limits.
+
 Run commands from the repository root. Build the CLI with all builtins for
 examples that use regex, JSON or dates:
 
