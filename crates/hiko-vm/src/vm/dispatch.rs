@@ -593,7 +593,11 @@ impl VM {
 
     /// Push a call frame for the closure at `callee_pos`, whose `arity`
     /// arguments follow it on the stack.
-    fn enter_closure(&mut self, callee_pos: usize, arity: usize) -> Result<(), RuntimeError> {
+    pub(super) fn enter_closure(
+        &mut self,
+        callee_pos: usize,
+        arity: usize,
+    ) -> Result<(), RuntimeError> {
         let callee = self.stack[callee_pos];
         let (closure_proto, closure_captures) = match callee {
             Value::Heap(r) => match self.heap_get(r)? {

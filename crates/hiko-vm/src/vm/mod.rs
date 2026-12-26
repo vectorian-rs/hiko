@@ -24,6 +24,7 @@ use crate::verify::VerificationError;
 #[cfg(any(test, not(feature = "register-vm")))]
 use crate::verify::verify_program;
 
+pub mod bench;
 mod builtins;
 mod child_globals;
 mod dispatch;
