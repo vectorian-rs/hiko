@@ -46,6 +46,35 @@ A type import such as `import Std.Result (type Result, Ok)` exposes `Result`
 in type positions and `Ok` in value and pattern positions. It does not
 expose `Err` unqualified. See [imports](imports.md) and the [grammar](hiko.ebnf).
 
+## Aliases and nominal types
+
+Use an alias to name an existing type. Use a datatype to prevent two kinds
+of values from being mixed, even when both contain an integer.
+
+```sml
+type Count = Int
+datatype UserId = UserId of Int
+datatype OrderId = OrderId of Int
+
+val count : Count = 42
+val owner = UserId count
+fun user_id_to_int (UserId n) = n
+val number = user_id_to_int owner
+```
+
+`Count` and `Int` are interchangeable. In `datatype UserId = UserId of Int`,
+**the first `UserId` names the type; the second names the constructor**.
+The constructor takes an `Int` and produces a `UserId`. In a pattern, the same
+constructor unpacks the integer. The function accepts neither `42` nor
+`OrderId 42`: each datatype declaration introduces a distinct identity.
+
+A public constructor still accepts `UserId 0`. Compare the
+[public identifiers](../../examples/language-design/domain/identifiers.hml)
+with the [validated identifiers](../../examples/language-design/domain/validated_identifiers.hml).
+The latter use [opaque ascription](modules.md#ascription-semantics) to hide
+the constructor. [`UserId.create`](../../src/Domain/UserId.hml) checks positivity;
+opacity alone does not check it.
+
 ## Integer subranges (#315, phase 1)
 
 Only an alias without parameters can declare an inclusive subrange:
