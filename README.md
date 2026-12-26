@@ -24,8 +24,7 @@ script under a different policy without editing it.
   single-threaded runtime or multiple workers with asynchronous I/O.
 
 Coming from Standard ML? See [what changes in Hiko](docs/language/sml-deltas.md).
-For implementation details, see the [runtime](docs/architecture/runtime.md)
-and [VM](docs/architecture/vm.md).
+Start with the [documentation map](docs/index.md) for a local example, permissions and implementation details.
 
 ## Quick Start
 

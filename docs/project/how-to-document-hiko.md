@@ -2,6 +2,10 @@
 
 Give the reader one answer and enough evidence to act on it.
 
+Build a path from the reader’s goal to a task, then to the rule or example that answers it.
+Keep the answer in one place, even when several paths lead there. A reader should be able
+to stop at each level without following a link back to understand the page.
+
 ## Documentation rubric
 
 Check the changed text in context. Record **PASS**, **FAIL**, **NOT CHECKED** or

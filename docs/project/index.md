@@ -1,6 +1,8 @@
 # Project
 
-Choose the page that owns the decision. Use the [roadmap](https://github.com/vectorian-rs/hiko/issues/213) for priorities and the issue for approval and verification.
+The [engineering roadmap](engineering-roadmap.md) explains why we pursue each goal.
+The [0.8 release plan](release-0.8/index.md) breaks the release into tasks.
+Check [#213](https://github.com/vectorian-rs/hiko/issues/213) for progress and the linked issue for the approved scope.
 
 | Task | Page |
 | --- | --- |
