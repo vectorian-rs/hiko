@@ -33,7 +33,9 @@ relationship. If every value must preserve it, hide record construction too.
 
 **Proposed syntax only.** Compare these declarations with today's single-case
 `datatype` and [opaque module](../language/modules.md#ascription-semantics).
-Keep the existing forms available. Do not copy another language's punctuation.
+Keep the existing forms available. The [Roc study](https://github.com/vectorian-rs/hiko/pull/438)
+considers `datatype UserId of Int` instead of a new `nominal` keyword. Compare
+both spellings against the same tests. Neither is selected here.
 
 ```sml
 nominal UserId = Int
@@ -154,6 +156,7 @@ approve implementation. Current rules remain in the [language reference](../lang
 - **R5 — Growth:** compare repeated `List.nth` over increasing indices with a fold at n, 2n and 4n. The quadratic risk is an **unmeasured hypothesis** here. Require a reproducible counterexample and false-positive controls before adding warnings.
 - **R6 — BigInt:** test budget boundaries, cancellation and oversized intermediates before proposing a public API. Do not change fixed-width arithmetic implicitly.
 
-These are separate investigations, not six scheduled deliveries. Keep import
+[Research tracker #439](https://github.com/vectorian-rs/hiko/issues/439) lists
+the dedicated studies. These are not six scheduled deliveries. Keep import
 provenance in [#382](https://github.com/vectorian-rs/hiko/issues/382) and
 release decisions in [#213](https://github.com/vectorian-rs/hiko/issues/213).
