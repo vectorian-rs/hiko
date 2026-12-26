@@ -90,7 +90,7 @@ the same size into a reuse. In Hiko:
   `binary_trees`, reuse can turn most allocations into in-place updates, and
   freeing becomes immediate instead of batched. GC and allocation are 13% of
   `binary_trees` and under 2% of `list` today
-  ([`2026-11-vm-performance-review.md`](2026-11-vm-performance-review.md));
+  ([`2026-11-vm-performance-review.md`](../measurements/2026-11-vm-performance-review.md));
   so for `list` the gain must come from fewer allocations (cache behaviour),
   not from less GC time, and is uncertain.
 - **Tracing stays cheap here.** Mark-and-sweep over a per-process arena with
@@ -115,7 +115,7 @@ If revisited, the cheapest test of the idea keeps the tracing collector:
   require the same results (a type-checker fuzzer never executes the reuse
   path).
 - **Measure** on `list` and `binary_trees` with the method in
-  `docs/architecture/performance.md`.
+  `docs/measurements/performance.md`.
 
 ## Decision
 

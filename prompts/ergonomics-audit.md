@@ -1,6 +1,6 @@
 # Scripting ergonomics audit
 
-Use the [audit report format](index.md#audit-reports). Pick concrete tasks from a
+Pick concrete tasks from a
 user journey. State expected output, policy, fixture and what counts as success
 before checking. Start from the documented command with a fresh consumer.
 

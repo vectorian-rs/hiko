@@ -28,7 +28,7 @@ loop without another approval. Do not weaken acceptance or hide a failure to
 make a check pass. A material plan change returns to Plan under a new revision.
 An unresolved external blocker stays unmet and is recorded with the next action.
 
-Use [the issue-cycle prompt](../prompts/issue-cycle.md) to run or resume this loop.
+Use [the issue-cycle prompt](../../prompts/issue-cycle.md) to run or resume this loop.
 
 ## Invariants
 
@@ -119,7 +119,7 @@ source/head, preserve required independence, and do not edit the builder's
 checkout or start dependent implementation before dependency merge and plan approval.
 
 Roles and lens results are shared across coding tools. Start from
-[AGENTS.md](../../AGENTS.md) and the [role prompts](../prompts/delivery-roles.md).
+[AGENTS.md](../../AGENTS.md) and the [role prompts](../../prompts/delivery-roles.md).
 Use review helpers only when available in the active tool, as described in the
 conditional guidance; the role's authority and finding format still apply.
 
@@ -215,12 +215,12 @@ repository. Assigned reviewers report only their area and do not edit.
 
 | Audit | What to check in the change |
 | --- | --- |
-| [Architecture](../prompts/axis-audit.md) | Trace affected boundaries, ownership and supported combinations. |
-| [Language](../prompts/language-audit.md) | Check syntax, types, outcomes and diagnostics against the rule or design claim. |
-| [Resource accounting](../prompts/resource-audit.md) | Reconcile limits, charges, refunds and lifetimes, including cancellation. |
-| [Authority](../prompts/authority-audit.md) | Test grants and refusals on affected routes, including absence of denied effects. |
-| [Performance](../prompts/performance-audit.md) | Measure relevant costs and growth with matched inputs. |
-| [Documentation](../prompts/docs-audit.md) | Check contracts, examples, links and instructions against actual behavior. |
+| [Architecture](../../prompts/axis-audit.md) | Trace affected boundaries, ownership and supported combinations. |
+| [Language](../../prompts/language-audit.md) | Check syntax, types, outcomes and diagnostics against the rule or design claim. |
+| [Resource accounting](../../prompts/resource-audit.md) | Reconcile limits, charges, refunds and lifetimes, including cancellation. |
+| [Authority](../../prompts/authority-audit.md) | Test grants and refusals on affected routes, including absence of denied effects. |
+| [Performance](../../prompts/performance-audit.md) | Measure relevant costs and growth with matched inputs. |
+| [Documentation](../../prompts/docs-audit.md) | Check contracts, examples, links and instructions against actual behavior. |
 
 Record the head SHA and **one result per area** in the PR or a linked checkpoint:
 method, outcome, evidence and limits. For an affected area run the relevant
@@ -248,7 +248,7 @@ Verification is evidence, not assertion. Choose per risk:
 | Mutation check | inject the bug the change guards against; the test must fail; revert. |
 | Conformance | programs in `tests/run`, named after the rule they check. |
 | Growth | inputs of size n, 2n, 4n: time must grow linearly. Nothing quadratic. |
-| Benchmark gate | `bun scripts/vm-gate.ts <base> <candidate>` builds both commits in isolation and times them interleaved on frozen hashed inputs; environment proof is required and refusal is unmet evidence, not a skip or waiver. Untimed heap metrics are part of the overall PASS. The gate proves non-regression only; a claimed improvement still needs its own measured evidence. Thresholds, pair counts and recheck rules live in the [gate contract](../architecture/performance.md#exact-commit-vm-gate). `compare.ts` remains the separate Lua/Python comparison; workspace/all-feature checks still apply independently. |
+| Benchmark gate | `bun scripts/vm-gate.ts <base> <candidate>` builds both commits in isolation and times them interleaved on frozen hashed inputs; environment proof is required and refusal is unmet evidence, not a skip or waiver. Untimed heap metrics are part of the overall PASS. The gate proves non-regression only; a claimed improvement still needs its own measured evidence. Thresholds, pair counts and recheck rules live in the [gate contract](../measurements/performance.md#exact-commit-vm-gate). `compare.ts` remains the separate Lua/Python comparison; workspace/all-feature checks still apply independently. |
 | Live check | for external services, a run with a named read-only profile, against a build of the change. |
 
 ### Verification checkpoint

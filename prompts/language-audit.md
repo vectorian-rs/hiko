@@ -1,12 +1,12 @@
 # Hiko language audit
 
-Use the [audit report format](index.md#audit-reports). For a language feature, use the
+For a language feature, use the
 rule review below. For a design claim, start at [Whitepaper review](#whitepaper-review)
 and run only the probes relevant to that claim.
 
 ## Language rule review
 
-Start at the [draft definition](../language/definition.md) and follow the
+Start at the [draft definition](../docs/language/definition.md) and follow the
 relevant topic docs. Say when a rule is unspecified rather than inventing a
 requirement or inferring one from Standard ML.
 
@@ -28,12 +28,12 @@ requirement or inferring one from Standard ML.
 
 ## Whitepaper review
 
-For the `design-reviewer` role, start with the [whitepaper](../project/whitepaper.md).
+For the `design-reviewer` role, start with the [whitepaper](../docs/project/whitepaper.md).
 Quote each material claim in scope. Classify it as implemented, intended,
 experimental, contradicted or unverified against the maintained docs, code and
 checks. Look especially for confusion between local effects and scheduling,
 types and authority, or isolation of Hiko processes and native host code.
-Use the [performance audit](performance-audit.md) for cost claims.
+Require commands and output for cost claims or mark them **unmeasured**.
 
 Report whether the paper accurately conveys design intent. Give the smallest
 wording correction or missing evidence per disputed claim. Do not treat the

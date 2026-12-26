@@ -3,7 +3,7 @@
 Accidental quadratic or worse code, measured on `main` at `e299c91`. Times are
 from a release build on macOS, and each row was timed at several sizes.
 Automated reviewers ran these; the lead reproduced only the shadowing bug below.
-`Fiber.all` is in `docs/rnd/fiber-join-growth.md` (#195).
+`Fiber.all` is in `docs/measurements/fiber-join-growth.md` (#195).
 
 ## Two correctness bugs
 

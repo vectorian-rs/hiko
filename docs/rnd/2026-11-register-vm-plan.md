@@ -16,7 +16,7 @@ the register VM on top of them means designing it once.
 
 After #149, #159, #164 and #165, Hiko is about 1.1x (`sieve`) to 7.7x
 (`list`) slower than Lua 5.5 on `benchmarks/compare/`
-(`docs/architecture/performance.md` has the tables). Lua 5 and Erlang's BEAM
+(`docs/measurements/performance.md` has the tables). Lua 5 and Erlang's BEAM
 are register machines; LuaJIT's interpreter is too.
 
 ## What a register VM changes
@@ -95,5 +95,5 @@ register instruction, or document the change; decide in the plan PR.
 - Every program in the repository runs on the register VM with the same
   results, under the equivalence fuzzer for 30 minutes per target.
 - `bun scripts/compare.ts` and the existing suite show the gain, recorded in
-  `docs/architecture/performance.md`.
+  `docs/measurements/performance.md`.
 - The verifier, fuzzing and security docs describe the translator's role.

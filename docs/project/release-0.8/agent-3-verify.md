@@ -1,7 +1,7 @@
 # V · Agent 3 · Independent verification, read-only
 
 Goal: establish what a fresh user can reproduce. Use the [run rules](index.md#starting-and-stopping-a-run)
-and [release audit](../../prompts/release-audit.md). Run once per assigned PR,
+and [release audit](../../../prompts/release-audit.md). Run once per assigned PR,
 then again on the pinned integrated candidate. Do not change tracked files,
 plans, fixtures, PR status or shared caches. Use disposable copies for controls.
 

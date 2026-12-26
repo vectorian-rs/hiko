@@ -81,38 +81,18 @@ the program's global-name table; `VM::get_global` returns the latest defined one
 
 ## Execution Boundaries
 
-For the full embedder-facing contract around `VM::run`, `VM::run_slice`, GC,
-and non-preemptive sections, see [`execution-bounds.md`](execution-bounds.md).
-
-`VM::run()` is an unbounded convenience entry point. It runs until the
-program halts, fails, exhausts configured fuel, or emits a runtime request. If
-no fuel limit is configured, `run()` is non-preemptive: the dispatch loop has no
-reduction boundary and a non-terminating program can keep control indefinitely.
-
-Embedders that need bounded execution, scheduler fairness, or regular
-cancellation observation should use `VM::run_slice(reductions)`. The slice API
-installs a per-call reduction budget and returns a `RunResult` boundary that the
-runtime can map back into process state. Slice reductions bound opcode dispatch;
-they do not preempt native builtins, synchronous host calls, or GC in the middle
-of their Rust implementations.
+Use `VM::run()` for one-shot execution. Without a fuel limit, a bytecode loop
+can keep control indefinitely. Use `VM::run_slice(reductions)` for scheduling.
+It limits opcode dispatch, not time inside a builtin, host call or collection.
+See [execution bounds](execution-bounds.md) for cancellation and budget rules.
 
 ## Runtime/VM Transition Contract
 
-The steady-state flow is:
-
-1. A runtime dequeues a runnable process.
-2. It temporarily owns the `Process` and calls `VM::run_slice(reductions)`.
-3. `run_slice` interprets bytecode until one of four boundaries:
-   - normal completion
-   - failure
-   - reduction budget exhaustion
-   - a runtime request emitted by a builtin
-4. The runtime maps `RunResult` back into process-table state:
-   - `Done` / `Failed` / `Cancelled`: terminal
-   - `Yielded`: runnable again
-   - `Spawn`: create child VM/process, then resume parent
-   - `Await` / `AwaitResult` / `WaitAny`: blocked on child state
-   - `Io`: blocked on the I/O backend
+A runtime takes a runnable process and calls `VM::run_slice(reductions)`.
+The VM returns a [slice result](execution-bounds.md#runtime-boundaries), not
+a new process state. For example, `Cancel` asks the runtime to cancel a child;
+`Cancelled` means the current process has stopped. Only the runtime can decide
+which other processes to wake.
 
 The threaded runtime has one extra state transition: while a process is running,
 it is removed from `processes` and exists only on the worker thread stack.
@@ -133,8 +113,7 @@ Creating a child process currently means:
 5. wrap in `Process`
 6. insert into the runtime-specific process table
 
-The expensive part is step 2 plus capture deserialization. The runtime table
-insert is intentionally kept out of the VM layer.
+The runtime owns table insertion. The VM does not schedule children.
 
 ### Current cost model
 
@@ -155,53 +134,9 @@ insert is intentionally kept out of the VM layer.
 - installs one initial `CallFrame`
 - allocates one `Arc<[Value]>` for the closure capture slice
 
-That means the cost is dominated by:
-
-- captured value deserialization
-- the child's fixed buffers (stack, frames, heap)
-
-It is not dominated by compiled-program cloning.
-
 ## Measuring Cost
 
-Use the example benchmark:
-
-```bash
-cargo run -p hiko-vm --example process_creation_cost --release
-```
-
-It prints:
-
-- wall-clock time per operation
-- allocator call counts per operation
-- approximate allocated bytes per operation
-
-The example measures:
-
-- `VM::create_child`
-- `VM::create_child` from a parent with a filesystem policy
-- full spawn path with zero captures
-- full spawn path with a small capture set
-
-[`performance.md`](performance.md) has the full benchmark set and the
-before/after numbers for PR #104.
-
-These numbers are machine- and allocator-dependent, so the example is the source
-of truth. Keep this example updated when the process creation path changes.
-
-### Current sample output
-
-Sample output from `cargo run -p hiko-vm --example process_creation_cost --release`
-on October 31, 2026, Apple M1 Max:
-
-```text
-Measuring hiko process creation costs over 20000 iterations.
-This excludes scheduler/table insertion and focuses on VM creation.
-
-VM::create_child                    334 ns/op    7.00 alloc    0.00 realloc    7.00 free    1856.0 B/op
-VM::create_child (fs policy)        333 ns/op    7.00 alloc    0.00 realloc    7.00 free    1856.0 B/op
-spawn path (0 captures)             389 ns/op    8.00 alloc    0.00 realloc    8.00 free    1872.0 B/op
-spawn path (4 captures)            1056 ns/op   33.00 alloc    0.00 realloc   33.00 free    3552.0 B/op
-```
-
-Use those numbers as a baseline, not as a stable contract.
+Run `cargo run -p hiko-vm --example process_creation_cost --release` after
+changes to child creation. Keep the fixture in sync. Compare bare VM creation
+with the spawn cases to include capture handling. The [process creation results](../measurements/performance.md#process-creation)
+exclude scheduling and process-table insertion.

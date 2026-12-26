@@ -1,76 +1,37 @@
-# Hiko Documentation Index
+# Hiko documentation
 
-Read this file first. It is a routing table for agents and maintainers, not a replacement for the topic docs.
+Hiko lets you run a script without giving it all your permissions. Whether you
+wrote it or an AI agent did, you can check its types before it runs, choose
+what it can access and limit how much work, heap and I/O it can use.
+Tests answer a different question: did the script do what you intended?
 
-If you need repo-wide product context before loading docs, skim [README.md](../README.md). There is no separate PRD in this repo; the closest design-intent document is [project/whitepaper.md](project/whitepaper.md).
+## Start with a script
 
-For [implemented changes and open research](rnd/index.md), start with the versioned register. See the [0.8 release plan](project/release-0.8/index.md) for run briefs, the [engineering roadmap](project/engineering-roadmap.md) for proposals and [#213](https://github.com/vectorian-rs/hiko/issues/213) for live status.
+Follow the [local setup](../examples/README.md) through the command that prints `Hello, world!`.
+Now try a script that has permission to print but cannot finish its first line.
+From the repository root, run:
+
+```sh
+target/release/hiko-cli run --policy should-fail-io examples/limits/should_fail_io_stdout.hml
+```
+
+Expect `stdout: io limit exceeded` and no text on standard output.
+The [script](../examples/limits/should_fail_io_stdout.hml) requests `"abcdef"` with a newline: seven bytes.
+The [policy](../policies/should-fail-io.policy.toml) allows `println` but sets a four-byte budget.
+The [CLI test](../crates/hiko-cli/tests/examples.rs#L165-L190) checks the reason for the failure.
 
 ## Documentation map
 
-| Area                        | Folder                                   | Status                                                         | What we have                                                                                             | Start here                                                                                                                                                               |
-| --------------------------- | ---------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Project intent and workflow | [`project/`](project/index.md)           | Mixed: current standards plus historical bootstrap             | Whitepaper, development standard, documentation guidance, early bootstrap, [language audit](prompts/language-audit.md)             | [`project/whitepaper.md`](project/whitepaper.md), then [`project/dev-standard.md`](project/dev-standard.md)                                                              |
-| Language semantics          | [`language/`](language/index.md)         | Current policy docs plus draft spec and grammar artifact       | Draft definition, effect migration, errors, modules, numeric policy, SML deltas, EBNF grammar                    | [`language/definition.md`](language/definition.md), then [`language/modules.md`](language/modules.md) or [`language/effects.md`](language/effects.md), depending on task |
-| Runtime and VM architecture | [`architecture/`](architecture/index.md) | Current architecture docs plus one historical note             | System snapshot, runtime/process model, VM/runtime seam, Rust memory layout, structured concurrency note | [`architecture/runtime.md`](architecture/runtime.md) and [`architecture/vm.md`](architecture/vm.md)                                                                      |
-| Builtins and capabilities   | [`builtins/`](builtins/index.md)         | Current reference plus design proposals                        | Builtin reference, builtin-domain gating, full config example, Parquet proposal                          | [`builtins/builtins.md`](builtins/builtins.md), then [`builtins/builtin-domains.md`](builtins/builtin-domains.md)                                                        |
-| Verification and testing    | [`verification/`](verification/index.md) | Current overview plus dated snapshots                    | Bytecode verifier status, formal spec inventory, TLA+/Quint details, dated grade snapshot                | [`verification/verification.md`](verification/verification.md)                                                                                                           |
-| Agent roles and prompts     | [`prompts/`](prompts/index.md)           | Operational instructions                                       | Shared issue cycle, task roles, and [required PR audits](project/delivery.md#required-pr-audits)             | [`../AGENTS.md`](../AGENTS.md), then [`prompts/index.md`](prompts/index.md)                                                                                                 |
-| Research and implementations | [`rnd/`](rnd/index.md) | Merged changes, proposals and dated evidence | 0.8 outcomes, 0.9 and 1.0 questions, earlier studies | [Research register](rnd/index.md) |
+| I want to… | Start here | For more detail |
+| --- | --- | --- |
+| Write a script | [Examples by topic](../examples/README.md#examples-by-topic) | [Types, imports and errors](language/index.md) |
+| Decide what a script can do | [Builtins and permissions](builtins/index.md) | [What each operation charges](builtins/accounting-matrix.md) |
+| Understand a run | [Compiler and runtime](architecture/index.md) | [What the limits bound](architecture/execution-bounds.md#resource-limits-and-what-they-bound) |
+| Check a claim | [What tests and models establish](verification/index.md) | [How to reproduce a measurement](measurements/index.md) |
+| Understand the design | [Goals and trade-offs](project/whitepaper.md) | [Merged changes and open research](rnd/index.md) |
+| Contribute | [Project and release work](project/index.md) | [Choose an agent role or review](../prompts/index.md) |
 
-## Status legend
+## Where Hiko is going
 
-- **Current source of truth**: use before changing behavior in that area.
-- **Snapshot**: useful for orientation, but counts and inventory may drift from code.
-- **Historical**: use for rationale only; prefer current docs for implementation.
-- **Proposal / design-only**: not necessarily implemented.
-
-## Recommended reading routes
-
-### Understanding the project
-
-1. [README.md](../README.md)
-2. [project/whitepaper.md](project/whitepaper.md)
-3. [architecture/system.md](architecture/system.md)
-4. [architecture/runtime.md](architecture/runtime.md)
-5. [architecture/vm.md](architecture/vm.md)
-
-### Changing public language or stdlib behavior
-
-1. [project/whitepaper.md](project/whitepaper.md)
-2. [language/modules.md](language/modules.md), [language/effects.md](language/effects.md), or [language/numerics.md](language/numerics.md)
-3. [language/error-handling.md](language/error-handling.md)
-4. [builtins/builtins.md](builtins/builtins.md) if the surface includes builtins
-5. [language/sml-deltas.md](language/sml-deltas.md) if the change touches SML compatibility or deliberate divergence
-
-### Runtime, VM, scheduler, or cancellation work
-
-1. [architecture/runtime.md](architecture/runtime.md)
-2. [architecture/vm.md](architecture/vm.md)
-3. [architecture/rust-memory-layout.md](architecture/rust-memory-layout.md) for hot data structures
-4. [verification/verification.md](verification/verification.md) for verifier and formal-model detail
-
-### Builtin, capability, or run-config work
-
-1. [builtins/builtins.md](builtins/builtins.md)
-2. [builtins/builtin-domains.md](builtins/builtin-domains.md)
-3. [builtins/full-builtin-run-config.example.toml](builtins/full-builtin-run-config.example.toml)
-4. [language/error-handling.md](language/error-handling.md)
-5. [architecture/runtime.md](architecture/runtime.md) if the builtin suspends, spawns, performs I/O, or crosses process boundaries
-
-### Verification or correctness work
-
-1. [verification/verification.md](verification/verification.md)
-2. [architecture/runtime.md](architecture/runtime.md)
-3. [architecture/vm.md](architecture/vm.md)
-4. Formal models under [`../specs/`](../specs/) when implementation behavior and prose disagree
-
-## Current documentation gaps
-
-- There is no complete formal language definition yet. [`language/definition.md`](language/definition.md) is the short first draft and entry point; see [project/how-to-document-hiko.md](project/how-to-document-hiko.md) for the documentation strategy.
-- [project/bootstrap.md](project/bootstrap.md), [architecture/structured-concurrency.md](architecture/structured-concurrency.md), and dated verification snapshots are historical context, not primary implementation contracts.
-- [Parquet](builtins/parquet.md) is a proposal, not an available builtin. [Research notes](rnd/index.md) explain decisions, not current API contracts.
-
-## Maintenance rule
-
-When adding a doc, place it in the nearest topic folder and update that folder's `index.md`. If a behavior change affects public language, runtime, builtin, or verification semantics, update the relevant source-of-truth doc in the same change.
+The [engineering roadmap](project/engineering-roadmap.md) explains what we want to improve and how we’ll judge it.
+The [0.8 plan](project/release-0.8/index.md) describes the release tasks. [#213](https://github.com/vectorian-rs/hiko/issues/213) tracks their current status.

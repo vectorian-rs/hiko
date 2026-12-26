@@ -24,8 +24,7 @@ script under a different policy without editing it.
   single-threaded runtime or multiple workers with asynchronous I/O.
 
 Coming from Standard ML? See [what changes in Hiko](docs/language/sml-deltas.md).
-For implementation details, see the [runtime](docs/architecture/runtime.md)
-and [VM](docs/architecture/vm.md).
+Start with the [documentation map](docs/index.md) for a local example, permissions and implementation details.
 
 ## Quick Start
 
@@ -267,69 +266,13 @@ cutover and name their replacement when used.
 
 ## Architecture
 
-The `hiko-vm` crate uses no `unsafe` Rust. Both cooperative runtimes share
-the same bytecode VM.
+Hiko parses a script, lowers source syntax to a smaller core, checks types and
+patterns, then compiles and verifies bytecode. Both cooperative runtimes use
+the same VM. The `hiko-vm` crate uses no unsafe Rust.
 
-```
-Source (.hml)
-  |
-  v
-Lexer ──> Tokens
-  |
-  v
-Parser ──> Surface AST        (precedence-climbing recursive descent)
-  |
-  v
-Desugar ──> Core AST           (list literals, andalso/orelse, not, |>, paren)
-  |
-  v
-Type Inference ──> Typed AST   (Algorithm W, Hindley-Milner)
-  |
-  v
-Exhaustiveness ──> Warnings    (Maranget usefulness algorithm)
-  |
-  v
-Compiler ──> Bytecode          (79 opcodes, two-pass pattern compilation)
-  |
-  v
-VM ──> Execution               (stack-based, mark-and-sweep GC)
-```
-
-### Crate Structure
-
-| Crate | Description |
-|---|---|
-| `hiko-syntax` | Lexer, parser, AST, pretty-printer, desugaring pass |
-| `hiko-types` | HM type inference, exhaustiveness/redundancy checking |
-| `hiko-compile` | Bytecode compiler, opcode definitions, chunk format |
-| `hiko-vm` | Stack-based VM, mark-and-sweep GC, builtin adapters |
-| `hiko-std-native` | VM-independent native Std engines |
-| `hiko-cli` | CLI entry point (`run` and `check` commands) |
-
-### Key Implementation Details
-
-**Parser.** Hand-written precedence-climbing recursive descent. Each precedence level is a separate function (`parse_pipe` > `parse_orelse` > `parse_andalso` > `parse_comparison` > `parse_cons` > `parse_addition` > `parse_multiplication` > `parse_app` > `parse_atom`), from loosest to tightest binding.
-
-**Desugaring.** AST-to-AST pass that eliminates syntactic sugar before type-checking:
-- `[1, 2, 3]` becomes nested `1 :: 2 :: 3 :: []`
-- `andalso`/`orelse` become `if-then-else`
-- `not e` becomes `if e then false else true`
-- `x |> f` becomes `f x`
-- `(e)` unwrapped
-
-**Type Inference.** Algorithm W with the SML value restriction. Polymorphic types are generalized only at `val` bindings of syntactic values. Types are unified with occurs-check to prevent infinite types.
-
-**Exhaustiveness Checking.** Based on Maranget's "Warnings for pattern matching" (JFP 2007). Uses the usefulness algorithm: a match is exhaustive iff the wildcard pattern is not useful against the existing clauses. Reports both missing cases and redundant clauses.
-
-**Bytecode Compiler.** Direct walk of the typed AST producing 79 opcodes. Two-pass pattern compilation (test-then-bind) with tail-call optimization propagated through `if`/`let`/`case` branches.
-
-**VM.** Stack-based with `Vec<Value>` stack and `Vec<CallFrame>` frames. `Value` is `Copy` (no Rc, no Drop), 16 bytes, passed by value. Heap objects referenced via `GcRef(u32)` indices into the GC arena.
-
-**Garbage Collector.** Mark-and-sweep with worklist-based marking (avoids stack overflow on deep object graphs), free-list reuse, and adaptive collection threshold.
-
-**Tail-Call Optimization.** The `TailCall` opcode reuses the current call frame instead of pushing a new one. Propagated through `if`/`case`/`let` branches so tail-recursive functions run in constant stack space.
-
-**Runtime Limits.** Heap size and fuel are configurable through `VMBuilder` or run config files. The VM also has fixed hard limits of `hiko_vm::DEFAULT_MAX_STACK_SLOTS` (`65536` value-stack slots) and `hiko_vm::DEFAULT_MAX_CALL_FRAMES` (`65536` call frames). These are current runtime guards, not config knobs.
+The [system map](docs/architecture/system.md) shows which crate owns each step.
+For example, `x |> f` becomes `f x` before type inference. The VM needs no
+pipeline instruction.
 
 ## Standard Library
 
@@ -516,11 +459,11 @@ mise run build-all              # Build all config VMs
 ## Coding Agents
 
 Codex and Claude Code share the repository instructions in [AGENTS.md](AGENTS.md)
-and the roles in [docs/prompts/index.md](docs/prompts/index.md). See
+and the roles in [prompts/index.md](prompts/index.md). See
 [Coding Agent Workflow](docs/project/agent-workflow.md) for role selection and
 conditional tool guidance.
 
-Use [the issue-cycle prompt](docs/prompts/issue-cycle.md) to run or resume one
+Use [the issue-cycle prompt](prompts/issue-cycle.md) to run or resume one
 issue through Plan → Implement → Verify → Present → Advance. In-scope fixes
 repeat implementation and verification; the maintainer approves plan revisions
 and merges ready PRs. Progress and evidence stay in the issue checkpoint.

@@ -1,8 +1,8 @@
 # Resource accounting audit
 
-Use the [audit report format](index.md#audit-reports). Choose one operation and
-one limit at a time. Compare the [execution bounds](../architecture/execution-bounds.md)
-with the [builtin accounting matrix](../builtins/accounting-matrix.md).
+Choose one operation and
+one limit at a time. Compare the [execution bounds](../docs/architecture/execution-bounds.md)
+with the [builtin accounting matrix](../docs/builtins/accounting-matrix.md).
 
 1. Identify the unit, limit, owner and lifetime: per operation, process or
    process tree. Distinguish VM work, host work, heap bytes, I/O bytes and live

@@ -1,5 +1,5 @@
 //! Checks the call-path corpus in `tests/calls`; `HIKO_BLESS=1` rewrites it.
-//! See docs/architecture/call-paths.md.
+//! See docs/measurements/call-paths.md.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

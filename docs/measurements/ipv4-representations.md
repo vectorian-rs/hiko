@@ -1,6 +1,6 @@
 # IPv4 in Hiko: constructor, module or packed value?
 
-**Experiment on `7440ed8`, not a networking API proposal.** [Integer ranges](integer-ranges.md)
+**Experiment on `7440ed8`, not a networking API proposal.** [Integer ranges](../rnd/integer-ranges.md)
 constrain the inputs. They do not choose the syntax, in-memory representation or wire
 encoding of an address.
 
@@ -44,7 +44,7 @@ constructor patterns but permits changing the implementation without rewriting c
 
 Count matches in `192.168.1.0/24` among `192.168.(i mod 4).(i mod 256)` for `i = n` down to 1.
 The stream loop constructs and tests each address. The scan loop traverses a list built during
-setup, so the [probe](../architecture/call-paths.md#tools) subtracts construction. The packed
+setup, so the [probe](call-paths.md#tools) subtracts construction. The packed
 version encodes four **known-valid** components as a nonnegative Int, most significant first.
 Dividing by 256 discards the low octet; `12625921` is `192 * 65536 + 168 * 256 + 1`.
 This is arithmetic on an Int, not a promise of four bytes of VM storage.

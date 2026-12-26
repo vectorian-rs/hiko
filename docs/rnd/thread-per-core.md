@@ -112,7 +112,7 @@ Investigate one change at a time, only if the measurements justify it:
 |---|---|
 | Do idle workers coexist with a backlog? | Measure queue depth and idle time. Compare static placement with routing **new roots** first. Consider local queues and work stealing within one group separately; preserve single ownership and cancellation. |
 | Does blocking I/O limit progress? | Keep the VM scheduler fixed. Compare the current backend with a readiness-based prototype using [Mio](https://docs.rs/mio/) or [Tokio](https://docs.rs/tokio/). Retain bounded workers for blocking operations. Test deadlines, cancellation, permit retention until work exits and discarded late results. |
-| What does a suspended process cost? | Fix group count. Measure an empty runtime, then increasing counts of children parked at the same barrier with identical captures. Report RSS deltas, VM heap/stack usage and retained memory after reaping. Do not treat RSS per child as exact object size or include [join growth](fiber-join-growth.md) in the parking measurement. |
+| What does a suspended process cost? | Fix group count. Measure an empty runtime, then increasing counts of children parked at the same barrier with identical captures. Report RSS deltas, VM heap/stack usage and retained memory after reaping. Do not treat RSS per child as exact object size or include [join growth](../measurements/fiber-join-growth.md) in the parking measurement. |
 
 Keep the shared FIFO if results are inconclusive, gains disappear under skew,
 or isolation and accounting cannot be preserved. A positive result justifies

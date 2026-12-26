@@ -2,7 +2,7 @@
 
 Where Hiko's interpreter spends its time, and what to change, in order of
 gain per unit of effort and risk. Measured on `main` after #139; the
-comparison numbers are in `docs/architecture/performance.md` ("Against Lua
+comparison numbers are in `docs/measurements/performance.md` ("Against Lua
 and Python", #146).
 
 ## The gap
@@ -32,12 +32,12 @@ allocation take at most 13%.
 Line references are to `main` before #149, which changed several of them.
 
 Gains are estimates from the profile shares and must be measured, interleaved
-and on AC power (`docs/architecture/performance.md`, "How to measure").
+and on AC power (`docs/measurements/performance.md`, "How to measure").
 
 ### 1. Release profile (no code change) — measured, not kept
 
 Measured in #149: fat LTO with one codegen unit made 13 of 15 programs 1 to
-15% slower (`docs/architecture/performance.md`). The text below is the
+15% slower (`docs/measurements/performance.md`). The text below is the
 original estimate.
 
 

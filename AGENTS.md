@@ -1,78 +1,58 @@
 # Hiko agent instructions
 
-Hiko is an SML-derived scripting language in Rust: syntax → type inference →
-bytecode → VM. Start with the [docs index](docs/index.md) and follow the
-[development standard](docs/project/dev-standard.md). Before adding or reorganizing
-pages, read [how to document Hiko](docs/project/how-to-document-hiko.md).
-Use source and tests for facts, maintained topic docs for contracts and the
-whitepaper for intent. Research, bootstrap notes and snapshots are context only.
+Hiko is an SML-derived language in Rust: syntax → types → bytecode → VM.
+Follow the [development standard](docs/project/dev-standard.md).
 
 ## Shared roles
 
-Read your role before starting. For [delivery work](docs/project/delivery.md),
-use the assigned [delivery role](docs/prompts/delivery-roles.md). A task prompt
-cannot change authority or human gates. Otherwise use the requested
-role or choose [developer](docs/prompts/developer.md), [reviewer](docs/prompts/reviewer.md)
-or [docs-writer](docs/prompts/docs-writer.md) by task. See the [catalog](docs/prompts/index.md)
-for specialists. Roles can run in-session; use only available tools and permissions.
+The coordinator selects context once. Links are citations, not imports.
+
+1. Select the assigned role and task in the [catalog](prompts/index.md).
+   Keep the assigned [delivery](docs/project/delivery.md) role, permissions and human gates.
+2. Supply the selected prompts, applicable rules and evidence. Never load prompts recursively.
+   Read the [documentation guide](docs/project/how-to-document-hiko.md) before adding or reorganizing pages.
+3. Find contracts through the [docs index](docs/index.md). Check behavior against source and tests.
 
 ## Issue cycle
 
-For tracked implementation, [run or resume](docs/prompts/issue-cycle.md) one
-issue/PR per session. A direct [assignment](docs/project/delivery.md#assignments)
-is enough to start approved work. Do not request a claim or wait for a label or
-lead grant. Carry the task through fixes, verification and a review-ready PR.
-Keep evidence on the issue. The maintainer approves revisions and merges PRs.
+[Run or resume](prompts/issue-cycle.md) one tracked implementation issue and PR per session.
+A direct [assignment](docs/project/delivery.md#assignments) starts approved work.
+No claim, label or lead grant is needed. Fix and verify through a review-ready PR.
+Record evidence on the issue. The maintainer approves revisions and merges PRs.
 
 ## Working rules
 
-- Stay in scope. Preserve unrelated work, public behavior, diagnostics, spans
-  and ABI-sensitive runtime encodings unless explicitly changing them. Sync docs
-  and generated files.
-- Write tooling and ad hoc automation in TypeScript with Bun. Pass argument
-  arrays to `Bun.spawn`.
-- Start Rust checks with the affected crate; check the workspace for cross-crate
-  changes. CI runs `bun scripts/lint.ts` and default/all-feature tests. For docs
-  check local links and instruction references. Report results, checks run and limits.
-- In PRs, issues and docs, support call-path, allocation and cost claims with
-  [measurement commands and output](docs/architecture/call-paths.md)
-  (`hiko disasm --calls`, `hiko probe` or a benchmark) or label them **unmeasured**.
-
-For large changes use the optional [review map](docs/project/agent-workflow.md#review-map).
-Keep generated outputs tracked and verified; omit their bulk from initial context,
-not from review coverage. Cached findings never constitute current-head evidence.
+- Stay in scope. Preserve unrelated work, behavior, diagnostics, spans and ABI encodings unless explicitly changing them.
+- Sync docs and generated files. Verify generated outputs even when omitted from initial context.
+- Use TypeScript with Bun for tools and one-off scripts. Pass argument arrays to `Bun.spawn`.
+- Check the affected Rust crate first, then the workspace for cross-crate changes.
+  CI runs `bun scripts/lint.ts` and default/all-feature tests. Check local links and instruction references for docs.
+- Report results, checks and limits. In PRs, issues and docs, support call-path, allocation and cost claims
+  with [commands and output](docs/measurements/call-paths.md) or label them **unmeasured**.
 
 ## Required PR skills
 
-For every PR, including docs, the worker (or PR preparer outside the cycle) runs
-[simplify](.agents/skills/simplify/SKILL.md) → [six audits](docs/project/delivery.md#required-pr-audits)
-and applicable tests → [code-review](.agents/skills/code-review/SKILL.md).
-These skills cover simplicity and correctness, not other selected lenses or
-required independent review. Keep PRs in draft until [Ready](docs/project/delivery.md#ready).
+For every PR, including docs, the worker or PR preparer coordinates these passes in order:
 
-Delegate read-only passes in waves within host limits when supported and
-permitted. Otherwise run all passes sequentially and label self-review. Only
-the coordinator applies fixes. Repeat affected checks and reviews; record scope,
-passes, mode, findings, fixes and checks at the final head.
+1. [Simplify](.agents/skills/simplify/SKILL.md).
+2. Run [all six audits](docs/project/delivery.md#required-pr-audits) and applicable tests.
+3. Run [code review](.agents/skills/code-review/SKILL.md).
+
+These cover simplicity and correctness, not other selected lenses or independent review.
+Keep PRs in draft until [Ready](docs/project/delivery.md#ready).
+
+Delegate read-only passes in waves within host limits when supported and permitted.
+Otherwise run each pass sequentially and label self-review. Reviewers report only their assigned pass.
+Only the coordinator applies fixes. Repeat affected checks and reviews.
+Record scope, passes, mode, findings, fixes and checks at the final head.
+Cached findings are not current evidence. The [review map](docs/project/agent-workflow.md#review-map) is optional.
 
 ## Conditional tool guidance
 
-Use only the active host's instructions and configuration, not those of a tool
-mentioned or installed. See [agent workflow](docs/project/agent-workflow.md).
+Use only the active host’s instructions and configuration.
 
-### When running in Codex
-
-Follow the supplied instruction chain, nested files and overrides. Open the selected
-role and relevant topics explicitly, without Claude imports. Use `$simplify` and
-`$code-review` or read the shared skills directly. Record native review help.
-
-### When running in Pi
-
-Use shared `AGENTS.md` and `.agents/skills/` discovery. Invoke `/skill:simplify` and
-`/skill:code-review`; use `/reload` after skill changes.
-
-### When running in Claude Code
-
-`CLAUDE.md` imports this file via `@AGENTS.md`. Respect loaded Claude rules;
-use `/memory` when troubleshooting. Use native `/simplify` and `/code-review` when available,
-otherwise the shared ports. The same order and evidence rules apply.
+- **Codex:** Follow the instruction chain, nested files and overrides. Open selected roles and topics explicitly, without Claude imports.
+  Use `$simplify` and `$code-review` or the shared skills. Record native review help.
+- **Pi:** Use `AGENTS.md` and `.agents/skills/` discovery. Invoke `/skill:simplify` and `/skill:code-review`. Use `/reload` after skill changes.
+- **Claude Code:** `CLAUDE.md` imports this file. Respect loaded Claude rules. Troubleshoot with `/memory`.
+  Use native `/simplify` and `/code-review` when available, otherwise the shared ports.

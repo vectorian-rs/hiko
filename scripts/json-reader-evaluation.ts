@@ -22,7 +22,7 @@ async function fileSha256(path: string) {
   for await (const chunk of Bun.file(path).stream()) hash.update(chunk);
   return hash.digest("hex");
 }
-const paths = ["Cargo.lock", "crates/hiko-json/src/core.rs", "crates/hiko-json/src/reader.rs", "crates/hiko-json/src/owned.rs", "crates/hiko-vm/src/vm/json_reader.rs", "crates/hiko-vm/tests/json_reader_evaluation.rs", "tests/fixtures/json-reader/evaluation.json", "scripts/json-reader-evaluation.ts", "docs/rnd/json-reader-evaluation.md"];
+const paths = ["Cargo.lock", "crates/hiko-json/src/core.rs", "crates/hiko-json/src/reader.rs", "crates/hiko-json/src/owned.rs", "crates/hiko-vm/src/vm/json_reader.rs", "crates/hiko-vm/tests/json_reader_evaluation.rs", "tests/fixtures/json-reader/evaluation.json", "scripts/json-reader-evaluation.ts", "docs/measurements/json-reader-evaluation.md"];
 const hashes: Record<string, string> = {};
 for (const path of paths) hashes[path] = await fileSha256(resolve(root, path));
 const fixtures = await Bun.file(resolve(root, "tests/fixtures/json-reader/evaluation.json")).json();

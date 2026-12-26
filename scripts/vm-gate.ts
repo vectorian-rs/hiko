@@ -1,4 +1,4 @@
-// Exact-commit wall-clock gate. See docs/architecture/performance.md.
+// Exact-commit wall-clock gate. See docs/measurements/performance.md.
 import { cpus, loadavg, platform, release, arch, homedir, tmpdir } from "node:os";
 import { mkdir, mkdtemp, lstat, readFile, readdir, writeFile, symlink, open, rename, rm } from "node:fs/promises";
 import { resolve, join, dirname, basename, isAbsolute } from "node:path";

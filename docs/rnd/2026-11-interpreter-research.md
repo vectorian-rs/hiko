@@ -2,8 +2,8 @@
 
 Which published techniques could make Hiko's VM faster, and how each fits a
 minimal, verified, security-first VM. Companion to
-[`2026-11-vm-performance-review.md`](2026-11-vm-performance-review.md), which
-profiles the VM, and to `docs/architecture/performance.md`, which records the
+[`2026-11-vm-performance-review.md`](../measurements/2026-11-vm-performance-review.md), which
+profiles the VM, and to `docs/measurements/performance.md`, which records the
 measurements.
 
 The references were written from memory and have not been re-checked against
@@ -162,5 +162,5 @@ no code change, worth one experiment after the dispatch work.
 7. Not planned: a JIT; trusting the verifier for unchecked access without a
    separate decision on the security trade-off.
 
-Each step is measured as in `docs/architecture/performance.md`: interleaved
+Each step is measured as in `docs/measurements/performance.md`: interleaved
 A/B runs on AC power, kept only if it pays.

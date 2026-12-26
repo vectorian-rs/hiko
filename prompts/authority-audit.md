@@ -1,9 +1,9 @@
 # Authority audit
 
-Use the [audit report format](index.md#audit-reports). Choose an operation and
+Choose an operation and
 name the protected resource, caller, trusted host and intended grant. Read the
-[builtin policy](../builtins/builtin-domains.md), [import rules](../language/imports.md)
-and [extension contract](../architecture/extensions.md) as applicable.
+[builtin policy](../docs/builtins/builtin-domains.md), [import rules](../docs/language/imports.md)
+and [extension contract](../docs/architecture/extensions.md) as applicable.
 
 1. Map what is compiled in, what the compiler can see, what the host configures
    and what the caller may do. Check who chooses the provider and where the

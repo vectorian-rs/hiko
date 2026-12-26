@@ -2,17 +2,47 @@
 
 ## Entry points
 
-[AGENTS.md](../../AGENTS.md) routes tasks to [roles](../prompts/index.md),
-[delivery rules](delivery.md) and the [development standard](dev-standard.md).
-Codex uses [instruction discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
+[AGENTS.md](../../AGENTS.md) is the shared entry point. Codex uses
+[instruction discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
 Claude [imports](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools)
-the same rules through [CLAUDE.md](../../CLAUDE.md). Other hosts can read them directly.
+it through [CLAUDE.md](../../CLAUDE.md). Other hosts can read it directly.
+
+## Agent-talk onboarding proposal
+
+This proposal is not installed. The planner selects inputs from the
+[prompt catalog](../../prompts/index.md). Give the executor the task, selected
+instructions and evidence, not a reading list.
+
+| Task | Reuse from agent-talk | Keep from Hiko |
+| --- | --- | --- |
+| Implement | Implement code | Developer constraints, affected contracts and tests |
+| Write or simplify docs | Write documentation for procedures | Writer instructions, simplification section for edits, documentation rubric |
+| Review docs | Review documentation, with project-specific checks adapted | Read-only documentation audit and rubric |
+| Review simplicity | Review simplicity | Code simplifier checks for Rust, policy, cancellation and accounting |
+| Apply cleanup | Simplify code with Review simplicity and explicit edit scope | Coordinator-only edits and verification from the simplify skill |
+| Review correctness | No equivalent in the five prompts compared | Code-review skill and reviewer checks |
+
+Use the Markdown body of each selected skill without its discovery front matter.
+Keep one copy of each pass when combining prompts. Prefer Hiko’s explicit Rust
+matches over a mechanical rewrite to satisfy a nesting limit. Keep the issue cycle,
+delivery roles, six PR audits and optional specialist tasks project-specific.
+
+For example, to simplify a paragraph about call counts, supply the paragraph,
+the matching fixture and the relevant measurement definition. Limit edits to
+that paragraph. Check that the revision, count and distinction between emitted
+and executed calls survive. A separate reviewer receives the diff, evidence and
+rubric without edit permission.
+
+Use paths in workflow configuration. In a plan, identify each exported prompt
+by the first 12 hexadecimal digits of SHA-256 over its exact bytes. Recompute
+after adaptation. Reject missing inputs or mismatched IDs before starting.
+Keep the effective scope and acceptance checks on the task. Commands and human
+decisions need no prompts.
 
 ## PR skills
 
-Use the active host's commands in [review order](delivery.md#lenses). Between
-cleanup and review, test and complete the [six audits](delivery.md#required-pr-audits).
-These are Markdown prompts, not six commands.
+Use the row for the active host. The six PR audits between cleanup and
+correctness review are Markdown prompts, not host commands.
 
 | Host | Cleanup | Correctness review |
 | --- | --- | --- |
@@ -98,13 +128,13 @@ the next pass, never transfer a verdict, approval or evidence to a new head.
 
 Ask: “Implement #191 through a review-ready PR. Resume from its
 [checkpoint](delivery.md#verification-checkpoint).” This is the
-[assignment](delivery.md#assignments); follow the [issue cycle](../prompts/issue-cycle.md).
+[assignment](delivery.md#assignments); follow the [issue cycle](../../prompts/issue-cycle.md).
 
 ## Choosing a role
 
 Role names are prompt conventions, not host commands or subagent types.
 Name the role and target, e.g. “Use the reviewer role on this branch. Check
-cancellation.” A task does not replace an assigned [delivery role](../prompts/delivery-roles.md).
+cancellation.” A task does not replace an assigned [delivery role](../../prompts/delivery-roles.md).
 
 ## Tool conditions
 

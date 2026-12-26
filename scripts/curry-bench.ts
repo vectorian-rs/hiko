@@ -1,5 +1,5 @@
 // Usage: bun scripts/curry-bench.ts
-// Per-call cost of curried versus tupled calls (docs/rnd/2026-12-curried-calls.md).
+// Per-call cost of curried versus tupled calls (docs/measurements/2026-12-curried-calls.md).
 // RUNS defaults to 10; HIKO_BIN skips the release build. Requires hyperfine.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";

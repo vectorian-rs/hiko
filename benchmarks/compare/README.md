@@ -2,7 +2,7 @@
 
 The same programs in Hiko, Lua and Python, to compare Hiko's interpreter with
 other implementations. Run them with `bun scripts/compare.ts`; results are in
-[`docs/architecture/performance.md`](../../docs/architecture/performance.md).
+[`docs/measurements/performance.md`](../../docs/measurements/performance.md).
 
 | Program | From | What it exercises |
 |---|---|---|

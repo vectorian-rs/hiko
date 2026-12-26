@@ -1,8 +1,14 @@
 # Forward JSON reader: evaluation and timing gate
 
+**Historical protocol.** At `9be468d`, the [runner](../../scripts/json-reader-evaluation.ts)
+expects `text` rows. The [VM test](../../crates/hiko-vm/tests/json_reader_evaluation.rs)
+emits `query` rows instead. It parses the input during setup, so this is not just
+a name change. Expect 36 missing `text` rows per profile. Do not treat this run
+as evidence for the original comparison below.
+
 [#266 rev2](https://github.com/vectorian-rs/hiko/issues/266) completes selected
 JSON source copying and freezes an **untimed** comparison. The
-[reader contract](json-reader.md) is implemented; this protocol is not permission
+[reader contract](../rnd/json-reader.md) is implemented; this protocol is not permission
 for timing, calibration, RSS profiling or a rollout claim. Parent #256 and #266
 retain measurement/rollout acceptance after the implementation PR.
 
@@ -15,25 +21,25 @@ bun scripts/json-reader-evaluation.ts --out /tmp/hiko-json-evaluation/report.jso
 Use a fresh output path for every attempt. The harness refuses to overwrite a
 report or freeze and writes source hashes, base/dirty diff identity, Cargo.lock,
 toolchain, exact commands, fixture SHA256 and expected rows BEFORE probing.
-It compiles reader+legacy-JSON-only and all-feature builds with Rust1.99.1,
+It compiles reader+legacy-JSON-only and all-feature builds with Rust 1.99.1,
 records rustc host/version and build flags, then hashes each actual test binary
 before executing that exact binary. Build and probe logs are retained. The latter
 is register-enabled, not a promise every call executes register bytecode; native
 builtins still use the supported stack fallback. No timer/load probe is invoked.
 Normal Cargo test duration messages are not sampled or used as performance data.
 
-[Fixtures](../../tests/fixtures/json-reader/evaluation.json) contain36 frozen
+[Fixtures](../../tests/fixtures/json-reader/evaluation.json) contain 36 frozen
 cases: n16/32/64 for one/few fields, repeated lookup, extract-once/reuse, wide
 first/last/missing keys, arrays, nesting, long keys, Unicode and numbers.
 The one-field and wide-first labels intentionally share a first-field control;
 they are not independent data points or evidence for multiple speed wins.
 [The VM test](../../crates/hiko-vm/tests/json_reader_evaluation.rs) validates the
-fixture oracle independently, then emits108 text/ADT/reader rows per build.
+fixture oracle independently. The protocol expects 108 text/ADT/reader rows per build.
 The report includes missing/unrun/duplicate rows and full stdout/stderr; a partial
 or failed matrix is unmet evidence, never a successful reduced subset.
 
 All comparison fixtures have unique keys, literal paths without dots, and finite
-representable numbers. Selected values are exactly integer42 or explicitly
+representable numbers. Selected values are exactly integer 42 or explicitly
 missing. This common profile avoids comparing the reader's source-order duplicate
 semantics/raw-number fidelity with legacy last-wins/narrowed ADT semantics.
 Separate source-copy tests cover duplicates, huge numbers, escapes and exact text;

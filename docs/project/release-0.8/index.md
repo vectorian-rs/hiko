@@ -38,7 +38,7 @@ review, not only after the release work. A writer finishes one task before anoth
 ## Starting and stopping a run
 
 These briefs give context, not authority. Follow [delivery](../delivery.md) and
-the [issue cycle](../../prompts/issue-cycle.md). Read the current leaf issue,
+the [issue cycle](../../../prompts/issue-cycle.md). Read the current leaf issue,
 comments and checkpoint, fetch main, confirm the approved revision, assignment,
 merged dependencies and exact heads. If absent or inconsistent, stop and tell Pi.
 Use an isolated checkout, target and cache. No live provider calls or user credentials.
