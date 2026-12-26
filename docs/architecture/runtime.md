@@ -16,10 +16,11 @@ Unlike Erlang actors, they do not exchange arbitrary messages.
 
 ## Architecture
 
-The scheduler chooses a runnable process. The runtime gives its VM a slice
-of execution. If a threaded process requests I/O, the backend does the work
-while the worker can run another process. The single-threaded runtime runs
-I/O inline, so a slow request can delay every other process.
+The scheduler chooses a runnable process and gives its VM a slice of execution.
+When the slice returns `RunResult::Io`, the [threaded worker](../../crates/hiko-vm/src/threaded/worker.rs)
+can run another process while the I/O backend handles the request.
+Not all I/O takes that path. `Stdio.println` writes to the [stdout sink](../../crates/hiko-vm/src/vm/host.rs#L43-L49)
+synchronously, so a full pipe can block the worker.
 
 ## Process
 
@@ -84,10 +85,10 @@ val delay = Time.from_ms 1000 |> Time.sleep
 val content = Filesystem.read_text "data.txt"
 ```
 
-The same source code works in both runtimes:
+Both runtimes accept the same source. For a request such as `Filesystem.read_text`:
 
-- **Single-threaded runtime**: builtins block the thread
-- **Threaded runtime**: builtins suspend the process via `RuntimeRequest::Io`, the I/O backend handles the operation, and the process resumes when complete
+- **Single-threaded runtime**: the read runs inline and can delay every other process.
+- **Threaded runtime**: the process suspends while the backend handles the read. It can resume once the read completes.
 
 The VM owns suspension. A guest cannot capture or resume a suspended I/O request.
 

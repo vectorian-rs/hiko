@@ -57,9 +57,11 @@ precedence. From loose to tight, the main levels are pipeline, `orelse`,
 `andalso`, comparison, cons, addition, multiplication, unary operations,
 application and postfix expressions. See [the expression parser](../../crates/hiko-syntax/src/parser/expr.rs).
 
-**Desugaring.** The compiler removes grouping parentheses and rewrites
-`[1, 2, 3]` as `1 :: 2 :: 3 :: []`. It lowers `andalso`, `orelse` and `not` to
-conditionals and `x |> f` to `f x`. Type inference sees the resulting core terms.
+**Desugaring.** The compiler removes grouping parentheses, lowers `andalso`,
+`orelse` and `not` to conditionals, and rewrites `x |> f` as `f x`.
+[Desugaring](../../crates/hiko-syntax/src/desugar.rs) rewrites nonempty list
+patterns as nested `::` patterns. A list expression such as `[1, 2, 3]` stays
+flat through [type inference](../../crates/hiko-types/src/infer/expr.rs).
 
 **Type and pattern checks.** Algorithm W uses an occurs check to reject infinite
 types. The SML value restriction limits generalization at `val` bindings to
@@ -67,7 +69,8 @@ syntactic values. The pattern checker uses Maranget’s usefulness test: a claus
 is redundant if it covers no new value. A match is exhaustive if adding a
 wildcard would cover no new value either.
 
-**Compilation.** The compiler walks the typed AST. It tests a pattern before
+**Compilation.** The compiler emits the [same bytecode](../../crates/hiko-compile/src/compiler/tests.rs#L1170-L1185)
+for `[1, 2, 3]` and `1 :: 2 :: 3 :: []`. It tests a pattern before
 binding its variables. It tracks tail positions through `if`, `case` and `let`
 so `TailCall` can reuse the current frame. The [opcode definitions](../../crates/hiko-compile/src/op.rs)
 list the instructions.
