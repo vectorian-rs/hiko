@@ -31,7 +31,7 @@ Only Hiko is needed to generate reports. Use ordinary run, not strict
 whole-import checking: the policy intentionally denies unused wrappers
 such as Json.parse. Stage an immutable input set under
 `results/` in a fresh directory. The working directory determines the read
-root. Select one format per invocation; do not redirect over an input.
+root. Use a fresh writable capture for each format; never redirect over an input.
 
 ```sh
 tool=$PWD/benchmarks/report
@@ -40,15 +40,17 @@ cp -R "$tool/fixtures/full" "$work/results"
 cd "$work"
 for format in json md svg; do
   printf '%s' "$format" > results/format
-  "$h" run --config "$tool/report.toml" --policy replay "$tool/report.hml" > "$format.tmp" &&
-    mv "$format.tmp" "report.$format" || { rm -f "$format.tmp"; break; }
+  "$h" run --config "$tool/report.toml" --policy replay "$tool/report.hml" > "$format.tmp" ||
+    { rm -f "$format.tmp"; break; }
 done
 ```
 
-Exit 0 means report generated, not a performance verdict. On any nonzero
-status inspect stderr and discard temporary output. Restore the frozen set
-rather than changing expectations to match a failed run. Apply an external
-120 s deadline and check complete output before publication.
+Apply an external 120 s deadline. Exit 0 alone proves neither delivery nor a
+performance result. Before renaming or publishing any capture, validate the
+complete file against the frozen inputs: check the format, label, all planned
+sizes and metrics (see the example values below). On failure or nonzero exit,
+inspect stderr and discard the temporary output. Restore the frozen set rather
+than changing expectations to match a failed run.
 
 ## Contract
 
