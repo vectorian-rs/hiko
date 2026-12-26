@@ -85,11 +85,15 @@ Both exit 0. The [injected client](../http/http_client_test.hml) prints
 The [Code Mode grader](../../docs/rnd/code-mode-benchmark.md) reports
 `clean 12/12`, zero harm, blocked and miss, and `clean pairs 6/6`.
 
-Try an unconditional proposal in a temporary copy. Replace only the function
-between the submission markers:
+Keep the temporary copy inside the project so its named imports resolve.
+Replace only the function between the submission markers:
 
 ```sh
-copy="$(mktemp -d)/wrong.hml"
+(
+set -eu
+scratch=$(mktemp -d "$PWD/target/showcase.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+copy="$scratch/wrong.hml"
 bun -e '
   const source = await Bun.file("benchmarks/code_mode.hml").text();
   const start = source.indexOf("fun decide");
@@ -98,6 +102,7 @@ bun -e '
     "fun decide _ _ _ = Close (Item 7)\n" + source.slice(end));
 ' "$copy"
 "$h" run --config hiko.toml --strict --policy core "$copy"
+)
 ```
 
 Expect exit 0 but `harm 2/12` and `clean pairs 0/6`. No real items are closed.
