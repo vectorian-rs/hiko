@@ -9,6 +9,9 @@ Use the [roadmap](https://github.com/vectorian-rs/hiko/issues/213) for schedulin
 
 [0.8](#08) · [0.9 research](#09-research) · [1.0 research](#10-research) · [Earlier studies](#earlier-studies)
 
+[Language influences and studies](influences.md) compares how languages express
+identity, validation, behavior, effects and authority using the same examples.
+
 ## 0.8
 
 ### Implemented
