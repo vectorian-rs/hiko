@@ -6,6 +6,7 @@ the relevant rule. The parser and tests show what the implementation accepts.
 
 | Question | Page |
 | --- | --- |
+| Why distinguish a failed lookup from a missing value? | [Design comparisons: types, pipes and errors](../rnd/influences.md#what-should-a-type-say-about-a-lookup) (research) |
 | What does a module expose? How does ascription work? | [Modules](modules.md) |
 | How does `import` find and verify a local or locked package? | [Imports, cache and BLAKE3 checks](imports.md) |
 | Where can comments go? What does formatting preserve? | [Formatting](formatting.md) |

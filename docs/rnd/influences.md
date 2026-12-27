@@ -10,6 +10,12 @@ identifies Standard ML as its starting point. The linked Hiko studies document
 other comparisons. The remaining languages are lenses for evaluating a design,
 not claims of historical ancestry or proposals to adopt their syntax.
 
+For language documentation, start with a task. Follow a [directory lookup](#what-should-a-type-say-about-a-lookup)
+from [construction](#opaque-types-versus-rust-traits) through [pipes and recovery](#pipes-and-railway-oriented-programming).
+Then ask [what must load](#what-must-happen-before-a-library-can-return-an-error),
+[what authority is needed](#what-can-a-reference-authorize) and
+[what evidence would justify the guarantee](#what-would-prove-the-constructor-correct).
+
 ## Start with the guarantee
 
 | Question a caller can ask | Mechanisms to compare | What would distinguish them? |
@@ -69,6 +75,182 @@ constructs both IDs from `42` and rejects `0` and `~1`. The
 [compiler tests](../../crates/hiko-compile/tests/module_isolation.rs) separately
 reject swapped IDs, raw integers and hidden constructors. A positive round trip
 alone would miss all three mistakes.
+
+## What should a type say about a lookup?
+
+A directory accepts an integer from a form. It can reject the number, fail to
+reach the service, find nobody or return a name. Returning a string with an
+empty default would make three of those outcomes indistinguishable. Which
+ones should a caller be able to handle differently?
+
+| Contract | What a caller learns | What is missing? |
+|---|---|---|
+| `Int -> String` | A normal return is a string. | No separate outcome for absence or failure. |
+| `UserId -> Option(String)` | Only checked IDs enter; a miss is ordinary. | No recoverable service failure. |
+| `UserId -> Result(Option(String), Error)` | A successful search may find nothing. | The caller must first obtain a checked ID. |
+| `Int -> Result(Option(String), Error)` | The boundary can accept untrusted input. | The error cases must say whether validation or lookup failed. |
+
+These are alternative interface sketches, not four overloads. Use the last
+contract at the form boundary and the third inside the directory. A caller
+with a checked ID should not have to convert it back to an integer just to
+call the next library.
+
+[Gleam’s opaque types](https://tour.gleam.run/advanced-features/opaque-types/)
+let a module control which values clients can construct. [Elm’s Result](https://guide.elm-lang.org/error_handling/result)
+lets the caller distinguish the reasons an operation failed. Together they
+suggest a useful documentation rule: **say what the input already guarantees,
+then name the decisions the output leaves to the caller.**
+
+### Which states should be impossible?
+
+A screen has a different job from the lookup. Three independent fields such as
+`loading`, `name` and `error` permit a screen that is loading, showing a name
+and reporting a failure at once. If the screen must show exactly one of these
+states, follow [Elm’s custom type approach](https://guide.elm-lang.org/types/custom_types)
+and give each state exactly the data it needs. In Hiko, a view could use:
+
+```sml
+datatype View = Idle | Searching | Missing | Found of String | Failed of String
+```
+
+Only `Found` has a name. Only `Failed` has a message. The view can render a
+structured error as text because its job is display. The library should keep
+the cause typed so another caller can decide whether to retry. If a later
+requirement says to show the old name during a refresh, add a state that
+carries it. What counts as an impossible state depends on the task.
+
+## Pipes and railway-oriented programming
+
+Here is a Hiko example using the repository’s [checked ID](../../src/Domain/UserId.hml).
+The directory is a deterministic stand-in: ID 1 exists, ID 2 simulates an
+outage and every other valid ID misses. No network request is involved.
+
+```sml
+import Proj.Domain.UserId (type UserId)
+import Std.Option (Some, None)
+import Std.Result (Ok, Err)
+
+structure Directory = struct
+  datatype Error = InvalidId of UserIdError.Error | Unavailable
+
+  fun lookup (id : UserId) =
+    case UserId.value id of
+        1 => Ok (Some "Ada")
+      | 2 => Err Unavailable
+      | _ => Ok None
+
+  fun find n =
+    UserId.create n
+    |> Result.map_err InvalidId
+    |> Result.bind lookup
+end
+```
+
+| Input | Does `lookup` run? | Result of `Directory.find` | Possible caller action |
+|---|---|---|---|
+| `0` | No | `Err (Directory.InvalidId UserIdError.NonPositive)` | Ask for a positive number. |
+| `1` | Yes | `Ok (Some "Ada")` | Display the name. |
+| `2` | Yes | `Err Directory.Unavailable` | Report an outage. |
+| `3` | Yes | `Ok None` | Offer to create a record. |
+
+Read the two paths from left to right:
+
+```text
+Ok id     → map_err keeps the ID  → bind calls lookup → found, missing or unavailable
+Err cause → map_err wraps cause   → bind skips lookup → invalid ID
+```
+
+The pipe does **ordinary application**. Hiko [rewrites](../../crates/hiko-syntax/src/desugar.rs)
+`x |> f a` as `(f a) x`. It passes the entire value, even an `Err`. The
+[Result functions](../../libraries/Std-v0.1.0/modules/Result.hml) decide which
+callback runs. This is the distinction behind Scott Wlaschin’s F# explanation
+of [railway-oriented programming](https://fsharpforfunandprofit.com/rop/).
+
+| Step | On `Ok x` | On `Err e` |
+|---|---|---|
+| `Result.map f` | Return `Ok (f x)`. | Keep the error. |
+| `Result.bind f` | Return the result of `f x` directly. | Skip `f` and keep the error. |
+| `Result.map_err f` | Keep the success. | Return `Err (f e)`. |
+| `Result.or_else f` | Keep the success. | Run `f e` to attempt recovery. |
+
+In the example, `map_err` wraps the original cause so both stages share
+`Directory.Error`. Replace `bind lookup` with `map lookup` and the outage
+becomes `Ok (Err Directory.Unavailable)`. A caller examining only the outer
+tag would mistake a failed lookup for success. Conversely, `Ok None` is a
+success: `Result.or_else` will not recover a missing name.
+
+[Gleam pipelines](https://tour.gleam.run/functions/pipelines/) normally insert
+the value as the first argument. Compare Gleam’s [result.try](https://hexdocs.pm/gleam_stdlib/gleam/result.html#try)
+with Hiko’s callback-first `Result.bind`. Similar-looking pipes need not put
+the data in the same argument position.
+
+**When should work stop?** A lookup depends on a valid ID, so pass the lookup
+as a callback. Hiko is strict: constructing a fallback value in advance does
+not defer its effects. For independent form fields, use `Result.validate_both`
+to retain both failures in argument order. Neither strategy rolls back a write
+that already happened. See [error handling](../language/error-handling.md) for
+wrapping causes and choosing where to render them.
+
+## What must happen before a library can return an error?
+
+Suppose the cache lacks `Std.Result` and no override or bundle supplies that
+locked module. Even `Directory.find 0` cannot run. There is no
+`Result` for the script to inspect. This failure belongs to the tool loading
+the program, not to the directory service.
+
+| Boundary | What can go wrong? | Who can respond? |
+|---|---|---|
+| Resolve and verify source | A locked module is missing or its bytes disagree with the lock. | The tool reports the failure. Repair the cache explicitly with `hiko install`; compilation does not fetch replacements. |
+| Check the interface | A caller imports a hidden constructor or passes an order ID. | The author changes the program. Selecting a type does not expose its representation. |
+| Admit an operation | A loaded library requests host access that policy denies. | The host enforces the refusal. Importing the library grants no permission. |
+| Execute an admitted operation | A service reports a recoverable failure. | The library returns a structured error. The caller can branch on its cause. |
+
+[Starlark’s load statement](https://github.com/bazelbuild/starlark/blob/master/spec.md#load-statements)
+separates selecting exported bindings from how the host locates a module.
+Hiko’s [import rules](../language/imports.md) also specify where to look. For a
+locked module the live compiler checks an explicit local override, then a
+matching host bundle, then the cache if no bundle matches. Failed verification
+is not permission to try a different source. A valid pin identifies expected
+bytes; it does not certify their behavior. A sealed artifact can carry those
+bytes with it. Sealing changes the source of the code, not its authority.
+
+Identity survives loading. Importing the same declaration through two paths
+must not create two incompatible IDs. Two packages declaring their own private
+`Box.T` must not become interchangeable just because the names match. Compare
+the [module isolation tests](../../crates/hiko-compile/tests/module_isolation.rs)
+with the [offline compilation tests](../../crates/hiko-cli/tests/offline_compilation.rs):
+one checks what names mean, the other checks which bytes can enter the program.
+
+## What can a reference authorize?
+
+[Pony reference capabilities](https://tutorial.ponylang.io/reference-capabilities/)
+express how references may be aliased and used. For example, a `val` reference
+allows shared reading of immutable data. E’s object-capability model asks a
+different question: which objects can this code reach? In [E’s file loader](https://github.com/kpreid/e-on-java/blob/master/src/jsrc/org/erights/e/meta/java/io/FileGetter.java),
+a resolver gives a file name operational meaning. Passing a client a reader
+for one file instead of a general resolver changes what it can request.
+
+For Hiko, document these questions separately. Can the value cross a
+[process boundary](../architecture/runtime.md)? Can the receiving code use
+it to access a resource? A path string can describe a file without granting
+access. A callback can exercise authority it already has. A terminal host
+refusal in the current process cannot be caught with `Result.or_else`.
+
+## What would prove the constructor correct?
+
+A hidden constructor restricts clients. What if its author writes `n >= 0`
+instead of `n > 0`? The abstract signature still fits. The test for zero fails.
+
+- [F* refinement types](https://fstar-lang.org/tutorial/book/part1/part1_getting_off_the_ground.html#boolean-refinement-types)
+  can attach the predicate to the integer itself. Returning zero then requires
+  establishing the false proposition that zero is positive.
+- [Dafny postconditions](https://dafny.org/dafny/OnlineTutorial/guide) can relate
+  input and output: if construction succeeds, the stored number is positive
+  **and equals the input**. The second clause rules out returning 1 for every ID.
+
+For a Hiko library, write both obligations down. Test rejection of zero and
+round trips for distinct valid inputs. Treat these as regression witnesses,
+not universal proofs. Neither obligation says that a directory entry exists.
 
 ## Languages and the decisions they illuminate
 
@@ -195,7 +377,22 @@ even identical bounds do not give two values the same meaning.
 | Reinking et al., [*Perceus: Garbage Free Reference Counting with Reuse*](https://doi.org/10.1145/3453483.3454032) (2021) | When is reuse unobservable to clients? The [Hiko reuse study](2026-11-perceus-reuse.md) examines the assumptions rather than promising a speedup. |
 | [Hiko’s TLA+, Quint, Lean and Loom evidence](../verification/verification.md) | Was the claim checked on a model, proved for a formalization or exercised on the runtime? Record the missing connection as well as the result. |
 
-For a new influence, start with **two programs that ought to behave differently**.
-Name the observation that separates them, who enforces it and when. If swapping
-two IDs, skipping a callback or denying a write changes nothing observable, the
-comparison has not yet identified the guarantee Hiko needs.
+## How to turn a comparison into language documentation
+
+Start with **two programs that ought to behave differently**. In the directory
+example, change only `bind` to `map`. The input and service stay the same, but
+the caller must now inspect two results. That difference belongs in a language
+guide even if both programs type-check.
+
+For each feature, give the reader a way to answer these questions:
+
+1. **Intent:** Which mistake should the caller be unable to make?
+2. **Static rule:** Which names, types and constructors are visible? Show one rejected expression.
+3. **Evaluation:** Which function runs next? Show an input that skips it.
+4. **Outcome:** Which cases can the caller distinguish, recover from or deliberately combine?
+5. **Environment:** Which libraries and host grants are required? What fails before the first expression runs?
+6. **Evidence:** Which example, negative test or proof supports the claim? What remains unchecked?
+
+Use the [whitepaper](../project/whitepaper.md) for intent and the
+[language pages](../language/index.md) for current rules. Label proposals as
+research. Review the finished page with the [documentation rubric](../project/how-to-document-hiko.md).
