@@ -189,33 +189,47 @@ fn should_fail_io_examples_fail_on_the_io_limit() {
     assert!(!output.exists(), "write_file must fail before writing");
 }
 
+struct ExampleProject(PathBuf);
+
+impl Drop for ExampleProject {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn example_project(files: &[&str]) -> ExampleProject {
+    let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("hiko-example-{}-{nonce}", std::process::id()));
+    let builder = &mut fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
+    builder.create(&dir).unwrap();
+    let project = ExampleProject(dir);
+    let root = &project.0;
+    let repo = repo_root();
+    for path in ["hiko.toml", "hiko.lock.toml"]
+        .into_iter()
+        .chain(files.iter().copied())
+    {
+        let dest = root.join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, fs::read(repo.join(path)).unwrap()).unwrap();
+    }
+    populate_module_cache(root);
+    project
+}
+
+#[cfg(all(feature = "cli-lock", feature = "builtin-default"))]
+#[path = "examples/showcase.rs"]
+mod showcase;
+
 // Rooted glob collects the whole allowed folder before charging any matches.
 // A transient checkout entry can therefore turn this into an ordinary Err.
 fn check_glob_io_limit() {
     const SCRIPT: &str = "examples/limits/should_fail_io_glob.hml";
     const POLICY: &str = "policies/should-fail-io.policy.toml";
-    struct Project(PathBuf);
-    impl Drop for Project {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-    let dir = std::env::temp_dir().join(format!("hiko-glob-{}-{nonce}", std::process::id()));
-    let builder = &mut fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
-    builder.create(&dir).unwrap();
-    let project = Project(dir);
+    let project = example_project(&[POLICY, SCRIPT]);
     let root = &project.0;
-    fs::create_dir_all(root.join("examples/limits")).unwrap();
-    fs::create_dir(root.join("policies")).unwrap();
-    let repo = repo_root();
-    for path in ["hiko.toml", "hiko.lock.toml", POLICY, SCRIPT] {
-        fs::write(root.join(path), fs::read(repo.join(path)).unwrap()).unwrap();
-    }
-    populate_module_cache(root);
     let run = |script| run_in(root, &["run"], script, "should-fail-io", b"");
     let (status, stderr) = run(SCRIPT);
     assert_eq!(status.code(), Some(1), "{SCRIPT}: {stderr}");
