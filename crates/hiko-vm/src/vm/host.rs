@@ -45,6 +45,22 @@ impl OutputSink for StdoutOutputSink {
     }
     fn write_counted(&self, text: &str) -> Result<(), (usize, std::io::Error)> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::fd::AsFd;
+
+            // Rust Stdout treats EBADF as success. Drain earlier buffered output
+            // under the same lock, then write through a checked duplicate of fd 1.
+            let mut stdout = std::io::stdout().lock();
+            stdout.flush().map_err(|e| (0, e))?;
+            if text.is_empty() {
+                return Ok(());
+            }
+            let fd = stdout.as_fd().try_clone_to_owned().map_err(|e| (0, e))?;
+            stream_output(std::fs::File::from(fd), text)
+        }
+        #[cfg(not(unix))]
         stream_output(std::io::stdout().lock(), text)
     }
 }
