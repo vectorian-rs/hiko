@@ -263,3 +263,159 @@ fn an_os_refusal_is_data_only_without_a_sandbox() {
     let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600));
     let _ = std::fs::remove_dir_all(root);
 }
+
+// These operational error mappings are checked on Linux and macOS only.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod operational {
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+
+    use super::*;
+
+    pub(super) const CREATE: &str = r#"
+        fun show path = Stdio.println (
+          case Filesystem.create_directory path of
+              Result.Err (Filesystem.Io Filesystem.AlreadyExists) => "collision"
+            | Result.Ok () => "directory"
+            | _ => "unexpected")
+    "#;
+
+    pub(super) const READ: &str = r#"
+        fun show path = Stdio.println (
+          case Filesystem.read_text path of
+              Result.Err (Filesystem.Io Filesystem.InvalidInput) => "invalid"
+            | Result.Err (Filesystem.Io Filesystem.Other) => "other"
+            | Result.Err (Filesystem.Io Filesystem.NotFound) => "missing"
+            | Result.Ok "hello" => "read"
+            | _ => "unexpected")
+    "#;
+
+    pub(super) enum Input {
+        Ambient(&'static str),
+        Rooted(&'static str),
+    }
+
+    pub(super) struct Fixture(PathBuf);
+
+    fn assert_absent(path: &Path) {
+        assert_eq!(
+            fs::symlink_metadata(path).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let removed = fs::remove_dir_all(&self.0);
+            if !std::thread::panicking() {
+                removed.unwrap();
+                assert_absent(&self.0);
+            }
+        }
+    }
+
+    impl Fixture {
+        pub(super) fn new(name: &str) -> Self {
+            let root = temp_path(name);
+            assert!(root.is_absolute() && root.to_str().is_some());
+            fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+            let fixture = Self(root);
+            fs::write(fixture.0.join("leaf"), b"hello").unwrap();
+            fs::create_dir(fixture.0.join("dir")).unwrap();
+            fixture.assert_intact();
+            fixture
+        }
+
+        fn assert_intact(&self) {
+            let leaf = self.0.join("leaf");
+            assert!(leaf.symlink_metadata().unwrap().is_file());
+            assert_eq!(fs::read(leaf).unwrap(), b"hello");
+            assert!(self.0.join("dir").symlink_metadata().unwrap().is_dir());
+            assert_absent(&self.0.join("missing"));
+        }
+
+        pub(super) fn check(&self, matcher: &str, input: Input, expected: Option<(&str, u64)>) {
+            // Only fixed Hiko suffixes may contain escapes. Quote the generated
+            // prefix for an ordinary, non-interpolated string literal.
+            let root = self.0.to_str().unwrap();
+            let argument = match input {
+                Input::Ambient(name) => {
+                    let prefix = root.replace('\\', "\\\\").replace('"', "\\\"");
+                    format!("{prefix}/{name}")
+                }
+                Input::Rooted(name) => name.to_owned(),
+            };
+            let source = format!(
+                r#"import Std.Filesystem
+                   import Std.Result
+                   import Std.Stdio
+                   {matcher}
+                   val _ = show "{argument}""#
+            );
+            let program = crate::test_support::compile_source_hermetic(&source);
+            for path in [ReadPath::Direct, ReadPath::Async] {
+                let mut vm = VM::new(program.clone());
+                vm.enable_output_capture();
+                if matches!(input, Input::Rooted(_)) {
+                    let folders = vec![root.to_owned()];
+                    vm.set_fs_builtin_folders([("read_file".into(), folders)].into());
+                }
+                let run = run_read_vm(path, vm);
+                self.assert_intact();
+                if let Some((line, read)) = expected {
+                    assert!(run.failure.is_none(), "{path:?}: {run:?}");
+                    assert_eq!(run.output, [line], "{path:?}");
+                    assert_eq!(
+                        run.io_bytes,
+                        read_and_printed(read, &run.output),
+                        "{path:?}"
+                    );
+                } else {
+                    let failure = run.failure.as_deref().expect("rooted read returned");
+                    assert!(
+                        failure.contains("read_file:")
+                            && !failure.contains("preopen")
+                            && !failure.contains("no filesystem permission")
+                            && !failure.contains("max_io_bytes")
+                            && !failure.contains("io limit exceeded"),
+                        "{path:?}: {failure}"
+                    );
+                    assert!(run.output.is_empty(), "{path:?}: {run:?}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn filesystem_operational_already_exists() {
+    use operational::{CREATE, Fixture, Input::Ambient};
+    let fixture = Fixture::new("mkdir-collision");
+    fixture.check(CREATE, Ambient("leaf"), Some(("collision\n", 0)));
+    fixture.check(CREATE, Ambient("dir"), Some(("directory\n", 0)));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn filesystem_operational_invalid_input() {
+    use operational::{
+        Fixture,
+        Input::{Ambient, Rooted},
+        READ,
+    };
+    let fixture = Fixture::new("read-nul");
+    fixture.check(READ, Ambient("leaf"), Some(("read\n", 5)));
+    fixture.check(READ, Ambient(r"leaf\0tail"), Some(("invalid\n", 0)));
+    fixture.check(READ, Rooted("leaf"), Some(("read\n", 5)));
+    fixture.check(READ, Rooted(r"leaf\0tail"), None);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn filesystem_operational_other() {
+    use operational::{Fixture, Input::Ambient, READ};
+    let fixture = Fixture::new("read-not-directory");
+    fixture.check(READ, Ambient("leaf/child"), Some(("other\n", 0)));
+    fixture.check(READ, Ambient("missing"), Some(("missing\n", 0)));
+}
