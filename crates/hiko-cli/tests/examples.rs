@@ -3,7 +3,7 @@
 //! `tools/run_all.hml` skips them, so this is what checks them.
 
 use std::fs;
-use std::io::Write;
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 
@@ -189,7 +189,33 @@ fn should_fail_io_examples_fail_on_the_io_limit() {
     assert!(!output.exists(), "write_file must fail before writing");
 }
 
+#[derive(Debug)]
 struct ExampleProject(PathBuf);
+
+impl ExampleProject {
+    fn create(dir: &Path) -> io::Result<Self> {
+        let builder = &mut fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
+        builder.create(dir)?;
+        Ok(Self(dir.to_owned()))
+    }
+
+    fn allocate(parent: &Path, nonce: u128) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // Concurrent callers can sample the same time. Only mkdir grants ownership.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = parent.join(format!("hiko-example-{}-{nonce}-{id}", std::process::id()));
+        Self::create(&dir).unwrap_or_else(|err| panic!("create {}: {err:?}", dir.display()))
+    }
+
+    fn temporary() -> Self {
+        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        Self::allocate(&std::env::temp_dir(), nonce)
+    }
+}
 
 impl Drop for ExampleProject {
     fn drop(&mut self) {
@@ -198,13 +224,7 @@ impl Drop for ExampleProject {
 }
 
 fn example_project(files: &[&str]) -> ExampleProject {
-    let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-    let dir = std::env::temp_dir().join(format!("hiko-example-{}-{nonce}", std::process::id()));
-    let builder = &mut fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
-    builder.create(&dir).unwrap();
-    let project = ExampleProject(dir);
+    let project = ExampleProject::temporary();
     let root = &project.0;
     let repo = repo_root();
     for path in ["hiko.toml", "hiko.lock.toml"]
@@ -217,6 +237,91 @@ fn example_project(files: &[&str]) -> ExampleProject {
     }
     populate_module_cache(root);
     project
+}
+
+fn assert_absent(path: &Path) {
+    assert_eq!(
+        fs::symlink_metadata(path).unwrap_err().kind(),
+        ErrorKind::NotFound,
+        "{}",
+        path.display()
+    );
+}
+
+#[test]
+fn example_project_parallel_isolation() {
+    let outer = ExampleProject::temporary();
+    let parent = &outer.0;
+    let start = &std::sync::Barrier::new(4);
+    let projects = std::thread::scope(|scope| {
+        let workers = [0u8, 1, 2, 3].map(|marker| {
+            scope.spawn(move || {
+                start.wait();
+                let project = ExampleProject::allocate(parent, 42);
+                fs::write(project.0.join("marker"), [marker]).unwrap();
+                project
+            })
+        });
+        workers.map(|worker| worker.join().unwrap())
+    });
+
+    let paths = projects.each_ref().map(|project| project.0.clone());
+    for (i, path) in paths.iter().enumerate() {
+        assert_eq!(path.parent(), Some(parent.as_path()));
+        assert!(!paths[..i].contains(path));
+        let metadata = fs::symlink_metadata(path).unwrap();
+        assert!(metadata.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+        }
+        assert_eq!(fs::read(path.join("marker")).unwrap(), [i as u8]);
+    }
+
+    let [peers @ .., last] = projects;
+    drop(last);
+    assert_absent(&paths[3]);
+    for (i, peer) in peers.iter().enumerate() {
+        assert_eq!(fs::read(peer.0.join("marker")).unwrap(), [i as u8]);
+    }
+    drop(peers);
+    for path in &paths {
+        assert_absent(path);
+    }
+}
+
+#[test]
+fn example_project_exclusive_ownership() {
+    let outer = ExampleProject::temporary();
+    let sibling = ExampleProject::create(&outer.0.join("occupied")).unwrap();
+    let marker = sibling.0.join("marker");
+    fs::write(&marker, b"owned").unwrap();
+    assert_eq!(
+        ExampleProject::create(&sibling.0).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&marker).unwrap(), b"owned");
+
+    let missing = outer.0.join("missing");
+    assert_eq!(
+        ExampleProject::create(&missing.join("child"))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound
+    );
+    assert_absent(&missing);
+
+    let path = outer.0.join("unwind");
+    let child = ExampleProject::create(&path).unwrap();
+    let panic = std::panic::catch_unwind(move || {
+        fs::write(child.0.join("marker"), b"seeded").unwrap();
+        panic!("after seeding");
+    })
+    .unwrap_err();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"after seeding"));
+    assert_absent(&path);
+    assert_eq!(fs::read(marker).unwrap(), b"owned");
 }
 
 #[cfg(all(feature = "cli-lock", feature = "builtin-default"))]
