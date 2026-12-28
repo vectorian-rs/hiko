@@ -634,7 +634,34 @@ fn stdlib_recorder_isolation() {
 
 const PURE_IMPORTS: &str =
     "import Std.List\nimport Std.Natural\nimport Std.Option\nimport Std.Result";
-const CHECK: &str = "fun check (actual, expected) = if actual = expected then 1 else 1 / 0";
+// HML equality does not cover lists or variants. Pin both sides to the same
+// concrete type and compare the rooted globals structurally, as for callbacks.
+fn check_values(mut source: String, cases: &[(&str, &str, &str)]) {
+    use std::fmt::Write;
+    for (i, (ty, actual, expected)) in cases.iter().enumerate() {
+        writeln!(
+            source,
+            "\nval actual{i} : {ty} = {actual}\nval expected{i} : {ty} = {expected}"
+        )
+        .unwrap();
+    }
+    let program = compile_source_hermetic(&source);
+    for engine in engines() {
+        let mut vm = vm_for(&program, engine);
+        completed(&mut vm);
+        for (i, (_, actual, expected)) in cases.iter().enumerate() {
+            assert!(
+                values_equal(
+                    *vm.get_global(&format!("actual{i}")).unwrap(),
+                    *vm.get_global(&format!("expected{i}")).unwrap(),
+                    &vm.heap
+                ),
+                "{engine:?} {actual} expected {expected}"
+            );
+            println!("{engine:?} {actual} = {expected}");
+        }
+    }
+}
 const EMPTY_TRAPS: &str = r#"
 fun empty_predicate () = (1 / 0) = 0
 fun empty_fold () = 1 / 0
@@ -649,41 +676,95 @@ fn completed(vm: &mut VM) {
 
 #[test]
 fn stdlib_semantic_controls_and_callback_order() {
-    let values = r#"fun range (n, acc) = if n = 0 then acc else range (n - 1, n :: acc)
-val input = range (100000, [])
-val _ = check (Natural.to_int (List.length input), 100000)
-val _ = check (List.length [], Natural.zero)
-val _ = check (List.map (fn x => x + 1) [], [])
-val _ = check (List.filter (fn _ => empty_predicate ()) [], [])
-val _ = check (List.filter (fn _ => false) [1, 2], [])
-val _ = check (List.foldr (fn _ => empty_fold ()) 7 [], 7)
-val _ = check (List.append [] [4], [4])
-val _ = check (List.append [1, 2] [3, 4], [1, 2, 3, 4])
-val _ = check (List.take 0 [1, 2, 3], [])
-val _ = check (List.take 2 [1, 2, 3], [1, 2])
-val _ = check (List.take 4 [1, 2, 3], [1, 2, 3])
-val _ = check (List.nth 99999 input, Option.Some 100000)
-val _ = check (List.last input, Option.Some 100000)
-val _ = check (List.drop 99999 input, [100000])
-val _ = check (List.zip [] [1], [])
-val _ = check (List.zip [1, 2] [3], [(1, 3)])
-val _ = check (List.zip [1] [2, 3], [(1, 2)])
-val _ = check (Result.all [], Result.Ok [])
-val _ = check (Result.sequence [], Result.Ok [])
-val _ = check (Result.traverse (fn _ => empty_traverse ()) [], Result.Ok [])
-val _ = check (Result.validate_all [], Result.Ok [])
-val _ = check (Result.validate_traverse (fn _ => empty_validate ()) [], Result.Ok [])
-val _ = check (Result.all [Result.Err "first", Result.Err "second"], Result.Err "first")
-val _ = check (Result.sequence [Result.Ok 1, Result.Err "first", Result.Err "second"], Result.Err "first")
-val _ = check (Result.all [Result.Ok 1, Result.Ok 2], Result.Ok [1, 2])
-val _ = check (Result.validate_all [Result.Ok 0, Result.Err 1, Result.Ok 2, Result.Err 3], Result.Err [1, 3])
-val _ = check (Result.validate_all [Result.Ok 1, Result.Ok 2], Result.Ok [1, 2])
-"#;
-    let program =
-        compile_source_hermetic(&format!("{PURE_IMPORTS}\n{CHECK}\n{EMPTY_TRAPS}\n{values}"));
-    for engine in engines() {
-        completed(&mut vm_for(&program, engine));
-    }
+    check_values(
+        format!(
+            r#"{PURE_IMPORTS}
+{EMPTY_TRAPS}
+fun range (n, acc) = if n = 0 then acc else range (n - 1, n :: acc)
+val input = range (100000, [])"#
+        ),
+        &[
+            ("Int", "Natural.to_int (List.length input)", "100000"),
+            ("Natural", "List.length []", "Natural.zero"),
+            ("List(Int)", "List.map (fn x => x + 1) []", "[]"),
+            (
+                "List(Int)",
+                "List.filter (fn _ => empty_predicate ()) []",
+                "[]",
+            ),
+            ("List(Int)", "List.filter (fn _ => false) [1, 2]", "[]"),
+            ("Int", "List.foldr (fn _ => empty_fold ()) 7 []", "7"),
+            ("List(Int)", "List.append [] [4]", "[4]"),
+            ("List(Int)", "List.append [1, 2] [3, 4]", "[1, 2, 3, 4]"),
+            ("List(Int)", "List.take 0 [1, 2, 3]", "[]"),
+            ("List(Int)", "List.take 2 [1, 2, 3]", "[1, 2]"),
+            ("List(Int)", "List.take 4 [1, 2, 3]", "[1, 2, 3]"),
+            (
+                "Option.Option(Int)",
+                "List.nth 99999 input",
+                "Option.Some 100000",
+            ),
+            (
+                "Option.Option(Int)",
+                "List.last input",
+                "Option.Some 100000",
+            ),
+            ("List(Int)", "List.drop 99999 input", "[100000]"),
+            ("List(Int * Int)", "List.zip [] [1]", "[]"),
+            ("List(Int * Int)", "List.zip [1, 2] [3]", "[(1, 3)]"),
+            ("List(Int * Int)", "List.zip [1] [2, 3]", "[(1, 2)]"),
+            (
+                "Result.Result(List(Int), String)",
+                "Result.all []",
+                "Result.Ok []",
+            ),
+            (
+                "Result.Result(List(Int), String)",
+                "Result.sequence []",
+                "Result.Ok []",
+            ),
+            (
+                "Result.Result(List(Int), String)",
+                "Result.traverse (fn _ => empty_traverse ()) []",
+                "Result.Ok []",
+            ),
+            (
+                "Result.Result(List(Int), List(Int))",
+                "Result.validate_all []",
+                "Result.Ok []",
+            ),
+            (
+                "Result.Result(List(Int), List(Int))",
+                "Result.validate_traverse (fn _ => empty_validate ()) []",
+                "Result.Ok []",
+            ),
+            (
+                "Result.Result(List(Int), String)",
+                "Result.all [Result.Err \"first\", Result.Err \"second\"]",
+                "Result.Err \"first\"",
+            ),
+            (
+                "Result.Result(List(Int), String)",
+                "Result.sequence [Result.Ok 1, Result.Err \"first\", Result.Err \"second\"]",
+                "Result.Err \"first\"",
+            ),
+            (
+                "Result.Result(List(Int), String)",
+                "Result.all [Result.Ok 1, Result.Ok 2]",
+                "Result.Ok [1, 2]",
+            ),
+            (
+                "Result.Result(List(Int), List(Int))",
+                "Result.validate_all [Result.Ok 0, Result.Err 1, Result.Ok 2, Result.Err 3]",
+                "Result.Err [1, 3]",
+            ),
+            (
+                "Result.Result(List(Int), List(Int))",
+                "Result.validate_all [Result.Ok 1, Result.Ok 2]",
+                "Result.Ok [1, 2]",
+            ),
+        ],
+    );
     for call in [
         "List.filter (fn _ => empty_predicate ()) [1]",
         "List.foldr (fn _ => empty_fold ()) 7 [1]",
@@ -950,16 +1031,17 @@ fn stdlib_callback_failure_order_formatted() {
 ))]
 #[test]
 fn stdlib_semantic_controls_and_callback_order_kv() {
-    let source = format!(
-        r#"import Std.Log
-{CHECK}
-val _ = check (Log.kv "m" [], "m")
-val _ = check (Log.kv "m" [("a", "1"), ("b", "2")], "m a=1 b=2")"#
+    check_values(
+        "import Std.Log".into(),
+        &[
+            ("String", r#"Log.kv "m" []"#, r#""m""#),
+            (
+                "String",
+                r#"Log.kv "m" [("a", "1"), ("b", "2")]"#,
+                r#""m a=1 b=2""#,
+            ),
+        ],
     );
-    let program = compile_source_hermetic(&source);
-    for engine in engines() {
-        completed(&mut vm_for(&program, engine));
-    }
 }
 
 fn full_path() -> PathBuf {
