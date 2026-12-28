@@ -2298,6 +2298,7 @@ mod tests {
         }
         // Inject sources for failures which cannot be induced via arguments.
         #[cfg(any(
+            feature = "builtin-random",
             feature = "builtin-date",
             feature = "builtin-time",
             feature = "builtin-stdio"
