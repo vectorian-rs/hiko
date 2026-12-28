@@ -33,6 +33,7 @@ const QUOTA_SIZE: usize = 1_000;
 enum Output {
     Count,
     FirstError,
+    Errors,
     List,
     Append,
     Pairs,
@@ -126,13 +127,13 @@ const RESULTS: &[Profile] = &[
         name: "validate_all_errors",
         element: "Result.Err n",
         expression: "Result.validate_all input",
-        output: Output::List,
+        output: Output::Errors,
     },
     Profile {
         name: "validate_traverse_errors",
         element: "n",
         expression: "Result.validate_traverse (fn x => Result.Err x) input",
-        output: Output::List,
+        output: Output::Errors,
     },
     Profile {
         name: "all_first_error",
@@ -215,7 +216,7 @@ fn eliminate(fixture: Fixture, profile: &Profile, operation: &str) -> String {
     };
     if matches!(profile.output, Output::FirstError) {
         format!("Result.fold (fn _ => {trap}) (fn err => err) ({operation})")
-    } else if profile.name.ends_with("_errors") {
+    } else if matches!(profile.output, Output::Errors) {
         format!("Result.fold (fn _ => {trap}) (fn errs => errs) ({operation})")
     } else {
         let trap = if testing {
@@ -229,8 +230,7 @@ fn eliminate(fixture: Fixture, profile: &Profile, operation: &str) -> String {
 
 fn wrong_arms(fixture: Fixture) {
     for profile in fixture.profiles() {
-        let unexpected_ok =
-            profile.name.ends_with("_errors") || matches!(profile.output, Output::FirstError);
+        let unexpected_ok = matches!(profile.output, Output::Errors | Output::FirstError);
         let (input, message) = if unexpected_ok {
             ("Result.Ok [1]", "unexpected Ok")
         } else {
@@ -567,7 +567,7 @@ impl Drop for Scope {
     }
 }
 
-fn recorded(vm: &mut VM, run: impl FnOnce(&mut VM, BuiltinFn)) -> Vec<i64> {
+fn recorded(mut vm: VM, run: impl FnOnce(&mut VM, BuiltinFn)) -> Vec<i64> {
     let table = Arc::make_mut(&mut vm.builtins);
     let id = table.by_name["natural_to_int"] as usize;
     assert_eq!(table.kinds[id], BuiltinKind::Plain);
@@ -583,7 +583,7 @@ fn recorded(vm: &mut VM, run: impl FnOnce(&mut VM, BuiltinFn)) -> Vec<i64> {
     });
     let _reset = Scope;
     entry.func = record_visit;
-    run(vm, saved);
+    run(&mut vm, saved);
     RECORDING.take().unwrap().visits
 }
 
@@ -591,8 +591,7 @@ fn recorded(vm: &mut VM, run: impl FnOnce(&mut VM, BuiltinFn)) -> Vec<i64> {
 fn stdlib_recorder_isolation() {
     let program = compile_source_hermetic("val answer = 1");
     for engine in engines() {
-        let mut vm = vm_for(&program, engine);
-        let trace = recorded(&mut vm, |vm, saved| {
+        let trace = recorded(vm_for(&program, engine), |vm, saved| {
             let id = vm.builtins.by_name["natural_to_int"] as usize;
             for call in [saved, vm.builtins.entries[id].func] {
                 assert_eq!(
@@ -602,9 +601,9 @@ fn stdlib_recorder_isolation() {
             }
             // Another thread must be able to enter while this scope is live.
             std::thread::spawn(move || {
-                let mut other = vm_for(&compile_source_hermetic("val answer = 1"), engine);
+                let other = vm_for(&compile_source_hermetic("val answer = 1"), engine);
                 assert_eq!(
-                    recorded(&mut other, |vm, _| {
+                    recorded(other, |vm, _| {
                         assert_eq!(
                             int(record_visit(&[Value::Int(7)], &mut vm.heap).unwrap()),
                             7
@@ -619,12 +618,17 @@ fn stdlib_recorder_isolation() {
         assert_eq!(trace, [-1]);
         // Catch only a synthetic scope unwind, never a language outcome.
         let unwind = std::panic::catch_unwind(|| {
-            let mut vm = vm_for(&compile_source_hermetic("val answer = 1"), engine);
-            recorded(&mut vm, |_, _| panic!("scope unwind"));
+            let vm = vm_for(&compile_source_hermetic("val answer = 1"), engine);
+            recorded(vm, |_, _| {
+                std::panic::resume_unwind(Box::new("scope unwind"))
+            });
         });
-        assert!(unwind.is_err());
+        assert_eq!(
+            unwind.unwrap_err().downcast_ref::<&str>(),
+            Some(&"scope unwind")
+        );
         assert!(RECORDING.with_borrow(Option::is_none));
-        assert!(recorded(&mut vm_for(&program, engine), |_, _| {}).is_empty());
+        assert!(recorded(vm_for(&program, engine), |_, _| {}).is_empty());
     }
 }
 
@@ -775,6 +779,13 @@ fn callback_source(call: &str, outcome: Outcome, observer: &str) -> String {
         Err(other) => panic!("unknown terminal error {other}"),
         Ok(_) => "x",
     };
+    if observer == FORMATTED {
+        return format!(
+            "{imports}import Std.List\nimport Std.Result\n\
+            fun visit (x : Int) = let val _ = {visit} in\n\
+            {result} end\nval answer = {call}"
+        );
+    }
     let expected = match outcome {
         Ok(value) => format!("\nval expected = {value}"),
         Err(_) => String::new(),
@@ -810,7 +821,7 @@ fn paired(call: &str, outcome: Outcome, visits: &[i64]) {
     let program = compile_source_hermetic(&callback_source(call, outcome, CONVERSION));
     let background = compile_source_hermetic(&callback_source(call, outcome, "x"));
     for engine in engines() {
-        let mut vm = vm_for(&program, engine);
+        let vm = vm_for(&program, engine);
         #[cfg(feature = "register-vm")]
         {
             let index = program
@@ -823,12 +834,11 @@ fn paired(call: &str, outcome: Outcome, visits: &[i64]) {
                 vm.register_code.is_register(index)
             );
         }
-        let trace = recorded(&mut vm, |vm, _| check_callback(vm, outcome));
+        let trace = recorded(vm, |vm, _| check_callback(vm, outcome));
         assert_eq!(trace, visits, "{engine:?} {call}");
         // The same workload without the visit conversion must be silent. Run
         // the original in an untouched VM while the recorder is still live.
-        let mut control = vm_for(&background, engine);
-        let interference = recorded(&mut control, |vm, _| {
+        let interference = recorded(vm_for(&background, engine), |vm, _| {
             check_callback(vm, outcome);
             check_callback(&mut vm_for(&program, engine), outcome);
         });
@@ -1062,10 +1072,9 @@ mod unavailable {
                 "internal builtin module '__Builtin.{leaf}' is not available in this build of hiko; enable cargo feature 'builtin-{feature}'"
             )
         );
-        let mut vm = vm_for(&compile_source_hermetic("val answer = 1"), Engine::Stack);
-        vm.enable_output_capture();
+        // No executable was produced. Check registration separately, without running a VM.
+        let vm = vm_for(&compile_source_hermetic("val answer = 1"), Engine::Stack);
         assert!(!vm.builtins.by_name.contains_key(name));
-        assert!(vm.get_output().is_empty());
         println!("{message}; {name} absent");
     }
 
