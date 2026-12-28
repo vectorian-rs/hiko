@@ -1316,13 +1316,39 @@ mod tests {
 
     #[test]
     fn test_rebinding_a_builtin_name_does_not_change_earlier_calls() {
-        let vm = run("import __Builtin.Int
+        let vm = run("import __Builtin.IntegerDomain
+             fun f (n : Natural) = BuiltinIntegerDomain.natural_to_int n
+             fun natural_to_int (n : Natural) = 42
+             val input : Natural = 7
+             val earlier = f input
+             val later = natural_to_int input");
+        assert_eq!(global_int(&vm, "earlier"), 7);
+        assert_eq!(global_int(&vm, "later"), 42);
+
+        let source = "import __Builtin.Int
              fun f n = BuiltinInt.to_string n
              fun int_to_string (n : Int) = \"shadowed\"
              val a = f 7
              val b = int_to_string 7
-             val result = if a = \"7\" andalso b = \"shadowed\" then 1 else 0");
-        assert_eq!(global_int(&vm, "result"), 1);
+             val result = if a = \"7\" andalso b = \"shadowed\" then 1 else 0";
+        #[cfg(feature = "builtin-convert")]
+        {
+            let vm = run(source);
+            assert_eq!(global_int(&vm, "result"), 1);
+        }
+        #[cfg(not(feature = "builtin-convert"))]
+        {
+            use hiko_compile::compiler::CompileError;
+            let tokens = Lexer::new(source, 0).tokenize().expect("lex");
+            let program = Parser::new(tokens).parse_program().expect("parse");
+            let err = Compiler::compile_with_internal_builtins(program, Default::default())
+                .expect_err("conversion module should be unavailable");
+            assert!(
+                matches!(&err, CompileError::Codegen(msg)
+                if msg.contains("__Builtin.Int") && msg.contains("builtin-convert")),
+                "{err:?}"
+            );
+        }
     }
 
     #[test]
@@ -1831,29 +1857,76 @@ mod tests {
 
     #[test]
     fn test_builtin_call_with_wrong_arity_fails_without_panicking() {
-        use hiko_compile::chunk::Chunk;
-        for arity in [0u8, 2] {
+        enum Args {
+            Int(i64),
+            Units(u8),
+        }
+
+        fn raw_call(name: &str, args: Args) -> VM {
             let mut code = vec![Op::GetGlobal as u8, 0, 0];
-            code.extend(std::iter::repeat_n(Op::Unit as u8, arity as usize));
-            code.extend([Op::Call as u8, arity, Op::Halt as u8]);
-            let program = hiko_compile::chunk::CompiledProgram {
+            let (arity, constants) = match args {
+                Args::Int(n) => {
+                    code.extend([Op::Const as u8, 0, 0]);
+                    (1, vec![Constant::Int(n)])
+                }
+                Args::Units(arity) => {
+                    code.extend(std::iter::repeat_n(Op::Unit as u8, arity as usize));
+                    (arity, Vec::new())
+                }
+            };
+            code.extend([Op::Call as u8, arity]);
+            code.extend([Op::SetGlobal as u8, 1, 0, Op::Halt as u8]);
+            let program = CompiledProgram {
                 main: Arc::new(Chunk {
                     code,
-                    constants: vec![Constant::String("abs_int".into())],
+                    constants,
                     spans: Vec::new(),
                 }),
                 main_n_locals: 0,
                 functions: Arc::from([]),
-                globals: Arc::from([Arc::from("abs_int")]),
+                globals: Arc::from([Arc::from(name), Arc::from("result")]),
             };
-            let mut vm = VM::try_new(program).expect("program should verify");
-            let err = vm.run().expect_err("wrong builtin arity should fail");
-            assert!(
-                err.message.contains("arg"),
-                "arity {arity}: {}",
-                err.message
-            );
+            VM::try_new(program).expect("program should verify")
         }
+
+        fn check_arity(name: &str) {
+            for arity in [0, 2] {
+                let mut vm = raw_call(name, Args::Units(arity));
+                let err = vm.run().expect_err("wrong builtin arity should fail");
+                assert!(
+                    err.message.contains("arg"),
+                    "arity {arity}: {}",
+                    err.message
+                );
+                assert_eq!(
+                    err.message,
+                    format!("builtin expects 1 arg, got {arity}"),
+                    "{name}"
+                );
+            }
+        }
+
+        let mut vm = raw_call("natural_to_int", Args::Int(7));
+        vm.run().unwrap();
+        assert_eq!(global_int(&vm, "result"), 7);
+        let mut invalid = raw_call("natural_to_int", Args::Int(-1));
+        assert_eq!(
+            invalid.run().unwrap_err().message,
+            "expected an integer in the Natural range"
+        );
+        check_arity("natural_to_int");
+
+        let mut abs = raw_call("abs_int", Args::Int(-7));
+        #[cfg(feature = "builtin-math")]
+        {
+            abs.run().unwrap();
+            let result = *abs.get_global("result").unwrap();
+            let value = crate::builtins::test_helpers::success(result, &abs.heap);
+            assert!(matches!(value, Value::Int(7)), "{value:?}");
+            check_arity("abs_int");
+        }
+        #[cfg(not(feature = "builtin-math"))]
+        assert_eq!(abs.run().unwrap_err().message, "undefined global: abs_int");
     }
 
     /// A call with a written-out tuple to a function that takes a tuple
