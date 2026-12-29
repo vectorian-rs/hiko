@@ -2,6 +2,7 @@
 use super::dispatch::CONCAT_BUF_KEEP_BYTES;
 use super::tests::compile_vm as machine;
 use super::*;
+use crate::builtins::test_helpers::heap_string;
 use crate::heap::GcStage;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 fn garbage(vm: &mut VM, count: usize) {
@@ -50,7 +51,7 @@ fn debit(vm: &mut VM, cost: Option<u64>) -> Result<(), &'static str> {
         .unwrap()
         .debit_gc(&mut vm.fuel_remaining, cost)
 }
-fn assert_settled(vm: &VM) {
+pub(super) fn assert_settled(vm: &VM) {
     assert!(vm.fuel_remaining.is_none());
     assert!(vm.fuel_entry.is_none());
 }
@@ -127,33 +128,99 @@ fn sibling_leases_share_one_cap_and_refund_once() {
     });
     assert_eq!(budget.used(), 80);
 }
+const BRIDGE: &str = "natural_to_int";
+const CALL: &str = "BuiltinIntegerDomain.natural_to_int 7";
+
+#[test]
+fn integer_domain_dispatch_before_and_after_override() {
+    let source = format!("import __Builtin.IntegerDomain\nval result = {CALL}");
+    let mut plain = super::tests::trusted_vm(&source);
+    plain.run().unwrap();
+    assert!(matches!(plain.get_global("result"), Some(Value::Int(7))));
+    let mut vm = super::tests::trusted_vm(&source);
+    vm.register_builtin(BRIDGE, |args, _| {
+        assert!(matches!(args, [Value::Int(7)]));
+        Ok(Value::Int(42))
+    })
+    .unwrap();
+    vm.run().unwrap();
+    assert!(matches!(vm.get_global("result"), Some(Value::Int(42))));
+    assert_eq!(vm.heap.host_work_used(), 1);
+}
+
 #[test]
 fn actual_run_and_slice_unwind_refund_with_vm_surviving() {
+    check_unwind(
+        &format!("import __Builtin.IntegerDomain\nval _ = {CALL}"),
+        BRIDGE,
+    );
+}
+
+#[cfg(feature = "builtin-testing")]
+#[test]
+fn actual_run_and_slice_unwind_refund_with_vm_surviving_testing() {
+    check_unwind(
+        "import __Builtin.Testing\nval _ = BuiltinTesting.panic \"rust panic\"",
+        "panic",
+    );
+}
+
+// The always-on bridge takes a Natural; the original Testing fixtures take strings.
+fn injection_result(args: &[Value], heap: &Heap, expected: &str) -> Value {
+    match args {
+        [Value::Int(7)] => Value::Int(7),
+        [v @ Value::Heap(_)] if heap_string(*v, heap) == expected => Value::Unit,
+        _ => panic!("unexpected injection {args:?}"),
+    }
+}
+
+fn check_unwind(source: &str, builtin: &str) {
     for slice in [false, true] {
-        let mut vm = super::tests::trusted_vm(
-            "import __Builtin.Testing\nval _ = BuiltinTesting.panic \"rust panic\"",
-        );
-        vm.register_builtin("panic", |_, _| panic!("injected Rust panic"))
-            .unwrap();
+        let mut vm = super::tests::trusted_vm(source);
+        vm.register_builtin(builtin, |args, heap| {
+            injection_result(args, heap, "rust panic");
+            panic!("injected Rust panic")
+        })
+        .unwrap();
         vm.set_fuel(100);
         let original = vm.fuel_budget().unwrap().clone();
-        assert!(
-            catch_unwind(AssertUnwindSafe(|| {
-                if slice {
-                    let _ = vm.run_slice(100);
-                } else {
-                    let _ = vm.run();
-                }
-            }))
-            .is_err()
-        );
-        assert_settled(&vm);
-        assert!(original.used() > 0 && original.used() < 100);
-        let spent = original.used();
-        vm.set_fuel(500);
-        drop(vm);
-        assert_eq!(original.used(), spent);
+        let payload = catch_unwind(AssertUnwindSafe(|| {
+            if slice {
+                let _ = vm.run_slice(100);
+            } else {
+                let _ = vm.run();
+            }
+        }))
+        .unwrap_err();
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"injected Rust panic"));
+        assert_eq!(vm.heap.host_work_used(), 1);
+        check_refund(vm, original);
     }
+}
+
+#[test]
+fn ordinary_fault_refunds_with_vm_surviving() {
+    let mut vm = machine("val result = \"new\"");
+    garbage(&mut vm, 1024);
+    vm.gc_test_trace = Some(vec![]);
+    vm.gc_test_fault = Some(GcStage::Commit);
+    vm.set_fuel(100);
+    let original = vm.fuel_budget().unwrap().clone();
+    assert_eq!(vm.run().unwrap_err().message, SCRATCH);
+    assert_commit_failure(&vm);
+    check_refund(vm, original);
+}
+
+fn check_refund(mut vm: VM, original: Arc<crate::budget::SharedBudget>) {
+    assert_settled(&vm);
+    let spent = original.used();
+    assert!((1..100).contains(&spent));
+    vm.set_fuel(500);
+    assert_eq!(vm.fuel_budget().unwrap().used(), 0);
+    assert_eq!(original.used(), spent);
+    drop(vm);
+    assert_eq!(original.used(), spent);
+    eprintln!("settled {spent}/100, unchanged after replacement and drop");
 }
 #[test]
 fn lease_refunds_the_original_arc_even_if_vm_budget_is_replaced() {
@@ -761,20 +828,65 @@ fn later_shared_charge_refuses_without_collection_or_unwrap_after_preflight() {
 // their setup separately so the concat witness remains R+2 versus R+1, rather
 // than silently replacing the old absolute cap with a looser arbitrary limit.
 fn builtin_module_setup(module: &str) -> (usize, u64) {
-    let mut vm = machine(&format!("import __Builtin.{module}\nval unused = 0"));
+    setup(&format!("import __Builtin.{module}"))
+}
+
+fn setup(prefix: &str) -> (usize, u64) {
+    let mut vm = machine(&format!("{prefix}\nval unused = 0"));
     vm.run().unwrap();
     (vm.heap.live_count(), vm.heap.successful_allocations())
 }
 
+const COMPONENTS: &str = r#"val a = "1" val b = "2" val c = "3" val d = "4""#;
+const DYNAMIC: &str = "(a ^ b) ^ (c ^ d)";
+const SCRATCH: &str = "GC scratch allocation failed";
+
+pub(super) fn committed(vm: &VM) -> bool {
+    vm.gc_test_trace
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|(stage, _)| *stage == GcStage::Commit)
+}
+
+pub(super) fn assert_commit_failure(vm: &VM) {
+    assert!(committed(vm));
+    assert_eq!(vm.gc_test_fault, None);
+    assert_eq!(vm.gc_failure.as_deref(), Some(SCRATCH));
+    assert!(vm.get_global("result").is_none());
+}
+
+fn next_op(vm: &VM) -> Op {
+    let frame = vm.frames.last().unwrap();
+    Op::try_from(vm.chunk_for_checked(frame.proto_idx).unwrap().code[frame.ip]).unwrap()
+}
+
 #[test]
 fn dynamic_concat_needs_two_input_slots_but_no_extra_pending_root_slot() {
-    let source = "import __Builtin.Int
-        val result = BuiltinInt.to_string 12 ^ BuiltinInt.to_string 34";
-    let (roots, setup_allocations) = builtin_module_setup("Int");
+    check_concat(
+        &format!("{COMPONENTS} val result = {DYNAMIC}"),
+        setup(COMPONENTS),
+    );
+}
+
+#[cfg(feature = "builtin-convert")]
+#[test]
+fn dynamic_concat_needs_two_input_slots_but_no_extra_pending_root_slot_convert() {
+    check_concat(
+        "import __Builtin.Int\nval result = BuiltinInt.to_string 12 ^ BuiltinInt.to_string 34",
+        builtin_module_setup("Int"),
+    );
+}
+
+fn check_concat(source: &str, (roots, setup_allocations): (usize, u64)) {
     let mut short = machine(source);
     short.set_max_heap(roots + 1);
     assert!(short.run().unwrap_err().is_heap_limit());
+    assert_eq!(short.heap.successful_allocations(), setup_allocations + 1);
+    assert!(short.get_global("result").is_none());
+    assert!(short.gc_failure.is_none());
     let mut vm = machine(source);
+    vm.gc_test_trace = Some(vec![]);
     vm.set_max_heap(roots + 2);
     vm.run().unwrap();
     let Value::Heap(r) = *vm.get_global("result").unwrap() else {
@@ -783,10 +895,78 @@ fn dynamic_concat_needs_two_input_slots_but_no_extra_pending_root_slot() {
     assert!(matches!(vm.heap.get(r).unwrap(), HeapObject::String(s) if s.as_ref() == "1234"));
     assert_eq!(vm.heap.successful_allocations(), setup_allocations + 3);
     assert_eq!(vm.heap.live_count(), roots + 1);
+    assert!(committed(&vm));
+    eprintln!(
+        "concat R={roots} A={setup_allocations} short refused; commit live={} allocations={}",
+        vm.heap.live_count(),
+        vm.heap.successful_allocations()
+    );
 }
 
 #[test]
 fn concat_restores_only_keepable_buffer_even_when_safepoint_fails() {
+    let source = format!("{COMPONENTS} val result = {DYNAMIC}");
+    let (roots, allocations) = setup(COMPONENTS);
+    let mut full = machine(&source);
+    full.set_max_heap(roots + 2);
+    full.gc_test_trace = Some(vec![]);
+    full.gc_test_fault = Some(GcStage::Commit);
+    assert_eq!(full.run().unwrap_err().message, SCRATCH);
+    assert_commit_failure(&full);
+    assert_eq!(full.heap.successful_allocations(), allocations + 2);
+
+    // Both inner concats use the same scratch buffer. Install it only at the outer one.
+    for capacity in [32, CONCAT_BUF_KEEP_BYTES + 1] {
+        let mut vm = machine(&source);
+        vm.set_max_heap(roots + 2);
+        vm.gc_test_trace = Some(vec![]);
+        let mut concats = 0;
+        for _ in 0..100 {
+            assert!(matches!(vm.run_slice(1), RunResult::Yielded));
+            if next_op(&vm) == Op::ConcatString {
+                assert_eq!(vm.heap.successful_allocations(), allocations + concats);
+                assert_eq!(vm.heap.live_count(), roots + concats as usize);
+                concats += 1;
+                if concats == 3 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(concats, 3);
+        assert!(vm.gc_test_trace.as_ref().unwrap().is_empty());
+        let [.., Value::Heap(a), Value::Heap(b)] = vm.stack() else {
+            panic!("expected two operands")
+        };
+        assert_ne!(a, b);
+        assert_eq!(heap_string(Value::Heap(*a), &vm.heap), "12");
+        assert_eq!(heap_string(Value::Heap(*b), &vm.heap), "34");
+        vm.concat_buf = String::with_capacity(capacity);
+        let actual = vm.concat_buf.capacity();
+        assert_eq!(actual <= CONCAT_BUF_KEEP_BYTES, capacity == 32);
+        vm.gc_test_fault = Some(GcStage::Commit);
+        assert!(
+            matches!(vm.run_slice(1), RunResult::Failed(ProcessFailure::RuntimeError(m)) if m == SCRATCH)
+        );
+        assert_commit_failure(&vm);
+        assert_eq!(vm.heap.successful_allocations(), allocations + 2);
+        assert_eq!(
+            vm.concat_buf.capacity(),
+            if actual <= CONCAT_BUF_KEEP_BYTES {
+                actual
+            } else {
+                0
+            }
+        );
+        eprintln!(
+            "outer concat: {actual} -> {} after {SCRATCH}",
+            vm.concat_buf.capacity()
+        );
+    }
+}
+
+#[cfg(feature = "builtin-convert")]
+#[test]
+fn concat_restores_only_keepable_buffer_even_when_safepoint_fails_convert() {
     let (roots, setup_allocations) = builtin_module_setup("Int");
     for capacity in [32, CONCAT_BUF_KEEP_BYTES + 1] {
         let mut vm = machine(
@@ -815,25 +995,65 @@ fn concat_restores_only_keepable_buffer_even_when_safepoint_fails() {
 
 #[test]
 fn constant_cache_hit_does_not_enter_a_safepoint() {
-    let (roots, _) = builtin_module_setup("Testing");
-    let mut vm = super::tests::trusted_vm(
-        "import __Builtin.Testing
-        val first = \"cached\" val _ = BuiltinTesting.panic first
-        val result = if first = \"cached\" then 7 else 0",
-    );
-    vm.register_builtin("panic", |_, heap| {
-        for _ in 0..1024 {
-            heap.alloc(HeapObject::String("garbage".into()))
-                .map_err(|e| e.to_string())?;
+    check_cache("IntegerDomain", CALL, BRIDGE);
+}
+
+#[cfg(feature = "builtin-testing")]
+#[test]
+fn constant_cache_hit_does_not_enter_a_safepoint_testing() {
+    check_cache("Testing", "BuiltinTesting.panic first", "panic");
+}
+
+fn check_cache(module: &str, call: &str, builtin: &str) {
+    use hiko_compile::decode::{Operands, decode_chunk};
+    let (roots, allocations) = builtin_module_setup(module);
+    for second in ["cached", "different"] {
+        let mut vm = super::tests::trusted_vm(&format!(
+            r#"import __Builtin.{module}
+        val first = "cached" val _ = {call}
+        val result = if first = "{second}" then 7 else 0"#
+        ));
+        let mut slots = Vec::new();
+        for instr in decode_chunk(&vm.main_chunk).unwrap() {
+            if let (Op::Const, Operands::Index(n)) = (instr.op, instr.operands)
+                && matches!(&vm.main_chunk.constants[n as usize], Constant::String(s) if s == "cached" || s == "different")
+            {
+                slots.push(n as usize);
+            }
         }
-        Ok(Value::Unit)
-    })
-    .unwrap();
-    vm.gc_test_fault = Some(GcStage::Commit);
-    vm.run().unwrap();
-    assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
-    assert_eq!(vm.heap.live_count(), roots + 1025);
-    assert_eq!(vm.gc_test_fault, Some(GcStage::Commit));
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[0] == slots[1], second == "cached");
+        vm.register_builtin(builtin, |args, heap| {
+            for _ in 0..1024 {
+                heap.alloc(HeapObject::String("garbage".into()))
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(injection_result(args, heap, "cached"))
+        })
+        .unwrap();
+        vm.gc_test_trace = Some(vec![]);
+        vm.gc_test_fault = Some(GcStage::Commit);
+        let outcome = vm.run();
+        assert_eq!(vm.heap.live_count(), roots + 1025);
+        assert_eq!(vm.heap.successful_allocations(), allocations + 1025);
+        assert!(vm.heap.should_collect());
+        assert!(vm.string_cache.get(usize::MAX, slots[0]).is_some());
+        if second == "cached" {
+            outcome.unwrap();
+            assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
+            assert_eq!(vm.gc_test_fault, Some(GcStage::Commit));
+            assert!(vm.gc_test_trace.as_ref().unwrap().is_empty());
+        } else {
+            assert_eq!(outcome.unwrap_err().message, SCRATCH);
+            assert_commit_failure(&vm);
+            assert!(vm.string_cache.get(usize::MAX, slots[1]).is_none());
+        }
+        eprintln!(
+            "{module} slots={slots:?} live={} due, fault={:?}",
+            vm.heap.live_count(),
+            vm.gc_test_fault
+        );
+    }
 }
 
 #[test]
@@ -863,83 +1083,187 @@ fn limit_pressure_is_forced_even_when_cadence_is_also_due() {
 
 #[test]
 fn spilled_field_roots_survive_translated_caller_to_allocating_fallback() {
-    fn inject(heap: &mut Heap, bytes: bool) -> Result<Value, String> {
-        heap.alloc(HeapObject::String("g".repeat(1024).into()))
-            .map_err(|e| e.to_string())?;
-        if bytes {
-            heap.set_max_bytes(heap.live_bytes());
-        } else {
-            heap.set_max_objects(heap.live_count());
-        }
-        Ok(Value::Unit)
-    }
+    check_spill(false, false);
+}
+#[cfg(feature = "builtin-convert")]
+#[test]
+fn spilled_field_roots_survive_translated_caller_to_allocating_fallback_convert() {
+    check_spill(true, false);
+}
+#[cfg(feature = "builtin-testing")]
+#[test]
+fn spilled_field_roots_survive_translated_caller_to_allocating_fallback_testing() {
+    check_spill(false, true);
+}
+#[cfg(all(feature = "builtin-convert", feature = "builtin-testing"))]
+#[test]
+fn spilled_field_roots_survive_translated_caller_to_allocating_fallback_convert_testing() {
+    check_spill(true, true);
+}
+
+fn check_spill(convert: bool, testing: bool) {
+    let (formatting, argument) = if convert {
+        ("import __Builtin.Int", "BuiltinInt.to_string 7")
+    } else {
+        (r#"fun fresh s = s ^ """#, r#"fresh "7""#)
+    };
+    let (module, builtin, call) = if testing {
+        ("Testing", "panic", r#"BuiltinTesting.panic "inject""#)
+    } else {
+        ("IntegerDomain", BRIDGE, CALL)
+    };
+    let source = format!(
+        "import __Builtin.{module}
+        {formatting}
+        fun allocating s = let
+        val _ = {call} val tuple = (s,s,s,s,s,s)
+        in case tuple of (a,b,c,d,e,f) => a end
+        fun caller s = let val _ = allocating s in s end
+        val result = caller ({argument})"
+    );
     for bytes in [false, true] {
         for slice in [false, true] {
-            let mut vm = super::tests::trusted_vm(
-                "import __Builtin.Int
-                import __Builtin.Testing
-                fun allocating s = let
-                val _ = BuiltinTesting.panic \"inject\" val tuple = (s,s,s,s,s,s)
-                in case tuple of (a,b,c,d,e,f) => a end
-                fun caller s = let val _ = allocating s in s end
-                val result = caller (BuiltinInt.to_string 7)",
-            );
-            vm.register_builtin(
-                "panic",
-                if bytes {
-                    |_, heap| inject(heap, true)
+            for fault in [false, true] {
+                let mut vm = super::tests::trusted_vm(&source);
+                vm.register_builtin(
+                    builtin,
+                    if bytes {
+                        |args, heap| spill_pressure(args, heap, true)
+                    } else {
+                        |args, heap| spill_pressure(args, heap, false)
+                    },
+                )
+                .unwrap();
+                let proto = |name| {
+                    vm.protos
+                        .iter()
+                        .position(|p| p.name.as_deref() == Some(name))
+                        .unwrap()
+                };
+                let caller = proto("caller");
+                let allocating = proto("allocating");
+                #[cfg(feature = "register-vm")]
+                {
+                    assert!(vm.register_code.is_register(caller));
+                    assert!(!vm.register_code.is_register(allocating));
+                }
+                vm.gc_test_trace = Some(vec![]);
+                vm.gc_test_fault = fault.then_some(GcStage::Commit);
+                if slice {
+                    run_spill_slices(&mut vm, caller, allocating, fault);
+                } else if fault {
+                    assert_eq!(vm.run().unwrap_err().message, SCRATCH);
                 } else {
-                    |_, heap| inject(heap, false)
-                },
-            )
-            .unwrap();
-            #[cfg(feature = "register-vm")]
-            {
-                let caller = vm
-                    .protos
-                    .iter()
-                    .position(|p| p.name.as_deref() == Some("caller"))
-                    .unwrap();
-                let allocating = vm
-                    .protos
-                    .iter()
-                    .position(|p| p.name.as_deref() == Some("allocating"))
-                    .unwrap();
-                assert!(vm.register_code.is_register(caller));
-                assert!(!vm.register_code.is_register(allocating));
-            }
-            vm.gc_test_trace = Some(Vec::new());
-            if slice {
-                let mut done = false;
-                for _ in 0..1000 {
-                    match vm.run_slice(1) {
-                        RunResult::Done => {
-                            done = true;
-                            break;
-                        }
-                        RunResult::Yielded => (),
-                        other => panic!("unexpected sliced outcome: {other:?}"),
+                    vm.run().unwrap();
+                }
+                assert!(committed(&vm));
+                assert_eq!(vm.heap.host_work_used(), 1);
+                let garbage = vm
+                    .heap
+                    .count_objects(|obj| matches!(obj, HeapObject::String(s) if s.len() == 1024));
+                assert_eq!(garbage, usize::from(fault));
+                if fault {
+                    assert_commit_failure(&vm);
+                } else {
+                    let result = *vm.get_global("result").unwrap();
+                    assert_eq!(heap_string(result, &vm.heap), "7");
+                    assert_eq!(
+                        vm.heap.successful_allocations(),
+                        vm.heap.live_count() as u64 + 1
+                    );
+                    if !convert {
+                        assert!(
+                            vm.string_cache
+                                .values()
+                                .any(|r| heap_string(Value::Heap(r), &vm.heap) == "7")
+                        );
+                        assert_eq!(
+                            vm.heap.count_objects(
+                                |obj| matches!(obj, HeapObject::String(s) if s.as_ref() == "7")
+                            ),
+                            2
+                        );
                     }
                 }
-                assert!(done);
-            } else {
-                vm.run().unwrap();
+                eprintln!(
+                    "spill C={convert} T={testing} register={} bytes={bytes} slice={slice} fault={fault} commit live={} allocated={}",
+                    cfg!(feature = "register-vm"),
+                    vm.heap.live_count(),
+                    vm.heap.successful_allocations()
+                );
             }
-            let Value::Heap(r) = *vm.get_global("result").unwrap() else {
-                panic!("missing string")
-            };
-            assert!(matches!(vm.heap.get(r).unwrap(), HeapObject::String(s) if s.as_ref() == "7"));
-            assert!(!vm.gc_test_trace.as_ref().unwrap().is_empty());
         }
     }
 }
 
+fn spill_pressure(args: &[Value], heap: &mut Heap, bytes: bool) -> Result<Value, String> {
+    heap.alloc(HeapObject::String("g".repeat(1024).into()))
+        .map_err(|e| e.to_string())?;
+    if bytes {
+        heap.set_max_bytes(heap.live_bytes());
+        assert!(heap.ensure_can_allocate_bytes(1).is_err());
+    } else {
+        heap.set_max_objects(heap.live_count());
+        assert_eq!(heap.max_objects(), Some(heap.live_count()));
+    }
+    assert!(!heap.should_collect() && !heap.should_collect_at_boundary());
+    Ok(injection_result(args, heap, "inject"))
+}
+
+fn run_spill_slices(vm: &mut VM, caller: usize, allocating: usize, fault: bool) {
+    let mut at_tuple = false;
+    for _ in 0..1000 {
+        let outcome = vm.run_slice(1);
+        if at_tuple {
+            assert!(committed(vm));
+        }
+        match outcome {
+            RunResult::Yielded => (),
+            RunResult::Failed(ProcessFailure::RuntimeError(m))
+                if fault && m == SCRATCH && at_tuple =>
+            {
+                return;
+            }
+            RunResult::Done if !fault && at_tuple => return,
+            other => panic!("unexpected sliced outcome: {other:?}"),
+        }
+        if !at_tuple {
+            assert!(vm.gc_test_trace.as_ref().unwrap().is_empty());
+            if next_op(vm) == Op::MakeTuple {
+                let [.., outer, inner] = vm.frames.as_slice() else {
+                    panic!("missing caller")
+                };
+                assert_eq!((outer.proto_idx, inner.proto_idx), (caller, allocating));
+                let fields = &vm.stack()[vm.stack().len() - 6..];
+                let Value::Heap(r) = fields[0] else {
+                    panic!("missing argument")
+                };
+                assert!(
+                    fields
+                        .iter()
+                        .all(|v| matches!(v, Value::Heap(s) if *s == r))
+                );
+                assert_eq!(heap_string(fields[0], &vm.heap), "7");
+                assert!(!vm.string_cache.values().any(|s| s == r));
+                assert!(
+                    !vm.globals
+                        .iter()
+                        .flatten()
+                        .any(|v| matches!(v, Value::Heap(s) if *s == r))
+                );
+                at_tuple = true;
+            }
+        }
+    }
+    panic!("spill fixture did not finish in 1000 slices");
+}
+
 #[test]
 fn seven_allocating_families_preserve_results_at_adjacent_limits() {
+    let concat = format!(r#"{COMPONENTS} val result = if {DYNAMIC} = "1234" then 7 else 0"#);
     let sources = [
         "val result = if \"constant\" = \"constant\" then 7 else 0",
-        "import __Builtin.Int
-         val result = if (BuiltinInt.to_string 12 ^ BuiltinInt.to_string 34) = \"1234\" then 7 else 0",
+        &concat,
         "fun first t = case t of (a,b,c,d,e,f) => a val result = first (7,2,3,4,5,6)",
         "datatype T = Box of Int * Int * Int * Int * Int * Int
          fun first (Box (a,b,c,d,e,f)) = a val result = first (Box (7,2,3,4,5,6))",
@@ -948,51 +1272,65 @@ fn seven_allocating_families_preserve_results_at_adjacent_limits() {
         GROUP,
     ];
     for source in sources {
-        let mut plain = machine(source);
-        plain.run().unwrap();
-        assert!(matches!(plain.get_global("result"), Some(Value::Int(7))));
-        let allocations = plain.heap.successful_allocations() as usize;
-        // Bounded deterministic quota-boundary tests, not performance sampling.
-        for bytes in [false, true] {
-            let mut low = 0;
-            let mut high = if bytes {
-                plain.heap.peak_bytes()
+        check_adjacent(source);
+    }
+}
+
+#[cfg(feature = "builtin-convert")]
+#[test]
+fn seven_allocating_families_preserve_results_at_adjacent_limits_convert() {
+    check_adjacent(
+        r#"import __Builtin.Int
+         val result = if (BuiltinInt.to_string 12 ^ BuiltinInt.to_string 34) = "1234" then 7 else 0"#,
+    );
+}
+
+fn check_adjacent(source: &str) {
+    let mut plain = machine(source);
+    plain.run().unwrap();
+    assert!(matches!(plain.get_global("result"), Some(Value::Int(7))));
+    let allocations = plain.heap.successful_allocations() as usize;
+    // Bounded deterministic quota-boundary tests, not performance sampling.
+    for bytes in [false, true] {
+        let mut low = 0;
+        let mut high = if bytes {
+            plain.heap.peak_bytes()
+        } else {
+            allocations
+        };
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let mut vm = machine(source);
+            if bytes {
+                vm.set_max_memory_bytes(mid);
             } else {
-                allocations
-            };
-            while low < high {
-                let mid = low + (high - low) / 2;
-                let mut vm = machine(source);
-                if bytes {
-                    vm.set_max_memory_bytes(mid);
-                } else {
-                    vm.set_max_heap(mid);
+                vm.set_max_heap(mid);
+            }
+            match vm.run() {
+                Ok(()) => {
+                    assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
+                    high = mid;
                 }
-                match vm.run() {
-                    Ok(()) => {
-                        assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
-                        high = mid;
-                    }
-                    Err(e) => {
-                        assert_quota_refusal(e, bytes);
-                        low = mid + 1;
-                    }
+                Err(e) => {
+                    assert_quota_refusal(e, bytes);
+                    low = mid + 1;
                 }
             }
-            assert!(low > 0);
-            for limit in [low - 1, low, low + 1] {
-                let mut vm = machine(source);
-                if bytes {
-                    vm.set_max_memory_bytes(limit);
-                } else {
-                    vm.set_max_heap(limit);
-                }
-                if limit < low {
-                    assert_quota_refusal(vm.run().unwrap_err(), bytes);
-                } else {
-                    vm.run().unwrap();
-                    assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
-                }
+        }
+        assert!(low > 0);
+        eprintln!("{source}: bytes={bytes} boundary={low}");
+        for limit in [low - 1, low, low + 1] {
+            let mut vm = machine(source);
+            if bytes {
+                vm.set_max_memory_bytes(limit);
+            } else {
+                vm.set_max_heap(limit);
+            }
+            if limit < low {
+                assert_quota_refusal(vm.run().unwrap_err(), bytes);
+            } else {
+                vm.run().unwrap();
+                assert!(matches!(vm.get_global("result"), Some(Value::Int(7))));
             }
         }
     }
