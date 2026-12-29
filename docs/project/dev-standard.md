@@ -80,6 +80,23 @@ boundaries, and ABI or encoding assumptions that could regress.
 
 ### Test placement and module layout
 
+Use the fewest files that give each responsibility a clear home. Start with `name.rs`.
+When a part deserves its own name, declare `mod part;` there and put it in `name/part.rs`.
+Use this layout for new and reorganized Rust modules across both workspaces. Do not add
+`name/mod.rs`, `name/name.rs` or a directory just to hold one implementation file.
+Cargo test helpers are an exception below.
+
+- Keep `lib.rs` and `main.rs` focused on the public surface or startup. A small crate
+  can fit in its root. A module owner can hold shared state and the operations that
+  define it; it need not be an empty list of declarations.
+- Name children for the decision they own: `fuel.rs`, `dispatch.rs`, `sandbox.rs`.
+  The path supplies context: prefer `vm/fuel.rs` to `vm/vm_fuel.rs`. Avoid `misc`,
+  `utils`, numbered parts and one file per type or method.
+- Prefer siblings. Add another level only when a child has its own private family.
+  If two files need constant cross-references or wider visibility just to work together,
+  keep the invariant and its implementation together. At about 800 lines, look for a
+  meaningful split. This is a review prompt, not a limit.
+
 Choose the location by the access a test needs, not its speed.
 Follow [Rust test organization][rust-testing] and [Cargo test targets][cargo-test-targets].
 
@@ -98,12 +115,86 @@ as a dependency and cannot see those helpers. Share integration helpers in
 Use `[dev-dependencies]` for test dependencies. Keep benchmarks and fuzz harnesses separate.
 Reuse fixture helpers when setup and grants match. Avoid a workspace-wide test crate by default.
 
-Group code by responsibility so contributors can find and change it without editing the parent module.
-At about 800 lines, look for a meaningful split. This is not a limit.
-Keep a protocol with its invariants if splitting them makes review harder.
+For a large private suite use `name/tests.rs` for shared setup and declarations,
+then `name/tests/topic.rs` for distinct contracts. A test of just one child can
+live under that child instead. Do not create both locations for the same contract.
 
-When splitting a subsystem, move its private tests by the same topics in the same change.
-Preserve test names, feature gates and assertions. Check filters that use old module paths.
+For example, the VM can grow in stages. These are possible paths, not required files:
+
+```text
+src/
+├── vm.rs                 # VM state, construction and entry points
+└── vm/
+    ├── dispatch.rs       # instruction execution
+    ├── fuel.rs           # fuel leases and settlement
+    ├── gc.rs             # collection and roots
+    ├── host.rs           # host calls
+    ├── register.rs       # register execution
+    ├── runtime_bridge.rs # suspension and resumption
+    ├── tests.rs          # shared private VM fixtures
+    └── tests/
+        ├── builtins.rs
+        ├── fuel.rs
+        └── sandbox.rs
+```
+
+Keep state in `vm.rs` until `machine.rs` would own a distinct invariant. Do not add
+`execution.rs` as a second name for dispatch, or duplicate configuration limits in the VM.
+
+#### Feature independence and test ownership
+
+Treat minimal interpreter builds as first-class configurations. An optional capability
+must build and run its own tests with only its real dependencies. Removing it must
+not disable tests of unrelated behavior.
+
+Put a test with the behavior it checks, not the representation it uses. For example,
+the integer → string → integer round trip belongs to `builtin-convert`: both functions
+are conversions. It must run with Convert alone. String splitting and joining must
+remain testable with `builtin-string` alone.
+
+- Gate only the part that needs an optional feature. If a test prints a result merely
+  to observe it, check the value without Stdio too. Keep the enabled output assertion.
+- Do not add a Cargo dependency, widen a grant or hide a misplaced test behind a
+  second feature gate to make a profile pass.
+- For affected features, check which tests actually run with no defaults, with the
+  minimum required features, with each prerequisite omitted, and in default and
+  all-feature builds. An unavailable import is not evidence of runtime denial:
+  test denial with the capability compiled in but permission withheld.
+
+#### Choosing boundaries by crate
+
+Use these starting points when a change needs a split. They are not a migration checklist.
+
+| Crate | Keep together or split by responsibility |
+| --- | --- |
+| `hiko-vm` | Start with `vm.rs` and the private suite above. Keep scheduler tests under `threaded`, not `vm`. Keep policy, heap, backend and shape tests with `config`, `heap`, `io_backend` and `shape_check` respectively. |
+| `hiko-compile` | Keep compilation entry points and shared context in `compiler.rs`. Separate import processing, bytecode emission and pattern lowering under `compiler/` before splitting individual expressions. Keep loader resolution in `resolve.rs`. |
+| `hiko-types` | Keep `InferCtx` and inference entry points in `infer.rs`. Group declarations in `infer/decl.rs` if needed; retain distinct unification, generalization and overload rules. |
+| `hiko-syntax` | Keep lexer, parser, desugaring and formatting separate. Use the existing `parser/{decl,expr,pattern,types}.rs` boundaries for large parser test groups. |
+| `hiko-cli` | Keep argument dispatch separate from commands. Keep installation, lock verification and policy distinct; share VM construction rather than repeating it per command. |
+| `hiko-builtin-meta` | Keep one signature family per module and common ABI definitions together. Do not create a file per builtin. |
+| `hiko-std-native` | Keep one module per native capability. Use `filesystem.rs` with `filesystem/{beneath,glob,walk}.rs` as the model for a larger family. |
+| `hiko-common` | Keep shared HTTP, hash and timeout rules separate. Leave helpers used by only one crate in that crate. |
+| `hiko-json` | Share the parsing core and errors; keep reader and owned-value behavior distinct. |
+| `hiko-dict` | Keep the small dictionary implementation in `lib.rs` and verification in `verification.rs`. |
+| `hiko-docgen` | Separate package input, export discovery, narrative, highlighting and page rendering. Do not split by output page. |
+| `tree-sitter-hiko` | Keep the Rust binding small. Change generated parser files through their generator. |
+| `hiko-distribution` | Keep CLI startup in `main.rs` and extension assembly in `bundle.rs`. |
+| `hiko-ext-aws` | Keep registration in `lib.rs`. Separate shared profile handling and failure mapping before splitting S3, SQS or CloudWatch operations by service. |
+| `hiko-ext-github` | Keep the adapter together until separate operations need their own policy or response handling. |
+| `fixture`, `fixture-host` | Keep the extension and its host as separate small Cargo targets, not a shared production abstraction. |
+| `hiko-syntax-fuzz`, `hiko-vm-fuzz` | Preserve Cargo's named fuzz targets and their entry files. Share setup only when inputs and invariants match. |
+
+#### Moving existing modules
+
+Make structural moves separately from behavior changes. For `vm/mod.rs` → `vm.rs`,
+keep `mod vm;` and the child paths unchanged. Extracting inline `mod tests { … }` to
+`vm/tests.rs` with `#[cfg(test)] mod tests;` preserves `vm::tests::…`. Adding another
+module level changes test paths. Preserve existing names by default; for an approved
+rename, map old to new names and update filters, ledgers and references together.
+Compare test discovery and outcomes under the affected features, not just totals.
+Preserve visibility, feature gates, assertions and public paths. When splitting a
+subsystem, move its private tests by the same topics in the same change.
 
 [rust-testing]: https://doc.rust-lang.org/book/ch11-03-test-organization.html
 [cargo-test-targets]: https://doc.rust-lang.org/cargo/reference/cargo-targets.html#tests
