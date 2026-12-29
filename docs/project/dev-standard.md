@@ -141,6 +141,26 @@ src/
 Keep state in `vm.rs` until `machine.rs` would own a distinct invariant. Do not add
 `execution.rs` as a second name for dispatch, or duplicate configuration limits in the VM.
 
+#### Feature independence and test ownership
+
+Treat minimal interpreter builds as first-class configurations. An optional capability
+must build and run its own tests with only its real dependencies. Removing it must
+not disable tests of unrelated behavior.
+
+Put a test with the behavior it checks, not the representation it uses. For example,
+the integer → string → integer round trip belongs to `builtin-convert`: both functions
+are conversions. It must run with Convert alone. String splitting and joining must
+remain testable with `builtin-string` alone.
+
+- Gate only the part that needs an optional feature. If a test prints a result merely
+  to observe it, check the value without Stdio too. Keep the enabled output assertion.
+- Do not add a Cargo dependency, widen a grant or hide a misplaced test behind a
+  second feature gate to make a profile pass.
+- For affected features, check which tests actually run with no defaults, with the
+  minimum required features, with each prerequisite omitted, and in default and
+  all-feature builds. An unavailable import is not evidence of runtime denial:
+  test denial with the capability compiled in but permission withheld.
+
 #### Choosing boundaries by crate
 
 Use these starting points when a change needs a split. They are not a migration checklist.
