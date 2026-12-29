@@ -813,7 +813,14 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    use crate::test_support::{compile_native, compile_source_hermetic as compile};
+    use crate::test_support::{
+        compile_native, compile_source_hermetic as compile, hermetic_loader_options,
+    };
+    use crate::value::HeapObject;
+    use hiko_builtin_meta::{PROCESS_AWAIT_RESULT_ERR_TAG, PROCESS_JOIN_ERROR_RUNTIME_ERROR_TAG};
+    use hiko_compile::compiler::{CompileError, Compiler};
+    use hiko_syntax::{lexer::Lexer, parser::Parser};
+    use std::collections::HashSet;
 
     struct MissingPidScheduler;
 
@@ -930,80 +937,419 @@ mod tests {
         assert_eq!(output, vec!["done\n"]);
     }
 
+    fn assert_terminal(rt: &Runtime, root: Pid, failure: Option<ProcessFailure>, output: &[&str]) {
+        let parent = &rt.processes[&root];
+        assert_eq!(rt.process_count(), 1);
+        assert!(parent.parent.is_none() && parent.children.is_empty());
+        let actual = match &parent.status {
+            ProcessStatus::Done => None,
+            ProcessStatus::Failed(err) => Some(err),
+            other => panic!("root not terminal: {other:?}"),
+        };
+        assert_eq!(actual, failure.as_ref());
+        let report = rt.lifecycle_report(root);
+        assert_eq!(report.output, output);
+        assert!(report.leftovers.is_empty(), "{:?}", report.leftovers);
+        assert_eq!(rt.try_dequeue(), None);
+    }
+
+    // Private table controls, not calls to optional builtins. Evaluate the factory
+    // outside the table so the parent stays alive while we step its children.
+    fn fifo() -> (Runtime, Pid, VM) {
+        let program = compile_native(
+            "val ten = fn () => 10
+             val twenty = fn () => 20
+             fun make x = fn () => x + 32
+             val answer = make 10
+             val contrast = make 11",
+        );
+        let mut setup = VM::new(program.clone());
+        setup.run().unwrap();
+        let mut rt = Runtime::new();
+        let root = rt.spawn_root(program);
+        assert_eq!(rt.try_dequeue(), Some(root));
+        (rt, root, setup)
+    }
+
+    fn spawn(rt: &mut Runtime, root: Pid, setup: &mut VM, name: &str) -> Pid {
+        let Some(&Value::Heap(r)) = setup.get_global(name) else {
+            panic!("missing {name}")
+        };
+        let HeapObject::Closure {
+            proto_idx,
+            captures,
+        } = setup.heap.get(r).unwrap()
+        else {
+            panic!("not a closure: {name}")
+        };
+        let (proto, captures) = (*proto_idx, Arc::clone(captures));
+        match name {
+            "answer" => assert!(matches!(&*captures, [Value::Int(10)])),
+            "contrast" => assert!(matches!(&*captures, [Value::Int(11)])),
+            _ => assert!(captures.is_empty()),
+        }
+        let sent = captures
+            .iter()
+            .map(|&v| {
+                crate::sendable::serialize_shared(v, &mut setup.heap)
+                    .unwrap()
+                    .0
+            })
+            .collect();
+        let child = rt.handle_spawn(root, proto, sent).unwrap();
+        assert_eq!(rt.processes[&child].parent, Some(root));
+        assert!(rt.processes[&root].children.contains(&child));
+        child
+    }
+
+    fn finish_child(rt: &mut Runtime, child: Pid) {
+        assert_eq!(rt.try_dequeue(), Some(child));
+        rt.run_one_slice(child).unwrap();
+        assert!(!rt.processes.contains_key(&child));
+    }
+
+    fn assert_records(rt: &Runtime, root: Pid, expected: &[(Pid, i64)]) {
+        assert_eq!(rt.process_count(), 1);
+        assert_eq!(rt.tombstones.len(), expected.len());
+        assert_eq!(rt.processes[&root].children.len(), expected.len());
+        for &(child, value) in expected {
+            assert!(rt.processes[&root].children.contains(&child));
+            let record = &rt.tombstones[&child];
+            assert_eq!(record.parent, root);
+            assert!(
+                matches!(record.outcome, ChildOutcome::Ok(SendableValue::Int(n)) if n == value)
+            );
+        }
+    }
+
+    fn placeholder(rt: &mut Runtime, root: Pid) {
+        let vm = &mut rt.processes.get_mut(&root).unwrap().vm;
+        assert!(vm.stack.is_empty());
+        vm.push_value(Value::Unit);
+    }
+
+    fn park(rt: &mut Runtime, root: Pid, child: Pid, kind: AwaitKind) {
+        placeholder(rt, root);
+        rt.handle_await(root, child, kind);
+        assert!(matches!(rt.processes[&root].status,
+            ProcessStatus::Blocked(BlockReason::Await { child: c, kind: k }) if c == child && k == kind));
+        assert_eq!(rt.waiters, HashMap::from([(child, vec![root])]));
+        assert!(rt.tombstones.is_empty());
+        assert!(matches!(
+            rt.processes[&root].vm.stack.as_slice(),
+            [Value::Unit]
+        ));
+    }
+
+    fn resume(rt: &mut Runtime, root: Pid) -> Value {
+        assert_eq!(rt.try_dequeue(), Some(root));
+        assert_eq!(rt.try_dequeue(), None);
+        assert!(rt.waiters.is_empty() && rt.any_waiters.is_empty() && rt.group_waiters.is_empty());
+        let parent = rt.processes.get_mut(&root).unwrap();
+        assert!(parent.is_runnable());
+        assert_eq!(parent.vm.stack.len(), 1);
+        parent.vm.stack.pop().unwrap()
+    }
+
+    fn join_int(rt: &mut Runtime, root: Pid, child: Pid, expected: i64) {
+        placeholder(rt, root);
+        rt.handle_await(root, child, AwaitKind::Raw);
+        assert!(matches!(resume(rt, root), Value::Int(n) if n == expected));
+    }
+
+    fn finish_root(rt: &mut Runtime, root: Pid) {
+        rt.terminate(root, ChildOutcome::Ok(SendableValue::Unit));
+        assert_terminal(rt, root, None, &[]);
+    }
+
+    fn payload(vm: &VM, value: Value, expected: u16) -> Value {
+        let Value::Heap(r) = value else {
+            panic!("expected data, got {value:?}")
+        };
+        let HeapObject::Data { tag, fields } = vm.heap.get(r).unwrap() else {
+            panic!("expected constructor")
+        };
+        assert_eq!(*tag, expected);
+        assert_eq!(fields.len(), 1);
+        fields[0]
+    }
+
+    const PROCESS: bool = cfg!(feature = "builtin-process");
+    const CONVERT: bool = cfg!(feature = "builtin-convert");
+    const TESTING: bool = cfg!(feature = "builtin-testing");
+    const STDIO: bool = cfg!(feature = "builtin-stdio");
+
+    // Probe disabled leaves separately: the first bad import masks the rest.
+    fn unavailable(module: &str, feature: &str) {
+        let source = format!("import __Builtin.{module}\nval _ = ()");
+        let tokens = Lexer::new(&source, 0).tokenize().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let error =
+            Compiler::compile_with_internal_builtins(program, Default::default()).unwrap_err();
+        assert_unavailable(error, module, feature);
+    }
+
+    fn assert_unavailable(error: CompileError, module: &str, feature: &str) {
+        let CompileError::Codegen(message) = error else {
+            panic!("unexpected error: {error:?}")
+        };
+        assert_eq!(
+            message,
+            format!(
+                "internal builtin module '__Builtin.{module}' is not available in this build of hiko; enable cargo feature '{feature}'"
+            )
+        );
+    }
+
+    fn pid(vm: &VM, name: &str) -> Pid {
+        let Some(&Value::Pid(id)) = vm.get_global(name) else {
+            panic!("missing pid {name}")
+        };
+        Pid(id)
+    }
+
+    fn int(vm: &VM, name: &str) -> i64 {
+        let Some(&Value::Int(n)) = vm.get_global(name) else {
+            panic!("missing int {name}")
+        };
+        n
+    }
+
+    #[derive(Clone, Copy)]
+    enum Joins {
+        One,
+        Both,
+        Winner,
+    }
+
+    // Record ownership changes between slices, before scope exit can hide a
+    // skipped join. FIFO may already have completed the first child at spawn 2.
+    fn successful(program: CompiledProgram, output: &[&str], joins: Joins) -> VM {
+        let mut rt = Runtime::new();
+        let root = rt.spawn_root(program);
+        let mut history = vec![HashSet::new()];
+        rt.run_with_probe(&mut |rt| {
+            let parent = &rt.processes[&root];
+            if parent.is_runnable() && history.last() != Some(&parent.children) {
+                assert!(rt.tombstones.keys().all(|id| parent.children.contains(id)));
+                history.push(parent.children.clone());
+            }
+        })
+        .unwrap();
+        assert_terminal(&rt, root, None, output);
+        let vm = rt.processes.remove(&root).unwrap().vm;
+        let (first, second) = match joins {
+            Joins::One => (pid(&vm, "child"), None),
+            Joins::Both => (pid(&vm, "c1"), Some(pid(&vm, "c2"))),
+            Joins::Winner => (pid(&vm, "left"), Some(pid(&vm, "right"))),
+        };
+        let mut expected = vec![HashSet::new(), HashSet::from([first])];
+        if let Some(second) = second {
+            assert_ne!(first, second);
+            expected.push(HashSet::from([first, second]));
+            expected.push(HashSet::from([second]));
+        }
+        if !matches!(joins, Joins::Winner) {
+            expected.push(HashSet::new());
+        }
+        assert_eq!(history, expected);
+        vm
+    }
+
+    fn raw(body: &str, joins: Joins, line: Option<&str>, check: impl Fn(&VM)) {
+        if PROCESS {
+            let source = format!("import __Builtin.Fiber\n{body}");
+            check(&successful(compile_native(&source), &[], joins));
+            if let Some(line) = line
+                && CONVERT
+                && STDIO
+            {
+                let printed = format!(
+                    "import __Builtin.Fiber\nimport __Builtin.Stdio\nimport __Builtin.Int\n{body}\n\
+                     val _ = BuiltinStdio.println (BuiltinInt.to_string result)"
+                );
+                check(&successful(compile_native(&printed), &[line], joins));
+            }
+        } else {
+            unavailable("Fiber", "builtin-process");
+        }
+        if line.is_some() && !CONVERT {
+            unavailable("Int", "builtin-convert");
+        }
+        if line.is_some() && !STDIO {
+            unavailable("Stdio", "builtin-stdio");
+        }
+    }
+
+    fn wrappers(body: &str, joins: Joins, expression: &str, line: &str, check: impl Fn(&VM)) {
+        let printed = format!(
+            "import Std.Fiber\nimport Std.Stdio\nimport Std.Int\n{body}\n\
+             val _ = Stdio.println (Int.to_string {expression})"
+        );
+        if PROCESS && CONVERT && TESTING {
+            let source = format!("import Std.Fiber\n{body}");
+            check(&successful(compile(&source), &[], joins));
+        }
+        // Also check the original program through the hermetic loader, in import order.
+        let mut missing = [
+            (PROCESS, "Fiber", "builtin-process"),
+            (CONVERT, "Int", "builtin-convert"),
+            (TESTING, "SystemPanic", "builtin-testing"),
+            (STDIO, "Stdio", "builtin-stdio"),
+        ]
+        .into_iter()
+        .filter(|&(enabled, _, _)| !enabled);
+        if let Some((_, module, feature)) = missing.next() {
+            let tokens = Lexer::new(&printed, 0).tokenize().unwrap();
+            let program = Parser::new(tokens).parse_program().unwrap();
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("inline.hml");
+            let error =
+                Compiler::compile_file_with_options(program, &path, hermetic_loader_options())
+                    .unwrap_err();
+            assert_unavailable(error, module, feature);
+            for (_, module, feature) in missing {
+                unavailable(module, feature);
+            }
+        } else {
+            check(&successful(compile(&printed), &[line], joins));
+        }
+    }
+
     #[test]
     fn test_spawn_and_await_basic() {
-        let program = compile(
-            "import Std.Fiber\n\
-             import Std.Stdio\n\
-             import Std.Int\n\
-             val child = Fiber.spawn (fn () => 42)\n\
-             val result = Fiber.join_or_fail child\n\
-             val _ = Stdio.println (Int.to_string result)",
+        let (mut rt, root, mut setup) = fifo();
+        let child = spawn(&mut rt, root, &mut setup, "answer");
+        park(&mut rt, root, child, AwaitKind::Raw);
+        finish_child(&mut rt, child);
+        assert!(matches!(resume(&mut rt, root), Value::Int(42)));
+        assert_records(&rt, root, &[]);
+        finish_root(&mut rt, root);
+
+        let check = |vm: &VM| assert_eq!(int(vm, "result"), 42);
+        raw(
+            "val child = BuiltinFiber.spawn (fn () => 42)\n\
+             val result = BuiltinFiber.await child",
+            Joins::One,
+            None,
+            check,
         );
-        let mut runtime = Runtime::new();
-        let pid = runtime.spawn_root(program);
-        runtime.run_to_completion().unwrap();
-        assert!(runtime.processes[&pid].is_done());
-        let output = runtime.get_output(pid);
-        assert_eq!(output, vec!["42\n"]);
+        wrappers(
+            "val child = Fiber.spawn (fn () => 42)\n\
+             val result = Fiber.join_or_fail child",
+            Joins::One,
+            "result",
+            "42\n",
+            check,
+        );
     }
 
     #[test]
     fn test_spawn_with_captured_value() {
-        // Use let-binding to force closure capture (top-level vals are globals,
-        // not captured by closures in the child VM)
-        let program = compile(
-            "import Std.Fiber\n\
-             import Std.Stdio\n\
-             import Std.Int\n\
-             fun make_spawner x = Fiber.spawn (fn () => x + 32)\n\
+        for (name, expected) in [("answer", 42), ("contrast", 43)] {
+            let (mut rt, root, mut setup) = fifo();
+            let child = spawn(&mut rt, root, &mut setup, name);
+            finish_child(&mut rt, child);
+            assert_records(&rt, root, &[(child, expected)]);
+            join_int(&mut rt, root, child, expected);
+            assert_records(&rt, root, &[]);
+            finish_root(&mut rt, root);
+        }
+        let check = |vm: &VM| assert_eq!(int(vm, "result"), 42);
+        raw(
+            "fun make_spawner x = BuiltinFiber.spawn (fn () => x + 32)\n\
              val child = make_spawner 10\n\
-             val result = Fiber.join_or_fail child\n\
-             val _ = Stdio.println (Int.to_string result)",
+             val result = BuiltinFiber.await child",
+            Joins::One,
+            None,
+            check,
         );
-        let mut runtime = Runtime::new();
-        let pid = runtime.spawn_root(program);
-        runtime.run_to_completion().unwrap();
-        let output = runtime.get_output(pid);
-        assert_eq!(output, vec!["42\n"]);
+        wrappers(
+            "fun make_spawner x = Fiber.spawn (fn () => x + 32)\n\
+             val child = make_spawner 10\n\
+             val result = Fiber.join_or_fail child",
+            Joins::One,
+            "result",
+            "42\n",
+            check,
+        );
+    }
+
+    fn completed_pair(rt: &mut Runtime, root: Pid, setup: &mut VM) -> (Pid, Pid) {
+        let left = spawn(rt, root, setup, "ten");
+        let right = spawn(rt, root, setup, "twenty");
+        assert_ne!(left, right);
+        finish_child(rt, left);
+        finish_child(rt, right);
+        assert_records(rt, root, &[(left, 10), (right, 20)]);
+        assert_eq!(rt.try_dequeue(), None);
+        (left, right)
     }
 
     #[test]
     fn test_spawn_two_children() {
-        let program = compile(
-            "import Std.Fiber\n\
-             import Std.Stdio\n\
-             import Std.Int\n\
-             val c1 = Fiber.spawn (fn () => 10)\n\
+        let (mut rt, root, mut setup) = fifo();
+        let (first, second) = completed_pair(&mut rt, root, &mut setup);
+        join_int(&mut rt, root, first, 10);
+        assert_records(&rt, root, &[(second, 20)]);
+        join_int(&mut rt, root, second, 20);
+        assert_records(&rt, root, &[]);
+        finish_root(&mut rt, root);
+
+        let check = |vm: &VM| {
+            let (a, b) = (int(vm, "r1"), int(vm, "r2"));
+            assert_eq!((a, b, a + b), (10, 20, 30));
+        };
+        raw(
+            "val c1 = BuiltinFiber.spawn (fn () => 10)\n\
+             val c2 = BuiltinFiber.spawn (fn () => 20)\n\
+             val r1 = BuiltinFiber.await c1\n\
+             val r2 = BuiltinFiber.await c2",
+            Joins::Both,
+            None,
+            check,
+        );
+        wrappers(
+            "val c1 = Fiber.spawn (fn () => 10)\n\
              val c2 = Fiber.spawn (fn () => 20)\n\
              val r1 = Fiber.join_or_fail c1\n\
-             val r2 = Fiber.join_or_fail c2\n\
-             val _ = Stdio.println (Int.to_string (r1 + r2))",
+             val r2 = Fiber.join_or_fail c2",
+            Joins::Both,
+            "(r1 + r2)",
+            "30\n",
+            check,
         );
-        let mut runtime = Runtime::new();
-        let pid = runtime.spawn_root(program);
-        runtime.run_to_completion().unwrap();
-        let output = runtime.get_output(pid);
-        assert_eq!(output, vec!["30\n"]);
     }
 
     #[test]
     fn test_wait_any_returns_leftmost_completed_child() {
-        let program = compile_native(
-            "import __Builtin.Fiber\n\
-             import __Builtin.Stdio\n\
-             import __Builtin.Int\n\
-             val left = BuiltinFiber.spawn (fn () => 10)\n\
+        for reverse in [false, true] {
+            let (mut rt, root, mut setup) = fifo();
+            let (left, right) = completed_pair(&mut rt, root, &mut setup);
+            let (winner, value, loser, other) = if reverse {
+                (right, 20, left, 10)
+            } else {
+                (left, 10, right, 20)
+            };
+            placeholder(&mut rt, root);
+            rt.handle_wait_any(root, vec![winner, loser]);
+            assert!(matches!(resume(&mut rt, root), Value::Pid(id) if id == winner.0));
+            assert_records(&rt, root, &[(left, 10), (right, 20)]);
+            join_int(&mut rt, root, winner, value);
+            assert_records(&rt, root, &[(loser, other)]);
+            finish_root(&mut rt, root);
+        }
+        raw(
+            "val left = BuiltinFiber.spawn (fn () => 10)\n\
              val right = BuiltinFiber.spawn (fn () => 20)\n\
              val winner = BuiltinFiber.wait_any [left, right]\n\
-             val result = BuiltinFiber.await winner\n\
-             val _ = BuiltinStdio.println (BuiltinInt.to_string result)",
+             val result = BuiltinFiber.await winner",
+            Joins::Winner,
+            Some("10\n"),
+            |vm| {
+                assert_eq!(pid(vm, "winner"), pid(vm, "left"));
+                assert_eq!(int(vm, "result"), 10);
+            },
         );
-        let mut runtime = Runtime::new();
-        let pid = runtime.spawn_root(program);
-        runtime.run_to_completion().unwrap();
-        let output = runtime.get_output(pid);
-        assert_eq!(output, vec!["10\n"]);
     }
 
     #[test]
@@ -1040,38 +1386,92 @@ mod tests {
 
     #[test]
     fn test_reaps_finished_child_after_await() {
-        let program = compile_native(
-            "import __Builtin.Fiber\n\
-             import __Builtin.Stdio\n\
-             import __Builtin.Int\n\
-             val child = BuiltinFiber.spawn (fn () => 42)\n\
-             val result = BuiltinFiber.await child\n\
-             val _ = BuiltinStdio.println (BuiltinInt.to_string result)",
+        let (mut rt, root, mut setup) = fifo();
+        let child = spawn(&mut rt, root, &mut setup, "answer");
+        finish_child(&mut rt, child);
+        assert_records(&rt, root, &[(child, 42)]);
+        assert_eq!(rt.try_dequeue(), None);
+        join_int(&mut rt, root, child, 42);
+        assert_records(&rt, root, &[]);
+        placeholder(&mut rt, root);
+        rt.handle_await(root, child, AwaitKind::Raw);
+        assert_terminal(
+            &rt,
+            root,
+            Some(ProcessFailure::runtime(
+                "await: child result already consumed",
+            )),
+            &[],
         );
-        let mut runtime = Runtime::new();
-        let pid = runtime.spawn_root(program);
-        runtime.run_to_completion().unwrap();
 
-        assert_eq!(runtime.process_count(), 1);
-        assert!(runtime.get_status(pid).is_some());
+        raw(
+            "val child = BuiltinFiber.spawn (fn () => 42)\n\
+             val result = BuiltinFiber.await child",
+            Joins::One,
+            Some("42\n"),
+            |vm| assert_eq!(int(vm, "result"), 42),
+        );
+    }
+
+    fn child_failure(cause: &str) -> ProcessFailure {
+        ProcessFailure::ChildProcessFailed(Box::new(ProcessFailure::runtime(cause)))
+    }
+
+    fn failed_source(source: &str, cause: &str) {
+        let mut rt = Runtime::new();
+        let root = rt.spawn_root(compile_native(source));
+        rt.run_to_completion().unwrap();
+        assert_terminal(&rt, root, Some(child_failure(cause)), &[]);
     }
 
     #[test]
     fn test_reaps_failed_child_after_await() {
-        let program = compile_native(
-            "import __Builtin.Fiber\n\
-             import __Builtin.Testing\n\
-             val child = BuiltinFiber.spawn (fn () => BuiltinTesting.panic \"boom\")\n\
-             val _ = BuiltinFiber.await child",
-        );
-        let mut runtime = Runtime::new();
-        let pid = runtime.spawn_root(program);
-        runtime.run_to_completion().unwrap();
-
-        assert_eq!(runtime.process_count(), 1);
-        assert!(matches!(
-            runtime.get_status(pid),
-            Some(ProcessStatus::Failed(_))
-        ));
+        // Supply a settlement here; only the source variants exercise producers.
+        for kind in [AwaitKind::Raw, AwaitKind::Result] {
+            let (mut rt, root, mut setup) = fifo();
+            let child = spawn(&mut rt, root, &mut setup, "ten");
+            park(&mut rt, root, child, kind);
+            assert_eq!(rt.try_dequeue(), Some(child));
+            assert_eq!(rt.try_dequeue(), None);
+            rt.fail(child, ProcessFailure::runtime("boom"));
+            assert_records(&rt, root, &[]);
+            match kind {
+                AwaitKind::Raw => assert_terminal(&rt, root, Some(child_failure("boom")), &[]),
+                AwaitKind::Result => {
+                    let result = resume(&mut rt, root);
+                    let vm = &rt.processes[&root].vm;
+                    let err = payload(vm, result, PROCESS_AWAIT_RESULT_ERR_TAG);
+                    let Value::Heap(r) = payload(vm, err, PROCESS_JOIN_ERROR_RUNTIME_ERROR_TAG)
+                    else {
+                        panic!("missing runtime error text")
+                    };
+                    assert!(matches!(vm.heap.get(r), Ok(HeapObject::String(s)) if &**s == "boom"));
+                    finish_root(&mut rt, root);
+                }
+            }
+        }
+        if PROCESS {
+            failed_source(
+                "import __Builtin.Fiber\n\
+                fun divide x = BuiltinFiber.spawn (fn () => 42 / x)\n\
+                val child = divide 0\n\
+                val _ = BuiltinFiber.await child",
+                "division by zero",
+            );
+        } else {
+            unavailable("Fiber", "builtin-process");
+        }
+        if PROCESS && TESTING {
+            failed_source(
+                "import __Builtin.Fiber\n\
+                import __Builtin.Testing\n\
+                val child = BuiltinFiber.spawn (fn () => BuiltinTesting.panic \"boom\")\n\
+                val _ = BuiltinFiber.await child",
+                "boom",
+            );
+        }
+        if !TESTING {
+            unavailable("Testing", "builtin-testing");
+        }
     }
 }
