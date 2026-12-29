@@ -1722,23 +1722,223 @@ mod tests {
         assert!(vm.heap_live_count() < 15000); // GC should have collected intermediate values
     }
 
+    #[cfg(not(all(
+        feature = "builtin-convert",
+        feature = "builtin-testing",
+        feature = "builtin-time"
+    )))]
+    fn assert_missing_module(leaf: &str, feature: &str, builtin: &str, expression: &str) {
+        use hiko_compile::compiler::CompileError;
+        let source = format!("import __Builtin.{leaf}\nval result = {expression}");
+        let tokens = Lexer::new(&source, 0).tokenize().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let err =
+            Compiler::compile_with_internal_builtins(program, Default::default()).unwrap_err();
+        let expected = format!(
+            "internal builtin module '__Builtin.{leaf}' is not available in this build of hiko; enable cargo feature '{feature}'"
+        );
+        assert!(
+            matches!(&err, CompileError::Codegen(m) if m == &expected),
+            "{err:?}"
+        );
+        assert!(
+            !compile_vm("val unused = 0")
+                .builtins
+                .by_name
+                .contains_key(builtin)
+        );
+    }
+
+    #[cfg(not(feature = "builtin-convert"))]
+    #[test]
+    fn gc_int_unavailable() {
+        assert_missing_module(
+            "Int",
+            "builtin-convert",
+            "int_to_string",
+            "BuiltinInt.to_string 7",
+        );
+    }
+    #[cfg(feature = "builtin-convert")]
+    #[test]
+    fn gc_int_conversion() {
+        let vm = run("import __Builtin.Int\nval result = BuiltinInt.to_string 7");
+        assert_eq!(
+            crate::builtins::test_helpers::heap_string(*vm.get_global("result").unwrap(), &vm.heap),
+            "7"
+        );
+    }
+    #[cfg(not(feature = "builtin-testing"))]
+    #[test]
+    fn gc_testing_unavailable() {
+        assert_missing_module(
+            "Testing",
+            "builtin-testing",
+            "panic",
+            r#"BuiltinTesting.panic "gc sentinel""#,
+        );
+    }
+    #[cfg(feature = "builtin-testing")]
+    #[test]
+    fn gc_testing_panic() {
+        let mut vm = compile_vm(
+            "import __Builtin.Testing\nval result = BuiltinTesting.panic \"gc sentinel\"",
+        );
+        assert_eq!(vm.run().unwrap_err().message, "gc sentinel");
+    }
+    #[cfg(not(feature = "builtin-time"))]
+    #[test]
+    fn gc_time_unavailable() {
+        assert_missing_module("Time", "builtin-time", "sleep", "BuiltinTime.sleep 1");
+    }
+
+    const CHURN: &str =
+        "fun churn n = if n = 0 then () else let val _ = (n, n) in churn (n - 1) end
+        val _ = churn 600";
+
+    fn assert_churn(heap: &Heap) {
+        assert!(heap.successful_allocations() >= 600);
+        assert!(heap.live_count() >= 600);
+        assert!(heap.should_collect_at_boundary());
+        assert!(!heap.should_collect());
+        eprintln!(
+            "boundary due, ordinary not due: allocations={} live={}",
+            heap.successful_allocations(),
+            heap.live_count()
+        );
+    }
+
+    #[test]
+    fn test_boundary_gc_runs_before_async_suspend_done_and_yield() {
+        for (tail, done) in [("", true), ("fun spin n = spin n val _ = spin 0", false)] {
+            let mut vm = compile_vm(&format!("{CHURN}\n{tail}"));
+            vm.gc_test_trace = Some(vec![]);
+            let before = vm.heap.successful_allocations();
+            let outcome = vm.run_slice(100_000);
+            assert!(vm.heap.successful_allocations() >= before + 600);
+            if done {
+                assert!(matches!(outcome, RunResult::Done));
+                assert_churn(&vm.heap);
+                assert!(vm.gc_test_trace.as_ref().unwrap().is_empty());
+            } else {
+                assert!(matches!(outcome, RunResult::Yielded));
+                assert!(super::gc_tests::committed(&vm));
+                assert!(vm.heap.live_count() < 100);
+            }
+            eprintln!("{outcome:?} live={}", vm.heap.live_count());
+        }
+    }
+
     #[test]
     fn test_boundary_gc_runs_before_async_suspend() {
-        let program = compile_program(
-            "import __Builtin.Time
-             fun churn n = if n = 0 then () else let val _ = (n, n) in churn (n - 1) end
-             val _ = churn 600
-             val _ = BuiltinTime.sleep 1",
-        );
+        use crate::heap::GcStage;
+        use crate::io_backend::IoRequest;
+        use std::cell::Cell;
+        thread_local! {
+            static PREPARED: Cell<u32> = const { Cell::new(0) };
+            static EXECUTED: Cell<u32> = const { Cell::new(0) };
+            static DROPPED: Cell<u32> = const { Cell::new(0) };
+        }
+        struct Witness;
+        impl Drop for Witness {
+            fn drop(&mut self) {
+                DROPPED.set(DROPPED.get() + 1);
+            }
+        }
+        // The companion retains a handle across failure: final-owner drop alone
+        // must not be sufficient to make this cancellation test pass.
+        for (fault, pending) in [(false, false), (true, false), (true, true)] {
+            PREPARED.set(0);
+            EXECUTED.set(0);
+            DROPPED.set(0);
+            let mut vm = trusted_vm(&format!(
+                "import __Builtin.IntegerDomain\n{CHURN}\nval _ = BuiltinIntegerDomain.natural_to_int 1"
+            ));
+            vm.register_async_builtin("natural_to_int", |args, heap| {
+                assert!(matches!(args, [Value::Int(1)]));
+                assert_churn(heap);
+                PREPARED.set(PREPARED.get() + 1);
+                let witness = Witness;
+                Ok(Box::new(move |_| {
+                    EXECUTED.set(EXECUTED.get() + 1);
+                    drop(witness);
+                    Ok(crate::sendable::SendableValue::Int(1))
+                }))
+            })
+            .unwrap();
+            vm.set_async_io(true);
+            vm.set_fuel(1_000_000);
+            vm.gc_test_trace = Some(vec![]);
+            vm.gc_test_fault = fault.then_some(GcStage::Commit);
+            let before = vm.heap.successful_allocations();
+            let retained = if pending {
+                assert!(vm.run().unwrap_err().is_runtime_request());
+                let Some(RuntimeRequest::Io(IoRequest::Extension(job))) =
+                    &vm.pending_runtime_request
+                else {
+                    panic!("missing pending job")
+                };
+                assert_eq!(job.builtin.as_ref(), "natural_to_int");
+                assert_eq!(DROPPED.get(), 0);
+                assert!(!super::gc_tests::committed(&vm));
+                Some(job.clone())
+            } else {
+                None
+            };
+            let outcome = vm.run_slice(1_000_000);
+            assert_eq!(PREPARED.get(), 1);
+            assert!(vm.heap.successful_allocations() >= before + 600);
+            assert!(super::gc_tests::committed(&vm));
+            assert!(vm.pending_runtime_request.is_none());
+            super::gc_tests::assert_settled(&vm);
+            if fault {
+                assert!(
+                    matches!(outcome, RunResult::Failed(ProcessFailure::RuntimeError(ref m)) if m == "GC scratch allocation failed"),
+                    "{outcome:?}"
+                );
+                super::gc_tests::assert_commit_failure(&vm);
+                assert_eq!(DROPPED.get(), 1);
+                drop(retained);
+            } else {
+                let RunResult::Io(IoRequest::Extension(job)) = outcome else {
+                    panic!("unexpected boundary {outcome:?}")
+                };
+                assert_eq!(job.builtin.as_ref(), "natural_to_int");
+                assert!(vm.heap.live_count() < 100);
+                assert_eq!(DROPPED.get(), 0);
+                let handle = job.clone();
+                job.cancel_before_dispatch();
+                assert_eq!(DROPPED.get(), 1);
+                drop(handle);
+            }
+            assert!(vm.take_runtime_request().is_none());
+            assert_eq!(EXECUTED.get(), 0);
+            assert_eq!(vm.heap.host_work_used(), 1);
+            eprintln!(
+                "Extension fault={fault} pending companion={pending} prepared=1 ran=0 dropped=1 live={}",
+                vm.heap.live_count()
+            );
+        }
+    }
+
+    #[cfg(feature = "builtin-time")]
+    #[test]
+    fn test_boundary_gc_runs_before_async_suspend_time() {
+        let program = compile_program(&format!(
+            "import __Builtin.Time\n{CHURN}\nval _ = BuiltinTime.sleep 1"
+        ));
         let mut vm = VMBuilder::new(program).with_core().build();
         vm.set_async_io(true);
 
         match vm.run_slice(1_000_000) {
-            RunResult::Io(crate::io_backend::IoRequest::Sleep(_)) => {}
+            RunResult::Io(crate::io_backend::IoRequest::Sleep(duration)) => {
+                assert_eq!(duration, std::time::Duration::from_millis(1))
+            }
             other => panic!("expected async sleep boundary, got {other:?}"),
         }
 
         let live = vm.heap_live_count();
+        eprintln!("Sleep 1ms live={live}");
         assert!(
             live < 100,
             "boundary GC should reclaim request-local garbage before suspend, live={live}"
