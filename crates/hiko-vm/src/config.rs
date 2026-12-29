@@ -1338,14 +1338,15 @@ mod tests {
     use super::RunConfig;
 
     use std::fs;
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::path::{Path, PathBuf};
-    use std::thread;
+    use std::path::Path;
+    #[cfg(feature = "builtin-filesystem")]
+    use std::path::PathBuf;
+    #[cfg(feature = "builtin-filesystem")]
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::test_support::compile_native as compile_program;
 
+    #[cfg(feature = "builtin-filesystem")]
     fn temp_dir(name: &str) -> PathBuf {
         let unique = format!(
             "hiko-config-{}-{}-{}",
@@ -1361,6 +1362,7 @@ mod tests {
         dir
     }
 
+    #[cfg(feature = "builtin-filesystem")]
     fn toml_path_literal(path: &Path) -> String {
         path.to_string_lossy().replace('\\', "\\\\")
     }
@@ -1472,15 +1474,24 @@ folders = ["."]
     fn policy_configs_include_unrestricted_runtime_numeric_builtins() {
         let config = RunConfig::from_toml("").expect("empty config should parse");
         let enabled = config.enabled_builtin_names();
-        assert!(enabled.contains("numeric_int32_min_value"));
-        assert!(enabled.contains("numeric_word32_add"));
-        assert!(enabled.contains("numeric_float32_add"));
-        assert!(!enabled.contains("println"));
-
         let rust_source = config.to_rust_source().unwrap();
-        assert!(rust_source.contains(".register_builtin_name(\"numeric_int32_min_value\")"));
-        assert!(rust_source.contains(".register_builtin_name(\"numeric_word32_add\")"));
-        assert!(rust_source.contains(".register_builtin_name(\"numeric_float32_add\")"));
+        let vm = config.build_vm(compile_program("val x = 0")).unwrap();
+        let convert = cfg!(feature = "builtin-convert");
+        for (name, expected) in [
+            ("numeric_int32_min_value", convert),
+            ("numeric_word32_add", convert),
+            ("numeric_float32_add", convert),
+            ("println", false),
+        ] {
+            assert_eq!(enabled.contains(name), expected, "policy: {name}");
+            let registration = format!(".register_builtin_name({name:?})");
+            assert_eq!(
+                rust_source.contains(&registration),
+                expected,
+                "source: {name}"
+            );
+            assert_eq!(vm.get_global(name).is_some(), expected, "VM: {name}");
+        }
     }
 
     #[test]
@@ -1572,15 +1583,78 @@ enabled = true
         assert!(!config.requires_runtime());
     }
 
+    #[cfg(not(all(
+        feature = "builtin-filesystem",
+        feature = "builtin-exec",
+        feature = "builtin-http"
+    )))]
+    fn assert_missing_import(source: &str, module: &str, feature: &str) {
+        use hiko_compile::compiler::{CompileError, Compiler};
+        use hiko_syntax::{lexer::Lexer, parser::Parser};
+
+        let tokens = Lexer::new(source, 0).tokenize().expect("lex");
+        let program = Parser::new(tokens).parse_program().expect("parse");
+        let err = Compiler::compile_with_internal_builtins(program, Default::default())
+            .expect_err("unlinked module should be unavailable");
+        assert!(
+            matches!(&err, CompileError::Codegen(msg)
+            if msg.contains(module) && msg.contains(feature)),
+            "{err:?}"
+        );
+    }
+
     #[test]
     fn docs_policy_allows_writes_inside_docs_and_rejects_outside() {
+        let policy = load_policy_text("docs-writer.policy.toml");
+        let config = RunConfig::from_toml(&policy).expect("policy should parse");
+        let fs = &config.capabilities.filesystem;
+        for (leaf, folder) in [
+            (&fs.read_text, "."),
+            (&fs.write_text, "./docs"),
+            (&fs.create_directory, "./docs"),
+        ] {
+            let leaf = leaf.as_ref().expect("missing filesystem grant");
+            assert!(leaf.enabled);
+            assert_eq!(leaf.folders, [folder]);
+        }
+        let err = RunConfig::from_toml(
+            "[capabilities.filesystem.write_text]\nenabled = true\nfolders = ['../docs']",
+        )
+        .expect_err("parent directory in write_text grant");
+        assert!(
+            err.contains("filesystem folder paths must not contain '..'"),
+            "{err}"
+        );
+
+        assert!(config.enabled_builtin_names().contains("write_file"));
+        let vm = config.build_vm(compile_program("val x = 0")).unwrap();
+        let linked = cfg!(feature = "builtin-filesystem");
+        assert_eq!(vm.get_global("write_file").is_some(), linked);
+        assert_eq!(
+            vm.heap().fs_builtin_folders().get("write_file"),
+            linked.then_some(&fs.write_text.as_ref().unwrap().folders)
+        );
+
+        #[cfg(not(feature = "builtin-filesystem"))]
+        assert_missing_import(
+            r#"import __Builtin.Filesystem
+val _ = BuiltinFilesystem.write_text ("unused", "ok")"#,
+            "__Builtin.Filesystem",
+            "builtin-filesystem",
+        );
+        #[cfg(feature = "builtin-filesystem")]
+        check_docs_writes(&policy);
+    }
+
+    #[cfg(feature = "builtin-filesystem")]
+    fn check_docs_writes(policy: &str) {
         let root = temp_dir("docs-policy");
         let docs_dir = root.join("docs");
         fs::create_dir_all(&docs_dir).unwrap();
 
         // Importing __Builtin.Filesystem binds every member eagerly, so the
         // policy must enable `remove` too; keep it scoped to the docs dir.
-        let policy = load_policy_text("docs-writer.policy.toml")
+        let policy = policy
             .replace(
                 "folders = [\"./docs\"]",
                 &format!("folders = [\"{}\"]", toml_path_literal(&docs_dir)),
@@ -1612,6 +1686,7 @@ enabled = true
         let mut vm = config.build_vm(program).unwrap();
         let err = vm.run().expect_err("write outside docs should fail");
         assert!(err.message.contains("outside allowed root"));
+        assert!(!blocked.try_exists().unwrap());
 
         let _ = fs::remove_dir_all(root);
     }
@@ -1620,15 +1695,141 @@ enabled = true
     fn docs_policy_does_not_expose_exec() {
         let config = RunConfig::from_toml(&load_policy_text("docs-writer.policy.toml"))
             .expect("policy should parse");
-        let program =
-            compile_program("import __Builtin.Exec\nval _ = BuiltinExec.exec (\"echo\", [])");
-        let mut vm = config.build_vm(program).unwrap();
-        let err = vm.run().expect_err("docs policy should not expose exec");
-        assert!(err.message.contains("undefined global: exec"));
+        assert!(config.capabilities.exec.run.is_none());
+        assert!(!config.enabled_builtin_names().contains("exec"));
+        let vm = config.build_vm(compile_program("val x = 0")).unwrap();
+        assert!(vm.get_global("exec").is_none());
+
+        let source = r#"import __Builtin.Exec
+val _ = BuiltinExec.exec ("echo", [])"#;
+        #[cfg(not(feature = "builtin-exec"))]
+        assert_missing_import(source, "__Builtin.Exec", "builtin-exec");
+        #[cfg(feature = "builtin-exec")]
+        {
+            let mut vm = config.build_vm(compile_program(source)).unwrap();
+            let err = vm.run().expect_err("docs policy should not expose exec");
+            assert!(err.message.contains("undefined global: exec"));
+        }
+    }
+
+    // ureq 3.3.0 consults these six keys even for loopback. Never change the
+    // environment of the shared test process or rely on NO_PROXY.
+    #[cfg(feature = "builtin-http")]
+    fn without_http_proxies(check: fn()) {
+        use std::{env, process::Command};
+
+        const KEYS: [&str; 6] = [
+            "ALL_PROXY",
+            "all_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+        ];
+        const CHILD: &str = "HIKO_HTTP_POLICY_CHILD";
+        let thread = std::thread::current();
+        let name = thread.name().expect("named policy test");
+        let args = ["--exact", name, "--format", "pretty"];
+        let has_proxy = KEYS.iter().any(|key| env::var_os(key).is_some());
+        if let Some(marker) = env::var_os(CHILD) {
+            assert_eq!(marker, name);
+            assert!(
+                env::args_os().skip(1).eq(args),
+                "unexpected policy child arguments"
+            );
+            assert!(!has_proxy, "proxy variable present in policy child");
+        }
+        if !has_proxy {
+            check();
+            return;
+        }
+
+        let mut child = Command::new(env::current_exe().unwrap());
+        for key in KEYS {
+            child.env_remove(key);
+        }
+        let output = child
+            .args(args)
+            .env(CHILD, name)
+            .output()
+            .expect("launch policy test");
+        assert!(
+            output.status.success(),
+            "policy child failed: {}",
+            output.status
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let passed = format!("test {name} ... ok");
+        assert_eq!(
+            stdout.lines().filter(|line| *line == passed).count(),
+            1,
+            "expected exactly one passing {name} in child"
+        );
     }
 
     #[test]
     fn software_developer_role_policy_allows_localhost_http_and_rejects_remote_hosts() {
+        #[cfg(feature = "builtin-http")]
+        without_http_proxies(check_http_policy);
+        #[cfg(not(feature = "builtin-http"))]
+        check_http_policy();
+    }
+
+    fn check_http_policy() {
+        let config = RunConfig::from_toml(&load_policy_text("software-developer-role.policy.toml"))
+            .expect("policy should parse");
+        let client = &config.capabilities.http.client;
+        for leaf in [
+            &client.get,
+            &client.request,
+            &client.request_json,
+            &client.request_msgpack,
+            &client.request_bytes,
+        ] {
+            let leaf = leaf.as_ref().expect("missing HTTP grant");
+            assert!(leaf.enabled);
+            assert_eq!(leaf.allowed_hosts, ["127.0.0.1", "localhost"]);
+        }
+        assert!(config.enabled_builtin_names().contains("http_get"));
+        let vm = config.build_vm(compile_program("val x = 0")).unwrap();
+        let linked = cfg!(feature = "builtin-http");
+        assert_eq!(vm.get_global("http_get").is_some(), linked);
+        assert_eq!(
+            vm.heap().http_allowed_hosts_by_builtin().get("http_get"),
+            linked.then_some(&client.get.as_ref().unwrap().allowed_hosts)
+        );
+
+        #[cfg(not(feature = "builtin-http"))]
+        assert_missing_import(
+            r#"import __Builtin.Http
+val response = BuiltinHttp.get "http://unused.invalid/""#,
+            "__Builtin.Http",
+            "builtin-http",
+        );
+        #[cfg(feature = "builtin-http")]
+        {
+            for url in ["http://127.0.0.1/", "http://localhost/"] {
+                vm.heap().check_http_host_for("http_get", url).unwrap();
+            }
+            let err = vm
+                .heap()
+                .check_http_host_for("http_get", "http://example.com/")
+                .unwrap_err();
+            assert!(err.contains("not in allowed hosts"), "{err}");
+            check_http_requests(&config);
+        }
+    }
+
+    #[cfg(feature = "builtin-http")]
+    fn check_http_requests(config: &RunConfig) {
+        use crate::builtins::test_helpers::{heap_string, success};
+        use crate::process::ProcessFailure;
+        use crate::value::{HeapObject, Value};
+        use crate::vm::RunResult;
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind localhost test server");
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
@@ -1640,22 +1841,48 @@ enabled = true
                 .expect("write response");
         });
 
-        let config = RunConfig::from_toml(&load_policy_text("software-developer-role.policy.toml"))
-            .expect("policy should parse");
-
         let program = compile_program(&format!(
             "import __Builtin.Http\nval response = BuiltinHttp.get \"http://127.0.0.1:{port}/\""
         ));
         let mut vm = config.build_vm(program).unwrap();
         vm.run().expect("localhost http should be allowed");
         server.join().unwrap();
+        let response = *vm.get_global("response").expect("HTTP response");
+        let Value::Heap(tuple) = success(response, vm.heap()) else {
+            panic!("expected a response tuple");
+        };
+        let HeapObject::Tuple(fields) = vm.heap().get(tuple).unwrap() else {
+            panic!("expected a response tuple");
+        };
+        let [Value::Int(200), _, body] = fields.as_slice() else {
+            panic!("expected HTTP 200, got {fields:?}");
+        };
+        assert_eq!(heap_string(*body, vm.heap()), "ok");
 
         let program = compile_program(
             "import __Builtin.Http\nval response = BuiltinHttp.get \"http://example.com/\"",
         );
+        // Exercise shared admission without a backend before permitting a
+        // synchronous call. Never service an unexpected I/O request.
+        let mut probe = config.build_vm(program.clone()).unwrap();
+        probe.set_async_io(true);
+        match probe.run_slice(1_000_000) {
+            RunResult::Failed(ProcessFailure::RuntimeError(message)) => {
+                assert!(
+                    message.contains("host 'example.com' not in allowed hosts"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected denial before dispatch, got {other:?}"),
+        }
+
         let mut vm = config.build_vm(program).unwrap();
         let err = vm.run().expect_err("remote host should be rejected");
-        assert!(err.message.contains("not in allowed hosts"));
+        assert!(
+            err.message
+                .contains("host 'example.com' not in allowed hosts"),
+            "{err:?}"
+        );
     }
 
     #[test]
