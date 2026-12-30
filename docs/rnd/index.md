@@ -35,6 +35,7 @@ These were investigated during the cycle. Listing them here neither adds nor rem
 
 | Question | Evidence and remaining work |
 |---|---|
+| Can Hiko guarantee purity with one function arrow? | [Inferred purity](inferred-purity.md): test the proposed guarantee against returned closures and handwritten signatures. No implementation or proof yet. |
 | Can agents measure an optimization reliably? | [#397](https://github.com/vectorian-rs/hiko/issues/397): [runner](https://github.com/vectorian-rs/hiko/issues/402) in verification; proposed [supervisor](https://github.com/vectorian-rs/hiko/issues/404), [collection workloads](https://github.com/vectorian-rs/hiko/issues/405) and [independent qualification](https://github.com/vectorian-rs/hiko/issues/407). Keep the [exact-commit VM gate](../measurements/performance.md#exact-commit-vm-gate) separate. |
 | Which collection keys should Hiko support? | [Int key design](collection-key-design.md) only. [#416](https://github.com/vectorian-rs/hiko/pull/416) did not change Dict or Set. Measure String clients before changing either. |
 | What can a Hiko script safely do for an agent? | [Scripting](agent-scripting.md), [Code Mode study](2026-12-code-mode.md), [decision task](code-mode-benchmark.md), [structured arguments](code-mode-strings.md) and [binary reads](code-mode-bytes.md). Fixtures are not model results. |
