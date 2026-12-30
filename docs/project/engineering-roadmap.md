@@ -33,6 +33,12 @@ PR links identify evidence or prior research, not blanket implementation claims.
 | 9 | Progressive self-hosting: use Hiko for engineering | [Benchmark replay](../../benchmarks/report/README.md) already uses Hiko. | Reproduce one more engineering report from frozen inputs without requiring the supervisor. Keep [SQLite research](https://github.com/vectorian-rs/hiko/issues/411) independent. |
 | 10 | Developer experience: prove the first run | [Examples](../../examples/README.md) and a [historical audit](https://github.com/vectorian-rs/hiko/pull/389) provide a starting point. | Have a fresh reader reproduce a result, a type error and a policy refusal using only documented instructions. |
 
+## Language and library design
+
+[Domain types, evaluation and cost](domain-and-evaluation.md) connects the
+introspection, verification and developer experience initiatives. It separates
+existing guarantees from proposed syntax, library changes and research tests.
+
 ## Sequencing
 
 Start with the first run and offline examples. Use them to design agent guidance
